@@ -2,6 +2,7 @@ using Call_of_Duty_FastFile_Editor.Models;
 using FastFileLib;
 using System;
 using System.Drawing;
+using System.Globalization;
 using System.Text;
 using System.Windows.Forms;
 
@@ -18,7 +19,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private Label infoLabel;
         private Button exportButton;
         private Button closeButton;
-        private CheckBox wawHeaderOption;
+        private CheckBox headerRowOption;
+        private Button columnHeadersButton;
+        private string[]? legacyCsvHeaders;
         private int firstVisibleWaWRow;
 
         public StringTableViewerForm(StringTable stringTable)
@@ -83,15 +86,17 @@ namespace Call_of_Duty_FastFile_Editor.UI
             };
             exportButton.Click += ExportButton_Click;
 
-            wawHeaderOption = new CheckBox
+            headerRowOption = new CheckBox
             {
                 AutoSize = true,
                 Visible = false,
                 Margin = new Padding(9, 5, 9, 0)
             };
+            columnHeadersButton = new Button { Text = "Column headers…", AutoSize = true, Enabled = false };
             buttonPanel.Controls.Add(closeButton);
             buttonPanel.Controls.Add(exportButton);
-            buttonPanel.Controls.Add(wawHeaderOption);
+            buttonPanel.Controls.Add(columnHeadersButton);
+            buttonPanel.Controls.Add(headerRowOption);
 
             this.Controls.Add(dataGridView);
             this.Controls.Add(infoLabel);
@@ -135,7 +140,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             dataGridView.Columns.Clear();
             dataGridView.Rows.Clear();
 
-            if (parsedCells == 0)
+            if (parsedCells == 0 || _stringTable.ColumnCount <= 0)
             {
                 infoLabel.Text += " | No cell data available";
                 return;
@@ -187,7 +192,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         e.ToolTipText = $"Unresolved shared reference 0x{cell.Pointer:X8}";
                 };
                 dataGridView.RowPostPaint += DrawWaWRowNumber;
-                ConfigureWaWHeaders(wawTable, unresolved);
+                ConfigureHeaders(wawTable.Cells.Take(columnCount).Select(cell => cell.Value).ToArray(), rowCount, unresolved);
                 return;
             }
 
@@ -232,49 +237,140 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         dataGridView.Columns[col].HeaderText = cellValue;
                     }
                 }
-                // Optionally remove the header row from data
-                // dataGridView.Rows.RemoveAt(0);
             }
+            legacyCsvHeaders = dataGridView.Columns.Cast<DataGridViewColumn>().Select(column => column.HeaderText).ToArray();
+            string?[] rowZero = dataGridView.Rows[0].Cells.Cast<DataGridViewCell>()
+                .Select(cell => cell.Value as string).ToArray();
+            ConfigureHeaders(rowZero, dataGridView.Rows.Count, unresolved: 0);
         }
 
-        private void ConfigureWaWHeaders(WaWStringTable table, int unresolved)
+        private void ConfigureHeaders(string?[] rowZero, int rowCount, int unresolved)
         {
-            string?[] rowZero = table.Cells.Take(table.ColumnCount).Select(cell => cell.Value).ToArray();
-            bool isLeaderboardLookup = table.RowCount > 1 &&
-                table.Name.Equals("mp/leaderboardlookup1.csv", StringComparison.OrdinalIgnoreCase) &&
-                rowZero.SequenceEqual(new[] { "a1", "b2", "c3", "d4", "e5", "f6", "g7", "g8", "g9" });
-            string[]? knownHeaders = isLeaderboardLookup
-                ? ["Board ID", "Lookup key", "Selector 2", "Selector 3", "Selector 4",
-                    "Stat label 1", "Stat label 2", "Stat label 3", "Stat label 4"]
-                : null;
+            bool virtualRows = _stringTable.WaWTable != null;
+            bool placeholderRow = rowCount > 1 && IsPlaceholderHeader(rowZero);
 
-            wawHeaderOption.Text = isLeaderboardLookup ? "Show row 0" : "Use row 0 as headers";
-            wawHeaderOption.Visible = table.RowCount > 1 && rowZero.Any(value => !string.IsNullOrWhiteSpace(value));
-            wawHeaderOption.CheckedChanged += (_, _) => ApplyHeaders(resizeColumns: true);
+            headerRowOption.Text = placeholderRow ? "Show row 0" : "Use row 0 as headers";
+            headerRowOption.Visible = rowCount > 1 && rowZero.Any(value => !string.IsNullOrWhiteSpace(value));
+            headerRowOption.CheckedChanged += (_, _) => ApplyHeaders(resizeColumns: true);
+            columnHeadersButton.Enabled = true;
+            columnHeadersButton.Click += (_, _) =>
+            {
+                if (EditColumnHeaders())
+                    ApplyHeaders(resizeColumns: true);
+            };
             ApplyHeaders(resizeColumns: false);
 
             void ApplyHeaders(bool resizeColumns)
             {
-                dataGridView.RowCount = 0;
-                bool useSourceHeaders = !isLeaderboardLookup && wawHeaderOption.Checked;
-                firstVisibleWaWRow = (isLeaderboardLookup && !wawHeaderOption.Checked) || useSourceHeaders ? 1 : 0;
-                for (int col = 0; col < table.ColumnCount; col++)
+                bool useSourceHeaders = !placeholderRow && headerRowOption.Checked;
+                bool hideRowZero = (placeholderRow && !headerRowOption.Checked) || useSourceHeaders;
+                if (virtualRows)
                 {
-                    dataGridView.Columns[col].HeaderText = knownHeaders?[col] ??
-                        (useSourceHeaders && !string.IsNullOrWhiteSpace(rowZero[col]) ? rowZero[col]! : $"Col {col}");
+                    dataGridView.RowCount = 0;
+                    firstVisibleWaWRow = hideRowZero ? 1 : 0;
+                }
+                else if (dataGridView.Rows[0].Visible == hideRowZero)
+                {
+                    dataGridView.CurrentCell = null;
+                    dataGridView.Rows[0].Visible = !hideRowZero;
                 }
 
-                int visibleRows = table.RowCount - firstVisibleWaWRow;
-                infoLabel.Text = $"{visibleRows:N0} rows × {table.ColumnCount:N0} columns  •  Offset 0x{table.HeaderOffset:X}";
-                if (isLeaderboardLookup)
+                for (int col = 0; col < dataGridView.ColumnCount; col++)
+                {
+                    string? sourceHeader = useSourceHeaders && !string.IsNullOrWhiteSpace(rowZero[col])
+                        ? rowZero[col]
+                        : placeholderRow ? null : legacyCsvHeaders?[col];
+                    dataGridView.Columns[col].HeaderText = _stringTable.ViewerHeaders?[col] ?? sourceHeader ?? $"Col {col}";
+                }
+
+                int visibleRows = rowCount - (hideRowZero ? 1 : 0);
+                infoLabel.Text = $"{visibleRows:N0} rows × {dataGridView.ColumnCount:N0} columns  •  Offset 0x{_stringTable.StartOfFileHeader:X}";
+                if (placeholderRow)
                     infoLabel.Text += "  •  Row 0 contains placeholder labels.";
                 if (unresolved > 0)
                     infoLabel.Text += $"  •  {unresolved:N0} unresolved cells. Hover over Ref for the address.";
 
-                dataGridView.RowCount = visibleRows;
-                if (resizeColumns)
+                if (virtualRows)
+                    dataGridView.RowCount = visibleRows;
+                if (resizeColumns && virtualRows)
                     ResizeWaWColumns();
             }
+        }
+
+        private static bool IsPlaceholderHeader(string?[] cells)
+        {
+            if (cells.Length < 3)
+                return false;
+
+            int firstNumber = 0;
+            for (int col = 0; col < cells.Length; col++)
+            {
+                string? cell = cells[col];
+                if (cell == null || cell.Length < 2 || !char.IsAsciiLetter(cell[0]) ||
+                    !int.TryParse(cell.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out int number))
+                    return false;
+
+                if (col == 0)
+                {
+                    if (number is not (0 or 1))
+                        return false;
+                    firstNumber = number;
+                }
+                if (number != firstNumber + col)
+                    return false;
+            }
+            return true;
+        }
+
+        private bool EditColumnHeaders()
+        {
+            using var dialog = new Form
+            {
+                Text = "Column headers",
+                Size = new Size(460, 450),
+                MinimumSize = new Size(360, 260),
+                StartPosition = FormStartPosition.CenterParent,
+                ShowInTaskbar = false
+            };
+            var grid = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                RowHeadersVisible = false,
+                BackgroundColor = SystemColors.Window
+            };
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = "Column", Width = 85, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = "Display name", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            });
+            for (int i = 0; i < dataGridView.ColumnCount; i++)
+                grid.Rows.Add(i.ToString(CultureInfo.InvariantCulture), _stringTable.ViewerHeaders?[i]);
+
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 38, FlowDirection = FlowDirection.RightToLeft };
+            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+            var apply = new Button { Text = "Apply", DialogResult = DialogResult.OK };
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(apply);
+            dialog.Controls.Add(grid);
+            dialog.Controls.Add(buttons);
+            dialog.AcceptButton = apply;
+            dialog.CancelButton = cancel;
+
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return false;
+
+            grid.EndEdit();
+            _stringTable.ViewerHeaders = grid.Rows.Cast<DataGridViewRow>()
+                .Select(row => row.Cells[1].Value?.ToString()?.Trim())
+                .Select(value => string.IsNullOrEmpty(value) ? null : value).ToArray();
+            return true;
         }
 
         private void DrawWaWRowNumber(object? sender, DataGridViewRowPostPaintEventArgs e)
@@ -349,7 +445,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var headers = new string[dataGridView.Columns.Count];
             for (int col = 0; col < dataGridView.Columns.Count; col++)
             {
-                headers[col] = EscapeCsvField(dataGridView.Columns[col].HeaderText);
+                headers[col] = EscapeCsvField(legacyCsvHeaders?[col] ?? dataGridView.Columns[col].HeaderText);
             }
             sb.AppendLine(string.Join(",", headers));
 

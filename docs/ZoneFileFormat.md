@@ -203,7 +203,7 @@ For a shared cell, subtract one from the stored pointer. The high three bits sel
 
 The viewer and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.
 
-For `mp/leaderboardlookup1.csv`, the viewer labels the board ID, lookup key, numeric selectors, and stat labels. **Show row 0** reveals the CSV's `a1`–`g9` placeholder labels. Other WaW tables offer **Use row 0 as headers** when the first row contains text. CSV export always includes the original row 0.
+The viewer recognizes numbered placeholder rows such as `a0,b1,c2` by their contents. **Show row 0** reveals them. Tables with a first text row offer **Use row 0 as headers**. **Column headers…** sets display names for any loaded table. CSV export still includes the original row 0 and excludes custom display names.
 
 ## Footer Section
 

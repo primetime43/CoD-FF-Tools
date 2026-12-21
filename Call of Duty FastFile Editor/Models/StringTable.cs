@@ -29,6 +29,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public List<(int Offset, string Text)>? Cells { get; set; }
         public WaWStringTable? WaWTable { get; set; }
         public int CellCount => WaWTable?.Cells.Count ?? Cells?.Count ?? 0;
+        internal string?[]? ViewerHeaders { get; set; }
 
         public string AdditionalData { get; set; }
 
