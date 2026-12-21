@@ -20,6 +20,10 @@ namespace Call_of_Duty_FastFile_Editor
     {
         private TreeNode _previousSelectedNode;
         private readonly IRawFileService _rawFileService;
+        private readonly RecentFiles _recentFiles = new(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            ApplicationConstants.ProgramName, "recent-files.txt"));
+        private readonly ToolStripMenuItem _recentFilesMenu = new("Recent Files");
 
         /// <summary>
         /// List of raw file nodes extracted from the zone file.
@@ -154,6 +158,10 @@ namespace Call_of_Duty_FastFile_Editor
         public MainWindowForm(IRawFileService rawFileService)
         {
             InitializeComponent();
+            fileToolStripMenuItem.DropDownItems.Insert(
+                fileToolStripMenuItem.DropDownItems.IndexOf(openFromFolderToolStripMenuItem) + 1, _recentFilesMenu);
+            _recentFilesMenu.DropDown.ShowItemToolTips = true;
+            RefreshRecentFilesMenu();
             InitializeStringTablesLayout();
             InitializeTechSetViewer();
             _rawFileService = rawFileService;
@@ -459,6 +467,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             EnableUI_Elements();
+            RememberOpenedFile(filePath);
         }
 
         /// <summary>
@@ -602,6 +611,7 @@ namespace Call_of_Duty_FastFile_Editor
                     LoadZoneDataToUI();
                     HideLoading();
                     EnableUI_Elements();
+                    RememberOpenedFile(filePath);
                 });
             }
             catch (Exception ex)
@@ -5881,6 +5891,54 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
+        private void RememberOpenedFile(string path)
+        {
+            _recentFiles.Record(path);
+            RefreshRecentFilesMenu();
+        }
+
+        private void RefreshRecentFilesMenu()
+        {
+            while (_recentFilesMenu.DropDownItems.Count > 0)
+                _recentFilesMenu.DropDownItems[0].Dispose();
+
+            if (_recentFiles.Paths.Count == 0)
+            {
+                _recentFilesMenu.DropDownItems.Add(new ToolStripMenuItem("No recent files") { Enabled = false });
+                return;
+            }
+
+            var duplicateNames = _recentFiles.Paths.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in _recentFiles.Paths)
+            {
+                string name = Path.GetFileName(path);
+                string label = duplicateNames.Contains(name) ? $"{name} — {Path.GetDirectoryName(path)}" : name;
+                var item = new ToolStripMenuItem(label.Replace("&", "&&")) { ToolTipText = path };
+                item.Click += async (_, _) => await OpenRecentFileAsync(path);
+                _recentFilesMenu.DropDownItems.Add(item);
+            }
+        }
+
+        private async Task OpenRecentFileAsync(string path)
+        {
+            if (_isLoading)
+                return;
+            if (!File.Exists(path))
+            {
+                _recentFiles.Remove(path);
+                RefreshRecentFilesMenu();
+                MessageBox.Show(this, $"The file could not be found.{Environment.NewLine}{Environment.NewLine}{path}",
+                    "Recent Files", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (string.Equals(Path.GetExtension(path), ".zone", StringComparison.OrdinalIgnoreCase))
+                await OpenZoneFileFromPathAsync(path);
+            else
+                await OpenFastFileAutoDetectAsync(path);
+        }
+
         private async void openFastFileToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (_isLoading) return;
@@ -6317,6 +6375,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
             EnableUI_Elements();
+            RememberOpenedFile(zonePath);
         }
     }
 }
