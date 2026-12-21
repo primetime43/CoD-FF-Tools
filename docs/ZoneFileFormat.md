@@ -211,7 +211,7 @@ For a shared cell, subtract one from the stored pointer. The high three bits sel
 
 `ffcli report` runs the same asset replay as the editor and prints the record count, packed zone end offset, and block-4 cursor against the header size. Add `--asset-ranges` to list each verified record's type, pool offset, and packed zone range, also shown in the editor's Asset Pool. Range ends are exclusive. When replay stops, the next record has a known start and no verified end.
 
-The editor reads inline localization keys at verified record boundaries, including keys with hyphens such as `PATCH_STG-44_UPGRADED`. Pattern scans use stricter key checks when the boundary is unknown.
+Replay also supplies asset names from inline strings and resolved packed references. The editor reads inline localization keys at verified record boundaries, including keys with hyphens such as `PATCH_STG-44_UPGRADED`. Pattern scans use stricter key checks when the boundary is unknown.
 
 | Asset | Fixed header | Inline data used by replay |
 | --- | --- | --- |

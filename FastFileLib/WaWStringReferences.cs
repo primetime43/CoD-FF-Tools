@@ -5,7 +5,10 @@ using FastFileLib.GameDefinitions;
 namespace FastFileLib;
 
 /// <summary>A complete asset body in the packed zone. EndOffset is exclusive.</summary>
-public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int StartOffset, int EndOffset);
+public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int StartOffset, int EndOffset)
+{
+    public string? Name { get; init; }
+}
 
 /// <summary>Maps shared WaW XStrings by replaying known block-4 allocations from the zone prefix.</summary>
 public sealed class WaWStringReferences
@@ -53,11 +56,7 @@ public sealed class WaWStringReferences
     {
         offset = -1;
         bytes = default;
-        if (pointer is 0 or InlinePointer)
-            return false;
-
-        uint packed = pointer - 1;
-        if (packed >> 29 != StringBlock || !_strings.TryGetValue((int)(packed & BlockOffsetMask), out var location))
+        if (!TryGetStringLocation(_strings, pointer, out var location))
             return false;
 
         offset = location.Offset;
@@ -127,6 +126,7 @@ public sealed class WaWStringReferences
         uint localizeId = FastFileConstants.GetLocalizeAssetType(GameVersion.WaW, isXbox360, isPC: false);
         uint rawfileId = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, isXbox360, isPC: false);
         uint stringTableId = isXbox360 ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePS3.stringtable;
+        List<(int Index, uint Pointer)>? packedNames = null;
 
         for (int record = assetTableStart;
             record < assetTableStart + tableSize && (techSets != null || assetRanges != null || fileCursor <= lastAssetOffset);
@@ -134,6 +134,8 @@ public sealed class WaWStringReferences
         {
             int start = fileCursor;
             uint type = ReadWord(zone, record);
+            uint namePointer = 0;
+            string? assetName = null;
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
@@ -152,7 +154,15 @@ public sealed class WaWStringReferences
                 if (text == InlinePointer)
                     strings.Add(blockCursor, (textStart, keyStart - textStart - 1));
                 if (key == InlinePointer)
+                {
                     strings.Add(blockCursor + keyStart - textStart, (keyStart, end - keyStart - 1));
+                    if (assetRanges != null)
+                        assetName = Encoding.Latin1.GetString(zone, keyStart, end - keyStart - 1);
+                }
+                else
+                {
+                    namePointer = key;
+                }
                 blockCursor += end - textStart;
                 fileCursor = end;
             }
@@ -167,6 +177,8 @@ public sealed class WaWStringReferences
                     payloadEnd - rawfile.NameOffset + 1 > blockSize - blockCursor)
                     break;
                 strings.Add(blockCursor, (rawfile.NameOffset, rawfile.DataOffset - rawfile.NameOffset - 1));
+                if (assetRanges != null)
+                    assetName = Encoding.Latin1.GetString(zone, rawfile.NameOffset, rawfile.DataOffset - rawfile.NameOffset - 1);
                 fileCursor = payloadEnd + 1;
                 blockCursor += fileCursor - rawfile.NameOffset;
             }
@@ -184,6 +196,7 @@ public sealed class WaWStringReferences
                     break;
 
                 strings.Add(nameBlockOffset, (table.HeaderOffset + 0x10, nameLength));
+                assetName = table.Name;
                 foreach (var cell in table.Cells)
                 {
                     if (cell.Pointer == InlinePointer && cell.StringOffset is int offset)
@@ -199,6 +212,8 @@ public sealed class WaWStringReferences
                     break;
 
                 AddTechSetString(techSet.Name);
+                if (assetRanges != null && techSet.Name is { } setName)
+                    assetName = Encoding.Latin1.GetString(zone, setName.FileOffset, setName.Length);
                 foreach (var technique in techSet.Techniques)
                     AddTechSetString(technique.Name);
                 foreach (var shaderName in techSet.ShaderNames)
@@ -212,6 +227,18 @@ public sealed class WaWStringReferences
             {
                 foreach (var name in inlineNames)
                     AddTechSetString(name);
+                if (assetRanges != null)
+                {
+                    // In these readers the root name is the first XString visited.
+                    // A packed or null root name may precede inline names of nested assets.
+                    int nameField = type == (uint)CoD5AssetTypePS3.image ? 0x30 : 0;
+                    namePointer = ReadWord(zone, start + nameField);
+                    if (namePointer == InlinePointer && inlineNames.Count > 0)
+                    {
+                        var name = inlineNames[0];
+                        assetName = Encoding.Latin1.GetString(zone, name.FileOffset, name.Length);
+                    }
+                }
                 fileCursor = endFile;
                 blockCursor = endBlock;
             }
@@ -219,10 +246,24 @@ public sealed class WaWStringReferences
             {
                 break;
             }
-            assetRanges?.Add(new WaWAssetRange(record, type, start, fileCursor));
+            if (assetRanges != null)
+            {
+                if (namePointer is not (0 or InlinePointer))
+                    (packedNames ??= []).Add((assetRanges.Count, namePointer));
+                assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor) { Name = assetName });
+            }
             replayedAssetCount++;
             replayEndOffset = fileCursor;
             replayEndBlockOffset = blockCursor;
+        }
+        if (packedNames != null && assetRanges != null)
+        {
+            foreach (var (index, pointer) in packedNames)
+                if (TryGetStringLocation(strings, pointer, out var location))
+                    assetRanges[index] = assetRanges[index] with
+                    {
+                        Name = Encoding.Latin1.GetString(zone, location.Offset, location.Length)
+                    };
         }
         return strings;
 
@@ -231,6 +272,15 @@ public sealed class WaWStringReferences
             if (value is { } text)
                 strings.Add(text.BlockOffset, (text.FileOffset, text.Length));
         }
+    }
+
+    private static bool TryGetStringLocation(Dictionary<int, (int Offset, int Length)> strings, uint pointer,
+        out (int Offset, int Length) location)
+    {
+        location = default;
+        uint packed = pointer - 1;
+        return pointer is not (0 or InlinePointer) && packed >> 29 == StringBlock &&
+            strings.TryGetValue((int)(packed & BlockOffsetMask), out location);
     }
 
     private static int ReadStringEnd(byte[] zone, int offset)

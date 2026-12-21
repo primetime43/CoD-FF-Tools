@@ -801,12 +801,14 @@ class Program
         if (showAssetRanges && replay.AssetRanges.Count > 0)
         {
             Console.WriteLine();
-            Console.WriteLine("  Record  Type                      Pool offset  Start        End (excl.)  Size");
+            Console.WriteLine("  Record  Type                      Pool offset  Start        End (excl.)  Size        Name");
             for (int i = 0; i < replay.AssetRanges.Count; i++)
             {
                 var range = replay.AssetRanges[i];
                 var type = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)range.TypeId;
-                Console.WriteLine($"  {i + 1,6}  {type,-24}  0x{range.PoolOffset:X8}   0x{range.StartOffset:X8}   0x{range.EndOffset:X8}   0x{range.EndOffset - range.StartOffset:X}");
+                string size = $"0x{range.EndOffset - range.StartOffset:X}";
+                string name = range.Name?.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t") ?? "-";
+                Console.WriteLine($"  {i + 1,6}  {type,-24}  0x{range.PoolOffset:X8}   0x{range.StartOffset:X8}   0x{range.EndOffset:X8}   {size,-10}  {name}");
             }
         }
     }

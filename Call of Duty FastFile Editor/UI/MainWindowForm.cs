@@ -5003,7 +5003,9 @@ namespace Call_of_Duty_FastFile_Editor
                     var range = replayRanges[i];
                     if (range.PoolOffset == record.AssetPoolRecordOffset && range.TypeId == (uint)assetTypeValue)
                     {
-                        if (parsedHeaderOffset != range.StartOffset)
+                        if (!string.IsNullOrEmpty(range.Name))
+                            name = range.Name;
+                        else if (parsedHeaderOffset != range.StartOffset)
                             name = record.HeaderStartOffset == range.StartOffset && !string.IsNullOrEmpty(record.Name)
                                 ? record.Name : "-";
                         isParsed = true;
