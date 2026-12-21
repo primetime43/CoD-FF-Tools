@@ -8,6 +8,7 @@ namespace FastFileLib;
 public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int StartOffset, int EndOffset)
 {
     public string? Name { get; init; }
+    public uint? UnresolvedNamePointer { get; init; }
 }
 
 /// <summary>Maps shared WaW XStrings by replaying known block-4 allocations from the zone prefix.</summary>
@@ -212,8 +213,13 @@ public sealed class WaWStringReferences
                     break;
 
                 AddTechSetString(techSet.Name);
-                if (assetRanges != null && techSet.Name is { } setName)
-                    assetName = Encoding.Latin1.GetString(zone, setName.FileOffset, setName.Length);
+                if (assetRanges != null)
+                {
+                    if (techSet.Name is { } setName)
+                        assetName = Encoding.Latin1.GetString(zone, setName.FileOffset, setName.Length);
+                    else
+                        namePointer = ReadWord(zone, start);
+                }
                 foreach (var technique in techSet.Techniques)
                     AddTechSetString(technique.Name);
                 foreach (var shaderName in techSet.ShaderNames)
@@ -259,11 +265,12 @@ public sealed class WaWStringReferences
         if (packedNames != null && assetRanges != null)
         {
             foreach (var (index, pointer) in packedNames)
-                if (TryGetStringLocation(strings, pointer, out var location))
-                    assetRanges[index] = assetRanges[index] with
-                    {
-                        Name = Encoding.Latin1.GetString(zone, location.Offset, location.Length)
-                    };
+            {
+                var range = assetRanges[index];
+                assetRanges[index] = TryGetStringLocation(strings, pointer, out var location)
+                    ? range with { Name = Encoding.Latin1.GetString(zone, location.Offset, location.Length) }
+                    : range with { UnresolvedNamePointer = pointer };
+            }
         }
         return strings;
 

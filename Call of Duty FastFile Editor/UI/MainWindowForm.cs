@@ -4738,6 +4738,7 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.View = View.Details;
             assetPoolListView.FullRowSelect = true;
             assetPoolListView.GridLines = true;
+            assetPoolListView.ShowItemToolTips = true;
 
             // Get game definition for asset type names
             var gameDefinition = GameDefinitions.GameDefinitionFactory.GetDefinition(_openedFastFile);
@@ -4814,7 +4815,6 @@ namespace Call_of_Duty_FastFile_Editor
 
                 // Check if this record has been parsed by matching against parsed lists
                 bool isParsed = false;
-                int parsedHeaderOffset = -1;
                 string name = "-";
                 string dataStart = "-";
                 string dataEnd = "-";
@@ -4851,7 +4851,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var node = _rawFileNodes[rawFileIndex];
                     isParsed = true;
-                    parsedHeaderOffset = node.StartOfFileHeader;
                     name = node.FileName ?? "-";
                     dataStart = $"0x{node.CodeStartPosition:X}";
                     dataEnd = $"0x{node.CodeEndPosition:X}";
@@ -4863,7 +4862,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var entry = _localizedEntries[localizeIndex];
                     isParsed = true;
-                    parsedHeaderOffset = entry.StartOfFileHeader;
                     name = entry.Key ?? "-";
                     dataStart = $"0x{entry.StartOfFileHeader:X}";
                     dataEnd = $"0x{entry.EndOfFileHeader:X}";
@@ -4876,7 +4874,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var menu = _menuLists[menuIndex];
                     isParsed = true;
-                    parsedHeaderOffset = menu.DataStartOffset;
                     name = menu.Name ?? "-";
                     dataStart = $"0x{menu.DataStartOffset:X}";
                     dataEnd = $"0x{menu.DataEndOffset:X}";
@@ -4890,7 +4887,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var techSet = _techSets[techSetIndex];
                     isParsed = true;
-                    parsedHeaderOffset = techSet.StartOffset;
                     name = techSet.Name ?? "-";
                     dataStart = $"0x{techSet.StartOffset:X}";
                     dataEnd = $"0x{techSet.EndOffset:X}";
@@ -4904,7 +4900,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var xanim = _xanims[xanimIndex];
                     isParsed = true;
-                    parsedHeaderOffset = xanim.StartOffset;
                     name = xanim.Name ?? "-";
                     dataStart = $"0x{xanim.StartOffset:X}";
                     dataEnd = $"0x{xanim.EndOffset:X}";
@@ -4918,7 +4913,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var stringTable = _stringTables[stringTableIndex];
                     isParsed = true;
-                    parsedHeaderOffset = stringTable.StartOfFileHeader;
                     name = stringTable.TableName ?? "-";
                     dataStart = $"0x{stringTable.StartOfFileHeader:X}";
                     dataEnd = $"0x{stringTable.DataEndPosition:X}";
@@ -4932,7 +4926,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var weapon = _weapons[weaponIndex];
                     isParsed = true;
-                    parsedHeaderOffset = weapon.StartOffset;
                     name = weapon.InternalName ?? "-";
                     dataStart = $"0x{weapon.StartOffset:X}";
                     dataEnd = $"0x{weapon.EndOffset:X}";
@@ -4946,7 +4939,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var image = _images[imageIndex];
                     isParsed = true;
-                    parsedHeaderOffset = image.StartOffset;
                     name = image.Name ?? "-";
                     dataStart = $"0x{image.StartOffset:X}";
                     dataEnd = $"0x{image.EndOffset:X}";
@@ -4970,7 +4962,6 @@ namespace Call_of_Duty_FastFile_Editor
                     // Materials parsed in pool order (IW4 walk for MW2 PS3, MaterialParser scan otherwise).
                     var mat = _materials[materialIndex];
                     isParsed = true;
-                    parsedHeaderOffset = mat.StartOfFileHeader;
                     name = string.IsNullOrEmpty(mat.Name) ? "-" : mat.Name;
                     dataStart = $"0x{mat.StartOfFileHeader:X}";
                     string parseMethod = !string.IsNullOrEmpty(mat.AdditionalData) ? mat.AdditionalData : "Parsed";
@@ -4988,7 +4979,6 @@ namespace Call_of_Duty_FastFile_Editor
                 if (!isParsed && !string.IsNullOrEmpty(record.Name) && record.HeaderStartOffset > 0)
                 {
                     isParsed = true;
-                    parsedHeaderOffset = record.HeaderStartOffset;
                     name = record.Name;
                     dataStart = $"0x{record.AssetDataStartPosition:X}";
                     dataEnd = $"0x{record.AssetDataEndOffset:X}";
@@ -5003,22 +4993,40 @@ namespace Call_of_Duty_FastFile_Editor
                     var range = replayRanges[i];
                     if (range.PoolOffset == record.AssetPoolRecordOffset && range.TypeId == (uint)assetTypeValue)
                     {
-                        if (!string.IsNullOrEmpty(range.Name))
-                            name = range.Name;
-                        else if (parsedHeaderOffset != range.StartOffset)
-                            name = record.HeaderStartOffset == range.StartOffset && !string.IsNullOrEmpty(record.Name)
-                                ? record.Name : "-";
                         isParsed = true;
                         dataStart = $"0x{range.StartOffset:X}";
                         dataEnd = $"0x{range.EndOffset:X}";
                         size = $"0x{range.EndOffset - range.StartOffset:X}";
                         status = "Replay verified (end exclusive)";
+                        if (range.Name is { Length: > 0 } storedName)
+                        {
+                            bool isReference = !isLocalize && storedName.Length > 1 && storedName[0] == ',';
+                            name = isReference ? storedName[1..] : storedName;
+                            if (isReference)
+                                status = "Named reference (replay verified)";
+                            if (range.TypeId == (uint)FastFileLib.GameDefinitions.CoD5AssetTypePS3.fx)
+                            {
+                                int separator = name.LastIndexOfAny(['/', '\\']);
+                                if (separator >= 0 && separator < name.Length - 1)
+                                    name = name[(separator + 1)..];
+                            }
+                            if (name != storedName)
+                            {
+                                lvi.Tag = storedName;
+                                lvi.ToolTipText = isReference ? $"Reference to {storedName[1..]}" : storedName;
+                            }
+                        }
+                        else
+                        {
+                            name = range.UnresolvedNamePointer is uint pointer
+                                ? $"Unresolved name (0x{pointer:X8})"
+                                : "Unnamed asset";
+                        }
                     }
                 }
                 else if (hasWaWReplay && i == replayRanges.Count)
                 {
-                    if (parsedHeaderOffset != replayEnd)
-                        name = "-";
+                    name = "Name not read";
                     dataStart = $"0x{replayEnd:X}";
                     dataEnd = size = "-";
                     status = "Replay stopped here";
@@ -5027,6 +5035,8 @@ namespace Call_of_Duty_FastFile_Editor
                 else if (hasWaWReplay)
                 {
                     status = isParsed ? $"Outside replay ({status})" : "Beyond replay";
+                    if (string.IsNullOrEmpty(name) || name == "-")
+                        name = "Name not read";
                 }
 
                 lvi.SubItems.Add(dataStart);
@@ -5062,7 +5072,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void AssetPoolSearchTextBox_TextChanged(object? sender, EventArgs e)
         {
-            string searchText = assetPoolSearchTextBox.Text.Trim().ToLowerInvariant();
+            string searchText = assetPoolSearchTextBox.Text.Trim();
 
             // If no items stored or no listview items, skip
             if (_allAssetPoolItems == null || _allAssetPoolItems.Count == 0)
@@ -5098,16 +5108,10 @@ namespace Call_of_Duty_FastFile_Editor
                     }
                     else
                     {
-                        // Check if any subitem contains the search text
-                        bool matches = false;
-                        foreach (ListViewItem.ListViewSubItem subItem in item.SubItems)
-                        {
-                            if (subItem.Text.ToLowerInvariant().Contains(searchText))
-                            {
-                                matches = true;
-                                break;
-                            }
-                        }
+                        bool matches = (item.Tag is string storedName &&
+                            storedName.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
+                            item.SubItems.Cast<ListViewItem.ListViewSubItem>()
+                                .Any(subItem => subItem.Text.Contains(searchText, StringComparison.OrdinalIgnoreCase));
 
                         if (matches)
                         {

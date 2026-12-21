@@ -807,7 +807,9 @@ class Program
                 var range = replay.AssetRanges[i];
                 var type = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)range.TypeId;
                 string size = $"0x{range.EndOffset - range.StartOffset:X}";
-                string name = range.Name?.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t") ?? "-";
+                string name = range.Name is { Length: > 0 } storedName
+                    ? storedName.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t")
+                    : range.UnresolvedNamePointer is uint pointer ? $"Unresolved name (0x{pointer:X8})" : "Unnamed asset";
                 Console.WriteLine($"  {i + 1,6}  {type,-24}  0x{range.PoolOffset:X8}   0x{range.StartOffset:X8}   0x{range.EndOffset:X8}   {size,-10}  {name}");
             }
         }

@@ -586,14 +586,16 @@ public class WaWStringTableTests
         Assert.False(truncated.TryResolve(0x80000011, out _, out _));
     }
 
-    [Fact]
-    public void ReplayRanges_UseThePackedWeaponNameBeforeTheInlineDisplayName()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReplayRanges_UsePackedRootNamesRatherThanOtherInlineStrings(bool resolveWeaponName)
     {
-        var prefix = new byte[0x4C];
+        var prefix = new byte[0x54];
         WriteWord(prefix, 0x18, 0x1000);
-        WriteWord(prefix, 0x2C, 3);
+        WriteWord(prefix, 0x2C, 4);
         WriteWord(prefix, 0x30, uint.MaxValue);
-        uint[] types = [0x19, 0x1A, 0x1C]; // Localize, weapon, effect.
+        uint[] types = [0x19, 0x1A, 0x1C, 0x09]; // Localize, weapon, effect, TechSet.
         for (int i = 0; i < types.Length; i++)
         {
             WriteWord(prefix, 0x34 + i * 8, types[i]);
@@ -602,14 +604,19 @@ public class WaWStringTableTests
 
         byte[] localize = [0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, .. "rifle_mp\0"u8];
         var weapon = new byte[0x9AC];
-        WriteWord(weapon, 0, 0x80000019);
+        uint weaponNamePointer = resolveWeaponName ? 0x80000021u : 0x80000022u;
+        WriteWord(weapon, 0, weaponNamePointer);
         WriteWord(weapon, 4, uint.MaxValue);
         var effect = new byte[0x24];
         WriteWord(effect, 0, uint.MaxValue);
-        byte[] zone = [.. prefix, .. localize, .. weapon, .. "Rifle\0"u8, .. effect, .. ",fx/flash\0"u8];
+        var techSet = new byte[0xD4];
+        WriteWord(techSet, 0, 0x80000021);
+        byte[] zone = [.. prefix, .. localize, .. weapon, .. "Rifle\0"u8, .. effect, .. ",fx/flash\0"u8, .. techSet];
 
         var replay = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
-        Assert.Equal(new[] { "rifle_mp", "rifle_mp", ",fx/flash" }, replay.AssetRanges.Select(range => range.Name));
+        Assert.Equal(new[] { "rifle_mp", resolveWeaponName ? "rifle_mp" : null, ",fx/flash", "rifle_mp" },
+            replay.AssetRanges.Select(range => range.Name));
+        Assert.Equal(resolveWeaponName ? (uint?)null : weaponNamePointer, replay.AssetRanges[1].UnresolvedNamePointer);
         Assert.Equal(zone.Length, replay.ReplayEndOffset);
     }
 
