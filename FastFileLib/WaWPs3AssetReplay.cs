@@ -1,0 +1,392 @@
+using System.Buffers.Binary;
+using FastFileLib.GameDefinitions;
+
+namespace FastFileLib;
+
+/// <summary>Replays packed file bytes and persistent block-4 allocations for PS3 WaW assets.</summary>
+internal ref struct WaWPs3AssetReplay
+{
+    private const uint Inline = uint.MaxValue;
+    private const uint Insert = uint.MaxValue - 1;
+    private const int FxElementSize = 0x100;
+    private readonly ReadOnlySpan<byte> _zone;
+    private readonly int _blockLimit;
+    private readonly List<WaWTechSetString> _strings;
+    private int _file;
+    private int _block;
+
+    private WaWPs3AssetReplay(ReadOnlySpan<byte> zone, int file, int block, int blockLimit)
+    {
+        _zone = zone;
+        _file = file;
+        _block = block;
+        _blockLimit = blockLimit;
+        _strings = [];
+    }
+
+    public static bool TryWalk(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
+        out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings)
+    {
+        endFile = file;
+        endBlock = block;
+        strings = [];
+        var reader = new WaWPs3AssetReplay(zone, file, block, blockLimit);
+        bool success = type switch
+        {
+            CoD5AssetTypePS3.menufile => reader.MenuList(),
+            CoD5AssetTypePS3.menu => reader.Menu(),
+            CoD5AssetTypePS3.fx => reader.Effect(),
+            CoD5AssetTypePS3.xanim => reader.Animation(),
+            CoD5AssetTypePS3.sound => reader.Sound(),
+            _ => false
+        };
+        if (!success)
+            return false;
+        endFile = reader._file;
+        endBlock = reader._block;
+        strings = reader._strings;
+        return true;
+    }
+
+    private bool MenuList()
+    {
+        if (!Take(0x0C, out int header) || !XString(Word(header)))
+            return false;
+        if (Word(header + 8) == 0)
+            return true;
+        if (!Array(Word(header + 4), 4, out int pointers, out int end))
+            return false;
+        for (int item = pointers; item < end; item += 4)
+        {
+            uint pointer = Word(item);
+            if (pointer >= Insert && (!ReserveAlias(pointer) || !Menu()))
+                return false;
+        }
+        return true;
+    }
+
+    private bool Menu()
+    {
+        if (!Take(0x138, out int header) || !Window(header) ||
+            !Strings(header, [0xA8, 0xDC, 0xE0, 0xE4, 0xE8]) ||
+            !KeyHandlers(Word(header + 0xEC)) || !Statement(header + 0xF0) ||
+            !Strings(header, [0xF8, 0xFC]) ||
+            !Statement(header + 0x124) || !Statement(header + 0x12C))
+            return false;
+
+        if (Word(header + 0x134) == 0)
+            return true;
+        if (!Array(Word(header + 0xB0), 4, out int pointers, out int end))
+            return false;
+        for (int item = pointers; item < end; item += 4)
+            if (Word(item) != 0 && !MenuItem())
+                return false;
+        return true;
+    }
+
+    private bool Window(int header) =>
+        Strings(header, [0, 0x34]) && MaterialPointer(Word(header + 0xA4));
+
+    private bool MenuItem()
+    {
+        if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header) ||
+            !Strings(header, [0x134, 0x140, 0x144, 0x148, 0x14C, 0x150, 0x154, 0x158,
+                0x15C, 0x160, 0x164, 0x168]) ||
+            !KeyHandlers(Word(header + 0x16C)) || !XString(Word(header + 0x170)) ||
+            !SoundPointer(Word(header + 0x178)) ||
+            !ItemType(Word(header + 0x108), Word(header + 0x190)))
+            return false;
+        for (int field = 0x198; field <= 0x1D0; field += 8)
+            if (!Statement(header + field))
+                return false;
+        return true;
+    }
+
+    private bool ItemType(uint type, uint pointer)
+    {
+        switch (type)
+        {
+            case 0: case 4: case 9: case 10: case 11: case 14: case 16: case 17: case 18:
+                return pointer == 0 || Align(4) && TakeBlock(0x20, out _);
+            case 6:
+                return pointer == 0 || Align(4) && TakeBlock(0x180, out int list) &&
+                    XString(Word(list)) && MaterialPointer(Word(list + 0x174)) &&
+                    MaterialPointer(Word(list + 0x178)) && MaterialPointer(Word(list + 0x17C));
+            case 12:
+                if (pointer == 0)
+                    return true;
+                if (!Align(4) || !TakeBlock(0x188, out int multi))
+                    return false;
+                for (int field = multi; field < multi + 0x100; field += 4)
+                    if (!XString(Word(field)))
+                        return false;
+                return true;
+            case 13:
+                return XString(pointer);
+            default:
+                return true; // The native union loader skips the other item types.
+        }
+    }
+
+    private bool KeyHandlers(uint pointer)
+    {
+        while (pointer != 0)
+        {
+            if (!Align(4) || !TakeBlock(0x0C, out int handler) || !XString(Word(handler + 4)))
+                return false;
+            pointer = Word(handler + 8);
+        }
+        return true;
+    }
+
+    private bool Statement(int header)
+    {
+        if (Word(header + 4) == 0)
+            return true;
+        if (!Array(Word(header), 4, out int pointers, out int end))
+            return false;
+        for (int entry = pointers; entry < end; entry += 4)
+        {
+            if (Word(entry) == 0)
+                continue;
+            if (!Align(4) || !TakeBlock(0x0C, out int token))
+                return false;
+            // An operand with data type 2 carries an XString in its value union.
+            if (Word(token) != 0 && Word(token + 4) == 2 && !XString(Word(token + 8)))
+                return false;
+        }
+        return true;
+    }
+
+    private bool Effect()
+    {
+        if (!Take(0x24, out int header) || !XString(Word(header)))
+            return false;
+        if (Word(header + 0x20) == 0)
+            return true;
+        ulong count = (ulong)Word(header + 0x10) + Word(header + 0x14) + Word(header + 0x18);
+        if (count > uint.MaxValue || !Array((uint)count, FxElementSize, out int elements, out int end))
+            return false;
+        for (int element = elements; element < end; element += FxElementSize)
+        {
+            if (Word(element + 0xB8) != 0 && !Array((uint)_zone[element + 0xB6] + 1, 0x60, out _, out _) ||
+                Word(element + 0xBC) != 0 && !Array((uint)_zone[element + 0xB7] + 1, 0x30, out _, out _) ||
+                !EffectVisuals(element) || !Strings(element, [0xDC, 0xE0, 0xE4]) ||
+                (Word(element + 0xF8) != 0 && !EffectTrail()))
+                return false;
+        }
+        return true;
+    }
+
+    private bool EffectVisuals(int element)
+    {
+        uint pointer = Word(element + 0xC0);
+        byte type = _zone[element + 0xB4];
+        uint count = _zone[element + 0xB5];
+        if (type != 10 && count <= 1)
+            return EffectVisual(type, pointer);
+        if (pointer == 0)
+            return true;
+        if (!Array(count, type == 10 ? 8 : 4, out int visuals, out int end))
+            return false;
+        for (int visual = visuals; visual < end; visual += 4)
+            if (!EffectVisual(type, Word(visual)))
+                return false;
+        return true;
+    }
+
+    private bool EffectVisual(byte type, uint pointer) => type switch
+    {
+        6 => pointer < Insert, // Inline XModel visuals are outside this replay.
+        7 or 8 => true,
+        9 or 11 => XString(pointer),
+        _ => MaterialPointer(pointer)
+    };
+
+    private bool EffectTrail()
+    {
+        if (!Align(4) || !TakeBlock(0x1C, out int trail))
+            return false;
+        return (Word(trail + 0x10) == 0 || Array(Word(trail + 0x0C), 0x14, out _, out _)) &&
+            (Word(trail + 0x18) == 0 || Array(Word(trail + 0x14), 2, out _, out _));
+    }
+
+    private bool MaterialPointer(uint pointer)
+    {
+        if (pointer < Insert)
+            return true;
+        if (!ReserveAlias(pointer) || !Take(0xD0, out int header) || !XString(Word(header)))
+            return false;
+        // The optional state-entry bytes allocate in block 1. Only the inline
+        // TechSet and material tables would advance this reader's cursors.
+        return Word(header + 0xBC) < Insert && Word(header + 0xC0) < Insert &&
+            Word(header + 0xC4) < Insert && Word(header + 0xC8) < Insert;
+    }
+
+    private bool SoundPointer(uint pointer)
+    {
+        if (pointer < Insert)
+            return true;
+        return ReserveAlias(pointer) && Sound();
+    }
+
+    private bool Sound()
+    {
+        if (!Take(0x0C, out int sound) || !XString(Word(sound)))
+            return false;
+        if (Word(sound + 4) != Inline)
+            return Word(sound + 4) != Insert;
+        if (!Array(Word(sound + 8), 0xB8, out int aliases, out int end))
+            return false;
+        for (int entry = aliases; entry < end; entry += 0xB8)
+        {
+            if (!Strings(entry, [0, 8, 12, 16]))
+                return false;
+            uint file = Word(entry + 20);
+            if (file == Inline && !SoundFile() || file == Insert)
+                return false;
+        }
+        return true;
+    }
+
+    private bool SoundFile()
+    {
+        if (!Align(4) || !TakeBlock(0x14, out int file))
+            return false;
+        if (_zone[file] == 1)
+            return LoadedSound(Word(file + 4));
+        if (!Strings(file, [8, 12]))
+            return false;
+        uint raw = Word(file + 16);
+        if (raw != Inline)
+            return raw != Insert;
+        // Streamed sound blobs use block 6 for their payload. Their header and
+        // filename still contribute to block 4.
+        return Align(4) && TakeBlock(0x0C, out int header) && XString(Word(header)) &&
+            (Word(header + 4) == 0 || TakeBytes(Word(header + 8)));
+    }
+
+    private bool LoadedSound(uint pointer)
+    {
+        if (pointer < Insert)
+            return true;
+        if (!ReserveAlias(pointer) || !Take(0x28, out int header) || !XString(Word(header)))
+            return false;
+        int data = header + 4;
+        return (Word(data + 0x20) == 0 || TakeBytes(Word(data))) &&
+            (Word(data + 0x1C) == 0 || Array(Word(data + 0x18), 4, out _, out _));
+    }
+
+    private bool Animation()
+    {
+        if (!Take(0x5C, out int header) || !XString(Word(header)))
+            return false;
+        int indexSize = HalfWord(header + 14) > byte.MaxValue ? 2 : 1;
+        return (Word(header + 0x34) == 0 || Array(_zone[header + 29], 2, out _, out _, 2)) &&
+            (Word(header + 0x54) == 0 || Array(_zone[header + 30], 8, out _, out _)) &&
+            (Word(header + 0x58) == 0 || AnimationDelta(indexSize)) &&
+            AnimationArray(header, 0x38, HalfWord(header + 4), 1) &&
+            AnimationArray(header, 0x3C, HalfWord(header + 6), 2) &&
+            AnimationArray(header, 0x40, HalfWord(header + 8), 4) &&
+            AnimationArray(header, 0x44, Word(header + 0x24), 2) &&
+            AnimationArray(header, 0x48, HalfWord(header + 10), 1) &&
+            AnimationArray(header, 0x4C, HalfWord(header + 12), 4) &&
+            AnimationArray(header, 0x50, Word(header + 0x28), indexSize);
+    }
+
+    private bool AnimationArray(int header, int pointer, uint count, int width) =>
+        Word(header + pointer) == 0 || Array(count, width, out _, out _, width);
+
+    private bool AnimationDelta(int indexSize)
+    {
+        if (!Align(4) || !TakeBlock(8, out int delta))
+            return false;
+        if (Word(delta) != 0)
+        {
+            if (!Align(4) || !TakeBlock(4, out int translation))
+                return false;
+            uint count = HalfWord(translation);
+            if (count == 0)
+            {
+                if (!TakeBlock(12, out _))
+                    return false;
+            }
+            else
+            {
+                if (!TakeBlock(28, out int frames) || !TakeBlock((int)(count + 1) * indexSize, out _))
+                    return false;
+                int width = _zone[translation + 2] == 0 ? 2 : 1;
+                if (Word(frames + 24) != 0 && !Array(count + 1, 3 * width, out _, out _, width == 2 ? 4 : 1))
+                    return false;
+            }
+        }
+
+        if (Word(delta + 4) == 0)
+            return true;
+        if (!Align(4) || !TakeBlock(4, out int rotation))
+            return false;
+        uint rotations = HalfWord(rotation);
+        if (rotations == 0)
+            return TakeBlock(4, out _);
+        return TakeBlock(4, out int quaternionFrames) && TakeBlock((int)(rotations + 1) * indexSize, out _) &&
+            (Word(quaternionFrames) == 0 || Array(rotations + 1, 4, out _, out _));
+    }
+
+    private bool Strings(int header, ReadOnlySpan<int> fields)
+    {
+        foreach (int field in fields)
+            if (!XString(Word(header + field)))
+                return false;
+        return true;
+    }
+
+    private bool XString(uint pointer)
+    {
+        if (pointer != Inline)
+            return pointer != Insert;
+        int length = _zone.Slice(_file, Math.Min(16_384, _zone.Length - _file)).IndexOf((byte)0);
+        int start = _block;
+        if (length < 0 || !TakeBlock(length + 1, out int file))
+            return false;
+        _strings.Add(new WaWTechSetString(file, start, length));
+        return true;
+    }
+
+    private bool ReserveAlias(uint pointer) => pointer != Insert || (Align(4) && Allocate(4));
+
+    private bool Array(uint count, int stride, out int start, out int end, int alignment = 4)
+    {
+        start = end = _file;
+        if (count > (uint)(_zone.Length - _file) / stride || !Align(alignment) ||
+            !TakeBlock((int)count * stride, out start))
+            return false;
+        end = _file;
+        return true;
+    }
+
+    private bool Align(int alignment) => Allocate((-_block) & (alignment - 1));
+
+    private bool Allocate(int size)
+    {
+        if (size > _blockLimit - _block)
+            return false;
+        _block += size;
+        return true;
+    }
+
+    private bool TakeBlock(int size, out int offset) => Take(size, out offset) && Allocate(size);
+
+    private bool TakeBytes(uint size) => size <= (uint)(_zone.Length - _file) && Take((int)size, out _);
+
+    private bool Take(int size, out int offset)
+    {
+        offset = _file;
+        if (size > _zone.Length - _file)
+            return false;
+        _file += size;
+        return true;
+    }
+
+    private uint Word(int offset) => BinaryPrimitives.ReadUInt32BigEndian(_zone[offset..]);
+    private ushort HalfWord(int offset) => BinaryPrimitives.ReadUInt16BigEndian(_zone[offset..]);
+}

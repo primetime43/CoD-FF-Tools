@@ -15,22 +15,29 @@ public sealed class WaWStringReferences
     private readonly Dictionary<int, (int Offset, int Length)> _strings;
 
     private WaWStringReferences(byte[] zone, Dictionary<int, (int Offset, int Length)> strings,
-        IReadOnlyDictionary<int, WaWTechSet> techSets)
+        IReadOnlyDictionary<int, WaWTechSet> techSets, int replayedAssetCount, int replayEndOffset, int replayEndBlockOffset)
     {
         _zone = zone;
         _strings = strings;
         TechSets = techSets;
+        ReplayedAssetCount = replayedAssetCount;
+        ReplayEndOffset = replayEndOffset;
+        ReplayEndBlockOffset = replayEndBlockOffset;
     }
 
     /// <summary>TechSets found by replay, keyed by zero-based asset record index.</summary>
     public IReadOnlyDictionary<int, WaWTechSet> TechSets { get; }
+    public int ReplayedAssetCount { get; }
+    public int ReplayEndOffset { get; }
+    public int ReplayEndBlockOffset { get; }
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
         int lastLocalizeOffset = -1, bool collectTechSets = false)
     {
         var techSets = new Dictionary<int, WaWTechSet>();
-        var strings = MapStrings(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets ? techSets : null);
-        return new WaWStringReferences(zone, strings, techSets);
+        var strings = MapStrings(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets ? techSets : null,
+            out int count, out int end, out int endBlock);
+        return new WaWStringReferences(zone, strings, techSets, count, end, endBlock);
     }
 
     public bool TryResolve(uint pointer, out int offset, out ReadOnlyMemory<byte> bytes)
@@ -76,8 +83,10 @@ public sealed class WaWStringReferences
     }
 
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
-        IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets)
+        IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets,
+        out int replayedAssetCount, out int replayEndOffset, out int replayEndBlockOffset)
     {
+        replayedAssetCount = replayEndOffset = replayEndBlockOffset = 0;
         var strings = new Dictionary<int, (int Offset, int Length)>();
         if (!WaWZoneAssetList.TryReadScriptStrings(zone, isXbox360, out _, out int assetTableStart, out var scriptStrings))
             return strings;
@@ -97,6 +106,8 @@ public sealed class WaWStringReferences
         }
 
         int fileCursor = assetTableStart + tableSize;
+        replayEndOffset = fileCursor;
+        replayEndBlockOffset = blockCursor;
         int lastAssetOffset = lastLocalizeOffset;
         var tablesByOffset = new Dictionary<int, WaWStringTable>();
         foreach (var table in tables)
@@ -186,10 +197,21 @@ public sealed class WaWStringReferences
                 fileCursor = techSet.EndOffset;
                 blockCursor = techSet.EndBlockOffset;
             }
+            else if (!isXbox360 && WaWPs3AssetReplay.TryWalk(zone, (CoD5AssetTypePS3)type,
+                fileCursor, blockCursor, (int)blockSize, out int endFile, out int endBlock, out var inlineNames))
+            {
+                foreach (var name in inlineNames)
+                    AddTechSetString(name);
+                fileCursor = endFile;
+                blockCursor = endBlock;
+            }
             else
             {
                 break;
             }
+            replayedAssetCount++;
+            replayEndOffset = fileCursor;
+            replayEndBlockOffset = blockCursor;
         }
         return strings;
 

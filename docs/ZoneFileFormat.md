@@ -205,7 +205,19 @@ PS3 type `0x23` and Xbox 360 type `0x22` use a 16-byte big-endian StringTable he
 
 For an inline name and array, the NUL-terminated CSV path follows the header, then `rows × columns` four-byte cell pointers in row order. The inline cell strings follow the array. A zero cell pointer consumes no bytes. `0xFFFFFFFF` consumes one string through its NUL. Shared references use stream offsets and consume no string bytes at this position.
 
-For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and the supported asset prefix (`localize`, `rawfile`, `stringtable`, and supported PS3 `techset` bodies). The file's byte cursor stays packed while allocations in block 4 can align to four bytes. Replay stops at the first asset it cannot walk.
+For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and supported asset bodies. Both consoles support `localize`, `rawfile`, and `stringtable` replay. PS3 also supports TechSets and the menu, effect, animation, and sound layouts below. The file cursor stays packed while block 4 allocations can align. Replay stops at the first unsupported body.
+
+### WaW PS3 menu and effect replay
+
+| Asset | Fixed header | Inline data used by replay |
+| --- | --- | --- |
+| Menu list | `0x0C` | Name, menu pointer array, and inline menus |
+| Menu | `0x138` | Window and script strings, key handlers, expression tokens, and `0x1D8`-byte items |
+| Effect | `0x24` | Name and `0x100`-byte elements followed by samples, visuals, effect-name references, and trail data |
+| Animation | `0x5C` | Name, bone and notify arrays, delta frames, and animation data arrays |
+| Sound alias list | `0x0C` | Name and `0xB8`-byte aliases followed by their strings and optional sound files |
+
+The top-level fixed headers load in temporary block 0. Names and the branches above allocate in block 4, while streamed sound payloads can consume file bytes in block 6. Inline XModel visuals and material tables outside the supported layout stop replay. In the retail PS3 multiplayer patch, the reader reaches the XModel at file offset `0x18E850` after processing 202 asset records.
 
 ### WaW console TechSets
 

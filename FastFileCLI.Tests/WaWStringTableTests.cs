@@ -361,6 +361,70 @@ public class WaWStringTableTests
             .TryResolve(0x80000105, out _, out _));
     }
 
+    [Fact]
+    public void SharedReferences_FollowPs3MenuItemsAndEffectElements()
+    {
+        var prefix = new byte[0x4C];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 3);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        uint[] types = [0x17, 0x1C, 0x23]; // Menu list, effect, string table.
+        for (int i = 0; i < types.Length; i++)
+        {
+            WriteWord(prefix, 0x34 + i * 8, types[i]);
+            WriteWord(prefix, 0x38 + i * 8, uint.MaxValue);
+        }
+
+        byte[] inline = [0xFF, 0xFF, 0xFF, 0xFF];
+        var menuList = new byte[0x0C];
+        WriteWord(menuList, 0, uint.MaxValue);
+        WriteWord(menuList, 4, 1);
+        WriteWord(menuList, 8, uint.MaxValue);
+        var menu = new byte[0x138];
+        WriteWord(menu, 0, uint.MaxValue);
+        WriteWord(menu, 0xB0, 1);
+        WriteWord(menu, 0x134, uint.MaxValue);
+        var item = new byte[0x1D8];
+        WriteWord(item, 0, uint.MaxValue);
+        WriteWord(item, 0x198, 1);
+        WriteWord(item, 0x19C, uint.MaxValue);
+        var operand = new byte[0x0C];
+        WriteWord(operand, 0, 1);
+        WriteWord(operand, 4, 2);
+        WriteWord(operand, 8, uint.MaxValue);
+        byte[] menus = [.. menuList, .. "list\0"u8, .. inline, .. menu, .. "menu\0"u8, .. inline,
+            .. item, .. "item\0"u8, .. inline, .. operand, .. "condition\0"u8];
+
+        var effect = new byte[0x24];
+        WriteWord(effect, 0, uint.MaxValue);
+        WriteWord(effect, 0x14, 1);
+        WriteWord(effect, 0x20, uint.MaxValue);
+        var element = new byte[0x100];
+        element[0xB4] = 9; // Sound visual.
+        element[0xB5] = 1;
+        WriteWord(element, 0xC0, uint.MaxValue);
+        WriteWord(element, 0xDC, uint.MaxValue);
+        byte[] effects = [.. effect, .. "fx/one\0"u8, .. element, .. "snd\0fx/child\0"u8];
+        byte[] tableBody = BuildAliasTable([0x80000209, 0x80000221, 0x8000022B, 0x80000335, 0x80000339], []);
+        byte[] zone = [.. prefix, .. menus, .. effects, .. tableBody];
+        int tableStart = prefix.Length + menus.Length + effects.Length;
+        Assert.True(WaWStringTableReader.TryRead(zone, tableStart, out var table));
+
+        var refs = WaWStringReferences.Create(zone, false, [table]);
+        Assert.Equal(3, refs.ReplayedAssetCount);
+        Assert.Equal(zone.Length, refs.ReplayEndOffset);
+        var resolved = Assert.Single(refs.ResolveTables([table]));
+        Assert.Equal(new[] { "item", "condition", "fx/one", "snd", "fx/child" },
+            resolved.Cells.Select(cell => cell.Value));
+
+        // A failed effect contributes neither its partial strings nor its cursors.
+        var incomplete = WaWStringReferences.Create(zone[..(tableStart - 1)], false, [table]);
+        Assert.Equal(1, incomplete.ReplayedAssetCount);
+        Assert.Equal(prefix.Length + menus.Length, incomplete.ReplayEndOffset);
+        Assert.Equal(0x22A, incomplete.ReplayEndBlockOffset);
+        Assert.False(incomplete.TryResolve(0x8000022B, out _, out _));
+    }
+
     private static byte[] BuildAliasTable(uint[] pointers, ReadOnlySpan<byte> text)
     {
         var body = new byte[0x1F + pointers.Length * 4 + text.Length];
