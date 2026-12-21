@@ -205,7 +205,24 @@ PS3 type `0x23` and Xbox 360 type `0x22` use a 16-byte big-endian StringTable he
 
 For an inline name and array, the NUL-terminated CSV path follows the header, then `rows × columns` four-byte cell pointers in row order. The inline cell strings follow the array. A zero cell pointer consumes no bytes. `0xFFFFFFFF` consumes one string through its NUL. Shared references use stream offsets and consume no string bytes at this position.
 
-For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and the supported asset prefix (`localize`, `rawfile`, `stringtable`). The file's byte cursor stays packed while allocations in block 4 can align to four bytes. Replay stops at the first asset it cannot walk.
+For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and the supported asset prefix (`localize`, `rawfile`, `stringtable`, and supported PS3 `techset` bodies). The file's byte cursor stays packed while allocations in block 4 can align to four bytes. Replay stops at the first asset it cannot walk.
+
+### WaW console TechSets
+
+| Platform | Fixed header size | Technique pointers |
+| --- | --- | --- |
+| PS3 | `0xD4` | 51 words starting at `+0x08` |
+| Xbox 360 TU7 | `0xD8` | 51 words starting at `+0x0C` |
+
+On PS3 the fixed header loads into temporary block 0. The inline name at `+0x00` and inline technique data load into block 4. Null and packed technique pointers consume no inline bytes. An inline technique aligns to four bytes in block 4 and starts with an eight-byte header containing its name pointer, flags, and pass count. The `0x18`-byte pass records are read as an array, then each pass's inline data, then the technique name.
+
+A leading comma marks a named asset reference. The retail PS3 multiplayer patch's `,2d` references `2d` and stores 51 null slots. Its total size is `0xD8`, including the `0xD4` fixed header and four name bytes.
+
+Each PS3 pass can contain a `0x22`-byte inline vertex declaration, vertex and pixel shader headers with optional microcode, and an array of eight-byte shader arguments. The array precedes any inline vector literals.
+
+After exact replay stops, PS3 TechSet discovery checks the remaining bodies against asset-pool order and neighboring FX, model, and weapon headers. An empty XModel can have the same header as an empty TechSet, so a name and header alone are insufficient. Recovered file offsets do not extend the block-4 string map. Xbox 360 uses a separate layout.
+
+Double-click a PS3 TechSet or choose **View slots…** to inspect all 51 slots and the rendering passes for a selected technique. Shared slots show their packed pointer. A repeated address can identify an inline technique when an independent XString or an adjacent TechSet confirms the block position. The viewer labels these layout matches and keeps ambiguous pointers unresolved. A comma reference can show its slots when the target definition is present in the zone. The viewer is read-only.
 
 Select a table in **String Tables** to preview it in the tab. Double-click or choose **Open in window** for a separate view. The grid and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.
 

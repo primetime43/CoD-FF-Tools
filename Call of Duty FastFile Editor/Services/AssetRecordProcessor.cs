@@ -231,9 +231,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                             // Update the asset record with techset info
                             var assetRecord = zoneAssetRecords[i];
-                            assetRecord.AssetRecordEndOffset = techSet.EndOffset;
-                            assetRecord.Name = techSet.Name;
-                            assetRecord.Content = $"TechSet: {techSet.Name}";
+                            techSet.UpdateAssetRecord(ref assetRecord);
                             assetRecord.AdditionalData = assetRecordMethod;
                             zoneAssetRecords[i] = assetRecord;
 
@@ -505,7 +503,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                 Debug.WriteLine($"[AssetRecordProcessor] Expected {expectedTechSetCount} techsets, already parsed {alreadyParsedTechSets}, remaining {remainingTechSets}");
 
-                if (remainingTechSets > 0)
+                if (remainingTechSets > 0 && (gameDefinition is not CoD5GameDefinition || openedFastFile.IsXbox360))
                 {
                     // Use pattern matching to find techsets
                     int techSetSearchOffset = searchStartOffset;
@@ -914,7 +912,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 if (result.StringTables.Count < expected)
                     FindWaWStringTables(zoneData, assetPoolEndOffset, expected, result.StringTables);
 
-                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords);
+                bool collectTechSets = !openedFastFile.IsXbox360 &&
+                    CountExpectedAssetType(openedFastFile, zoneAssetRecords, 0, gameDefinition.IsTechSetType) > 0;
+                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords, collectTechSets);
             }
 
             // Save the updated asset records into the result container.
@@ -923,15 +923,40 @@ namespace Call_of_Duty_FastFile_Editor.Services
         }
 
         private static void ResolveWaWSharedText(byte[] zoneData, bool isXbox360, AssetRecordCollection result,
-            List<ZoneAssetRecord> records)
+            List<ZoneAssetRecord> records, bool collectTechSets)
         {
             var tables = result.StringTables.Select(table => table.WaWTable!).ToArray();
             var references = result.LocalizedEntries.Where(entry => entry.SharedTextPointer.HasValue).ToArray();
-            if (references.Length == 0 && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
+            if (!collectTechSets && references.Length == 0 && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
                 return;
 
             int lastLocalizeOffset = references.Length == 0 ? -1 : result.LocalizedEntries.Max(entry => entry.StartOfFileHeader);
-            var resolver = FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset);
+            var resolver = FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset,
+                collectTechSets);
+            if (collectTechSets)
+            {
+                var recovered = FastFileLib.WaWTechSetDiscovery.RecoverPs3(zoneData, resolver.TechSets,
+                    out var followingFxNames);
+                var sharedTechniques = FastFileLib.WaWTechniqueReferences.Create(resolver.TechSets.Values,
+                    recovered.Values, followingFxNames);
+                foreach (var (index, set) in resolver.TechSets.Concat(recovered).OrderBy(entry => entry.Key))
+                {
+                    var techSet = CoD5GameDefinition.CreateTechSetAsset(zoneData, set, sharedTechniques);
+                    techSet.AdditionalData = resolver.TechSets.ContainsKey(index)
+                        ? "Structure-based (COD5)"
+                        : "Matched to asset pool (COD5)";
+                    int existing = result.TechSets.FindIndex(asset => asset.StartOffset == set.StartOffset);
+                    if (existing < 0)
+                        result.TechSets.Add(techSet);
+                    else
+                        result.TechSets[existing] = techSet;
+
+                    var record = records[index];
+                    techSet.UpdateAssetRecord(ref record);
+                    record.AdditionalData = techSet.AdditionalData;
+                    records[index] = record;
+                }
+            }
             var sharedOffsets = new HashSet<int>();
             var resolvedEntries = new Dictionary<int, LocalizedEntry>();
             foreach (var entry in references)

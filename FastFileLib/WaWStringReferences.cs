@@ -14,14 +14,24 @@ public sealed class WaWStringReferences
     private readonly byte[] _zone;
     private readonly Dictionary<int, (int Offset, int Length)> _strings;
 
-    private WaWStringReferences(byte[] zone, Dictionary<int, (int Offset, int Length)> strings)
+    private WaWStringReferences(byte[] zone, Dictionary<int, (int Offset, int Length)> strings,
+        IReadOnlyDictionary<int, WaWTechSet> techSets)
     {
         _zone = zone;
         _strings = strings;
+        TechSets = techSets;
     }
 
+    /// <summary>TechSets found by replay, keyed by zero-based asset record index.</summary>
+    public IReadOnlyDictionary<int, WaWTechSet> TechSets { get; }
+
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
-        int lastLocalizeOffset = -1) => new(zone, MapStrings(zone, isXbox360, tables, lastLocalizeOffset));
+        int lastLocalizeOffset = -1, bool collectTechSets = false)
+    {
+        var techSets = new Dictionary<int, WaWTechSet>();
+        var strings = MapStrings(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets ? techSets : null);
+        return new WaWStringReferences(zone, strings, techSets);
+    }
 
     public bool TryResolve(uint pointer, out int offset, out ReadOnlyMemory<byte> bytes)
     {
@@ -66,7 +76,7 @@ public sealed class WaWStringReferences
     }
 
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
-        IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset)
+        IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets)
     {
         var strings = new Dictionary<int, (int Offset, int Length)>();
         if (!WaWZoneAssetList.TryReadScriptStrings(zone, isXbox360, out _, out int assetTableStart, out var scriptStrings))
@@ -98,7 +108,8 @@ public sealed class WaWStringReferences
         uint rawfileId = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, isXbox360, isPC: false);
         uint stringTableId = isXbox360 ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePS3.stringtable;
 
-        for (int record = assetTableStart; record < assetTableStart + tableSize && fileCursor <= lastAssetOffset;
+        for (int record = assetTableStart;
+            record < assetTableStart + tableSize && (techSets != null || fileCursor <= lastAssetOffset);
             record += ZoneAssetPool.RecordSize)
         {
             uint type = ReadWord(zone, record);
@@ -160,12 +171,33 @@ public sealed class WaWStringReferences
                 fileCursor = table.EndOffset;
                 blockCursor = endBlockOffset;
             }
+            else if (!isXbox360 && type == (uint)CoD5AssetTypePS3.techset)
+            {
+                if (!WaWTechSetReader.TryReadPs3(zone, fileCursor, blockCursor, out var techSet) ||
+                    techSet.EndBlockOffset > blockSize)
+                    break;
+
+                AddTechSetString(techSet.Name);
+                foreach (var technique in techSet.Techniques)
+                    AddTechSetString(technique.Name);
+                foreach (var shaderName in techSet.ShaderNames)
+                    AddTechSetString(shaderName);
+                techSets?.Add((record - assetTableStart) / ZoneAssetPool.RecordSize, techSet);
+                fileCursor = techSet.EndOffset;
+                blockCursor = techSet.EndBlockOffset;
+            }
             else
             {
                 break;
             }
         }
         return strings;
+
+        void AddTechSetString(WaWTechSetString? value)
+        {
+            if (value is { } text)
+                strings.Add(text.BlockOffset, (text.FileOffset, text.Length));
+        }
     }
 
     private static int ReadStringEnd(byte[] zone, int offset)

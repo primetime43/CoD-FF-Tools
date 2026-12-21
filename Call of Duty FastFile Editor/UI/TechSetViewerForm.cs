@@ -1,0 +1,136 @@
+using Call_of_Duty_FastFile_Editor.Models;
+
+namespace Call_of_Duty_FastFile_Editor.UI;
+
+internal sealed class TechSetViewerForm : Form
+{
+    public TechSetViewerForm(TechSetAsset asset, TechSetAsset? localDefinition)
+    {
+        Text = $"TechSet – {asset.Name}";
+        StartPosition = FormStartPosition.CenterParent;
+        Size = new Size(960, 680);
+        MinimumSize = new Size(660, 450);
+
+        var definition = localDefinition ?? asset;
+        var summary = new Label
+        {
+            AutoSize = true,
+            Padding = new Padding(6),
+            Text = asset.ReferencedName is { } target
+                ? localDefinition == null
+                    ? $"Reference to {target}. This zone has no parsed definition for that name."
+                    : $"Reference to {target}. Showing the definition in this zone."
+                : $"{definition.ActiveTechniqueCount} of {definition.Techniques.Length} slots populated"
+        };
+
+        var slots = CreateGrid("Slot", "Technique", "Storage", "Packed pointer", "Passes", "Flags", "File offset");
+        slots.Columns[0].Width = 55;
+        slots.Columns[1].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        slots.Columns[2].Width = 170;
+        slots.Columns[3].Width = 125;
+        slots.Columns[4].Width = 65;
+        slots.Columns[5].Width = 75;
+        slots.Columns[6].Width = 100;
+        slots.AccessibleName = "Technique slots";
+
+        for (int slot = 0; slot < definition.Techniques.Length; slot++)
+        {
+            var technique = definition.Techniques[slot];
+            bool hasBody = technique.StartOffset >= 0 && technique.IsPresent;
+            string storage = technique.IsPresent
+                ? technique.PackedPointer == null
+                    ? "Inline"
+                    : hasBody
+                        ? technique.MatchedByLayout ? "Shared (layout match)" : "Shared"
+                        : "Shared (unresolved)"
+                : "Empty";
+            int row = slots.Rows.Add(slot, hasBody ? technique.Name : "", storage,
+                technique.PackedPointer is uint pointer ? $"0x{pointer:X8}" : "",
+                hasBody ? technique.PassCount.ToString() : "",
+                hasBody ? $"0x{technique.Flags:X4}" : "",
+                hasBody ? $"0x{technique.StartOffset:X}" : "");
+            slots.Rows[row].Tag = technique;
+        }
+
+        var passTitle = new Label { AutoSize = true, Padding = new Padding(6) };
+        var passes = CreateGrid("Pass", "Vertex declaration", "Vertex shader", "Pixel shader", "Arguments", "File offset");
+        passes.AccessibleName = "Rendering passes";
+        passes.Columns[0].Width = 55;
+        passes.Columns[1].Width = 135;
+        passes.Columns[2].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        passes.Columns[3].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        passes.Columns[4].Width = 80;
+        passes.Columns[5].Width = 100;
+
+        var split = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Horizontal,
+            Size = new Size(920, 580),
+            SplitterDistance = 365
+        };
+        split.Panel1.Controls.Add(slots);
+        split.Panel2.Controls.Add(BuildLayout(passTitle, passes));
+        Controls.Add(BuildLayout(summary, split));
+        slots.CurrentCellChanged += (_, _) => DisplayPasses();
+        var firstPopulated = slots.Rows.Cast<DataGridViewRow>()
+            .FirstOrDefault(row => row.Tag is TechniqueInfo { IsPresent: true });
+        if (firstPopulated != null)
+            slots.CurrentCell = firstPopulated.Cells[0];
+        DisplayPasses();
+
+        void DisplayPasses()
+        {
+            passes.Rows.Clear();
+            if (slots.CurrentRow is not { Tag: TechniqueInfo technique } row)
+                return;
+            passTitle.Text = technique switch
+            {
+                { IsPresent: false } => $"Slot {row.Index} is empty",
+                { StartOffset: < 0 } => $"Slot {row.Index} has an unresolved shared technique",
+                _ => $"Rendering passes for {technique.Name}"
+            };
+            int number = 0;
+            foreach (var pass in technique.Passes)
+                passes.Rows.Add(number++, pass.VertexDeclaration, pass.VertexShader, pass.PixelShader,
+                    pass.ArgumentCount, $"0x{pass.Offset:X}");
+        }
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        ThemeManager.ApplyTheme(this);
+    }
+
+    private static DataGridView CreateGrid(params string[] headers)
+    {
+        var grid = new DataGridView
+        {
+            Dock = DockStyle.Fill,
+            ReadOnly = true,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            MultiSelect = false,
+            RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect
+        };
+        foreach (string header in headers)
+        {
+            int index = grid.Columns.Add(header, header);
+            grid.Columns[index].SortMode = DataGridViewColumnSortMode.NotSortable;
+        }
+        return grid;
+    }
+
+    private static TableLayoutPanel BuildLayout(Control header, Control body)
+    {
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(header, 0, 0);
+        layout.Controls.Add(body, 0, 1);
+        return layout;
+    }
+}

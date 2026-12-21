@@ -88,6 +88,70 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
         public override StringTable? ParseStringTable(byte[] zoneData, int offset) =>
             FastFileLib.WaWStringTableReader.TryRead(zoneData, offset, out var table) ? StringTable.FromWaW(table) : null;
 
+        public override TechSetAsset? ParseTechSet(byte[] zoneData, int offset)
+        {
+            if (IsXbox360)
+                return base.ParseTechSet(zoneData, offset);
+
+            return FastFileLib.WaWTechSetReader.TryReadPs3(zoneData, offset, 0, out var set) &&
+                set.Name is { Length: > 0 } ? CreateTechSetAsset(zoneData, set) : null;
+        }
+
+        internal static TechSetAsset CreateTechSetAsset(byte[] zoneData, FastFileLib.WaWTechSet set,
+            FastFileLib.WaWTechniqueReferences? sharedTechniques = null)
+        {
+            string ReadName(FastFileLib.WaWTechSetString name) =>
+                Encoding.Latin1.GetString(zoneData, name.FileOffset, name.Length);
+
+            string DescribePointer(uint pointer, FastFileLib.WaWTechSetString? name = null) =>
+                name is { } text ? ReadName(text) : pointer switch
+                {
+                    0 => "None",
+                    uint.MaxValue or (uint.MaxValue - 1) => "Inline",
+                    _ => $"0x{pointer:X8}"
+                };
+
+            var techniques = new TechniqueInfo[set.Techniques.Count];
+            for (int slot = 0; slot < techniques.Length; slot++)
+            {
+                var source = set.Techniques[slot];
+                uint pointer = source.Pointer;
+                bool matchedByLayout = false;
+                if (sharedTechniques != null && sharedTechniques.TryResolve(pointer, out var target, out matchedByLayout))
+                    source = target;
+                techniques[slot] = new TechniqueInfo
+                {
+                    IsPresent = pointer != 0,
+                    PackedPointer = pointer is 0 or uint.MaxValue ? null : pointer,
+                    MatchedByLayout = matchedByLayout,
+                    Name = source.Name is { } text
+                        ? ReadName(text)
+                        : $"Slot {slot}",
+                    Flags = source.Flags,
+                    PassCount = source.PassCount,
+                    StartOffset = source.StartOffset,
+                    EndOffset = source.EndOffset,
+                    Passes = source.Passes.Select(pass => new TechniquePassInfo(pass.FileOffset,
+                        DescribePointer(pass.DeclarationPointer),
+                        DescribePointer(pass.VertexShaderPointer, pass.VertexShaderName),
+                        DescribePointer(pass.PixelShaderPointer, pass.PixelShaderName), pass.ArgumentCount)).ToArray()
+                };
+            }
+
+            string name = set.Name is { } textName ? ReadName(textName) : string.Empty;
+            return new TechSetAsset
+            {
+                Name = name,
+                ReferencedName = name.Length > 1 && name[0] == ',' ? name[1..] : null,
+                HasSlotDetails = true,
+                WorldVertFormat = set.WorldVertFormat,
+                ActiveTechniqueCount = techniques.Count(technique => technique.IsPresent),
+                Techniques = techniques,
+                StartOffset = set.StartOffset,
+                EndOffset = set.EndOffset
+            };
+        }
+
         public override bool IsMaterialType(int assetType) => assetType == MaterialAssetType;
         public override bool IsTechSetType(int assetType) => assetType == TechSetAssetType;
         public bool IsColMapType(int assetType) => assetType == ColMapSPAssetType || assetType == ColMapMPAssetType;

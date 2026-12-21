@@ -59,6 +59,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// List of techsets extracted from the zone file.
         /// </summary>
         private List<TechSetAsset> _techSets;
+        private readonly Button _viewTechSetButton = new() { Text = "View slots…", AutoSize = true, Enabled = false };
 
         /// <summary>
         /// List of XAnim assets extracted from the zone file.
@@ -153,6 +154,7 @@ namespace Call_of_Duty_FastFile_Editor
         {
             InitializeComponent();
             InitializeStringTablesLayout();
+            InitializeTechSetViewer();
             _rawFileService = rawFileService;
             textEditorControlEx1.SyntaxHighlighting = "C#";
             this.SetProgramTitle();
@@ -2567,14 +2569,45 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
+        private void InitializeTechSetViewer()
+        {
+            var actions = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Padding = new Padding(2)
+            };
+            actions.Controls.Add(_viewTechSetButton);
+            techSetsTabPage.Controls.Add(actions);
+            _viewTechSetButton.Click += (_, _) => ViewSelectedTechSet();
+            techSetsListView.DoubleClick += (_, _) => ViewSelectedTechSet();
+            techSetsListView.SelectedIndexChanged += (_, _) =>
+                _viewTechSetButton.Enabled = techSetsListView.SelectedItems.Count == 1 &&
+                    techSetsListView.SelectedItems[0].Tag is TechSetAsset { HasSlotDetails: true };
+        }
+
+        private void ViewSelectedTechSet()
+        {
+            if (techSetsListView.SelectedItems.Count != 1 ||
+                techSetsListView.SelectedItems[0].Tag is not TechSetAsset { HasSlotDetails: true } asset)
+                return;
+            var localDefinition = asset.ReferencedName is { } target
+                ? _techSets.FirstOrDefault(set => set.HasSlotDetails && set.ReferencedName == null &&
+                    string.Equals(set.Name, target, StringComparison.OrdinalIgnoreCase))
+                : null;
+            using var viewer = new TechSetViewerForm(asset, localDefinition);
+            viewer.ShowDialog(this);
+        }
+
         private void PopulateTechSets()
         {
-            // Check if we have any techsets in our processed results.
-            if (_techSets == null || _techSets.Count <= 0)
+            if (_techSets == null || _techSets.Count == 0)
             {
                 mainTabControl.TabPages.Remove(techSetsTabPage); // hide the tab page if there's no data to show
                 return;
             }
+
+            bool showPs3Details = _openedFastFile is { IsCod5File: true, Platform: "PS3" };
 
             // Ensure the tab is shown
             if (!mainTabControl.TabPages.Contains(techSetsTabPage))
@@ -2593,12 +2626,16 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Add the required columns.
             techSetsListView.Columns.Add("Name", 200);
-            techSetsListView.Columns.Add("Active Techniques", 120);
+            if (showPs3Details)
+                techSetsListView.Columns.Add("Entry", 140);
+            techSetsListView.Columns.Add(showPs3Details ? "Populated Slots" : "Active Techniques", 120);
             techSetsListView.Columns.Add("World Vert Format", 120);
             techSetsListView.Columns.Add("Start Offset", 100);
             techSetsListView.Columns.Add("End Offset", 100);
-            techSetsListView.Columns.Add("Size", 80);
-            techSetsListView.Columns.Add("Technique List", 400);
+            techSetsListView.Columns.Add(showPs3Details ? "Stored Size" : "Size", 80);
+            _viewTechSetButton.Parent!.Visible = showPs3Details;
+            if (!showPs3Details)
+                techSetsListView.Columns.Add("Technique List", 400);
 
             // Loop through each techset.
             foreach (var techSet in _techSets)
@@ -2607,26 +2644,18 @@ namespace Call_of_Duty_FastFile_Editor
                 ListViewItem lvi = new ListViewItem(techSet.Name);
 
                 // Add subitems.
-                lvi.SubItems.Add($"{techSet.ActiveTechniqueCount}/{TechSetAsset.TECHNIQUE_COUNT}");
+                if (showPs3Details)
+                    lvi.SubItems.Add(techSet.ReferencedName is { } target ? $"Reference to {target}" : "Definition");
+                lvi.SubItems.Add($"{techSet.ActiveTechniqueCount}/{techSet.Techniques.Length}");
                 lvi.SubItems.Add($"0x{techSet.WorldVertFormat:X2}");
                 lvi.SubItems.Add($"0x{techSet.StartOffset:X}");
                 lvi.SubItems.Add($"0x{techSet.EndOffset:X}");
                 int size = techSet.EndOffset - techSet.StartOffset;
                 lvi.SubItems.Add($"0x{size:X}");
 
-                // Build list of active technique names (show just the names for cleaner display)
-                var activeTechniqueNames = new List<string>();
-                if (techSet.Techniques != null)
-                {
-                    for (int i = 0; i < techSet.Techniques.Length; i++)
-                    {
-                        if (techSet.Techniques[i] != null && techSet.Techniques[i].IsPresent)
-                        {
-                            activeTechniqueNames.Add(techSet.Techniques[i].Name);
-                        }
-                    }
-                }
-                lvi.SubItems.Add(string.Join(", ", activeTechniqueNames));
+                if (!showPs3Details)
+                    lvi.SubItems.Add(string.Join(", ", techSet.Techniques
+                        .Where(technique => technique is { IsPresent: true }).Select(technique => technique.Name)));
 
                 // Store the techset reference for potential selection handling
                 lvi.Tag = techSet;

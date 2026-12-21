@@ -5,19 +5,7 @@ using System.Text;
 namespace Call_of_Duty_FastFile_Editor.ZoneParsers
 {
     /// <summary>
-    /// Parser for MaterialTechniqueSet assets in zone files.
-    ///
-    /// Structure (from codresearch.dev):
-    /// struct MaterialTechniqueSet {
-    ///     char *name;                              // 0x0 (4 bytes) - 0xFFFFFFFF if inline
-    ///     MaterialWorldVertexFormat worldVertFormat; // 0x4 (1 byte, values 0x00-0x0B)
-    ///     MaterialTechnique *techniques[34];       // 0x5 (136 bytes for WaW - 34 techniques)
-    /// };
-    /// Total header: 141 bytes for CoD4/WaW (34 techniques)
-    ///
-    /// After header comes:
-    /// - The name string (null-terminated) if name pointer was 0xFFFFFFFF
-    /// - Technique data for each non-null technique pointer
+    /// Legacy heuristic for TechSet discovery. PS3 WaW uses the exact reader in FastFileLib.
     /// </summary>
     public static class TechSetParser
     {
@@ -28,9 +16,9 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         private const int TECHNIQUE_COUNT_PS3_COD4 = 26;
         private const int TECHNIQUE_COUNT_PS3_MW2 = 37;
 
-        // Default to PS3 WaW for now
+        // Dimensions used by the legacy heuristic.
         private const int TECHNIQUE_COUNT = TECHNIQUE_COUNT_PS3_WAW;
-        private const int HEADER_SIZE = 4 + 1 + (TECHNIQUE_COUNT * 4); // 209 bytes for PS3 WaW
+        private const int HEADER_SIZE = 4 + 1 + (TECHNIQUE_COUNT * 4);
 
         /// <summary>
         /// Technique type names for PS3 WaW (51 technique slots).
@@ -328,7 +316,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             byte worldVertFormat = zoneData[currentOffset];
             currentOffset += 1;
 
-            // Read technique pointers (34 * 4 bytes starting at offset 5)
+            // Read pointers using the heuristic's candidate layout.
             uint[] techniquePointers = new uint[TECHNIQUE_COUNT];
             int activeTechniqueCount = 0;
 
@@ -342,7 +330,6 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 currentOffset += 4;
             }
 
-            // Current offset is now at end of header (offset + 141)
             int dataOffset = currentOffset;
 
             // Read name string (null-terminated)
