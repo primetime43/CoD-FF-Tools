@@ -757,6 +757,9 @@ class Program
                     string typeLabel = name == null ? "" : $"  {name}";
                     Console.WriteLine($"    0x{kv.Key:X2}  count={kv.Value}{typeLabel}");
                 }
+
+                if (isWaWConsole && !isXbox360)
+                    PrintWaWPs3AssetReplay(zone, poolStart, assetCount, blockLarge);
             }
         }
 
@@ -764,6 +767,31 @@ class Program
         {
             Console.WriteLine();
             PrintIssues(issues);
+        }
+    }
+
+    static void PrintWaWPs3AssetReplay(byte[] zone, int poolStart, uint assetCount, uint blockLarge)
+    {
+        var replay = WaWStringReferences.Create(zone, isXbox360: false, [], collectTechSets: true);
+        Console.WriteLine();
+        Console.WriteLine("== WaW PS3 Asset Replay ==");
+        if (replay.ReplayEndOffset == 0)
+        {
+            Console.WriteLine("  Could not start replay from the inline asset table and block sizes.");
+            return;
+        }
+
+        Console.WriteLine($"  Records replayed:  {replay.ReplayedAssetCount} / {assetCount}");
+        Console.WriteLine($"  Asset data end:    0x{replay.ReplayEndOffset:X}");
+        string blockStatus = replay.ReplayEndBlockOffset == blockLarge ? " [matches header]" : "";
+        Console.WriteLine($"  Block 4 cursor:    0x{replay.ReplayEndBlockOffset:X} / 0x{blockLarge:X}{blockStatus}");
+        Console.WriteLine($"  TechSets replayed: {replay.TechSets.Count}");
+        if (replay.ReplayedAssetCount < assetCount)
+        {
+            int index = replay.ReplayedAssetCount;
+            uint type = ReadU32BE(zone, poolStart + index * ZoneAssetPool.RecordSize);
+            var assetType = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)type;
+            Console.WriteLine($"  Stopped before record {index + 1} ({assetType}, type 0x{type:X2}).");
         }
     }
 

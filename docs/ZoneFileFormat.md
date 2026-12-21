@@ -209,6 +209,8 @@ For a shared cell, subtract one from the stored pointer. The high three bits sel
 
 ### WaW PS3 asset replay
 
+`ffcli report` runs the same asset replay as the editor and prints the number of records walked, the packed file end offset, and the block-4 cursor against the header size. An incomplete walk shows the first record it could not read.
+
 | Asset | Fixed header | Inline data used by replay |
 | --- | --- | --- |
 | Menu list | `0x0C` | Name, menu pointer array, and inline menus |

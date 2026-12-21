@@ -50,6 +50,38 @@ public class ReportTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Report_WaWPs3_ShowsAssetReplayBoundary(bool supportedBody)
+    {
+        using var dir = new TempDir();
+        var prefix = FfBuilder.BuildMinimalWaWZone()[..0x3C];
+        BinaryPrimitives.WriteUInt32BigEndian(prefix.AsSpan(0x18), 0x12);
+        BinaryPrimitives.WriteUInt32BigEndian(prefix.AsSpan(0x30), uint.MaxValue);
+        if (!supportedBody)
+            BinaryPrimitives.WriteUInt32BigEndian(prefix.AsSpan(0x34), (uint)CoD5AssetTypePS3.vertexshader);
+        byte[] zone = [.. prefix, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, .. "patch_mp\0\0"u8];
+        string path = dir.Write("test.ff", FfBuilder.BuildWaWPs3(zone));
+
+        var report = CliRunner.Run("report", path);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("== WaW PS3 Asset Replay ==", report.Stdout);
+        if (supportedBody)
+        {
+            Assert.Contains("Records replayed:  1 / 1", report.Stdout);
+            Assert.Contains("Asset data end:    0x52", report.Stdout);
+            Assert.Contains("Block 4 cursor:    0x12 / 0x12 [matches header]", report.Stdout);
+        }
+        else
+        {
+            Assert.Contains("Records replayed:  0 / 1", report.Stdout);
+            Assert.Contains("Asset data end:    0x3C", report.Stdout);
+            Assert.Contains("Stopped before record 1 (vertexshader, type 0x08)", report.Stdout);
+        }
+    }
+
+    [Theory]
     [InlineData(false, "vertexshader", "0x22")]
     [InlineData(true, "techset", "0x21")]
     public void Report_WaWConsole_FindsUnalignedAssetTableAfterScriptStrings(
