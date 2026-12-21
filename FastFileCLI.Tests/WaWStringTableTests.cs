@@ -661,6 +661,52 @@ public class WaWStringTableTests
     }
 
     [Fact]
+    public void ReplayCommonWorld_WalksPrimaryLightsAndBothGridArrays()
+    {
+        var prefix = new byte[0x44];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 2);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 0x0F); // ComWorld.
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, 0x23); // StringTable.
+        WriteWord(prefix, 0x40, uint.MaxValue);
+
+        var world = new byte[0x40];
+        WriteWord(world, 0, uint.MaxValue);
+        WriteWord(world, 0x08, 2);
+        WriteWord(world, 0x0C, uint.MaxValue);
+        WriteWord(world, 0x20, 1);
+        WriteWord(world, 0x24, uint.MaxValue);
+        WriteWord(world, 0x38, 2);
+        WriteWord(world, 0x3C, uint.MaxValue);
+        var lights = new byte[2 * 0x48];
+        WriteWord(lights, 0x44, uint.MaxValue);
+        WriteWord(lights, 0x48 + 0x44, 0x800000A9);
+        var grid = new byte[2 * 0x0C];
+        WriteWord(grid, 0x0C + 8, uint.MaxValue);
+
+        byte[] worldBody = [.. world, .. "world\0"u8, .. lights, .. "light\0"u8, .. new byte[8],
+            .. grid, .. new byte[32]];
+        byte[] tableBody = BuildAliasTable([0x80000011, 0x800000A9], []);
+        byte[] zone = [.. prefix, .. worldBody, .. tableBody];
+        int tableOffset = prefix.Length + worldBody.Length;
+        Assert.True(WaWStringTableReader.TryRead(zone, tableOffset, out var table));
+
+        var replay = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
+        Assert.Equal(2, replay.ReplayedAssetCount);
+        Assert.Equal("world", replay.AssetRanges[0].Name);
+        Assert.Equal(tableOffset, replay.AssetRanges[0].EndOffset);
+        Assert.Equal(0xF0, replay.AssetRanges[0].BlockEndOffset);
+        Assert.Equal(new[] { "world", "light" },
+            replay.ResolveTables([table])[0].Cells.Select(cell => cell.Value));
+
+        var truncated = WaWStringReferences.Create(zone[..(tableOffset - 1)], false, [], collectAssetRanges: true);
+        Assert.Empty(truncated.AssetRanges);
+        Assert.False(truncated.TryResolve(0x80000011, out _, out _));
+    }
+
+    [Fact]
     public void SharedReferences_WalkAnEmptyWaWRawFileBeforeTheZoneTail()
     {
         var prefix = new byte[0x3C];

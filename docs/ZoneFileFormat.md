@@ -227,6 +227,7 @@ Replay supplies asset names from inline strings and resolved packed references. 
 | Physics constraints | `0x988` | Name, then strings and material references from 16 embedded `0x98`-byte records |
 | Material | `0xD0` | Name, TechSet pointer, `0x10`-byte textures, constants, and state-bit pointers |
 | Image | `0x34` | Name at `+0x30`, followed by any non-streaming payload |
+| Common world (`com_map`) | `0x40` | Name, primary lights, and two grid arrays |
 | Light definition | `0x10` | Name and attenuation image |
 | Font | `0x18` | Name, two materials, and `0x18`-byte glyph records |
 | Weapon | `0x9AC` | Names, model and material references, effects, sound-name wrappers, accuracy graph points, and constraint records |
@@ -241,7 +242,9 @@ Replay reaches the declared block-4 size for the retail PS3 multiplayer patch (3
 
 On PS3, each rawfile's fixed header loads in block 0. Its name and length-plus-NUL payload occupy block 4, along with the asset table. After a resize, the tool writes the block-4 size calculated by replay, including downstream alignment. Freshly built rawfile/localize zones use the same allocation rules.
 
-The retail PS3 `mp_makin_day.ff` map replays 131 of 862 records. Its first unread body is record 132, `com_map`, at packed zone offset `0x59EB2F`.
+In `com_map`, count/pointer pairs at `+0x08/+0x0C`, `+0x20/+0x24`, and `+0x38/+0x3C` describe four-byte-aligned arrays with strides `0x48`, `0x08`, and `0x0C`. Inline light names follow the light array in record order, using the pointer at light offset `+0x44`. Entries in the last array with a nonzero pointer at `+0x08` each load an aligned 32-byte payload.
+
+The retail PS3 `mp_makin_day.ff`, `mp_kneedeep.ff`, and `nazi_zombie_factory.ff` replay through `com_map` and stop at `gfx_map` after 165, 165, and 4,832 records respectively.
 
 ### WaW console TechSets
 

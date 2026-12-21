@@ -50,6 +50,7 @@ internal ref partial struct WaWPs3AssetReplay
             CoD5AssetTypePS3.xmodel => reader.Model(),
             CoD5AssetTypePS3.material => reader.Material(),
             CoD5AssetTypePS3.image => reader.Image(),
+            CoD5AssetTypePS3.com_map => reader.CommonWorld(),
             CoD5AssetTypePS3.lightdef => reader.LightDefinition(),
             CoD5AssetTypePS3.font => reader.Font(),
             CoD5AssetTypePS3.weapon => reader.Weapon(),
@@ -67,6 +68,35 @@ internal ref partial struct WaWPs3AssetReplay
 
     private bool SoundDriverGlobals() =>
         Take(0x5C04, out int header) && XString(Word(header));
+
+    private bool CommonWorld()
+    {
+        if (!Take(0x40, out int world) || !XString(Word(world)))
+            return false;
+
+        if (Word(world + 0x0C) != 0)
+        {
+            const int lightSize = 0x48;
+            if (!Array(Word(world + 0x08), lightSize, out int lights, out int end))
+                return false;
+            for (int light = lights; light < end; light += lightSize)
+                if (!XString(Word(light + 0x44)))
+                    return false;
+        }
+
+        if (Word(world + 0x24) != 0 && !Array(Word(world + 0x20), 8, out _, out _))
+            return false;
+        if (Word(world + 0x3C) == 0)
+            return true;
+
+        const int gridEntrySize = 0x0C;
+        if (!Array(Word(world + 0x38), gridEntrySize, out int entries, out int entriesEnd))
+            return false;
+        for (int entry = entries; entry < entriesEnd; entry += gridEntrySize)
+            if (Word(entry + 8) != 0 && !Array(32, 1, out _, out _))
+                return false;
+        return true;
+    }
 
     private bool MenuList()
     {
