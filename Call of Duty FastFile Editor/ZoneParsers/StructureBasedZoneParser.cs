@@ -70,6 +70,18 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 Debug.WriteLine($"[StructureParser] Expected tags: {expectedTagCount}, Expected assets: {expectedAssetCount}");
                 Debug.WriteLine($"[StructureParser] IsXbox360={_isXbox360}, IsPC={_isPC}, IsBigEndian={_isBigEndian}");
 
+                if (_isCod5 && !_isPC && !_isWii && expectedTagCount > 0 &&
+                    WaWZoneAssetList.TryLocate(_data, _isXbox360, out int stringsStart, out int tableStart))
+                {
+                    var (inlineRecords, bodyStart) = ReadAssetRecords(tableStart, expectedAssetCount, skipEndMarker: false);
+                    _zone.TagSectionStartOffset = stringsStart;
+                    _zone.TagSectionEndOffset = tableStart;
+                    _zone.AssetPoolStartOffset = tableStart;
+                    _zone.AssetPoolEndOffset = bodyStart;
+                    _zone.ZoneFileAssets.ZoneAssetRecords = inlineRecords;
+                    return inlineRecords.Count > 0;
+                }
+
                 // Step 1: Handle tags
                 if (expectedTagCount == 0)
                 {
@@ -301,7 +313,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         /// - Format A: [4-byte type] [FF FF FF FF] (type first)
         /// - Format B: [FF FF FF FF] [4-byte type] (pointer first, used in PS3 WAW zones)
         /// </summary>
-        private (List<ZoneAssetRecord> records, int endOffset) ReadAssetRecords(int startOffset, int count)
+        private (List<ZoneAssetRecord> records, int endOffset) ReadAssetRecords(int startOffset, int count,
+            bool skipEndMarker = true)
         {
             var records = new List<ZoneAssetRecord>();
             int offset = startOffset;
@@ -407,11 +420,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             // After loop, check if we're at end marker and skip it
             // This handles the case where we process exactly 'count' records
             // and exit the loop without encountering the end marker check
-            if (offset + 8 <= _data.Length &&
-                _data[offset] == 0xFF && _data[offset + 1] == 0xFF &&
-                _data[offset + 2] == 0xFF && _data[offset + 3] == 0xFF &&
-                _data[offset + 4] == 0xFF && _data[offset + 5] == 0xFF &&
-                _data[offset + 6] == 0xFF && _data[offset + 7] == 0xFF)
+            if (skipEndMarker && ZoneAssetPool.IsEndMarker(_data, offset))
             {
                 Debug.WriteLine($"[ReadAssetRecords] Skipping end marker at 0x{offset:X} after processing {records.Count} records");
                 offset += 8;

@@ -4,9 +4,9 @@ This document describes the zone file format for Call of Duty FastFiles (CoD4, W
 
 ## Overview
 
-A zone file is the decompressed content of a FastFile (.ff). The FastFile compresses the zone data in 64KB blocks using zlib compression (without the 2-byte zlib header).
+A zone file is the decompressed content of a FastFile (.ff). Zone offsets below are byte offsets from the start of the decompressed zone.
 
-## FastFile Structure
+## Block-Framed FastFile Structure
 
 ```
 [8 bytes]  Magic: "IWffu100" (unsigned) or "IWff0100" (signed)
@@ -30,8 +30,11 @@ Each compressed block:
 
 ## Zone File Structure
 
+This example uses a 52-byte header and rawfile/localize asset bodies. Retail zones can contain other asset types in table order.
+
 ```
 [52 bytes]   Zone Header
+[N bytes]    Script String Pointer Table and Inline Strings (when present)
 [N bytes]    Asset Table (8 bytes per entry)
 [N bytes]    Raw Files Section
 [N bytes]    Localized Strings Section (optional)
@@ -47,7 +50,7 @@ The zone header consists of two structures: **XFile** (memory block allocation) 
 
 | Offset | Size | Field | Description |
 |--------|------|-------|-------------|
-| 0x00 | 4 | ZoneSize | Total data size (big-endian), excludes 36-byte header |
+| 0x00 | 4 | ZoneSize | Declared zone size. The asset scan uses the actual decompressed byte length for bounds. |
 | 0x04 | 4 | ExternalSize | External resource allocation (usually 0x00000000) |
 | 0x08 | 4 | BlockSizeTemp | XFILE_BLOCK_TEMP allocation (big-endian) |
 | 0x0C | 4 | BlockSizePhysical | XFILE_BLOCK_PHYSICAL allocation (usually 0x00000000) |
@@ -55,35 +58,58 @@ The zone header consists of two structures: **XFile** (memory block allocation) 
 | 0x14 | 4 | BlockSizeVirtual | XFILE_BLOCK_VIRTUAL allocation (usually 0x00000000) |
 | 0x18 | 4 | BlockSizeLarge | XFILE_BLOCK_LARGE allocation (big-endian) |
 | 0x1C | 4 | BlockSizeCallback | XFILE_BLOCK_CALLBACK allocation (usually 0x00000000) |
-| 0x20 | 4 | BlockSizeVertex | XFILE_BLOCK_VERTEX allocation (PS3/PC only) |
+| 0x20 | 4 | BlockSizeVertex | XFILE_BLOCK_VERTEX allocation in the 52-byte layout |
 
 ### XAssetList Structure (Bytes 0x24-0x33)
 
 | Offset | Size | Field | Description |
 |--------|------|-------|-------------|
-| 0x24 | 4 | ScriptStringCount | Number of script strings/tags (usually 0x00000000 for patch zones) |
-| 0x28 | 4 | ScriptStringsPtr | Memory pointer placeholder: 0xFFFFFFFF |
-| 0x2C | 4 | AssetCount | Number of assets in the pool (big-endian) |
-| 0x30 | 4 | AssetsPtr | Memory pointer placeholder: 0xFFFFFFFF |
+| 0x24 | 4 | ScriptStringCount | Number of script-string pointer slots, including null slots |
+| 0x28 | 4 | ScriptStringsPtr | `0xFFFFFFFF` for an inline list. Zero is accepted for an empty list. |
+| 0x2C | 4 | AssetCount | Number of 8-byte asset records |
+| 0x30 | 4 | AssetsPtr | `0xFFFFFFFF` for an inline table. Zero is accepted for an empty table. |
 
-### Memory Block Values (Critical)
+### WaW PS3 and Xbox 360 Asset Scan
 
-These values are **critical** - the game engine uses them for memory allocation. Without correct values, the game will crash or hang.
+Both platforms use the 52-byte header above. Counts, pointer words and asset type IDs are unsigned 32-bit big-endian values.
+
+| Region | Start offset | How to read it |
+|--------|--------------|----------------|
+| Script-string pointer table | `0x34` | Read `ScriptStringCount` words. A `0x00000000` slot consumes no string bytes. A `0xFFFFFFFF` slot consumes one inline string. |
+| Inline string data | `0x34 + 4 × ScriptStringCount` | Visit the slots in order. For each inline string, advance through its terminating `00`. An empty string consumes one byte. |
+| Asset table | Immediately after the inline string data | Read `AssetCount` records with no alignment padding. Within each record, `+0x00` is the type ID and `+0x04` is `0xFFFFFFFF`. |
+| First byte after the table | `AssetTableStart + 8 × AssetCount` | This is the start of the serialized asset data. |
+
+The [inline reader](../FastFileLib/WaWZoneAssetList.cs) reserves room for the full asset table before reading strings. It accepts up to 16,384 string slots, 4,096 bytes per inline string including the terminator, and 100,000 asset records. Unsupported pointer values, missing terminators, truncated tables and out-of-range type IDs fail the scan. For zones with script strings, `ffcli report` flags scan failures and omits the type counts. The editor tries its legacy parser after a failed inline scan.
+
+#### Worked example
+
+With `ScriptStringCount = 3` and `AssetCount = 2`, the string data starts at `0x34 + 3 × 4 = 0x40`.
+
+| Zone offset | Bytes or record | Result |
+|-------------|-----------------|--------|
+| `0x34`, `0x38`, `0x3C` | `00000000`, `FFFFFFFF`, `FFFFFFFF` | Null slot, then two inline strings |
+| `0x40`–`0x41` | `61 00` | `a` plus terminator |
+| `0x42` | `00` | Empty string |
+| `0x43`–`0x4A` | Type `0x08`, then `FFFFFFFF` | `vertexshader` on PS3, `techset` on Xbox 360 |
+| `0x4B`–`0x52` | Rawfile type, then `FFFFFFFF` | `0x22` on PS3, `0x21` on Xbox 360 |
+| `0x53` | First byte after the table | Exclusive end of the reported asset range |
+
+### Memory Block Defaults Used by ZoneBuilder
 
 | Game | BlockSizeTemp (0x08) | BlockSizeVertex (0x20) |
 |------|----------------------|------------------------|
 | CoD4 | 0x00000F70 | 0x00000000 |
-| WaW | 0x000010B0 | 0x0005F8F0 |
+| WaW PS3 | 0x000010B0 | 0x0005F8F0 |
+| WaW Xbox 360 | 0x00000A90 | 0x00000000 |
 | MW2 | 0x000003B4 | 0x00001000 |
 
-### Size Calculations
+### Size Fields Written by ZoneBuilder
 
 ```
-ZoneSize = AssetTableSize + RawFilesSize + LocalizedSize + FooterSize + 16
-BlockSizeLarge = 52 + AssetTableSize + RawFilesSize + LocalizedSize + FooterSize
+ZoneSize = AssetTableSize + RawFilesSize + LocalizedSize + FooterSize
+BlockSizeLarge = RawFilesSize + LocalizedSize
 ```
-
-Note: `BlockSizeLarge - ZoneSize = 36` (the header size minus 16)
 
 ## Asset Table
 
@@ -99,19 +125,21 @@ Each asset entry is 8 bytes:
 | Game | RawFile Type | Localize Type |
 |------|--------------|---------------|
 | CoD4 | 0x21 (33) | 0x18 (24) |
-| WaW | 0x22 (34) | 0x19 (25) |
+| WaW PS3 | 0x22 (34) | 0x19 (25) |
+| WaW Xbox 360 | 0x21 (33) | 0x18 (24) |
+| WaW PC / Wii | 0x20 (32) | 0x17 (23) |
 | MW2 | 0x23 (35) | 0x1A (26) |
 
-### Final Entry Requirement
+The inline WaW type ID ranges are `0x00`–`0x24` on PS3 and `0x00`–`0x23` on Xbox 360.
 
-**Important:** The asset table must include a **final rawfile entry** after all asset entries. This is required by the game engine.
+### Rawfile and Localize Zones Built by ZoneBuilder
+
+`ZoneBuilder` appends a final rawfile entry in its rawfile/localize output.
 
 ```
 Asset Table = [RawFile entries] + [Localize entries] + [1 Final RawFile entry]
 AssetCount = RawFileCount + LocalizeCount + 1
 ```
-
-Without this final entry, the game will fail to load the zone correctly.
 
 ## Raw File Entry Format
 

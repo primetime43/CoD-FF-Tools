@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using FastFileLib;
+using FastFileLib.GameDefinitions;
 using Xunit;
 
 namespace FastFileCLI.Tests;
@@ -44,6 +47,48 @@ public class ReportTests
         // Asset pool parsed
         Assert.Contains("== Asset Pool ==", r.Stdout);
         Assert.Contains("Layout:", r.Stdout);
+    }
+
+    [Theory]
+    [InlineData(false, "vertexshader", "0x22")]
+    [InlineData(true, "techset", "0x21")]
+    public void Report_WaWConsole_FindsUnalignedAssetTableAfterScriptStrings(
+        bool isXbox360, string typeAt08, string rawFileId)
+    {
+        using var dir = new TempDir();
+        byte[] zone = BuildWaWZoneWithScriptStrings(isXbox360);
+        // The unsigned PS3 and Xbox 360 wrappers have the same block framing.
+        string ff = dir.Write("tagged.ff", FfBuilder.BuildWaWPs3(zone));
+
+        var r = CliRunner.Run("report", ff);
+
+        Assert.Equal(0, r.ExitCode);
+        Assert.Contains("Range:    0x43 .. 0x53", r.Stdout);
+        Assert.Contains($"0x08  count=1  {typeAt08}", r.Stdout);
+        Assert.Contains($"{rawFileId}  count=1  rawfile", r.Stdout);
+    }
+
+    [Fact]
+    public void Report_WaWPs3_WithPackedScriptString_SkipsAssetCounts()
+    {
+        using var dir = new TempDir();
+        byte[] zone = BuildWaWZoneWithScriptStrings(isXbox360: false);
+        BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x38), 0x40000001);
+        string ff = dir.Write("packed.ff", FfBuilder.BuildWaWPs3(zone));
+
+        var r = CliRunner.Run("report", ff);
+
+        Assert.Equal(0, r.ExitCode);
+        Assert.Contains("Could not locate the WaW asset table", r.Stdout);
+        Assert.DoesNotContain("Type counts:", r.Stdout);
+    }
+
+    [Fact]
+    public void WaWZoneAssetList_RejectsTruncatedAssetTable()
+    {
+        byte[] zone = BuildWaWZoneWithScriptStrings(isXbox360: false);
+
+        Assert.False(WaWZoneAssetList.TryLocate(zone[..0x52], isXbox360: false, out _, out _));
     }
 
     [Fact]
@@ -119,6 +164,29 @@ public class ReportTests
         Assert.Equal(0, r.ExitCode);
         Assert.Contains("Issues Detected", r.Stdout);
         Assert.Contains("BlockSizeTemp", r.Stdout);
+    }
+
+    private static byte[] BuildWaWZoneWithScriptStrings(bool isXbox360)
+    {
+        var zone = new byte[0x53 + 16];
+        FfBuilder.BuildMinimalWaWZone().AsSpan(0, 0x34).CopyTo(zone);
+        void Write(int offset, uint value) => BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(offset), value);
+
+        Write(0x00, (uint)(zone.Length - 0x24));
+        if (isXbox360)
+            Write(0x08, CoD5Definition.Xbox360MemAlloc1Value);
+        Write(0x24, 3); // Null slot, inline string and empty inline string.
+        Write(0x28, uint.MaxValue);
+        Write(0x2C, 2);
+        Write(0x30, uint.MaxValue);
+        Write(0x38, uint.MaxValue);
+        Write(0x3C, uint.MaxValue);
+        zone[0x40] = (byte)'a';
+        Write(0x43, 0x08);
+        Write(0x47, uint.MaxValue);
+        Write(0x4B, isXbox360 ? (uint)CoD5AssetTypeXbox360.rawfile : (uint)CoD5AssetTypePS3.rawfile);
+        Write(0x4F, uint.MaxValue);
+        return zone;
     }
 
     private static int CountOccurrences(string haystack, string needle)

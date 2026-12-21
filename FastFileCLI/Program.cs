@@ -711,9 +711,19 @@ class Program
 
             // --- Asset pool type counts ---
             int poolStart = hdrSize;
-            int poolEnd = poolStart + (int)assetCount * 8;
-            if (poolEnd <= zone.Length && assetCount > 0 && assetCount < 100_000)
+            bool isWaWConsole = gv == GameVersion.WaW && !isPC && !isWii;
+            bool poolLocated = true;
+            if (isWaWConsole && scriptCount > 0)
             {
+                poolLocated = WaWZoneAssetList.TryLocate(zone, isXbox360, out _, out poolStart);
+                if (!poolLocated)
+                    issues.Add("Could not locate the WaW asset table from the inline script-string list.");
+            }
+
+            if (poolLocated && assetCount > 0 && assetCount <= 100_000 &&
+                assetCount <= (zone.Length - poolStart) / ZoneAssetPool.RecordSize)
+            {
+                int poolEnd = poolStart + (int)assetCount * ZoneAssetPool.RecordSize;
                 Console.WriteLine();
                 Console.WriteLine("== Asset Pool ==");
                 Console.WriteLine($"  Range:    0x{poolStart:X} .. 0x{poolEnd:X}");
@@ -736,7 +746,15 @@ class Program
                 }
                 Console.WriteLine($"  Type counts:");
                 foreach (var kv in counts.OrderByDescending(kv => kv.Value))
-                    Console.WriteLine($"    0x{kv.Key:X2}  count={kv.Value}");
+                {
+                    string? name = isWaWConsole
+                        ? isXbox360
+                            ? Enum.GetName((FastFileLib.GameDefinitions.CoD5AssetTypeXbox360)kv.Key)
+                            : Enum.GetName((FastFileLib.GameDefinitions.CoD5AssetTypePS3)kv.Key)
+                        : null;
+                    string typeLabel = name == null ? "" : $"  {name}";
+                    Console.WriteLine($"    0x{kv.Key:X2}  count={kv.Value}{typeLabel}");
+                }
             }
         }
 
