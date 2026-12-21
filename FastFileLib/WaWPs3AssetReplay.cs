@@ -14,29 +14,35 @@ internal ref partial struct WaWPs3AssetReplay
     private readonly List<WaWTechSetString> _strings;
     private int _file;
     private int _block;
+    private readonly bool _collectMenus;
+    private WaWMenuList? _menuList;
 
-    private WaWPs3AssetReplay(ReadOnlySpan<byte> zone, int file, int block, int blockLimit)
+    private WaWPs3AssetReplay(ReadOnlySpan<byte> zone, int file, int block, int blockLimit, bool collectMenus)
     {
         _zone = zone;
         _file = file;
         _block = block;
         _blockLimit = blockLimit;
         _strings = [];
+        _collectMenus = collectMenus;
+        _menuList = null;
     }
 
     public static bool TryWalk(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
-        out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings)
+        bool collectMenus, out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
+        out WaWMenuList? menuList)
     {
         endFile = file;
         endBlock = block;
         strings = [];
-        var reader = new WaWPs3AssetReplay(zone, file, block, blockLimit);
+        menuList = null;
+        var reader = new WaWPs3AssetReplay(zone, file, block, blockLimit, collectMenus);
         bool success = type switch
         {
             CoD5AssetTypePS3.physpreset => reader.PhysicsPreset(),
             CoD5AssetTypePS3.physconstraints => reader.PhysicsConstraints(),
             CoD5AssetTypePS3.menufile => reader.MenuList(),
-            CoD5AssetTypePS3.menu => reader.Menu(),
+            CoD5AssetTypePS3.menu => reader.StandaloneMenu(),
             CoD5AssetTypePS3.fx => reader.Effect(),
             CoD5AssetTypePS3.impactfx => reader.ImpactEffects(),
             CoD5AssetTypePS3.xanim => reader.Animation(),
@@ -55,6 +61,7 @@ internal ref partial struct WaWPs3AssetReplay
         endFile = reader._file;
         endBlock = reader._block;
         strings = reader._strings;
+        menuList = reader._menuList;
         return true;
     }
 
@@ -65,45 +72,72 @@ internal ref partial struct WaWPs3AssetReplay
     {
         if (!Take(0x0C, out int header) || !XString(Word(header)))
             return false;
-        if (Word(header + 8) == 0)
-            return true;
-        if (!Array(Word(header + 4), 4, out int pointers, out int end))
+        uint count = Word(header + 4);
+        if (count > int.MaxValue)
             return false;
-        for (int item = pointers; item < end; item += 4)
+        int headerEnd = _file;
+        List<WaWMenuSlot>? menus = _collectMenus ? [] : null;
+        if (Word(header + 8) != 0)
         {
-            uint pointer = Word(item);
-            if (pointer >= Insert && (!ReserveAlias(pointer) || !Menu()))
+            int blockStart = (_block + 3) & ~3;
+            if (!Array(count, 4, out int pointers, out int end))
                 return false;
+            for (int field = pointers; field < end; field += 4)
+            {
+                uint pointer = Word(field);
+                WaWMenu? menu = null;
+                if (pointer >= Insert && (!ReserveAlias(pointer) || !Menu(out menu)))
+                    return false;
+                menus?.Add(new WaWMenuSlot(blockStart + field - pointers, pointer, menu));
+            }
         }
+        if (menus != null)
+            _menuList = new WaWMenuList((int)count, headerEnd, menus.AsReadOnly());
         return true;
     }
 
-    private bool Menu()
+    private bool StandaloneMenu()
     {
-        if (!Take(0x138, out int header) || !Window(header) ||
+        if (!Menu(out var menu))
+            return false;
+        if (menu != null)
+            _menuList = new WaWMenuList(1, menu.StartOffset + 0x138, [new WaWMenuSlot(-1, Inline, menu)]);
+        return true;
+    }
+
+    private bool Menu(out WaWMenu? menu)
+    {
+        menu = null;
+        if (!Take(0x138, out int header) || !Window(header, out var name) ||
             !Strings(header, [0xA8, 0xDC, 0xE0, 0xE4, 0xE8]) ||
             !KeyHandlers(Word(header + 0xEC)) || !Statement(header + 0xF0) ||
             !Strings(header, [0xF8, 0xFC]) ||
             !Statement(header + 0x124) || !Statement(header + 0x12C))
             return false;
 
-        if (Word(header + 0x134) == 0)
-            return true;
-        if (!Array(Word(header + 0xB0), 4, out int pointers, out int end))
-            return false;
-        for (int item = pointers; item < end; item += 4)
-            if (Word(item) != 0 && !MenuItem())
+        List<WaWMenuItem>? items = _collectMenus ? [] : null;
+        if (Word(header + 0x134) != 0)
+        {
+            if (!Array(Word(header + 0xB0), 4, out int pointers, out int end))
                 return false;
+            for (int field = pointers; field < end; field += 4)
+                if (Word(field) != 0 && !MenuItem((field - pointers) / 4, items))
+                    return false;
+        }
+        if (items != null)
+            menu = new WaWMenu(header, _file, name, items.AsReadOnly());
         return true;
     }
 
-    private bool Window(int header) =>
-        Strings(header, [0, 0x34]) && MaterialPointer(Word(header + 0xA4));
+    private bool Window(int header, out WaWMenuText name) =>
+        MenuText(Word(header), out name) && XString(Word(header + 0x34)) &&
+        MaterialPointer(Word(header + 0xA4));
 
-    private bool MenuItem()
+    private bool MenuItem(int slot, List<WaWMenuItem>? items)
     {
-        if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header) ||
-            !Strings(header, [0x134, 0x140, 0x144, 0x148, 0x14C, 0x150, 0x154, 0x158,
+        if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header, out var name) ||
+            !MenuText(Word(header + 0x134), out var text) ||
+            !Strings(header, [0x140, 0x144, 0x148, 0x14C, 0x150, 0x154, 0x158,
                 0x15C, 0x160, 0x164, 0x168]) ||
             !KeyHandlers(Word(header + 0x16C)) || !XString(Word(header + 0x170)) ||
             !SoundPointer(Word(header + 0x178)) ||
@@ -112,6 +146,18 @@ internal ref partial struct WaWPs3AssetReplay
         for (int field = 0x198; field <= 0x1D0; field += 8)
             if (!Statement(header + field))
                 return false;
+        items?.Add(new WaWMenuItem(slot, header, name, text));
+        return true;
+    }
+
+    private bool MenuText(uint pointer, out WaWMenuText text)
+    {
+        int start = _file;
+        text = new WaWMenuText(pointer, -1, 0);
+        if (!XString(pointer))
+            return false;
+        if (pointer == Inline)
+            text = new WaWMenuText(pointer, start, _file - start - 1);
         return true;
     }
 

@@ -132,6 +132,7 @@ namespace Call_of_Duty_FastFile_Editor
         // Visual menu UI (replaces the old text decompiler dump): a layout preview + a properties grid.
         private UI.MenuPreviewControl? _menuPreview;
         private DataGridView? _menuPropsGrid;
+        private ComboBox? _menuItemSelector;
         private bool _menuPreviewUiBuilt;
 
         /// <summary>
@@ -2219,6 +2220,15 @@ namespace Call_of_Duty_FastFile_Editor
             //   - N > 1 menus          → "name (N menus)" parent + one child per parsed menu
             foreach (var menuList in _menuLists)
             {
+                if (menuList.HasVerifiedRanges)
+                {
+                    var file = new TreeNode(menuList.Name) { Tag = menuList };
+                    foreach (var menu in menuList.Menus)
+                        file.Nodes.Add(new TreeNode(menu.ReferenceTarget is { } target ? $"{target} (reference)"
+                            : MenuHasParserPlaceholderName(menu) ? "Unnamed menu" : menu.Name) { Tag = menu });
+                    menuFilesTreeView.Nodes.Add(file);
+                    continue;
+                }
                 bool isSingleMenu = menuList.MenuCount == 1;
                 bool firstParsed = menuList.Menus.Count > 0;
                 bool firstHasParseFailureName = firstParsed && MenuHasParserPlaceholderName(menuList.Menus[0]);
@@ -2251,9 +2261,16 @@ namespace Call_of_Duty_FastFile_Editor
                 }
             }
 
-            menuFilesTreeView.ExpandAll();
             if (menuFilesTreeView.Nodes.Count > 0)
-                menuFilesTreeView.SelectedNode = menuFilesTreeView.Nodes[0];
+            {
+                var first = menuFilesTreeView.Nodes.Cast<TreeNode>()
+                    .FirstOrDefault(node => node.Tag is MenuDef || node.Nodes.Count > 0) ?? menuFilesTreeView.Nodes[0];
+                first.Expand();
+                var selected = first.Nodes.Count > 0 ? first.Nodes[0] : first;
+                menuFilesTreeView.SelectedNode = selected;
+                if (_selectedMenuDef == null && _selectedMenuList == null)
+                    MenuFilesTreeView_AfterSelect(menuFilesTreeView, new TreeViewEventArgs(selected));
+            }
         }
 
         /// <summary>
@@ -2303,14 +2320,30 @@ namespace Call_of_Duty_FastFile_Editor
             };
             _menuPropsGrid.CellEndEdit += MenuPropsGrid_CellEndEdit;
             rightSplit.Panel2.Controls.Add(_menuPropsGrid);
+            _menuItemSelector = new ComboBox
+            {
+                AccessibleName = "Menu item",
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Dock = DockStyle.Top,
+                Visible = false
+            };
+            _menuItemSelector.SelectedIndexChanged += (_, _) =>
+            {
+                int index = _menuItemSelector.SelectedIndex - 1;
+                var menu = _menuPreview.Menu;
+                _menuPreview.SelectItem(menu != null && index >= 0 && index < menu.Items.Count ? menu.Items[index] : null);
+            };
+            rightSplit.Panel2.Controls.Add(_menuItemSelector);
 
             menuFilesSplitContainer.Panel2.Controls.Add(rightSplit);
             // Give the preview the larger share once the control has a real height.
             void SetSplit(object? s, EventArgs e)
             {
-                if (rightSplit.Height > 60)
+                int maxDistance = rightSplit.Height - rightSplit.SplitterWidth - rightSplit.Panel2MinSize;
+                if (maxDistance >= rightSplit.Panel1MinSize)
                 {
-                    rightSplit.SplitterDistance = (int)(rightSplit.Height * 0.62);
+                    rightSplit.SplitterDistance = Math.Clamp((int)(rightSplit.Height * 0.62),
+                        rightSplit.Panel1MinSize, maxDistance);
                     rightSplit.SizeChanged -= SetSplit;
                 }
             }
@@ -2326,28 +2359,43 @@ namespace Call_of_Duty_FastFile_Editor
 
             if (e.Node?.Tag is MenuDef menu)
             {
-                if (e.Node.Parent?.Tag is MenuList parentList)
-                    _selectedMenuList = parentList;
+                _selectedMenuList = e.Node.Parent?.Tag as MenuList;
                 _selectedMenuDef = menu;
 
-                _menuPreview.Menu = menu;
+                var definition = menu.ReferenceTarget is { } target
+                    ? _menuLists.Where(list => list.HasVerifiedRanges).SelectMany(list => list.Menus)
+                        .FirstOrDefault(candidate => candidate.ReferenceTarget == null &&
+                            string.Equals(candidate.Name, target, StringComparison.OrdinalIgnoreCase))
+                    : menu;
+                _menuPreview.ShowMenu(definition, definition == null ? "The referenced menu definition is outside this FastFile." : null);
+                PopulateMenuItemSelector(definition);
                 PopulateMenuProps(menu);
 
-                selectedItemStatusLabel.Text = $"Menu: {menu.Name}";
+                selectedItemStatusLabel.Text = menu.ReferenceTarget is { } reference ? $"Menu reference: {reference}" : $"Menu: {menu.Name}";
                 selectedItemStatusLabel.Visible = true;
-                selectedFileMaxSizeStatusLabel.Text = $"Items: {menu.Items?.Count ?? 0}";
-                selectedFileMaxSizeStatusLabel.Visible = true;
+                selectedFileMaxSizeStatusLabel.Text = definition == null ? "" : $"Items: {definition.ItemCount}";
+                selectedFileMaxSizeStatusLabel.Visible = definition != null;
             }
             else if (e.Node?.Tag is MenuList menuList)
             {
                 _selectedMenuList = menuList;
                 _selectedMenuDef = null;
                 _menuPreview.Menu = null;
+                PopulateMenuItemSelector(null);
 
                 _menuPropsGrid!.Rows.Clear();
-                AddPropRow("Menu File", menuList.Name);
-                AddPropRow("Menus", menuList.MenuCount.ToString());
-                AddPropRow("", "Select a menu to preview its layout.");
+                AddPropRow("Menu file", menuList.Name);
+                AddPropRow("Menu slots", menuList.MenuCount.ToString());
+                if (menuList.HasVerifiedRanges)
+                {
+                    AddPropRow("Zone range", $"0x{menuList.StartOfFileHeader:X}–0x{menuList.DataEndOffset:X} (end exclusive)");
+                    if (menuList.Menus.Count < menuList.MenuCount)
+                        AddPropRow("Empty or unresolved slots", (menuList.MenuCount - menuList.Menus.Count).ToString());
+                }
+                else
+                {
+                    AddPropRow("Menus located", menuList.Menus.Count.ToString());
+                }
 
                 selectedItemStatusLabel.Text = $"MenuList: {menuList.Name}";
                 selectedItemStatusLabel.Visible = true;
@@ -2359,17 +2407,42 @@ namespace Call_of_Duty_FastFile_Editor
                 _selectedMenuList = null;
                 _selectedMenuDef = null;
                 _menuPreview.Menu = null;
+                PopulateMenuItemSelector(null);
                 _menuPropsGrid?.Rows.Clear();
             }
         }
 
         private void MenuPreview_SelectionChanged(object? sender, EventArgs e)
         {
-            // Clicking an item box shows that item's properties; clicking empty space returns to the menu.
+            if (_menuItemSelector is { Visible: true } && _menuPreview?.Menu is { } previewMenu)
+            {
+                int index = _menuPreview.SelectedItem is ItemDef selected ? previewMenu.Items.IndexOf(selected) + 1 : 0;
+                if (_menuItemSelector.SelectedIndex != index)
+                    _menuItemSelector.SelectedIndex = index;
+            }
             if (_menuPreview?.SelectedItem is ItemDef item)
                 PopulateItemProps(item);
             else if (_selectedMenuDef != null)
                 PopulateMenuProps(_selectedMenuDef);
+        }
+
+        private void PopulateMenuItemSelector(MenuDef? menu)
+        {
+            if (_menuItemSelector == null)
+                return;
+            _menuItemSelector.Items.Clear();
+            _menuItemSelector.Visible = menu?.Items.Count > 0;
+            if (menu == null || menu.Items.Count == 0)
+                return;
+            _menuItemSelector.Items.Add("Menu properties");
+            for (int i = 0; i < menu.Items.Count; i++)
+            {
+                var item = menu.Items[i];
+                string name = !string.IsNullOrEmpty(item.Window?.Name) ? item.Window.Name
+                    : !string.IsNullOrEmpty(item.Text) ? item.Text : ((ItemType)item.Type).ToString();
+                _menuItemSelector.Items.Add($"{(item.SlotIndex ?? i) + 1}. {name}");
+            }
+            _menuItemSelector.SelectedIndex = 0;
         }
 
         private void AddPropRow(string prop, string value, Color? swatch = null)
@@ -2388,9 +2461,21 @@ namespace Call_of_Duty_FastFile_Editor
         {
             if (_menuPropsGrid == null) return;
             _menuPropsGrid.Rows.Clear();
-            AddPropRow("name", string.IsNullOrEmpty(menu.Name) ? "(unnamed)" : menu.Name);
-            AddPropRow("itemCount", menu.ItemCount.ToString());
-            AddPropRow("offset", $"0x{menu.StartOffset:X}");
+            if (menu.ReferenceTarget is { } target)
+            {
+                AddPropRow("Name", target);
+                AddPropRow("Entry", "Named menu reference");
+                AddPropRow("Definition", _menuPreview?.Menu == null ? "Outside this FastFile" : $"Zone offset 0x{_menuPreview.Menu.StartOffset:X}");
+                AddPropRow("Reference offset", $"0x{menu.StartOffset:X}");
+                return;
+            }
+            AddPropRow("Name", MenuHasParserPlaceholderName(menu) ? "Unnamed menu" : menu.Name);
+            AddPropRow("Item slots", menu.ItemCount.ToString());
+            if (menu.ItemCount != menu.Items.Count)
+                AddPropRow("Items available", menu.Items.Count.ToString());
+            AddPropRow("Zone offset", $"0x{menu.StartOffset:X}");
+            if (_selectedMenuList?.HasVerifiedRanges == true)
+                AddPropRow("Zone end", $"0x{menu.EndOffset:X} (exclusive)");
 
             // EditableValues carry the menu's rect + 5 colors (parsed with their zone offsets). These
             // rows are editable — committing a change writes it back to the zone at the value's offset.
@@ -2398,6 +2483,8 @@ namespace Call_of_Duty_FastFile_Editor
             {
                 foreach (var v in menu.EditableValues)
                 {
+                    if (string.Equals(v.Name, "itemCount", StringComparison.OrdinalIgnoreCase))
+                        continue;
                     Color? swatch = v.Type == MenuValueType.Color ? ColorFromFloats(v.FloatValues) : null;
                     AddEditableRow(v, swatch);
                 }
@@ -2458,7 +2545,8 @@ namespace Call_of_Duty_FastFile_Editor
             if (_menuPropsGrid == null) return;
             _menuPropsGrid.Rows.Clear();
             string typeName = Enum.IsDefined(typeof(ItemType), item.Type) ? ((ItemType)item.Type).ToString() : $"type {item.Type}";
-            AddPropRow("(item)", typeName);
+            AddPropRow("Item type", typeName);
+            if (item.StartOffset is int offset) AddPropRow("Zone offset", $"0x{offset:X}");
             if (!string.IsNullOrEmpty(item.Window?.Name)) AddPropRow("name", item.Window!.Name);
             if (!string.IsNullOrEmpty(item.Text)) AddPropRow("text", item.Text);
             if (!string.IsNullOrEmpty(item.Dvar)) AddPropRow("dvar", item.Dvar);
@@ -2466,6 +2554,8 @@ namespace Call_of_Duty_FastFile_Editor
             if (!string.IsNullOrEmpty(item.EnableDvar)) AddPropRow("enableDvar", item.EnableDvar);
             if (item.Window?.Rect is RectDef r)
                 AddPropRow("rect", $"{r.X:0.#}, {r.Y:0.#}, {r.W:0.#}, {r.H:0.#}");
+            if (item.StartOffset.HasValue && item.Window?.RectClient is RectDef client)
+                AddPropRow("rectClient", $"{client.X:0.#}, {client.Y:0.#}, {client.W:0.#}, {client.H:0.#}");
         }
 
         private static Color ColorFromFloats(float[]? c)

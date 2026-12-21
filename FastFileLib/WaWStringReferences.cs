@@ -9,6 +9,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
 {
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
+    public WaWMenuList? MenuList { get; init; }
 }
 
 /// <summary>Maps shared WaW XStrings by replaying known block-4 allocations from the zone prefix.</summary>
@@ -63,6 +64,14 @@ public sealed class WaWStringReferences
         offset = location.Offset;
         bytes = _zone.AsMemory(offset, location.Length);
         return true;
+    }
+
+    public string? ReadMenuText(WaWMenuText text)
+    {
+        if (text.Pointer == InlinePointer && text.InlineOffset >= 0 && text.InlineLength >= 0 &&
+            text.InlineOffset <= _zone.Length - text.InlineLength)
+            return Encoding.Latin1.GetString(_zone, text.InlineOffset, text.InlineLength);
+        return TryResolve(text.Pointer, out _, out var bytes) ? Encoding.Latin1.GetString(bytes.Span) : null;
     }
 
     public static IReadOnlyList<WaWStringTable> Resolve(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables)
@@ -137,6 +146,7 @@ public sealed class WaWStringReferences
             uint type = ReadWord(zone, record);
             uint namePointer = 0;
             string? assetName = null;
+            WaWMenuList? menuList = null;
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
@@ -229,7 +239,8 @@ public sealed class WaWStringReferences
                 blockCursor = techSet.EndBlockOffset;
             }
             else if (!isXbox360 && WaWPs3AssetReplay.TryWalk(zone, (CoD5AssetTypePS3)type,
-                fileCursor, blockCursor, (int)blockSize, out int endFile, out int endBlock, out var inlineNames))
+                fileCursor, blockCursor, (int)blockSize, assetRanges != null,
+                out int endFile, out int endBlock, out var inlineNames, out menuList))
             {
                 foreach (var name in inlineNames)
                     AddTechSetString(name);
@@ -256,7 +267,7 @@ public sealed class WaWStringReferences
             {
                 if (namePointer is not (0 or InlinePointer))
                     (packedNames ??= []).Add((assetRanges.Count, namePointer));
-                assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor) { Name = assetName });
+                assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor) { Name = assetName, MenuList = menuList });
             }
             replayedAssetCount++;
             replayEndOffset = fileCursor;
@@ -272,12 +283,71 @@ public sealed class WaWStringReferences
                     : range with { UnresolvedNamePointer = pointer };
             }
         }
+        if (assetRanges != null)
+            ResolveMenuSlots(assetRanges);
         return strings;
 
         void AddTechSetString(WaWTechSetString? value)
         {
             if (value is { } text)
                 strings.Add(text.BlockOffset, (text.FileOffset, text.Length));
+        }
+    }
+
+    private static void ResolveMenuSlots(List<WaWAssetRange> ranges)
+    {
+        var slots = new Dictionary<int, WaWMenuSlot>();
+        foreach (var range in ranges)
+            if (range.MenuList is { } menuList)
+                foreach (var slot in menuList.Slots)
+                    if (slot.BlockOffset >= 0)
+                        slots.Add(slot.BlockOffset, slot);
+
+        var resolved = new Dictionary<int, WaWMenu?>();
+        var visited = new List<int>();
+        for (int i = 0; i < ranges.Count; i++)
+        {
+            var range = ranges[i];
+            if (range.MenuList is not { } menuList)
+                continue;
+            WaWMenuSlot[]? updated = null;
+            for (int index = 0; index < menuList.Slots.Count; index++)
+            {
+                var slot = menuList.Slots[index];
+                if (slot.Menu != null || slot.Pointer == 0)
+                    continue;
+                var menu = Resolve(slot);
+                if (menu == null)
+                    continue;
+                updated ??= menuList.Slots.ToArray();
+                updated[index] = slot with { Menu = menu };
+            }
+            if (updated != null)
+                ranges[i] = range with { MenuList = menuList with { Slots = Array.AsReadOnly(updated) } };
+        }
+
+        WaWMenu? Resolve(WaWMenuSlot slot)
+        {
+            visited.Clear();
+            while (slot.Menu == null)
+            {
+                if (resolved.TryGetValue(slot.BlockOffset, out var cached))
+                {
+                    slot = slot with { Menu = cached };
+                    break;
+                }
+                // Cache an empty result before following the next slot to stop cycles.
+                resolved.Add(slot.BlockOffset, null);
+                visited.Add(slot.BlockOffset);
+                uint pointer = slot.Pointer - 1;
+                if (pointer >> 29 != StringBlock ||
+                    !slots.TryGetValue((int)(pointer & BlockOffsetMask), out var target))
+                    break;
+                slot = target;
+            }
+            foreach (int offset in visited)
+                resolved[offset] = slot.Menu;
+            return slot.Menu;
         }
     }
 

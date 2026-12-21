@@ -1,0 +1,11 @@
+namespace FastFileLib;
+
+public readonly record struct WaWMenuText(uint Pointer, int InlineOffset, int InlineLength);
+
+public sealed record WaWMenuItem(int Slot, int Offset, WaWMenuText Name, WaWMenuText Text);
+
+public sealed record WaWMenu(int StartOffset, int EndOffset, WaWMenuText Name, IReadOnlyList<WaWMenuItem> Items);
+
+public readonly record struct WaWMenuSlot(int BlockOffset, uint Pointer, WaWMenu? Menu);
+
+public sealed record WaWMenuList(int DeclaredCount, int HeaderEndOffset, IReadOnlyList<WaWMenuSlot> Slots);

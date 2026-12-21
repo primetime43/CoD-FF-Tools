@@ -362,6 +362,46 @@ public class WaWStringTableTests
     }
 
     [Fact]
+    public void ReplayMenus_ResolvesPackedMenuSlotsAndReadsItemsAtTheirActualOffsets()
+    {
+        var prefix = new byte[0x3C];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 1);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 0x17);
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        var menuList = new byte[0x0C];
+        WriteWord(menuList, 0, uint.MaxValue);
+        WriteWord(menuList, 4, 3);
+        WriteWord(menuList, 8, uint.MaxValue);
+        var slots = new byte[12];
+        WriteWord(slots, 0, uint.MaxValue);
+        WriteWord(slots, 4, 0x80000011);
+        var menu = new byte[0x138];
+        WriteWord(menu, 0, uint.MaxValue);
+        WriteWord(menu, 0xB0, 1);
+        WriteWord(menu, 0x134, uint.MaxValue);
+        byte[] itemPointer = [0xFF, 0xFF, 0xFF, 0xFF];
+        var item = new byte[0x1D8];
+        WriteWord(item, 0x134, uint.MaxValue);
+        byte[] zone = [.. prefix, .. menuList, .. "list\0"u8, .. slots, .. menu, .. "menu\0"u8,
+            .. itemPointer, .. item, .. "Button text\0"u8];
+
+        var replay = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        var parsed = Assert.Single(replay.AssetRanges).MenuList!;
+        Assert.Equal(3, parsed.DeclaredCount);
+        var first = Assert.IsType<WaWMenu>(parsed.Slots[0].Menu);
+        Assert.Same(first, parsed.Slots[1].Menu);
+        Assert.Null(parsed.Slots[2].Menu);
+        Assert.Equal("menu", replay.ReadMenuText(first.Name));
+        var parsedItem = Assert.Single(first.Items);
+        Assert.Equal(prefix.Length + menuList.Length + 5 + slots.Length + menu.Length + 5 + itemPointer.Length, parsedItem.Offset);
+        Assert.Equal("Button text", replay.ReadMenuText(parsedItem.Text));
+        Assert.Equal(zone.Length, first.EndOffset);
+        Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
+    }
+
+    [Fact]
     public void SharedReferences_FollowPs3MenuItemsAndEffectElements()
     {
         var prefix = new byte[0x4C];

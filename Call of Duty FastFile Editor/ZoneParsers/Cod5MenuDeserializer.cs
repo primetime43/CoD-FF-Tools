@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Text;
 using Call_of_Duty_FastFile_Editor.Models;
+using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.ZoneParsers
 {
@@ -66,11 +67,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
     ///     itemDef_s **items;         // +0x134
     ///   };                           // end 0x138
     ///
-    /// The inline data layout (CoD5 source code is not in OAT, so the ordering below is
-    /// empirically derived from the first ui.ff menu in the WaW UI zone — see
-    /// `MenuListParser` callers). We only need to scan far enough to find the next
-    /// menuDef_t's windowDef_t signature; once we hit that, we stop. Items are NOT
-    /// recursively walked yet (TODO if a use case demands editable item content).
+    /// PS3 zone replay supplies exact menu and item boundaries. The legacy scan uses
+    /// the same fixed fields for other platforms and for records beyond PS3 replay.
     /// </summary>
     public class Cod5MenuDeserializer
     {
@@ -210,7 +208,16 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         /// next menu's windowDef_t signature. Returns null if the binary at the current position
         /// doesn't look like a menuDef_t (window.name ptr isn't 0 or 0xFFFFFFFF).
         /// </summary>
-        public MenuDef ReadMenuDef(int menuIndex, int nextStopOffset)
+        public MenuDef ReadMenuDef(int menuIndex, int nextStopOffset) =>
+            ReadMenuDef(menuIndex, nextStopOffset, null, null);
+
+        internal MenuDef ReadVerifiedMenu(WaWMenu source, WaWStringReferences resolver)
+        {
+            _pos = source.StartOffset;
+            return ReadMenuDef(0, source.EndOffset, source, resolver);
+        }
+
+        private MenuDef ReadMenuDef(int menuIndex, int nextStopOffset, WaWMenu? source, WaWStringReferences? resolver)
         {
             int menuStart = _pos;
             if (menuStart + MenuDefSize > _data.Length)
@@ -226,7 +233,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             // is not a menu — return null so the caller can advance and try the next byte.
             // This is what catches the old "menu #1 [536870946 items]" garbage: 536870946 is
             // an ASCII fragment ("\x20\x00\x00\x22"), not a valid item count.
-            if (!FitsMenuDefStruct(_data, menuStart, _isBigEndian, _isPC, out string failReason))
+            if (source == null && !FitsMenuDefStruct(_data, menuStart, _isBigEndian, _isPC, out string failReason))
             {
                 Debug.WriteLine($"[Cod5MenuDeserializer] menu[{menuIndex}] @ 0x{menuStart:X}: not a menuDef_t — {failReason}");
                 return null;
@@ -270,34 +277,39 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             menu.FadeAmount   = ReadF32(menuStart + o.FadeAmount);
             menu.FadeInAmount = ReadF32(menuStart + o.FadeInAmount);
             menu.BlurRadius   = ReadF32(menuStart + o.BlurRadius);
-            uint onOpenPtr           = ReadU32(menuStart + o.OnOpen);
-            uint onFocusPtr          = ReadU32(menuStart + o.OnFocus);
-            uint onClosePtr          = ReadU32(menuStart + o.OnClose);
-            uint onESCPtr            = ReadU32(menuStart + o.OnESC);
-            uint onKeyPtr            = ReadU32(menuStart + o.OnKey);
-            uint allowedBindingPtr   = ReadU32(menuStart + o.AllowedBinding);
-            uint soundNamePtr        = ReadU32(menuStart + o.SoundName);
             menu.ImageTrack          = ReadI32(menuStart + o.ImageTrack);
             menu.FocusColor          = ReadColor(menuStart + o.FocusColor);
             menu.Window.DisableColor = ReadColor(menuStart + o.DisableColor);
-            uint itemsPtr            = ReadU32(menuStart + o.Items);
 
             int binaryEnd = menuStart + MenuDefSize;
             _pos = binaryEnd;
 
-            // === inline data ===
-            // We only read window.name (when inline) — it's the one field we surface in the
-            // tree label. We do NOT walk event handlers, statements, items[] etc. because
-            // doing so requires knowing the OAT-spec load order for WaW, which we don't have
-            // (only the struct sizes from codresearch.dev). Any over- or under-read of inline
-            // data mis-aligns the cursor and causes the next-menu scan to skip real menus.
-            //
-            // The scanner (FindNextCod5MenuStart, called by MenuListParser) is what advances
-            // past each menu's variable-size payload — it just byte-walks the zone looking
-            // for the next position that FitsMenuDefStruct. Trusting the strict struct check
-            // at every byte gives us all menus reliably without depending on inline-walk
-            // precision.
-            if (IsInline(namePtr))
+            if (source != null && resolver != null)
+            {
+                menu.Window.Name = resolver.ReadMenuText(source.Name) ?? string.Empty;
+                if (menu.Window.Name.Length > 1 && menu.Window.Name[0] == ',')
+                    menu.ReferenceTarget = menu.Window.Name[1..];
+                foreach (var item in source.Items)
+                {
+                    menu.Items.Add(new ItemDef
+                    {
+                        SlotIndex = item.Slot,
+                        StartOffset = item.Offset,
+                        Type = ReadI32(item.Offset + 0x108),
+                        Text = resolver.ReadMenuText(item.Text) ?? string.Empty,
+                        Window = new WindowDef
+                        {
+                            Name = resolver.ReadMenuText(item.Name) ?? string.Empty,
+                            Rect = ReadRect(item.Offset + 0x04),
+                            RectClient = ReadRect(item.Offset + 0x1C),
+                            Border = ReadI32(item.Offset + 0x3C),
+                            BorderSize = ReadF32(item.Offset + 0x48)
+                        }
+                    });
+                }
+                _pos = source.EndOffset;
+            }
+            else if (IsInline(namePtr))
             {
                 string n = ReadInlineStringSafe(nextStopOffset);
                 // A garbage inline name string (non-identifier chars) doesn't invalidate the
@@ -308,7 +320,13 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 menu.Window.Name = IsPlausibleMenuName(n) ? n : null;
             }
 
-            // Editable values (offsets within binary) — exposed to the decompiler for inline editing
+            if (menu.ReferenceTarget != null)
+            {
+                menu.EndOffset = _pos;
+                return menu;
+            }
+
+            // Editable values point to fixed fields within the menu definition.
             menu.EditableValues.Add(MenuValue.CreateRect("rect",
                 menu.Window.Rect.X, menu.Window.Rect.Y, menu.Window.Rect.W, menu.Window.Rect.H,
                 menuStart + 0x04));
@@ -318,7 +336,6 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             menu.EditableValues.Add(MenuValue.CreateColor("outlineColor", menu.Window.OutlineColor, menuStart + o.OutlineColor));
             menu.EditableValues.Add(MenuValue.CreateColor("focusColor",   menu.FocusColor,          menuStart + o.FocusColor));
             menu.EditableValues.Add(MenuValue.CreateColor("disableColor", menu.Window.DisableColor, menuStart + o.DisableColor));
-            menu.EditableValues.Add(MenuValue.CreateInt("itemCount", menu.ItemCount, menuStart + o.ItemCount));
             menu.EditableValues.Add(MenuValue.CreateInt("fullScreen", menu.Fullscreen, menuStart + o.FullScreen));
 
             menu.EndOffset = _pos;

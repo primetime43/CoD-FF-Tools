@@ -21,6 +21,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private const float VirtualH = 480f;
 
         private MenuDef? _menu;
+        private string? _emptyMessage;
         private readonly List<(ItemDef Item, RectangleF Bounds)> _hitBoxes = new();
 
         /// <summary>Raised when the selected item changes (null = the menu itself / empty area).</summary>
@@ -35,15 +36,27 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         public ItemDef? SelectedItem { get; private set; }
 
+        public void SelectItem(ItemDef? item)
+        {
+            if (ReferenceEquals(item, SelectedItem))
+                return;
+            SelectedItem = item;
+            Invalidate();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+
         public MenuDef? Menu
         {
             get => _menu;
-            set
-            {
-                _menu = value;
-                SelectedItem = null;
-                Invalidate();
-            }
+            set => ShowMenu(value);
+        }
+
+        public void ShowMenu(MenuDef? menu, string? emptyMessage = null)
+        {
+            _menu = menu;
+            _emptyMessage = emptyMessage;
+            SelectedItem = null;
+            Invalidate();
         }
 
         // Type → fill color, so the layout reads at a glance.
@@ -86,6 +99,40 @@ namespace Call_of_Duty_FastFile_Editor.UI
             return new RectangleF(x, y, w, h);
         }
 
+        private static RectangleF ResolveWaWRect(RectDef client, WindowDef menu, WindowDef item, RectangleF gameWindow)
+        {
+            var menuRect = menu.Rect;
+            float inset = (menu.Border == 0 ? 0 : menu.BorderSize) + (item.Border == 0 ? 0 : item.BorderSize);
+            float x = client.X + menuRect.X + inset;
+            float y = client.Y + menuRect.Y + inset;
+            float width = client.W;
+            float height = client.H;
+            bool inheritAlignment = client.HorzAlign == 0 && client.VertAlign == 0;
+            switch (inheritAlignment ? menuRect.HorzAlign : client.HorzAlign)
+            {
+                case 2: x += VirtualW / 2; break;
+                case 3: x += VirtualW; break;
+                case 4:
+                    float scale = gameWindow.Width / VirtualW;
+                    x = gameWindow.Left + x * scale;
+                    width *= scale;
+                    break;
+            }
+            switch (inheritAlignment ? menuRect.VertAlign : client.VertAlign)
+            {
+                case 2: y += VirtualH / 2; break;
+                case 3: y += VirtualH; break;
+                case 4:
+                    float scale = gameWindow.Height / VirtualH;
+                    y = gameWindow.Top + y * scale;
+                    height *= scale;
+                    break;
+            }
+            if (width < 0) { x += width; width = -width; }
+            if (height < 0) { y += height; height = -height; }
+            return new RectangleF(x, y, width, height);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -96,8 +143,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
             if (_menu == null)
             {
-                TextRenderer.DrawText(g, "Select a menu to preview its layout.", Font, ClientRectangle,
-                    Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, _emptyMessage ?? "Select a menu to preview its layout.", Font, ClientRectangle,
+                    Color.Silver, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
                 return;
             }
 
@@ -117,8 +164,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var resolved = new List<(ItemDef Item, RectangleF VR, bool Bg)>();
             foreach (var item in items)
             {
-                if (item.Window?.Rect is not RectDef rd) continue;
-                var vr = ResolveRect(rd);
+                if (item.Window?.Rect is not RectDef rect)
+                    continue;
+                var vr = item.StartOffset.HasValue && item.Window.RectClient is { } client && _menu.Window?.Rect != null
+                    ? ResolveWaWRect(client, _menu.Window, item.Window, gameWindow)
+                    : ResolveRect(rect);
+                if (!float.IsFinite(vr.X) || !float.IsFinite(vr.Y) ||
+                    !float.IsFinite(vr.Width) || !float.IsFinite(vr.Height))
+                    continue;
                 if (vr.Width <= 0.5f || vr.Height <= 0.5f) { vr.Width = 18; vr.Height = 12; }
                 bool oversized = vr.Width >= gameW * 0.97f
                     || vr.Height >= VirtualH * 0.97f
@@ -147,7 +200,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 g.FillRectangle(bg, window);
             using (var pen = new Pen(Color.FromArgb(120, 120, 132)))
                 g.DrawRectangle(pen, window.X, window.Y, window.Width, window.Height);
-            TextRenderer.DrawText(g, "16:9 game window", Font,
+            TextRenderer.DrawText(g, "Static layout · 16:9", Font,
                 new Point((int)window.X + 4, (int)(window.Bottom - 18)), Color.FromArgb(120, 120, 132));
 
             // 640×480 4:3 safe-area reference (dotted), centered in the window.
@@ -161,6 +214,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             using var labelBrush = new SolidBrush(Color.White);
             using var labelFormat = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
 
+            var labels = new List<(string Text, RectangleF Bounds, bool Selected)>();
             foreach (var (item, vr, isBackground) in resolved)
             {
                 var box = Map(vr);
@@ -183,20 +237,28 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 using (var pen = new Pen(selected ? Color.White : Color.FromArgb(215, color), selected ? 2f : 1f))
                     g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
 
-                string label = !string.IsNullOrEmpty(item.Text) ? item.Text
+                string? label = !string.IsNullOrEmpty(item.Text) ? item.Text
                     : !string.IsNullOrEmpty(item.Window?.Name) ? item.Window!.Name
-                    : ((ItemType)item.Type).ToString();
-                if (box.Width > 26 && box.Height > 10)
+                    : !item.StartOffset.HasValue || selected ? ((ItemType)item.Type).ToString() : null;
+                if (label != null && box.Width > 26 && box.Height > 10)
                 {
-                    // GDI+ DrawString (unlike TextRenderer) honors clipping and stays inside the box.
-                    var textRect = new RectangleF(box.X + 2, box.Y, box.Width - 4, box.Height);
-                    g.DrawString(label, labelFont, labelBrush, textRect, labelFormat);
+                    var textRect = new RectangleF(box.X + 2, box.Y + (box.Height - 11) / 2, box.Width - 4, 11);
+                    labels.Add((label, textRect, selected));
                 }
+            }
+
+            var paintedLabels = new List<RectangleF>();
+            foreach (var (text, textBounds, _) in labels.AsEnumerable().Reverse().OrderByDescending(label => label.Selected))
+            {
+                if (paintedLabels.Any(rect => rect.IntersectsWith(textBounds)))
+                    continue;
+                g.DrawString(text, labelFont, labelBrush, textBounds, labelFormat);
+                paintedLabels.Add(textBounds);
             }
 
             if (resolved.Count == 0)
             {
-                TextRenderer.DrawText(g, "(no items)", Font, Rectangle.Round(screen),
+                TextRenderer.DrawText(g, _menu.ItemCount == 0 ? "No items" : "No item layout available", Font, Rectangle.Round(screen),
                     Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }
@@ -210,12 +272,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 if (_hitBoxes[i].Bounds.Contains(e.Location)) { hit = _hitBoxes[i].Item; break; }
             }
-            if (!ReferenceEquals(hit, SelectedItem))
-            {
-                SelectedItem = hit;
-                Invalidate();
-                SelectionChanged?.Invoke(this, EventArgs.Empty);
-            }
+            SelectItem(hit);
         }
     }
 }

@@ -11,7 +11,7 @@ The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing supp
 | Support Level | Asset Types | What You Can Do |
 |---------------|-------------|-----------------|
 | **Full** | `rawfile`, `localize`, `weapon` | Parse, view, edit, and save changes |
-| **Partial** | `menufile` (MenuList) | Parse menus and surface per-menu rect, 5 colors, itemCount, and window name as editable values. Full menu reconstruction (adding items, retargeting handlers) is not implemented. |
+| **Partial** | `menufile` (MenuList) | Preview supported menu layouts and edit fixed fields such as rectangles and colors. |
 | **View Only** | `stringtable`, `xanim`, `material`, `techset`, `image`, `col_map_sp`, `col_map_mp` | Parse and view content, but cannot edit |
 | **Detected** | All others (xmodel, sound, fx, etc.) | Shows in asset pool list, no parsing/editing |
 

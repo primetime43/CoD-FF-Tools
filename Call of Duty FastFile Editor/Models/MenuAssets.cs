@@ -243,6 +243,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
     /// </summary>
     public class ItemDef
     {
+        public int? SlotIndex { get; set; }
+        public int? StartOffset { get; set; }
         public WindowDef Window { get; set; }
         public RectDef[] TextRect { get; set; }     // 1 on PC, 4 on console
         public int Type { get; set; }
@@ -270,6 +272,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     /// </summary>
     public class MenuDef
     {
+        public string? ReferenceTarget { get; set; }
         public WindowDef Window { get; set; }
         public string Font { get; set; }            // 0xA4 - pointer
         public int Fullscreen { get; set; }         // 0xA8
@@ -331,6 +334,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     {
         public string Name { get; set; }
         public int MenuCount { get; set; }
+        public bool HasVerifiedRanges { get; set; }
         public List<MenuDef> Menus { get; set; }
 
         // Zone parsing info

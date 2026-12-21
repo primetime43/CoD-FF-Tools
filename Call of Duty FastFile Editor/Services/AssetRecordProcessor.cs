@@ -52,6 +52,11 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
             // Zone file data
             byte[] zoneData = openedFastFile.OpenedFastFileZone.Data;
+            var ps3Replay = openedFastFile.IsCod5File && !openedFastFile.IsXbox360 && !openedFastFile.IsPC && !openedFastFile.IsWii
+                ? FastFileLib.WaWStringReferences.Create(zoneData, isXbox360: false, [],
+                    collectTechSets: CountExpectedAssetType(openedFastFile, zoneAssetRecords, 0, gameDefinition.IsTechSetType) > 0,
+                    collectAssetRanges: true)
+                : null;
 
             // Log the starting offset for debugging
             int assetPoolEndOffset = openedFastFile.OpenedFastFileZone.AssetPoolEndOffset;
@@ -164,8 +169,18 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     else if (gameDefinition.IsMenuFileType(assetTypeValue))
                     {
                         // Parse menufile using game-specific parser
-                        MenuList? menuList = gameDefinition.ParseMenuFile(zoneData, startingOffset);
+                        if (ps3Replay != null && i < ps3Replay.AssetRanges.Count &&
+                            ps3Replay.AssetRanges[i] is { MenuList: not null } range &&
+                            range.PoolOffset == zoneAssetRecords[i].AssetPoolRecordOffset)
+                        {
+                            var assetRecord = zoneAssetRecords[i];
+                            assetRecord.AssetRecordEndOffset = range.EndOffset;
+                            zoneAssetRecords[i] = assetRecord;
+                            indexOfLastAssetRecordParsed = i;
+                            continue;
+                        }
 
+                        MenuList? menuList = gameDefinition.ParseMenuFile(zoneData, startingOffset);
                         if (menuList != null)
                         {
                             assetRecordMethod = $"Structure-based ({gameDefinition.ShortName})";
@@ -538,6 +553,12 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     0, gameDefinition.MenuFileAssetType);
                 int alreadyParsedMenuFiles = result.MenuLists.Count;
                 int remainingMenuFiles = expectedMenuFileCount - alreadyParsedMenuFiles;
+                if (ps3Replay != null)
+                {
+                    int verifiedFiles = ps3Replay.AssetRanges.Count(range => range.TypeId == (uint)CoD5AssetTypePS3.menufile);
+                    remainingMenuFiles = expectedMenuFileCount - verifiedFiles - result.MenuLists.Count(list =>
+                        list.StartOfFileHeader >= ps3Replay.ReplayEndOffset);
+                }
 
                 Debug.WriteLine($"[AssetRecordProcessor] Expected {expectedMenuFileCount} menufiles, already parsed {alreadyParsedMenuFiles}, remaining {remainingMenuFiles}");
 
@@ -545,7 +566,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 {
                     // Use pattern matching to find menufiles
                     // Start from asset pool end since menu files can appear anywhere after the pool
-                    int menuFileSearchOffset = openedFastFile.OpenedFastFileZone.AssetPoolEndOffset;
+                    int menuFileSearchOffset = Math.Max(assetPoolEndOffset, ps3Replay?.ReplayEndOffset ?? 0);
                     int menuFilesParsed = 0;
 
                     while (menuFilesParsed < remainingMenuFiles && menuFileSearchOffset < zoneData.Length)
@@ -913,11 +934,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 if (result.StringTables.Count < expected)
                     FindWaWStringTables(zoneData, assetPoolEndOffset, expected, result.StringTables);
 
-                bool collectAssetRanges = !openedFastFile.IsXbox360 && !openedFastFile.IsPC && !openedFastFile.IsWii;
-                bool collectTechSets = collectAssetRanges &&
-                    CountExpectedAssetType(openedFastFile, zoneAssetRecords, 0, gameDefinition.IsTechSetType) > 0;
-                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords,
-                    collectTechSets, collectAssetRanges);
+                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords, ps3Replay);
             }
 
             // Save the updated asset records into the result container.
@@ -926,23 +943,23 @@ namespace Call_of_Duty_FastFile_Editor.Services
         }
 
         private static void ResolveWaWSharedText(byte[] zoneData, bool isXbox360, AssetRecordCollection result,
-            List<ZoneAssetRecord> records, bool collectTechSets, bool collectAssetRanges)
+            List<ZoneAssetRecord> records, FastFileLib.WaWStringReferences? ps3Replay)
         {
             var tables = result.StringTables.Select(table => table.WaWTable!).ToArray();
             bool hasSharedLocalize = result.LocalizedEntries.Any(entry => entry.SharedTextPointer.HasValue);
-            if (!collectAssetRanges && !hasSharedLocalize && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
+            if (ps3Replay == null && !hasSharedLocalize && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
                 return;
 
             int lastLocalizeOffset = hasSharedLocalize ? result.LocalizedEntries.Max(entry => entry.StartOfFileHeader) : -1;
-            var resolver = FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset,
-                collectTechSets, collectAssetRanges);
+            var resolver = ps3Replay ?? FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset);
             result.WaWAssetRanges = resolver.AssetRanges;
-            if (collectAssetRanges)
+            if (ps3Replay != null)
             {
                 result.WaWReplayEndOffset = resolver.ReplayEndOffset;
                 ApplyWaWReplayLocalize(zoneData, resolver, result, records);
+                ApplyWaWReplayMenus(zoneData, resolver, result, records);
             }
-            if (collectTechSets)
+            if (ps3Replay != null && records.Any(record => record.AssetType_COD5 == CoD5AssetTypePS3.techset))
             {
                 var recovered = FastFileLib.WaWTechSetDiscovery.RecoverPs3(zoneData, resolver.TechSets,
                     out var followingFxNames);
@@ -1007,6 +1024,70 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     records[i] = record;
                 }
             }
+        }
+
+        private static void ApplyWaWReplayMenus(byte[] zoneData, FastFileLib.WaWStringReferences resolver,
+            AssetRecordCollection result, List<ZoneAssetRecord> records)
+        {
+            var menus = new List<MenuList>();
+            var modelsByOffset = new Dictionary<int, MenuDef>();
+            var reader = new Cod5MenuDeserializer(zoneData, 0, isBigEndian: true);
+            for (int i = 0; i < resolver.AssetRanges.Count && i < records.Count; i++)
+            {
+                var range = resolver.AssetRanges[i];
+                var record = records[i];
+                if (range.MenuList == null || record.AssetPoolRecordOffset != range.PoolOffset ||
+                    (uint)record.AssetType_COD5 != range.TypeId)
+                    continue;
+
+                var list = ReadWaWMenuList(range, resolver, reader, modelsByOffset);
+                menus.Add(list);
+                list.UpdateAssetRecord(ref record);
+                record.Size = range.EndOffset - range.StartOffset;
+                records[i] = record;
+            }
+
+            if (resolver.ReplayedAssetCount < records.Count)
+            {
+                foreach (var list in result.MenuLists.Where(list => list.StartOfFileHeader >= resolver.ReplayEndOffset))
+                {
+                    // Discovery beyond replay can locate plausible headers but cannot verify edit offsets.
+                    foreach (var menu in list.Menus)
+                        menu.EditableValues.Clear();
+                    menus.Add(list);
+                }
+            }
+            result.MenuLists = menus;
+        }
+
+        private static MenuList ReadWaWMenuList(FastFileLib.WaWAssetRange range,
+            FastFileLib.WaWStringReferences resolver, Cod5MenuDeserializer reader, Dictionary<int, MenuDef> modelsByOffset)
+        {
+            var source = range.MenuList!;
+            bool standalone = range.TypeId == (uint)CoD5AssetTypePS3.menu;
+            var list = new MenuList
+            {
+                Name = range.Name ?? (standalone ? "Unnamed menu" : "Unnamed menu file"),
+                MenuCount = source.DeclaredCount,
+                HasVerifiedRanges = true,
+                StartOfFileHeader = range.StartOffset,
+                EndOfFileHeader = source.HeaderEndOffset,
+                DataStartOffset = source.HeaderEndOffset,
+                DataEndOffset = range.EndOffset,
+                AdditionalData = "Structure-based (COD5)"
+            };
+            foreach (var slot in source.Slots)
+            {
+                if (slot.Menu is not { } menu)
+                    continue;
+                if (!modelsByOffset.TryGetValue(menu.StartOffset, out var model))
+                {
+                    model = reader.ReadVerifiedMenu(menu, resolver);
+                    modelsByOffset.Add(menu.StartOffset, model);
+                }
+                list.Menus.Add(model);
+            }
+            return list;
         }
 
         private static void ApplyWaWReplayLocalize(byte[] zoneData, FastFileLib.WaWStringReferences resolver,
