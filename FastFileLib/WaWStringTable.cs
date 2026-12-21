@@ -60,7 +60,7 @@ public static class WaWStringTableReader
 
         uint columns = ReadWord(zone, offset + 0x04);
         uint rows = ReadWord(zone, offset + 0x08);
-        if (columns is 0 or > MaxColumns || rows == 0 || rows > MaxCells / columns)
+        if ((columns == 0) != (rows == 0) || columns > MaxColumns || (ulong)rows * columns > MaxCells)
             return false;
 
         int nameOffset = offset + HeaderSize;

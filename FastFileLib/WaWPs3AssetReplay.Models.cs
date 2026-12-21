@@ -46,7 +46,7 @@ internal ref partial struct WaWPs3AssetReplay
             (Word(model + 0x94) == 0 || Array(bones, 0x28, out _, out _)) &&
             PhysicsPresetPointer(Word(model + 0xC4)) &&
             PackedOrGeometry(model + 0xC8) && PackedOrGeometry(model + 0xCC) &&
-            Word(model + 0xD0) < Insert;
+            PhysicsConstraintsPointer(Word(model + 0xD0));
     }
 
     private bool ModelSurface(int surface)
@@ -97,7 +97,26 @@ internal ref partial struct WaWPs3AssetReplay
         (Word(tree + 0x24) == 0 || Array(Word(tree + 0x20), 2, out _, out _, 2));
 
     private bool PhysicsPresetPointer(uint pointer) =>
-        pointer < Insert || (ReserveAlias(pointer) && Take(0x30, out int preset) && Strings(preset, [0, 0x1C]));
+        pointer < Insert || (ReserveAlias(pointer) && PhysicsPreset());
+
+    private bool PhysicsPreset() => Take(0x30, out int preset) && Strings(preset, [0, 0x1C]);
+
+    private bool PhysicsConstraintsPointer(uint pointer) =>
+        pointer < Insert || (ReserveAlias(pointer) && PhysicsConstraints());
+
+    private bool PhysicsConstraints()
+    {
+        const int constraintSize = 0x98;
+        const int constraintSlots = 16;
+        if (!Take(8 + constraintSize * constraintSlots, out int header) || !XString(Word(header)))
+            return false;
+
+        int row = header + 8;
+        for (int i = 0; i < constraintSlots; i++, row += constraintSize)
+            if (!Strings(row, [0x14, 0x24]) || !MaterialPointer(Word(row + 0x8C)))
+                return false;
+        return true;
+    }
 
     private bool PackedOrGeometry(int field)
     {
@@ -209,9 +228,63 @@ internal ref partial struct WaWPs3AssetReplay
 
     private bool ImagePointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Image());
 
-    private bool Image() =>
-        Take(0x34, out int header) && XString(Word(header + 0x30)) &&
-        // The streaming flag selects block 2 or 3. The loader reserves the
-        // payload there, but this allocation consumes no packed file bytes.
-        (Word(header + 0x2C) == 0 || _zone[header + 0x2B] != 0);
+    private bool LightDefinition() =>
+        Take(0x10, out int header) && XString(Word(header)) && ImagePointer(Word(header + 4));
+
+    private bool Font() =>
+        Take(0x18, out int header) && XString(Word(header)) &&
+        MaterialPointer(Word(header + 0x0C)) && MaterialPointer(Word(header + 0x10)) &&
+        PackedOrArray(header + 0x14, Word(header + 8), 0x18, 4);
+
+    private bool Image()
+    {
+        if (!Take(0x34, out int header) || !XString(Word(header + 0x30)))
+            return false;
+
+        // Streaming blocks 2 and 3 reserve memory without reading packed bytes.
+        if (Word(header + 0x2C) == 0 || _zone[header + 0x2B] != 0)
+            return true;
+
+        int mipCount = _zone[header + 5];
+        if (mipCount == 0)
+            return true;
+
+        int format = _zone[header + 4] & 0x9F; // Strip the linear and unnormalized flags.
+        int width = HalfWord(header + 0x0C);
+        int height = HalfWord(header + 0x0E);
+        int depth = HalfWord(header + 0x10);
+        if (width == 0 || height == 0 || depth == 0)
+            return false;
+
+        // The sizing routine combines the base format with the channel remap.
+        uint remap = Word(header + 8) & 0x00FF_FFFF;
+        int bytesPerUnit = (format, remap) switch
+        {
+            (0x81, 0x01A9FF) => 1, // B8
+            (0x8B, 0x01AAFE) => 2, // G8B8
+            (0x85 or 0x9E, 0x01AAE4) => 4, // A8R8G8B8 and D8R8G8B8
+            (0x86, 0x01AAE4) => 8, // DXT1
+            (0x87 or 0x88, 0x01AAE4) => 16, // DXT23 and DXT45
+            _ => 0
+        };
+        if (bytesPerUnit == 0)
+            return false;
+        bool compressed = format is >= 0x86 and <= 0x88;
+
+        long faceSize = 0;
+        for (int mip = 0; mip < mipCount; mip++)
+        {
+            int columns = compressed ? (width + 3) / 4 : width;
+            int rows = compressed ? (height + 3) / 4 : height;
+            faceSize += (long)columns * rows * depth * bytesPerUnit;
+            width = Math.Max(1, width / 2);
+            height = Math.Max(1, height / 2);
+            depth = Math.Max(1, depth / 2);
+        }
+
+        // Non-streaming blocks 5 and 6 read the packed payload. Alignment
+        // applies to the size of a mip chain per face, with no block 4 allocation.
+        long size = ((faceSize + 127) & ~127L) * (_zone[header + 7] != 0 ? 6 : 1);
+        return size <= _zone.Length - _file && Take((int)size, out _);
+    }
 }

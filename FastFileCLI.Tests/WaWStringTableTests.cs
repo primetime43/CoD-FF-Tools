@@ -475,13 +475,65 @@ public class WaWStringTableTests
         Assert.Equal(new[] { "model", "mat", "tex", "phys", "snd" },
             Assert.Single(refs.ResolveTables([table])).Cells.Select(cell => cell.Value));
 
-        // A model whose image needs an unsupported load definition cannot
+        // A model whose image uses an unsupported format cannot
         // publish any partially replayed names or advance either cursor.
-        WriteWord(zone, prefix.Length + beforeImage.Length + 0x2C, uint.MaxValue);
+        int imageOffset = prefix.Length + beforeImage.Length;
+        zone[imageOffset + 5] = 1;
+        WriteWord(zone, imageOffset + 0x0C, 0x00010001);
+        zone[imageOffset + 0x11] = 1;
+        WriteWord(zone, imageOffset + 0x2C, uint.MaxValue);
         refs = WaWStringReferences.Create(zone, false, [table]);
         Assert.Equal(0, refs.ReplayedAssetCount);
         Assert.Equal(prefix.Length, refs.ReplayEndOffset);
         Assert.False(refs.TryResolve(0x80000011, out _, out _));
+    }
+
+    [Fact]
+    public void SharedReferences_FollowPs3ImageMipChainAndEmptyStringTable()
+    {
+        var prefix = new byte[0x4C];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 3);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 0x0A); // Image.
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, 0x23); // Empty StringTable.
+        WriteWord(prefix, 0x40, uint.MaxValue);
+        WriteWord(prefix, 0x44, 0x23); // StringTable referencing earlier names.
+        WriteWord(prefix, 0x48, uint.MaxValue);
+
+        var image = new byte[0x34];
+        image[4] = 0xA6; // Linear DXT1.
+        image[5] = 2;
+        image[6] = 2;
+        image[7] = 1; // Cube map.
+        WriteWord(image, 8, 0x0001AAE4);
+        WriteWord(image, 0x0C, 0x00100010); // 16 by 16.
+        image[0x11] = 1;
+        WriteWord(image, 0x2C, uint.MaxValue);
+        WriteWord(image, 0x30, uint.MaxValue);
+
+        // Per face: 128 bytes for mip 0, 32 for mip 1, then round up to 256.
+        byte[] imageBody = [.. image, .. "texture\0"u8, .. new byte[6 * 256]];
+        byte[] emptyTable = BuildAliasTable([], []);
+        WriteWord(emptyTable, 8, 0);
+        byte[] finalTable = BuildAliasTable([0x80000019, 0x80000031], []);
+        byte[] zone = [.. prefix, .. imageBody, .. emptyTable, .. finalTable];
+        int emptyOffset = prefix.Length + imageBody.Length;
+
+        Assert.True(WaWStringTableReader.TryRead(zone, emptyOffset, out var empty));
+        Assert.Empty(empty.Cells);
+        Assert.Equal(emptyOffset + emptyTable.Length, empty.EndOffset);
+        Assert.True(WaWStringTableReader.TryRead(zone, empty.EndOffset, out var table));
+        var refs = WaWStringReferences.Create(zone, false, [empty, table]);
+        Assert.Equal(3, refs.ReplayedAssetCount);
+        Assert.Equal(zone.Length, refs.ReplayEndOffset);
+        Assert.Equal(new[] { "texture", "mp/example.csv" },
+            refs.ResolveTables([table])[0].Cells.Select(cell => cell.Value));
+
+        var truncated = WaWStringReferences.Create(zone[..(emptyOffset - 1)], false, [table]);
+        Assert.Equal(0, truncated.ReplayedAssetCount);
+        Assert.False(truncated.TryResolve(0x80000019, out _, out _));
     }
 
     [Fact]

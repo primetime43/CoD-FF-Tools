@@ -33,15 +33,21 @@ internal ref partial struct WaWPs3AssetReplay
         var reader = new WaWPs3AssetReplay(zone, file, block, blockLimit);
         bool success = type switch
         {
+            CoD5AssetTypePS3.physpreset => reader.PhysicsPreset(),
+            CoD5AssetTypePS3.physconstraints => reader.PhysicsConstraints(),
             CoD5AssetTypePS3.menufile => reader.MenuList(),
             CoD5AssetTypePS3.menu => reader.Menu(),
             CoD5AssetTypePS3.fx => reader.Effect(),
+            CoD5AssetTypePS3.impactfx => reader.ImpactEffects(),
             CoD5AssetTypePS3.xanim => reader.Animation(),
             CoD5AssetTypePS3.sound => reader.Sound(),
             CoD5AssetTypePS3.xmodel => reader.Model(),
             CoD5AssetTypePS3.material => reader.Material(),
             CoD5AssetTypePS3.image => reader.Image(),
+            CoD5AssetTypePS3.lightdef => reader.LightDefinition(),
+            CoD5AssetTypePS3.font => reader.Font(),
             CoD5AssetTypePS3.weapon => reader.Weapon(),
+            CoD5AssetTypePS3.snddriverglobals => reader.SoundDriverGlobals(),
             _ => false
         };
         if (!success)
@@ -51,6 +57,9 @@ internal ref partial struct WaWPs3AssetReplay
         strings = reader._strings;
         return true;
     }
+
+    private bool SoundDriverGlobals() =>
+        Take(0x5C04, out int header) && XString(Word(header));
 
     private bool MenuList()
     {
@@ -177,6 +186,25 @@ internal ref partial struct WaWPs3AssetReplay
                 Word(element + 0xBC) != 0 && !Array((uint)_zone[element + 0xB7] + 1, 0x30, out _, out _) ||
                 !EffectVisuals(element) || !Strings(element, [0xDC, 0xE0, 0xE4]) ||
                 (Word(element + 0xF8) != 0 && !EffectTrail()))
+                return false;
+        }
+        return true;
+    }
+
+    private bool ImpactEffects()
+    {
+        if (!Take(8, out int header) || !XString(Word(header)))
+            return false;
+        if (Word(header + 4) == 0)
+            return true;
+
+        // Sixteen impact records, each with 31 surface and four flesh effect pointers.
+        if (!Array(16 * 35, 4, out int effects, out int end))
+            return false;
+        for (int field = effects; field < end; field += 4)
+        {
+            uint pointer = Word(field);
+            if (pointer >= Insert && (!ReserveAlias(pointer) || !Effect()))
                 return false;
         }
         return true;

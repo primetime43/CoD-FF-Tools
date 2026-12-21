@@ -203,9 +203,9 @@ PS3 type `0x23` and Xbox 360 type `0x22` use a 16-byte big-endian StringTable he
 | `+0x08` | Row count |
 | `+0x0C` | Cell array pointer |
 
-For an inline name and array, the NUL-terminated CSV path follows the header, then `rows × columns` four-byte cell pointers in row order. The inline cell strings follow the array. A zero cell pointer consumes no bytes. `0xFFFFFFFF` consumes one string through its NUL. Shared references use stream offsets and consume no string bytes at this position.
+For an inline name and array, the NUL-terminated CSV path follows the header, then `rows × columns` four-byte cell pointers in row order. A `0 × 0` table has only the header and path in the packed file. The inline cell strings follow the array. A zero cell pointer consumes no bytes. `0xFFFFFFFF` consumes one string through its NUL. Shared references use stream offsets and consume no string bytes at this position.
 
-For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and supported asset bodies. Both consoles support `localize`, `rawfile`, and `stringtable` replay. PS3 also supports TechSets and the menu, effect, animation, and sound layouts below. The file cursor stays packed while block 4 allocations can align. Replay stops at the first unsupported body.
+For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and supported asset bodies. Both consoles support `localize`, `rawfile`, and `stringtable` replay. The file cursor stays packed while block 4 allocations can align. Replay stops at the first unsupported body.
 
 ### WaW PS3 asset replay
 
@@ -214,16 +214,24 @@ For a shared cell, subtract one from the stored pointer. The high three bits sel
 | Menu list | `0x0C` | Name, menu pointer array, and inline menus |
 | Menu | `0x138` | Window and script strings, key handlers, expression tokens, and `0x1D8`-byte items |
 | Effect | `0x24` | Name and `0x100`-byte elements followed by samples, visuals, effect-name references, and trail data |
+| Impact effect table | `0x08` | Name and 16 records with 35 effect pointers each |
 | Animation | `0x5C` | Name, bone and notify arrays, delta frames, and animation data arrays |
 | Sound alias list | `0x0C` | Name and `0xB8`-byte aliases followed by their strings and optional sound files |
-| XModel | `0xD4` | Skeleton arrays, `0x50`-byte surfaces and their buffers, material pointers, collision data, and supported physics geometry |
+| Sound driver globals | `0x5C04` | Inline name |
+| XModel | `0xD4` | Skeleton arrays, `0x50`-byte surfaces and their buffers, materials, collision data, physics geometry and constraints |
+| Physics preset | `0x30` | Name and sound alias prefix |
+| Physics constraints | `0x988` | Name, then strings and material references from 16 embedded `0x98`-byte records |
 | Material | `0xD0` | Name, TechSet pointer, `0x10`-byte textures, constants, and state-bit pointers |
-| Image | `0x34` | Name at `+0x30`. Streaming images reserve their payload in block 2 or 3 and consume no packed payload bytes |
+| Image | `0x34` | Name at `+0x30`, followed by any non-streaming payload |
+| Light definition | `0x10` | Name and attenuation image |
+| Font | `0x18` | Name, two materials, and `0x18`-byte glyph records |
 | Weapon | `0x9AC` | Names, model and material references, effects, sound-name wrappers, accuracy graph points, and constraint records |
 
-Top-level fixed headers load in temporary block 0. Names and persistent arrays allocate in block 4. Streamed sound buffers and some surface vertex buffers consume file bytes in block 6. Non-streaming image payloads, inline water textures, and inline XModel constraint sets are outside this replay.
+TechSets use the layout below. Most fixed headers load in temporary block 0. StringTable headers, names, and persistent arrays allocate in block 4. Sound buffers and some surface vertex buffers consume file bytes in block 6.
 
-In the retail PS3 multiplayer patch, replay walks all 381 pool records. The last rawfile is `patch_mp` with length zero, followed by one buffer NUL. Its end at file offset `0x2685BE` marks the end of asset replay.
+Streaming images reserve their payload in block 2 or 3. Non-streaming images consume packed payload bytes in block 5 or 6. Replay sizes the mip chain from the embedded format, channel remap, dimensions, and mip count, rounds it up to 128 bytes per face, and accounts for all six cubemap faces. Supported combinations cover B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45. Other combinations and inline water textures stop replay.
+
+Replay reaches the declared block-4 size for the retail PS3 multiplayer patch (381 records), `code_post_gfx.ff` (3,143), and `code_post_gfx_mp.ff` (3,614). The multiplayer patch ends at file offset `0x2685BE` after the empty `patch_mp` rawfile and its buffer NUL.
 
 ### WaW console TechSets
 
