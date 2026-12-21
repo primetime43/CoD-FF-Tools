@@ -19,6 +19,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public List<WeaponAsset> Weapons { get; set; } = new List<WeaponAsset>();
         public List<ImageAsset> Images { get; set; } = new List<ImageAsset>();
         public List<ZoneAssetRecord> UpdatedRecords { get; set; } = new List<ZoneAssetRecord>();
+        public IReadOnlyList<FastFileLib.WaWAssetRange> WaWAssetRanges { get; set; } = [];
+        public int WaWReplayEndOffset { get; set; }
     }
 
 }

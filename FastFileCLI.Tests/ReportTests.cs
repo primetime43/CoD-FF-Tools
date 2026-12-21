@@ -47,6 +47,7 @@ public class ReportTests
         // Asset pool parsed
         Assert.Contains("== Asset Pool ==", r.Stdout);
         Assert.Contains("Layout:", r.Stdout);
+        Assert.DoesNotContain("End (excl.)", r.Stdout);
     }
 
     [Theory]
@@ -63,7 +64,7 @@ public class ReportTests
         byte[] zone = [.. prefix, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, .. "patch_mp\0\0"u8];
         string path = dir.Write("test.ff", FfBuilder.BuildWaWPs3(zone));
 
-        var report = CliRunner.Run("report", path);
+        var report = CliRunner.Run("report", path, "--asset-ranges");
 
         Assert.Equal(0, report.ExitCode);
         Assert.Contains("== WaW PS3 Asset Replay ==", report.Stdout);
@@ -72,12 +73,14 @@ public class ReportTests
             Assert.Contains("Records replayed:  1 / 1", report.Stdout);
             Assert.Contains("Asset data end:    0x52", report.Stdout);
             Assert.Contains("Block 4 cursor:    0x12 / 0x12 [matches header]", report.Stdout);
+            Assert.Matches(@"1\s+rawfile\s+0x00000034\s+0x0000003C\s+0x00000052\s+0x16", report.Stdout);
         }
         else
         {
             Assert.Contains("Records replayed:  0 / 1", report.Stdout);
             Assert.Contains("Asset data end:    0x3C", report.Stdout);
             Assert.Contains("Stopped before record 1 (vertexshader, type 0x08)", report.Stdout);
+            Assert.DoesNotContain("End (excl.)", report.Stdout);
         }
     }
 

@@ -4,6 +4,9 @@ using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
+/// <summary>A complete asset body in the packed zone. EndOffset is exclusive.</summary>
+public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int StartOffset, int EndOffset);
+
 /// <summary>Maps shared WaW XStrings by replaying known block-4 allocations from the zone prefix.</summary>
 public sealed class WaWStringReferences
 {
@@ -15,11 +18,13 @@ public sealed class WaWStringReferences
     private readonly Dictionary<int, (int Offset, int Length)> _strings;
 
     private WaWStringReferences(byte[] zone, Dictionary<int, (int Offset, int Length)> strings,
-        IReadOnlyDictionary<int, WaWTechSet> techSets, int replayedAssetCount, int replayEndOffset, int replayEndBlockOffset)
+        IReadOnlyDictionary<int, WaWTechSet> techSets, IReadOnlyList<WaWAssetRange> assetRanges,
+        int replayedAssetCount, int replayEndOffset, int replayEndBlockOffset)
     {
         _zone = zone;
         _strings = strings;
         TechSets = techSets;
+        AssetRanges = assetRanges;
         ReplayedAssetCount = replayedAssetCount;
         ReplayEndOffset = replayEndOffset;
         ReplayEndBlockOffset = replayEndBlockOffset;
@@ -27,17 +32,21 @@ public sealed class WaWStringReferences
 
     /// <summary>TechSets found by replay, keyed by zero-based asset record index.</summary>
     public IReadOnlyDictionary<int, WaWTechSet> TechSets { get; }
+    /// <summary>Verified ranges in asset-pool order, when requested.</summary>
+    public IReadOnlyList<WaWAssetRange> AssetRanges { get; }
     public int ReplayedAssetCount { get; }
     public int ReplayEndOffset { get; }
     public int ReplayEndBlockOffset { get; }
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
-        int lastLocalizeOffset = -1, bool collectTechSets = false)
+        int lastLocalizeOffset = -1, bool collectTechSets = false, bool collectAssetRanges = false)
     {
         var techSets = new Dictionary<int, WaWTechSet>();
+        List<WaWAssetRange>? assetRanges = collectAssetRanges ? [] : null;
         var strings = MapStrings(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets ? techSets : null,
-            out int count, out int end, out int endBlock);
-        return new WaWStringReferences(zone, strings, techSets, count, end, endBlock);
+            assetRanges, out int count, out int end, out int endBlock);
+        return new WaWStringReferences(zone, strings, techSets,
+            assetRanges is null ? [] : assetRanges.AsReadOnly(), count, end, endBlock);
     }
 
     public bool TryResolve(uint pointer, out int offset, out ReadOnlyMemory<byte> bytes)
@@ -84,7 +93,7 @@ public sealed class WaWStringReferences
 
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
         IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets,
-        out int replayedAssetCount, out int replayEndOffset, out int replayEndBlockOffset)
+        List<WaWAssetRange>? assetRanges, out int replayedAssetCount, out int replayEndOffset, out int replayEndBlockOffset)
     {
         replayedAssetCount = replayEndOffset = replayEndBlockOffset = 0;
         var strings = new Dictionary<int, (int Offset, int Length)>();
@@ -120,9 +129,10 @@ public sealed class WaWStringReferences
         uint stringTableId = isXbox360 ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePS3.stringtable;
 
         for (int record = assetTableStart;
-            record < assetTableStart + tableSize && (techSets != null || fileCursor <= lastAssetOffset);
+            record < assetTableStart + tableSize && (techSets != null || assetRanges != null || fileCursor <= lastAssetOffset);
             record += ZoneAssetPool.RecordSize)
         {
+            int start = fileCursor;
             uint type = ReadWord(zone, record);
             if (type == localizeId)
             {
@@ -209,6 +219,7 @@ public sealed class WaWStringReferences
             {
                 break;
             }
+            assetRanges?.Add(new WaWAssetRange(record, type, start, fileCursor));
             replayedAssetCount++;
             replayEndOffset = fileCursor;
             replayEndBlockOffset = blockCursor;

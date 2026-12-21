@@ -209,7 +209,7 @@ For a shared cell, subtract one from the stored pointer. The high three bits sel
 
 ### WaW PS3 asset replay
 
-`ffcli report` runs the same asset replay as the editor and prints the number of records walked, the packed file end offset, and the block-4 cursor against the header size. An incomplete walk shows the first record it could not read.
+`ffcli report` runs the same asset replay as the editor and prints the record count, packed zone end offset, and block-4 cursor against the header size. Add `--asset-ranges` to list each verified record's type, pool offset, and packed zone range, also shown in the editor's Asset Pool. Range ends are exclusive. When replay stops, the next record has a known start and no verified end.
 
 | Asset | Fixed header | Inline data used by replay |
 | --- | --- | --- |
@@ -236,6 +236,8 @@ Streaming images reserve their payload in block 2 or 3. Non-streaming images con
 Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x134` precedes three optional materials at `+0x174`, `+0x178`, and `+0x17C`. The item expressions follow this payload.
 
 Replay reaches the declared block-4 size for the retail PS3 multiplayer patch (381 records), `code_post_gfx.ff` (3,143), and `code_post_gfx_mp.ff` (3,614). The multiplayer patch ends at file offset `0x2685BE` after the empty `patch_mp` rawfile and its buffer NUL.
+
+The retail PS3 `mp_makin_day.ff` map replays 131 of 862 records. Its first unread body is record 132, `com_map`, at packed zone offset `0x59EB2F`.
 
 ### WaW console TechSets
 

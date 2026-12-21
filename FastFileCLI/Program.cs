@@ -117,7 +117,7 @@ class Program
         Console.WriteLine("  info <file.ff> [--json]                Print FastFile header info");
         Console.WriteLine("  zoneheader, zh <file.ff|.zone> [--json] Validate the zone header (MemAlloc, counts)");
         Console.WriteLine("  assets <file.ff|.zone>                 Walk the IW4/MW2 PS3 asset pool (types, script strings)");
-        Console.WriteLine("  report, r <file.ff>                    Full diagnostic report (for bug reports)");
+        Console.WriteLine("  report, r <file.ff> [--asset-ranges]    Full diagnostic report (for bug reports)");
         Console.WriteLine("  decompress, d <file.ff> [out.zone]     Decompress to a zone file");
         Console.WriteLine("  compress, c <file.zone> <out.ff>       Compress a zone into a FastFile");
         Console.WriteLine("  list, ls <file.ff|.zone> [-v]          List raw files in a FF/zone");
@@ -172,7 +172,7 @@ class Program
 
             case "report":
             case "r":
-                Console.WriteLine("Usage: ffcli report <file.ff>");
+                Console.WriteLine("Usage: ffcli report <file.ff> [--asset-ranges]");
                 Console.WriteLine();
                 Console.WriteLine("Prints a full diagnostic report including:");
                 Console.WriteLine("  - FastFile header (magic, version, detected game/platform)");
@@ -181,6 +181,7 @@ class Program
                 Console.WriteLine("  - Compressed data stream start/length/end-marker");
                 Console.WriteLine("  - Zone header (if decompression succeeds), with MemAlloc validation");
                 Console.WriteLine("  - Asset pool type counts");
+                Console.WriteLine("  - WaW PS3 asset replay (--asset-ranges lists each verified range)");
                 Console.WriteLine("  - Detected format issues");
                 Console.WriteLine();
                 Console.WriteLine("Designed to be pasted into bug reports - it tells you everything a maintainer");
@@ -520,13 +521,15 @@ class Program
 
     static int ReportCommand(string[] args)
     {
-        if (args.Length == 0)
+        bool showAssetRanges = args.Contains("--asset-ranges");
+        var files = args.Where(arg => arg != "--asset-ranges").ToArray();
+        if (files.Length == 0)
         {
-            Console.Error.WriteLine("Usage: ffcli report <file.ff>");
+            Console.Error.WriteLine("Usage: ffcli report <file.ff> [--asset-ranges]");
             return 1;
         }
 
-        var paths = ExpandFileArgs(args);
+        var paths = ExpandFileArgs(files);
         if (paths.Count == 0)
         {
             Console.Error.WriteLine("No files matched.");
@@ -538,12 +541,12 @@ class Program
         {
             if (!first) { Console.WriteLine(); Console.WriteLine(new string('=', 70)); Console.WriteLine(); }
             first = false;
-            PrintReport(path);
+            PrintReport(path, showAssetRanges);
         }
         return 0;
     }
 
-    static void PrintReport(string path)
+    static void PrintReport(string path, bool showAssetRanges)
     {
         byte[] ff;
         try { ff = File.ReadAllBytes(path); }
@@ -759,7 +762,7 @@ class Program
                 }
 
                 if (isWaWConsole && !isXbox360)
-                    PrintWaWPs3AssetReplay(zone, poolStart, assetCount, blockLarge);
+                    PrintWaWPs3AssetReplay(zone, poolStart, assetCount, blockLarge, showAssetRanges);
             }
         }
 
@@ -770,9 +773,10 @@ class Program
         }
     }
 
-    static void PrintWaWPs3AssetReplay(byte[] zone, int poolStart, uint assetCount, uint blockLarge)
+    static void PrintWaWPs3AssetReplay(byte[] zone, int poolStart, uint assetCount, uint blockLarge, bool showAssetRanges)
     {
-        var replay = WaWStringReferences.Create(zone, isXbox360: false, [], collectTechSets: true);
+        var replay = WaWStringReferences.Create(zone, isXbox360: false, [], collectTechSets: true,
+            collectAssetRanges: showAssetRanges);
         Console.WriteLine();
         Console.WriteLine("== WaW PS3 Asset Replay ==");
         if (replay.ReplayEndOffset == 0)
@@ -792,6 +796,18 @@ class Program
             uint type = ReadU32BE(zone, poolStart + index * ZoneAssetPool.RecordSize);
             var assetType = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)type;
             Console.WriteLine($"  Stopped before record {index + 1} ({assetType}, type 0x{type:X2}).");
+        }
+
+        if (showAssetRanges && replay.AssetRanges.Count > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine("  Record  Type                      Pool offset  Start        End (excl.)  Size");
+            for (int i = 0; i < replay.AssetRanges.Count; i++)
+            {
+                var range = replay.AssetRanges[i];
+                var type = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)range.TypeId;
+                Console.WriteLine($"  {i + 1,6}  {type,-24}  0x{range.PoolOffset:X8}   0x{range.StartOffset:X8}   0x{range.EndOffset:X8}   0x{range.EndOffset - range.StartOffset:X}");
+            }
         }
     }
 

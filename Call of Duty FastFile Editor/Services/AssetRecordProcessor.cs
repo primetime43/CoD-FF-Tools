@@ -912,9 +912,11 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 if (result.StringTables.Count < expected)
                     FindWaWStringTables(zoneData, assetPoolEndOffset, expected, result.StringTables);
 
-                bool collectTechSets = !openedFastFile.IsXbox360 &&
+                bool collectAssetRanges = !openedFastFile.IsXbox360 && !openedFastFile.IsPC && !openedFastFile.IsWii;
+                bool collectTechSets = collectAssetRanges &&
                     CountExpectedAssetType(openedFastFile, zoneAssetRecords, 0, gameDefinition.IsTechSetType) > 0;
-                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords, collectTechSets);
+                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords,
+                    collectTechSets, collectAssetRanges);
             }
 
             // Save the updated asset records into the result container.
@@ -923,16 +925,19 @@ namespace Call_of_Duty_FastFile_Editor.Services
         }
 
         private static void ResolveWaWSharedText(byte[] zoneData, bool isXbox360, AssetRecordCollection result,
-            List<ZoneAssetRecord> records, bool collectTechSets)
+            List<ZoneAssetRecord> records, bool collectTechSets, bool collectAssetRanges)
         {
             var tables = result.StringTables.Select(table => table.WaWTable!).ToArray();
             var references = result.LocalizedEntries.Where(entry => entry.SharedTextPointer.HasValue).ToArray();
-            if (!collectTechSets && references.Length == 0 && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
+            if (!collectAssetRanges && references.Length == 0 && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
                 return;
 
             int lastLocalizeOffset = references.Length == 0 ? -1 : result.LocalizedEntries.Max(entry => entry.StartOfFileHeader);
             var resolver = FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset,
-                collectTechSets);
+                collectTechSets, collectAssetRanges);
+            result.WaWAssetRanges = resolver.AssetRanges;
+            if (collectAssetRanges)
+                result.WaWReplayEndOffset = resolver.ReplayEndOffset;
             if (collectTechSets)
             {
                 var recovered = FastFileLib.WaWTechSetDiscovery.RecoverPs3(zoneData, resolver.TechSets,

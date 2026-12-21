@@ -4747,6 +4747,11 @@ namespace Call_of_Duty_FastFile_Editor
                               (_menuLists?.Count ?? 0) + (_techSets?.Count ?? 0) + (_xanims?.Count ?? 0) +
                               (_stringTables?.Count ?? 0);
             int totalAssets = _zoneAssetRecords.Count;
+            var replayRanges = _processResult?.WaWAssetRanges ?? [];
+            int replayEnd = _processResult?.WaWReplayEndOffset ?? 0;
+            bool hasWaWReplay = totalAssets > 0 && replayEnd > 0 && (replayRanges.Count == 0
+                ? replayEnd == _assetPoolEndOffset
+                : replayRanges[0].PoolOffset == _zoneAssetRecords[0].AssetPoolRecordOffset);
 
             // Columns for the list view
             assetPoolListView.Columns.Add($"Index", 60);
@@ -4765,7 +4770,9 @@ namespace Call_of_Duty_FastFile_Editor
             pool.SubItems.Add($"0x{_assetPoolEndOffset:X}");
             pool.SubItems.Add("");
             pool.SubItems.Add($"0x{(_assetPoolEndOffset - _assetPoolStartOffset):X}");
-            pool.SubItems.Add($"Total: {totalAssets} assets, {totalParsed} parsed");
+            pool.SubItems.Add(hasWaWReplay
+                ? $"Total: {totalAssets} assets, {replayRanges.Count} replayed"
+                : $"Total: {totalAssets} assets, {totalParsed} parsed");
             pool.SubItems.Add("");
             pool.Font = new System.Drawing.Font(assetPoolListView.Font, System.Drawing.FontStyle.Bold);
             assetPoolListView.Items.Add(pool);
@@ -4807,6 +4814,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                 // Check if this record has been parsed by matching against parsed lists
                 bool isParsed = false;
+                int parsedHeaderOffset = -1;
                 string name = "-";
                 string dataStart = "-";
                 string dataEnd = "-";
@@ -4843,6 +4851,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var node = _rawFileNodes[rawFileIndex];
                     isParsed = true;
+                    parsedHeaderOffset = node.StartOfFileHeader;
                     name = node.FileName ?? "-";
                     dataStart = $"0x{node.CodeStartPosition:X}";
                     dataEnd = $"0x{node.CodeEndPosition:X}";
@@ -4854,6 +4863,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var entry = _localizedEntries[localizeIndex];
                     isParsed = true;
+                    parsedHeaderOffset = entry.StartOfFileHeader;
                     name = entry.Key ?? "-";
                     dataStart = $"0x{entry.StartOfFileHeader:X}";
                     dataEnd = $"0x{entry.EndOfFileHeader:X}";
@@ -4866,6 +4876,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var menu = _menuLists[menuIndex];
                     isParsed = true;
+                    parsedHeaderOffset = menu.DataStartOffset;
                     name = menu.Name ?? "-";
                     dataStart = $"0x{menu.DataStartOffset:X}";
                     dataEnd = $"0x{menu.DataEndOffset:X}";
@@ -4879,6 +4890,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var techSet = _techSets[techSetIndex];
                     isParsed = true;
+                    parsedHeaderOffset = techSet.StartOffset;
                     name = techSet.Name ?? "-";
                     dataStart = $"0x{techSet.StartOffset:X}";
                     dataEnd = $"0x{techSet.EndOffset:X}";
@@ -4892,6 +4904,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var xanim = _xanims[xanimIndex];
                     isParsed = true;
+                    parsedHeaderOffset = xanim.StartOffset;
                     name = xanim.Name ?? "-";
                     dataStart = $"0x{xanim.StartOffset:X}";
                     dataEnd = $"0x{xanim.EndOffset:X}";
@@ -4905,6 +4918,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var stringTable = _stringTables[stringTableIndex];
                     isParsed = true;
+                    parsedHeaderOffset = stringTable.StartOfFileHeader;
                     name = stringTable.TableName ?? "-";
                     dataStart = $"0x{stringTable.StartOfFileHeader:X}";
                     dataEnd = $"0x{stringTable.DataEndPosition:X}";
@@ -4918,6 +4932,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var weapon = _weapons[weaponIndex];
                     isParsed = true;
+                    parsedHeaderOffset = weapon.StartOffset;
                     name = weapon.InternalName ?? "-";
                     dataStart = $"0x{weapon.StartOffset:X}";
                     dataEnd = $"0x{weapon.EndOffset:X}";
@@ -4931,6 +4946,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var image = _images[imageIndex];
                     isParsed = true;
+                    parsedHeaderOffset = image.StartOffset;
                     name = image.Name ?? "-";
                     dataStart = $"0x{image.StartOffset:X}";
                     dataEnd = $"0x{image.EndOffset:X}";
@@ -4954,6 +4970,7 @@ namespace Call_of_Duty_FastFile_Editor
                     // Materials parsed in pool order (IW4 walk for MW2 PS3, MaterialParser scan otherwise).
                     var mat = _materials[materialIndex];
                     isParsed = true;
+                    parsedHeaderOffset = mat.StartOfFileHeader;
                     name = string.IsNullOrEmpty(mat.Name) ? "-" : mat.Name;
                     dataStart = $"0x{mat.StartOfFileHeader:X}";
                     string parseMethod = !string.IsNullOrEmpty(mat.AdditionalData) ? mat.AdditionalData : "Parsed";
@@ -4971,6 +4988,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (!isParsed && !string.IsNullOrEmpty(record.Name) && record.HeaderStartOffset > 0)
                 {
                     isParsed = true;
+                    parsedHeaderOffset = record.HeaderStartOffset;
                     name = record.Name;
                     dataStart = $"0x{record.AssetDataStartPosition:X}";
                     dataEnd = $"0x{record.AssetDataEndOffset:X}";
@@ -4978,6 +4996,35 @@ namespace Call_of_Duty_FastFile_Editor
                     status = !string.IsNullOrEmpty(record.AdditionalData)
                         ? record.AdditionalData
                         : "Located";
+                }
+
+                if (hasWaWReplay && i < replayRanges.Count)
+                {
+                    var range = replayRanges[i];
+                    if (range.PoolOffset == record.AssetPoolRecordOffset && range.TypeId == (uint)assetTypeValue)
+                    {
+                        if (parsedHeaderOffset != range.StartOffset)
+                            name = record.HeaderStartOffset == range.StartOffset && !string.IsNullOrEmpty(record.Name)
+                                ? record.Name : "-";
+                        isParsed = true;
+                        dataStart = $"0x{range.StartOffset:X}";
+                        dataEnd = $"0x{range.EndOffset:X}";
+                        size = $"0x{range.EndOffset - range.StartOffset:X}";
+                        status = "Replay verified (end exclusive)";
+                    }
+                }
+                else if (hasWaWReplay && i == replayRanges.Count)
+                {
+                    if (parsedHeaderOffset != replayEnd)
+                        name = "-";
+                    dataStart = $"0x{replayEnd:X}";
+                    dataEnd = size = "-";
+                    status = "Replay stopped here";
+                    isParsed = false;
+                }
+                else if (hasWaWReplay)
+                {
+                    status = isParsed ? $"Outside replay ({status})" : "Beyond replay";
                 }
 
                 lvi.SubItems.Add(dataStart);
