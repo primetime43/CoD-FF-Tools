@@ -207,7 +207,7 @@ For an inline name and array, the NUL-terminated CSV path follows the header, th
 
 For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and supported asset bodies. Both consoles support `localize`, `rawfile`, and `stringtable` replay. PS3 also supports TechSets and the menu, effect, animation, and sound layouts below. The file cursor stays packed while block 4 allocations can align. Replay stops at the first unsupported body.
 
-### WaW PS3 menu and effect replay
+### WaW PS3 asset replay
 
 | Asset | Fixed header | Inline data used by replay |
 | --- | --- | --- |
@@ -216,8 +216,13 @@ For a shared cell, subtract one from the stored pointer. The high three bits sel
 | Effect | `0x24` | Name and `0x100`-byte elements followed by samples, visuals, effect-name references, and trail data |
 | Animation | `0x5C` | Name, bone and notify arrays, delta frames, and animation data arrays |
 | Sound alias list | `0x0C` | Name and `0xB8`-byte aliases followed by their strings and optional sound files |
+| XModel | `0xD4` | Skeleton arrays, `0x50`-byte surfaces and their buffers, material pointers, collision data, and supported physics geometry |
+| Material | `0xD0` | Name, TechSet pointer, `0x10`-byte textures, constants, and state-bit pointers |
+| Image | `0x34` | Name at `+0x30` for images whose load-definition pointer at `+0x2C` is null |
 
-The top-level fixed headers load in temporary block 0. Names and the branches above allocate in block 4, while streamed sound payloads can consume file bytes in block 6. Inline XModel visuals and material tables outside the supported layout stop replay. In the retail PS3 multiplayer patch, the reader reaches the XModel at file offset `0x18E850` after processing 202 asset records.
+Top-level fixed headers load in temporary block 0. Names and persistent arrays allocate in block 4. Streamed sound buffers and some surface vertex buffers consume file bytes in block 6. Inline image load definitions, water textures, and physics constraints are outside this replay.
+
+In the retail PS3 multiplayer patch, replay walks all 22 XModels in the first model run and reaches the first weapon at file offset `0x1A9EDA` after 235 asset records.
 
 ### WaW console TechSets
 

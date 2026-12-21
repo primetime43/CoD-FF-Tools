@@ -4,7 +4,7 @@ using FastFileLib.GameDefinitions;
 namespace FastFileLib;
 
 /// <summary>Replays packed file bytes and persistent block-4 allocations for PS3 WaW assets.</summary>
-internal ref struct WaWPs3AssetReplay
+internal ref partial struct WaWPs3AssetReplay
 {
     private const uint Inline = uint.MaxValue;
     private const uint Insert = uint.MaxValue - 1;
@@ -38,6 +38,9 @@ internal ref struct WaWPs3AssetReplay
             CoD5AssetTypePS3.fx => reader.Effect(),
             CoD5AssetTypePS3.xanim => reader.Animation(),
             CoD5AssetTypePS3.sound => reader.Sound(),
+            CoD5AssetTypePS3.xmodel => reader.Model(),
+            CoD5AssetTypePS3.material => reader.Material(),
+            CoD5AssetTypePS3.image => reader.Image(),
             _ => false
         };
         if (!success)
@@ -197,7 +200,7 @@ internal ref struct WaWPs3AssetReplay
 
     private bool EffectVisual(byte type, uint pointer) => type switch
     {
-        6 => pointer < Insert, // Inline XModel visuals are outside this replay.
+        6 => ModelPointer(pointer),
         7 or 8 => true,
         9 or 11 => XString(pointer),
         _ => MaterialPointer(pointer)
@@ -209,18 +212,6 @@ internal ref struct WaWPs3AssetReplay
             return false;
         return (Word(trail + 0x10) == 0 || Array(Word(trail + 0x0C), 0x14, out _, out _)) &&
             (Word(trail + 0x18) == 0 || Array(Word(trail + 0x14), 2, out _, out _));
-    }
-
-    private bool MaterialPointer(uint pointer)
-    {
-        if (pointer < Insert)
-            return true;
-        if (!ReserveAlias(pointer) || !Take(0xD0, out int header) || !XString(Word(header)))
-            return false;
-        // The optional state-entry bytes allocate in block 1. Only the inline
-        // TechSet and material tables would advance this reader's cursors.
-        return Word(header + 0xBC) < Insert && Word(header + 0xC0) < Insert &&
-            Word(header + 0xC4) < Insert && Word(header + 0xC8) < Insert;
     }
 
     private bool SoundPointer(uint pointer)

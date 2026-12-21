@@ -425,6 +425,65 @@ public class WaWStringTableTests
         Assert.False(incomplete.TryResolve(0x8000022B, out _, out _));
     }
 
+    [Fact]
+    public void SharedReferences_FollowPs3ModelSurfacesAndNestedMaterials()
+    {
+        var prefix = new byte[0x44];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 2);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 5); // XModel.
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, 0x23); // StringTable.
+        WriteWord(prefix, 0x40, uint.MaxValue);
+
+        var model = new byte[0xD4];
+        foreach (int pointer in new[] { 0, 8, 0x18, 0x1C, 0x20, 0x24, 0x88, 0x94, 0xC4 })
+            WriteWord(model, pointer, uint.MaxValue);
+        model[4] = model[5] = model[6] = 1;
+        WriteWord(model, 0x8C, 1);
+        var surface = new byte[0x50];
+        surface[3] = surface[5] = 1;
+        foreach (int pointer in new[] { 8, 0x18, 0x24 })
+            WriteWord(surface, pointer, uint.MaxValue);
+        WriteWord(surface, 0x30, 1); // Secondary vertices stream in block 6.
+        var material = new byte[0xD0];
+        foreach (int pointer in new[] { 0, 0xB8, 0xC0, 0xC4, 0xC8 })
+            WriteWord(material, pointer, uint.MaxValue);
+        material[0x4B] = material[0x4C] = material[0x4D] = 1;
+        byte[] insert = [0xFF, 0xFF, 0xFF, 0xFE];
+        var texture = new byte[0x10];
+        WriteWord(texture, 0x0C, uint.MaxValue - 1);
+        var image = new byte[0x34];
+        WriteWord(image, 0x30, uint.MaxValue);
+        var physicsPreset = new byte[0x30];
+        WriteWord(physicsPreset, 0, uint.MaxValue);
+        WriteWord(physicsPreset, 0x1C, uint.MaxValue);
+
+        byte[] beforeImage = [.. model, .. "model\0"u8, .. new byte[3], .. new byte[0x20],
+            .. surface, .. new byte[0x10], .. new byte[0x10], .. new byte[6],
+            .. insert, .. material, .. "mat\0"u8, .. texture];
+        byte[] modelBody = [.. beforeImage, .. image, .. "tex\0"u8, .. new byte[0x20],
+            .. insert, .. new byte[8], .. new byte[0x24], .. new byte[0x28],
+            .. physicsPreset, .. "phys\0snd\0"u8];
+        byte[] tableBody = BuildAliasTable([0x80000011, 0x800000B1, 0x800000C9, 0x80000145, 0x8000014A], []);
+        byte[] zone = [.. prefix, .. modelBody, .. tableBody];
+        Assert.True(WaWStringTableReader.TryRead(zone, prefix.Length + modelBody.Length, out var table));
+        var refs = WaWStringReferences.Create(zone, false, [table]);
+        Assert.Equal(2, refs.ReplayedAssetCount);
+        Assert.Equal(zone.Length, refs.ReplayEndOffset);
+        Assert.Equal(new[] { "model", "mat", "tex", "phys", "snd" },
+            Assert.Single(refs.ResolveTables([table])).Cells.Select(cell => cell.Value));
+
+        // A model whose image needs an unsupported load definition cannot
+        // publish any partially replayed names or advance either cursor.
+        WriteWord(zone, prefix.Length + beforeImage.Length + 0x2C, uint.MaxValue);
+        refs = WaWStringReferences.Create(zone, false, [table]);
+        Assert.Equal(0, refs.ReplayedAssetCount);
+        Assert.Equal(prefix.Length, refs.ReplayEndOffset);
+        Assert.False(refs.TryResolve(0x80000011, out _, out _));
+    }
+
     private static byte[] BuildAliasTable(uint[] pointers, ReadOnlySpan<byte> text)
     {
         var body = new byte[0x1F + pointers.Length * 4 + text.Length];
