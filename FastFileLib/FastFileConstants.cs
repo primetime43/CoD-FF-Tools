@@ -10,7 +10,7 @@ public static class FastFileConstants
     /// </summary>
     public static readonly string[] ValidRawFileExtensions = {
         ".cfg", ".gsc", ".atr", ".csc", ".rmb", ".arena", ".vision", ".txt",
-        ".str", ".menu", ".def", ".lua", ".csv", ".graph", ".ai_bt"
+        ".str", ".menu", ".def", ".lua", ".csv", ".graph", ".ai_bt", ".info"
     };
 
     /// <summary>

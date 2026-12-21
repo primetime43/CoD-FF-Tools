@@ -34,7 +34,7 @@ public static class FastFileSaveService
     /// (IWff0100 + IWffs100 + hash table). Requires <paramref name="originalFfPath"/>
     /// so the hash table can be copied from the source.</param>
     /// <param name="originalFfPath">Path to the original FF (for signed Xbox 360
-    /// hash table copy, or for MW2 to preserve the extended-header timestamp).
+    /// hash table copy, MW2 extended-header timestamp, or WaW Xbox 360 update framing).
     /// Pass null for fresh builds.</param>
     public static void Save(
         string zoneFilePath,

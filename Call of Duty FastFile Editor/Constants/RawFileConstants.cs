@@ -15,7 +15,8 @@
                 new byte[] { 0x2E, 0x63, 0x73, 0x63, 0x00 },             // .csc
                 new byte[] { 0x2E, 0x72, 0x6D, 0x62, 0x00 },             // .rmb
                 new byte[] { 0x2E, 0x61, 0x72, 0x65, 0x6E, 0x61, 0x00 }, // .arena
-                new byte[] { 0x2E, 0x76, 0x69, 0x73, 0x69, 0x6F, 0x6E, 0x00 } // .vision
+                new byte[] { 0x2E, 0x76, 0x69, 0x73, 0x69, 0x6F, 0x6E, 0x00 }, // .vision
+                ".info\0"u8.ToArray()
         };
 
         // Individual patterns
@@ -37,7 +38,8 @@
             ".csc",
             ".rmb",
             ".arena",
-            ".vision"
+            ".vision",
+            ".info"
         };
     }
 }

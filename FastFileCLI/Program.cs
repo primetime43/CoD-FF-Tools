@@ -635,12 +635,14 @@ class Program
         int dataStart;
         if (hasStreaming) dataStart = FastFileConstants.Xbox360SignedZlibStart;
         else if (info.GameName.StartsWith("MW2")) dataStart = 12 + 25;
-        else dataStart = 12;
+        else dataStart = FastFileConstants.HeaderSize;
 
         Console.WriteLine("== Compressed Data ==");
         Console.WriteLine($"  Stream start:  0x{dataStart:X}");
         Console.WriteLine($"  Stream length: 0x{ff.Length - dataStart:X} ({ff.Length - dataStart:N0} bytes)");
-        if (ff.Length >= 2)
+        if (info.IsWaWXbox360SingleStream)
+            Console.WriteLine("  Format:        Single zlib stream (WaW Xbox 360 update)");
+        else if (ff.Length >= 2)
         {
             byte b0 = ff[^2], b1 = ff[^1];
             string marker = b0 == 0x00 && b1 == 0x01 ? "block-format end marker" : "(no end marker)";
@@ -889,8 +891,8 @@ class Program
 
         // The lib's save service is the single canonical entry point — it routes through
         // FastFileProcessor.Recompress which handles every platform variant (single zlib
-        // for PC/Wii, block format for PS3/Xbox 360 unsigned, signed Xbox 360 streaming,
-        // MW2 PC quirky preamble). Editor uses the same call.
+        // for PC/Wii and WaW Xbox 360 updates, console block framing, and MW2 headers).
+        // Editor uses the same call.
         FastFileSaveService.Save(inputPath, outputPath, gameVersion, platform, signed, originalFf);
 
         Console.WriteLine($"  Output: {outputPath}");

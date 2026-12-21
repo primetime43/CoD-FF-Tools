@@ -14,6 +14,7 @@ public class FastFileInfo
     public bool IsSigned { get; set; }
     public bool IsPC { get; set; }
     public bool IsWii { get; set; }
+    public bool IsWaWXbox360SingleStream { get; private set; }
     public string GameName { get; set; } = "Unknown";
     public string[] Platforms { get; set; } = Array.Empty<string>();
     public int HeaderSize { get; set; }
@@ -88,9 +89,8 @@ public class FastFileInfo
 
             // WaW: MemAlloc1 magic is the strongest disambiguator. Real PS3 retail zones
             // can use per-zone MemAlloc (e.g. ui.ff has 0x258 instead of the documented
-            // 0x10B0 magic), so we accept a magic match as definitive but also fall through
-            // to "PS3" for unsigned non-magic cases — retail Xbox 360 WaW is signed (caught
-            // by IsSigned), and converter output from Xbox 360 preserves the 0x0A90 magic.
+            // 0x10B0 magic), so unsigned block files without the Xbox 360 allocation
+            // default fall back to PS3. The single-stream update format is identified earlier.
             if (info.GameVersion == GameVersion.WaW)
             {
                 uint memAlloc1BE = (uint)((zoneHead[8] << 24) | (zoneHead[9] << 16)
@@ -246,6 +246,13 @@ public class FastFileInfo
         else
         {
             info.Platform = GetPlatform(info.Version, info.Magic);
+        }
+
+        if (info.GameVersion == GameVersion.WaW && info.Platform == "PS3/Xbox 360" &&
+            WaWConsoleZlib.Matches(br))
+        {
+            info.IsWaWXbox360SingleStream = true;
+            info.Platform = "Xbox 360";
         }
 
         return info;

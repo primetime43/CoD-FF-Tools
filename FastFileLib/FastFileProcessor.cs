@@ -48,6 +48,8 @@ public static class FastFileProcessor
 
         // Read header info
         var info = FastFileInfo.FromReader(br);
+        if (info.IsWaWXbox360SingleStream)
+            return WaWConsoleZlib.Decompress(br.BaseStream, bw.BaseStream);
 
         // Ghosts (IW6) — distinct enough from CoD4/WaW/MW2 to short-circuit before the
         // shared SkipToCompressedData path. The patch and base variants only differ in
@@ -1236,7 +1238,23 @@ public static class FastFileProcessor
             return;
         }
 
-        // CoD4/WaW unsigned (PS3 or Xbox 360): standard 64KB block format.
+        // Preserve unsigned WaW update framing when an original file is available.
+        if (gameVersion == GameVersion.WaW && File.Exists(originalFfPath) &&
+            (string.Equals(platform, "Xbox360", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(platform, "Xbox 360", StringComparison.OrdinalIgnoreCase)))
+        {
+            bool singleStream;
+            using (var original = new BinaryReader(File.OpenRead(originalFfPath)))
+                singleStream = original.BaseStream.Length >= FastFileConstants.HeaderSize &&
+                    FastFileInfo.FromReader(original).IsWaWXbox360SingleStream;
+            if (singleStream)
+            {
+                WaWConsoleZlib.Compress(zoneFilePath, ffFilePath);
+                return;
+            }
+        }
+
+        // Standard unsigned CoD4/WaW output uses 64KB blocks.
         Compress(zoneFilePath, ffFilePath, gameVersion, platform, signed: false);
     }
 

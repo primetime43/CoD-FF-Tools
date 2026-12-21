@@ -27,6 +27,10 @@ Each block stores a big-endian length followed by that many bytes. The tool writ
 Other value N               Read and inflate the next N bytes
 ```
 
+### WaW Xbox 360 TU7 Update FastFiles
+
+Unsigned single-player TU7 update files use `IWffu100`, the big-endian version `0x00000183`, and one zlib stream starting at `0x0C`. The zlib trailer ends the file. The editor and CLI recognize `playlists.info` as a rawfile. The editor preserves the framing on save, and `ffcli compress <zone> <output.ff> --game waw --platform xbox360 --original <update.ff>` reuses it from an original file.
+
 ## Zone File Structure
 
 This example uses a 52-byte header and rawfile/localize asset bodies. Retail zones can contain other asset types in table order.
