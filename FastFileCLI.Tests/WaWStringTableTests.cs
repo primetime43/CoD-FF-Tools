@@ -362,7 +362,7 @@ public class WaWStringTableTests
     }
 
     [Fact]
-    public void ReplayMenus_ResolvesPackedMenuSlotsAndReadsItemsAtTheirActualOffsets()
+    public void ReadMenus_ResolvesPackedMenuSlotsAndReadsItemsAtTheirActualOffsets()
     {
         var prefix = new byte[0x3C];
         WriteWord(prefix, 0x18, 0x1000);
@@ -387,16 +387,16 @@ public class WaWStringTableTests
         byte[] zone = [.. prefix, .. menuList, .. "list\0"u8, .. slots, .. menu, .. "menu\0"u8,
             .. itemPointer, .. item, .. "Button text\0"u8];
 
-        var replay = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
-        var parsed = Assert.Single(replay.AssetRanges).MenuList!;
+        var references = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        var parsed = Assert.Single(references.AssetRanges).MenuList!;
         Assert.Equal(3, parsed.DeclaredCount);
         var first = Assert.IsType<WaWMenu>(parsed.Slots[0].Menu);
         Assert.Same(first, parsed.Slots[1].Menu);
         Assert.Null(parsed.Slots[2].Menu);
-        Assert.Equal("menu", replay.ReadMenuText(first.Name));
+        Assert.Equal("menu", references.ReadMenuText(first.Name));
         var parsedItem = Assert.Single(first.Items);
         Assert.Equal(prefix.Length + menuList.Length + 5 + slots.Length + menu.Length + 5 + itemPointer.Length, parsedItem.Offset);
-        Assert.Equal("Button text", replay.ReadMenuText(parsedItem.Text));
+        Assert.Equal("Button text", references.ReadMenuText(parsedItem.Text));
         Assert.Equal(zone.Length, first.EndOffset);
         Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
     }
@@ -455,17 +455,17 @@ public class WaWStringTableTests
         Assert.True(WaWStringTableReader.TryRead(zone, tableStart, out var table));
 
         var refs = WaWStringReferences.Create(zone, false, [table]);
-        Assert.Equal(3, refs.ReplayedAssetCount);
-        Assert.Equal(zone.Length, refs.ReplayEndOffset);
+        Assert.Equal(3, refs.VerifiedAssetCount);
+        Assert.Equal(zone.Length, refs.VerifiedEndOffset);
         var resolved = Assert.Single(refs.ResolveTables([table]));
         Assert.Equal(new[] { "item", "activate", "condition", "fx/one", "snd", "fx/child" },
             resolved.Cells.Select(cell => cell.Value));
 
         // A failed effect contributes neither its partial strings nor its cursors.
         var incomplete = WaWStringReferences.Create(zone[..(tableStart - 1)], false, [table]);
-        Assert.Equal(1, incomplete.ReplayedAssetCount);
-        Assert.Equal(prefix.Length + menus.Length, incomplete.ReplayEndOffset);
-        Assert.Equal(0x3B6, incomplete.ReplayEndBlockOffset);
+        Assert.Equal(1, incomplete.VerifiedAssetCount);
+        Assert.Equal(prefix.Length + menus.Length, incomplete.VerifiedEndOffset);
+        Assert.Equal(0x3B6, incomplete.VerifiedEndBlockOffset);
         Assert.False(incomplete.TryResolve(0x800003B7, out _, out _));
     }
 
@@ -514,21 +514,21 @@ public class WaWStringTableTests
         byte[] zone = [.. prefix, .. modelBody, .. tableBody];
         Assert.True(WaWStringTableReader.TryRead(zone, prefix.Length + modelBody.Length, out var table));
         var refs = WaWStringReferences.Create(zone, false, [table]);
-        Assert.Equal(2, refs.ReplayedAssetCount);
-        Assert.Equal(zone.Length, refs.ReplayEndOffset);
+        Assert.Equal(2, refs.VerifiedAssetCount);
+        Assert.Equal(zone.Length, refs.VerifiedEndOffset);
         Assert.Equal(new[] { "model", "mat", "tex", "phys", "snd" },
             Assert.Single(refs.ResolveTables([table])).Cells.Select(cell => cell.Value));
 
         // A model whose image uses an unsupported format cannot
-        // publish any partially replayed names or advance either cursor.
+        // publish any partially read names or advance either cursor.
         int imageOffset = prefix.Length + beforeImage.Length;
         zone[imageOffset + 5] = 1;
         WriteWord(zone, imageOffset + 0x0C, 0x00010001);
         zone[imageOffset + 0x11] = 1;
         WriteWord(zone, imageOffset + 0x2C, uint.MaxValue);
         refs = WaWStringReferences.Create(zone, false, [table]);
-        Assert.Equal(0, refs.ReplayedAssetCount);
-        Assert.Equal(prefix.Length, refs.ReplayEndOffset);
+        Assert.Equal(0, refs.VerifiedAssetCount);
+        Assert.Equal(prefix.Length, refs.VerifiedEndOffset);
         Assert.False(refs.TryResolve(0x80000011, out _, out _));
     }
 
@@ -570,13 +570,13 @@ public class WaWStringTableTests
         Assert.Equal(emptyOffset + emptyTable.Length, empty.EndOffset);
         Assert.True(WaWStringTableReader.TryRead(zone, empty.EndOffset, out var table));
         var refs = WaWStringReferences.Create(zone, false, [empty, table]);
-        Assert.Equal(3, refs.ReplayedAssetCount);
-        Assert.Equal(zone.Length, refs.ReplayEndOffset);
+        Assert.Equal(3, refs.VerifiedAssetCount);
+        Assert.Equal(zone.Length, refs.VerifiedEndOffset);
         Assert.Equal(new[] { "texture", "mp/example.csv" },
             refs.ResolveTables([table])[0].Cells.Select(cell => cell.Value));
 
         var truncated = WaWStringReferences.Create(zone[..(emptyOffset - 1)], false, [table]);
-        Assert.Equal(0, truncated.ReplayedAssetCount);
+        Assert.Equal(0, truncated.VerifiedAssetCount);
         Assert.False(truncated.TryResolve(0x80000019, out _, out _));
     }
 
@@ -615,21 +615,21 @@ public class WaWStringTableTests
         int tableStart = prefix.Length + weaponBody.Length;
         Assert.True(WaWStringTableReader.TryRead(zone, tableStart, out var table));
         var refs = WaWStringReferences.Create(zone, false, [table]);
-        Assert.Equal(2, refs.ReplayedAssetCount);
-        Assert.Equal(zone.Length, refs.ReplayEndOffset);
+        Assert.Equal(2, refs.VerifiedAssetCount);
+        Assert.Equal(zone.Length, refs.VerifiedEndOffset);
         Assert.Equal(new[] { "rifle", "model", "idle", "fx/one", "shot", "bounce", "graph", "joint" },
             Assert.Single(refs.ResolveTables([table])).Cells.Select(cell => cell.Value));
 
         var truncated = WaWStringReferences.Create(zone[..(tableStart - 1)], false, [table]);
-        Assert.Equal(0, truncated.ReplayedAssetCount);
-        Assert.Equal(prefix.Length, truncated.ReplayEndOffset);
+        Assert.Equal(0, truncated.VerifiedAssetCount);
+        Assert.Equal(prefix.Length, truncated.VerifiedEndOffset);
         Assert.False(truncated.TryResolve(0x80000011, out _, out _));
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ReplayRanges_UsePackedRootNamesRatherThanOtherInlineStrings(bool resolveWeaponName)
+    public void VerifiedRanges_UsePackedRootNamesRatherThanOtherInlineStrings(bool resolveWeaponName)
     {
         var prefix = new byte[0x54];
         WriteWord(prefix, 0x18, 0x1000);
@@ -653,15 +653,15 @@ public class WaWStringTableTests
         WriteWord(techSet, 0, 0x80000021);
         byte[] zone = [.. prefix, .. localize, .. weapon, .. "Rifle\0"u8, .. effect, .. ",fx/flash\0"u8, .. techSet];
 
-        var replay = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        var references = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
         Assert.Equal(new[] { "rifle_mp", resolveWeaponName ? "rifle_mp" : null, ",fx/flash", "rifle_mp" },
-            replay.AssetRanges.Select(range => range.Name));
-        Assert.Equal(resolveWeaponName ? (uint?)null : weaponNamePointer, replay.AssetRanges[1].UnresolvedNamePointer);
-        Assert.Equal(zone.Length, replay.ReplayEndOffset);
+            references.AssetRanges.Select(range => range.Name));
+        Assert.Equal(resolveWeaponName ? (uint?)null : weaponNamePointer, references.AssetRanges[1].UnresolvedNamePointer);
+        Assert.Equal(zone.Length, references.VerifiedEndOffset);
     }
 
     [Fact]
-    public void ReplayCommonWorld_WalksPrimaryLightsAndBothGridArrays()
+    public void ReadCommonWorld_WalksPrimaryLightsAndBothGridArrays()
     {
         var prefix = new byte[0x44];
         WriteWord(prefix, 0x18, 0x1000);
@@ -693,13 +693,13 @@ public class WaWStringTableTests
         int tableOffset = prefix.Length + worldBody.Length;
         Assert.True(WaWStringTableReader.TryRead(zone, tableOffset, out var table));
 
-        var replay = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
-        Assert.Equal(2, replay.ReplayedAssetCount);
-        Assert.Equal("world", replay.AssetRanges[0].Name);
-        Assert.Equal(tableOffset, replay.AssetRanges[0].EndOffset);
-        Assert.Equal(0xF0, replay.AssetRanges[0].BlockEndOffset);
+        var references = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
+        Assert.Equal(2, references.VerifiedAssetCount);
+        Assert.Equal("world", references.AssetRanges[0].Name);
+        Assert.Equal(tableOffset, references.AssetRanges[0].EndOffset);
+        Assert.Equal(0xF0, references.AssetRanges[0].BlockEndOffset);
         Assert.Equal(new[] { "world", "light" },
-            replay.ResolveTables([table])[0].Cells.Select(cell => cell.Value));
+            references.ResolveTables([table])[0].Cells.Select(cell => cell.Value));
 
         var truncated = WaWStringReferences.Create(zone[..(tableOffset - 1)], false, [], collectAssetRanges: true);
         Assert.Empty(truncated.AssetRanges);
@@ -707,7 +707,7 @@ public class WaWStringTableTests
     }
 
     [Fact]
-    public void ReplayGraphicsWorld_UsesRowAxisAndKeepsStreamedBytesOutOfBlockFour()
+    public void ReadGraphicsWorld_UsesRowAxisAndKeepsStreamedBytesOutOfBlockFour()
     {
         var prefix = new byte[0x44];
         WriteWord(prefix, 0x18, 0x1000);
@@ -738,12 +738,12 @@ public class WaWStringTableTests
         int nextAsset = prefix.Length + worldBody.Length;
         Assert.True(WaWStringTableReader.TryRead(zone, nextAsset, out var table));
 
-        var replay = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
-        Assert.Equal(2, replay.ReplayedAssetCount);
-        Assert.Equal("render", replay.AssetRanges[0].Name);
-        Assert.Equal(nextAsset, replay.AssetRanges[0].EndOffset);
-        Assert.Equal(0x40, replay.AssetRanges[0].BlockEndOffset);
-        Assert.Equal(new[] { "base", "render" }, replay.ResolveTables([table])[0].Cells.Select(cell => cell.Value));
+        var references = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
+        Assert.Equal(2, references.VerifiedAssetCount);
+        Assert.Equal("render", references.AssetRanges[0].Name);
+        Assert.Equal(nextAsset, references.AssetRanges[0].EndOffset);
+        Assert.Equal(0x40, references.AssetRanges[0].BlockEndOffset);
+        Assert.Equal(new[] { "base", "render" }, references.ResolveTables([table])[0].Cells.Select(cell => cell.Value));
 
         var truncated = WaWStringReferences.Create(zone[..(nextAsset - 1)], false, [], collectAssetRanges: true);
         Assert.Empty(truncated.AssetRanges);
@@ -752,7 +752,7 @@ public class WaWStringTableTests
     [Theory]
     [InlineData(0x10u)] // GameWorldSp.
     [InlineData(0x11u)] // GameWorldMp.
-    public void ReplayGameWorld_FollowsInlinePathsAndSkipsPackedChildren(uint type)
+    public void ReadGameWorld_FollowsInlinePathsAndSkipsPackedChildren(uint type)
     {
         var prefix = new byte[0x44];
         WriteWord(prefix, 0x18, 0x1000);
@@ -792,15 +792,65 @@ public class WaWStringTableTests
         byte[] zone = [.. prefix, .. body, .. BuildAliasTable([0x80000011], [])];
         Assert.True(WaWStringTableReader.TryRead(zone, nextAsset, out var table));
 
-        var replay = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
-        Assert.Equal(2, replay.ReplayedAssetCount);
-        Assert.Equal("world", replay.AssetRanges[0].Name);
-        Assert.Equal(nextAsset, replay.AssetRanges[0].EndOffset);
-        Assert.Equal(0x104, replay.AssetRanges[0].BlockEndOffset);
-        Assert.Equal("world", replay.ResolveTables([table])[0].Cells[0].Value);
+        var references = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
+        Assert.Equal(2, references.VerifiedAssetCount);
+        Assert.Equal("world", references.AssetRanges[0].Name);
+        Assert.Equal(nextAsset, references.AssetRanges[0].EndOffset);
+        Assert.Equal(0x104, references.AssetRanges[0].BlockEndOffset);
+        Assert.Equal("world", references.ResolveTables([table])[0].Cells[0].Value);
 
         var truncated = WaWStringReferences.Create(zone[..(nextAsset - 1)], false, [], collectAssetRanges: true);
         Assert.Empty(truncated.AssetRanges);
+    }
+
+    [Theory]
+    [InlineData(0x0Du)]
+    [InlineData(0x0Eu)]
+    public void ReadCollisionMap_ExposesMeshAndBrushBoundsForBothTypes(uint type)
+    {
+        var prefix = new byte[0x44];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 2);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, type);
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, 0x23); // StringTable.
+        WriteWord(prefix, 0x40, uint.MaxValue);
+
+        var header = new byte[0x14C];
+        foreach (int pointer in new[] { 0, 0x5C, 0x74, 0x78, 0xA0, 0xB8 })
+            WriteWord(header, pointer, uint.MaxValue);
+        WriteWord(header, 0x58, 3);
+        WriteWord(header, 0x70, 1);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0x9C), 1);
+        var vertices = new byte[36];
+        BinaryPrimitives.WriteSingleBigEndian(vertices.AsSpan(12), 10);
+        BinaryPrimitives.WriteSingleBigEndian(vertices.AsSpan(28), 20);
+        byte[] triangle = [0, 0, 0, 1, 0, 2];
+        var brush = new byte[0x50];
+        BinaryPrimitives.WriteSingleBigEndian(brush.AsSpan(0x10), 10);
+        BinaryPrimitives.WriteSingleBigEndian(brush.AsSpan(0x14), 20);
+        BinaryPrimitives.WriteSingleBigEndian(brush.AsSpan(0x18), 30);
+
+        byte[] body = [.. header, .. "clip\0"u8, .. vertices, .. triangle, .. new byte[4], .. brush, .. new byte[0x50]];
+        byte[] zone = [.. prefix, .. body, .. BuildAliasTable([0x80000011], [])];
+        int nextAsset = prefix.Length + body.Length;
+        Assert.True(WaWStringTableReader.TryRead(zone, nextAsset, out var table));
+
+        var references = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
+        Assert.Equal(2, references.VerifiedAssetCount);
+        WaWAssetRange range = references.AssetRanges[0];
+        Assert.Equal("clip", range.Name);
+        Assert.Equal(nextAsset, range.EndOffset);
+        Assert.Equal(0xF0, range.BlockEndOffset);
+        var map = Assert.IsType<WaWCollisionMap>(range.CollisionMap);
+        Assert.True(map.TryReadGeometry(zone, out var points, out var indices, out var brushes));
+        Assert.Equal(10f, points[1].X);
+        Assert.Equal(20f, points[2].Y);
+        Assert.Equal(new ushort[] { 0, 1, 2 }, indices);
+        Assert.Equal(30f, Assert.Single(brushes).Maximum.Z);
+
+        Assert.Empty(WaWStringReferences.Create(zone[..(nextAsset - 1)], false, [], collectAssetRanges: true).AssetRanges);
     }
 
     [Fact]
@@ -816,13 +866,13 @@ public class WaWStringTableTests
         byte[] zone = [.. prefix, .. raw, 0xA5, 0x5A];
 
         var refs = WaWStringReferences.Create(zone, false, [], lastLocalizeOffset: prefix.Length);
-        Assert.Equal(1, refs.ReplayedAssetCount);
-        Assert.Equal(prefix.Length + raw.Length, refs.ReplayEndOffset);
-        Assert.Equal(18, refs.ReplayEndBlockOffset);
+        Assert.Equal(1, refs.VerifiedAssetCount);
+        Assert.Equal(prefix.Length + raw.Length, refs.VerifiedEndOffset);
+        Assert.Equal(18, refs.VerifiedEndBlockOffset);
 
         zone[prefix.Length + raw.Length - 1] = 1;
         refs = WaWStringReferences.Create(zone, false, [], lastLocalizeOffset: prefix.Length);
-        Assert.Equal(0, refs.ReplayedAssetCount);
+        Assert.Equal(0, refs.VerifiedAssetCount);
     }
 
     private static byte[] BuildAliasTable(uint[] pointers, ReadOnlySpan<byte> text)

@@ -53,9 +53,9 @@ public static class WaWPs3RawFileEditor
 
         uint declaredSize = ReadWord(zone, blockSizeField);
         int countField = FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false);
-        if (resize && (before.ReplayedAssetCount != ReadWord(zone, countField) ||
-            (before.ReplayEndBlockOffset != declaredSize && !before.HasLegacyRawAllocation)))
-            throw new InvalidDataException("Resizing requires complete asset replay with a matching block 4 size.");
+        if (resize && (before.VerifiedAssetCount != ReadWord(zone, countField) ||
+            (before.VerifiedEndBlockOffset != declaredSize && !before.HasLegacyRawAllocation)))
+            throw new InvalidDataException("Resizing requires verified ranges for every asset and a matching block 4 size.");
 
         byte[] updated = new byte[checked(zone.Length + delta)];
         int source = 0;
@@ -75,16 +75,16 @@ public static class WaWPs3RawFileEditor
         if (!resize)
         {
             if (before.HasLegacyRawAllocation)
-                WriteWord(updated, blockSizeField, (uint)before.ReplayEndBlockOffset);
+                WriteWord(updated, blockSizeField, (uint)before.VerifiedEndBlockOffset);
             return updated;
         }
 
         WriteWord(updated, 0, checked((uint)((long)ReadWord(zone, 0) + delta)));
-        // Replay calculates the actual allocation, including alignment between records.
+        // Range verification calculates the actual allocation, including alignment between records.
         WriteWord(updated, blockSizeField, 0x20000000);
         var after = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
-        if (after.ReplayedAssetCount != before.ReplayedAssetCount)
-            throw new InvalidDataException("The edited zone could not replay every asset.");
+        if (after.VerifiedAssetCount != before.VerifiedAssetCount)
+            throw new InvalidDataException("Could not verify every asset range in the edited zone.");
 
         var moved = new List<(int Start, int End)>();
         for (int i = 0; i < before.AssetRanges.Count; i++)
@@ -136,7 +136,7 @@ public static class WaWPs3RawFileEditor
             }
         }
 
-        WriteWord(updated, blockSizeField, (uint)after.ReplayEndBlockOffset);
+        WriteWord(updated, blockSizeField, (uint)after.VerifiedEndBlockOffset);
         return updated;
     }
 

@@ -1,6 +1,6 @@
 namespace FastFileLib;
 
-internal ref partial struct WaWPs3AssetReplay
+internal ref partial struct WaWPs3AssetReader
 {
     private bool GameWorld()
     {

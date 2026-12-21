@@ -4,11 +4,11 @@ Notes on the editor's **Menus** tab and the WaW (CoD5) menu layout. See [block f
 
 ## Menus tab
 
-On WaW PS3, the editor uses verified zone replay for menu lists, standalone menus, and item boundaries. It resolves block-4 pointers to verified menu slots, including links between lists. Menu files expand to their window names. The item selector and the layout preview both open the selected item's read-only properties. The preview approximates screen placement from the stored rectangles and alignment fields.
+On WaW PS3, the editor reads menu lists, standalone menus, and items from verified asset ranges. It resolves block 4 pointers to verified menu slots, including links between lists. Menu files expand to their window names. The item selector and the layout preview both open the selected item's read-only properties. The preview approximates screen placement from the stored rectangles and alignment fields.
 
 Comma-prefixed menu names are references. The tree shows the target name and marks the entry as a reference. Selection previews a matching definition within the open FastFile when available. The static preview keeps authored item dimensions and does not evaluate scripts or runtime visibility.
 
-The menu properties grid exposes supported fixed fields, including rectangles and colors, for in-place edits. Counts, item fields, and menu references are read-only. Signature results beyond PS3 replay are view-only. Xbox 360 and PC WaW use the existing layout-specific scanner. MW2 uses its own menu reader.
+The menu properties grid exposes supported fixed fields, including rectangles and colors, for in-place edits. Counts, item fields, and menu references are read-only. PS3 menu candidates found beyond the verified asset ranges are view-only. Xbox 360 and PC WaW use the existing layout-specific scanner. MW2 uses its own menu reader.
 
 ## WaW menu binary layout (CoD5)
 

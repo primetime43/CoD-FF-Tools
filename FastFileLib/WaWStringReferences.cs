@@ -7,6 +7,7 @@ namespace FastFileLib;
 /// <summary>A complete asset body in the packed zone. EndOffset is exclusive.</summary>
 public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int StartOffset, int EndOffset)
 {
+    public WaWCollisionMap? CollisionMap { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -14,7 +15,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public int BlockEndOffset { get; init; }
 }
 
-/// <summary>Maps shared WaW XStrings by replaying known block-4 allocations from the zone prefix.</summary>
+/// <summary>Resolves shared WaW XStrings by tracking block 4 allocations while reading the zone.</summary>
 public sealed class WaWStringReferences
 {
     private const int StringBlock = 4;
@@ -26,24 +27,26 @@ public sealed class WaWStringReferences
 
     private WaWStringReferences(byte[] zone, Dictionary<int, (int Offset, int Length)> strings,
         IReadOnlyDictionary<int, WaWTechSet> techSets, IReadOnlyList<WaWAssetRange> assetRanges,
-        int replayedAssetCount, int replayEndOffset, int replayEndBlockOffset)
+        int verifiedAssetCount, int verifiedEndOffset, int verifiedEndBlockOffset)
     {
         _zone = zone;
         _strings = strings;
         TechSets = techSets;
         AssetRanges = assetRanges;
-        ReplayedAssetCount = replayedAssetCount;
-        ReplayEndOffset = replayEndOffset;
-        ReplayEndBlockOffset = replayEndBlockOffset;
+        VerifiedAssetCount = verifiedAssetCount;
+        VerifiedEndOffset = verifiedEndOffset;
+        VerifiedEndBlockOffset = verifiedEndBlockOffset;
     }
 
-    /// <summary>TechSets found by replay, keyed by zero-based asset record index.</summary>
+    /// <summary>TechSets read in asset-pool order, keyed by zero-based record index.</summary>
     public IReadOnlyDictionary<int, WaWTechSet> TechSets { get; }
     /// <summary>Verified ranges in asset-pool order, when requested.</summary>
     public IReadOnlyList<WaWAssetRange> AssetRanges { get; }
-    public int ReplayedAssetCount { get; }
-    public int ReplayEndOffset { get; }
-    public int ReplayEndBlockOffset { get; }
+    public int VerifiedAssetCount { get; }
+    /// <summary>The exclusive end of the verified data in the packed zone.</summary>
+    public int VerifiedEndOffset { get; }
+    /// <summary>The block 4 allocation cursor at that same point.</summary>
+    public int VerifiedEndBlockOffset { get; }
     internal bool HasLegacyRawAllocation { get; private init; }
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
@@ -137,10 +140,10 @@ public sealed class WaWStringReferences
 
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
         IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets,
-        List<WaWAssetRange>? assetRanges, out int replayedAssetCount, out int replayEndOffset, out int replayEndBlockOffset,
+        List<WaWAssetRange>? assetRanges, out int verifiedAssetCount, out int verifiedEndOffset, out int verifiedEndBlockOffset,
         bool useFullBlockLimit = false)
     {
-        replayedAssetCount = replayEndOffset = replayEndBlockOffset = 0;
+        verifiedAssetCount = verifiedEndOffset = verifiedEndBlockOffset = 0;
         var strings = new Dictionary<int, (int Offset, int Length)>();
         if (!WaWZoneAssetList.TryReadScriptStrings(zone, isXbox360, out _, out int assetTableStart, out var scriptStrings))
             return strings;
@@ -160,8 +163,8 @@ public sealed class WaWStringReferences
         }
 
         int fileCursor = assetTableStart + tableSize;
-        replayEndOffset = fileCursor;
-        replayEndBlockOffset = blockCursor;
+        verifiedEndOffset = fileCursor;
+        verifiedEndBlockOffset = blockCursor;
         int lastAssetOffset = lastLocalizeOffset;
         var tablesByOffset = new Dictionary<int, WaWStringTable>();
         foreach (var table in tables)
@@ -184,6 +187,7 @@ public sealed class WaWStringReferences
             uint namePointer = 0;
             string? assetName = null;
             WaWMenuList? menuList = null;
+            WaWCollisionMap? collisionMap = null;
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
@@ -275,9 +279,9 @@ public sealed class WaWStringReferences
                 fileCursor = techSet.EndOffset;
                 blockCursor = techSet.EndBlockOffset;
             }
-            else if (!isXbox360 && WaWPs3AssetReplay.TryWalk(zone, (CoD5AssetTypePS3)type,
+            else if (!isXbox360 && WaWPs3AssetReader.TryRead(zone, (CoD5AssetTypePS3)type,
                 fileCursor, blockCursor, (int)blockSize, assetRanges != null,
-                out int endFile, out int endBlock, out var inlineNames, out menuList))
+                out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap))
             {
                 foreach (var name in inlineNames)
                     AddTechSetString(name);
@@ -312,12 +316,13 @@ public sealed class WaWStringReferences
                     (packedNames ??= []).Add((assetRanges.Count, namePointer));
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
-                    Name = assetName, MenuList = menuList, BlockStartOffset = blockStart, BlockEndOffset = blockCursor
+                    Name = assetName, MenuList = menuList, CollisionMap = collisionMap,
+                    BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }
-            replayedAssetCount++;
-            replayEndOffset = fileCursor;
-            replayEndBlockOffset = blockCursor;
+            verifiedAssetCount++;
+            verifiedEndOffset = fileCursor;
+            verifiedEndBlockOffset = blockCursor;
         }
         if (packedNames != null && assetRanges != null)
         {

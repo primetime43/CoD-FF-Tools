@@ -1,6 +1,6 @@
 namespace FastFileLib;
 
-internal ref partial struct WaWPs3AssetReplay
+internal ref partial struct WaWPs3AssetReader
 {
     private bool ModelPointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Model());
 
@@ -113,10 +113,13 @@ internal ref partial struct WaWPs3AssetReplay
 
         int row = header + 8;
         for (int i = 0; i < constraintSlots; i++, row += constraintSize)
-            if (!Strings(row, [0x14, 0x24]) || !MaterialPointer(Word(row + 0x8C)))
+            if (!PhysicsConstraintFields(row))
                 return false;
         return true;
     }
+
+    private bool PhysicsConstraintFields(int row) =>
+        Strings(row, [0x14, 0x24]) && MaterialPointer(Word(row + 0x8C));
 
     private bool PackedOrGeometry(int field)
     {

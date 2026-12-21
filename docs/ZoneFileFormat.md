@@ -205,7 +205,7 @@ PS3 type `0x23` and Xbox 360 type `0x22` use a 16-byte big-endian StringTable he
 
 For an inline name and array, the NUL-terminated CSV path follows the header, then `rows × columns` four-byte cell pointers in row order. A `0 × 0` table has only the header and path in the packed file. The inline cell strings follow the array. A zero cell pointer consumes no bytes. `0xFFFFFFFF` consumes one string through its NUL. Shared references use stream offsets and consume no string bytes at this position.
 
-For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and supported asset bodies. Both consoles support `localize`, `rawfile`, and `stringtable` replay. The file cursor stays packed while block 4 allocations can align. Replay stops at the first unsupported body.
+For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give its offset. The editor tracks block 4 string starts while reading the script strings, asset records, and supported asset bodies. Both consoles support `localize`, `rawfile`, and `stringtable`. Block 4 alignment does not advance the packed file cursor. Range verification stops at the first unsupported body.
 
 ### WaW PS3 asset range verification
 
@@ -213,7 +213,7 @@ For a shared cell, subtract one from the stored pointer. The high three bits sel
 
 Asset names come from inline strings and resolved packed references. The Asset Pool shows FX basenames and labels comma-prefixed entries as named references. The full FX path is searchable and available on hover. The CLI reports the stored name. The editor reads inline localization keys at verified record boundaries, including keys with hyphens such as `PATCH_STG-44_UPGRADED`.
 
-| Asset | Fixed header | Inline data used by replay |
+| Asset | Fixed header | Inline data read |
 | --- | --- | --- |
 | Menu list | `0x0C` | Name, menu pointer array, and inline menus |
 | Menu | `0x138` | Window and script strings, key handlers, expression tokens, and `0x1D8`-byte items |
@@ -230,19 +230,20 @@ Asset names come from inline strings and resolved packed references. The Asset P
 | Common world (`com_map`) | `0x40` | Name, primary lights, and two grid arrays |
 | Graphics world (`gfx_map`) | `0x330` | Name at `+0x04`, indices, cells, lights, vertices, visibility, and draw data |
 | Game world (`game_map_sp`, `game_map_mp`) | `0x2C` | Name, path nodes, links, visibility, and node trees |
+| Collision map (`col_map_sp`, `col_map_mp`) | `0x14C` | Collision geometry, brushes, models, visibility, entities, and constraints |
 | Light definition | `0x10` | Name and attenuation image |
 | Font | `0x18` | Name, two materials, and `0x18`-byte glyph records |
 | Weapon | `0x9AC` | Names, model and material references, effects, sound-name wrappers, accuracy graph points, and constraint records |
 
 TechSets use the layout below. Most fixed headers load in temporary block 0. StringTable headers, names, and persistent arrays allocate in block 4. Sound buffers and some surface vertex buffers consume file bytes in block 6.
 
-Streaming images reserve their payload in block 2 or 3. Non-streaming images consume packed payload bytes in block 5 or 6. Replay sizes the mip chain from the embedded format, channel remap, dimensions, and mip count, rounds it up to 128 bytes per face, and accounts for all six cubemap faces. Supported combinations cover B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45. Other combinations and inline water textures stop replay.
+Streaming images reserve their payload in block 2 or 3. Non-streaming images consume packed payload bytes in block 5 or 6. The reader sizes the mip chain using the embedded format, channel remap, dimensions, and mip count. It rounds up to 128 bytes per face and accounts for all six cubemap faces. Supported combinations cover B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45. Other combinations and inline water textures stop range verification.
 
 Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x134` precedes three optional materials at `+0x174`, `+0x178`, and `+0x17C`. The item expressions follow this payload.
 
-Replay reaches the declared block-4 size for the retail PS3 multiplayer patch (381 records), `code_post_gfx.ff` (3,143), and `code_post_gfx_mp.ff` (3,614). The multiplayer patch ends at file offset `0x2685BE` after the empty `patch_mp` rawfile and its buffer NUL.
+The reader reaches the declared block 4 size for the retail PS3 multiplayer patch (381 records), `code_post_gfx.ff` (3,143), and `code_post_gfx_mp.ff` (3,614). The multiplayer patch ends at file offset `0x2685BE` after the empty `patch_mp` rawfile and its buffer NUL.
 
-On PS3, each rawfile's fixed header loads in block 0. Its name and length-plus-NUL payload occupy block 4, along with the asset table. After a resize, the tool writes the block-4 size calculated by replay, including downstream alignment. Freshly built rawfile/localize zones use the same allocation rules.
+On PS3, each rawfile's fixed header loads in block 0. Its name and length-plus-NUL payload occupy block 4, along with the asset table. After a resize, the tool recalculates the block 4 size, including downstream alignment. Freshly built rawfile/localize zones use the same allocation rules.
 
 In `com_map`, count/pointer pairs at `+0x08/+0x0C`, `+0x20/+0x24`, and `+0x38/+0x3C` describe four-byte-aligned arrays with strides `0x48`, `0x08`, and `0x0C`. Inline light names follow the light array in record order, using the pointer at light offset `+0x44`. Entries in the last array with a nonzero pointer at `+0x08` each load an aligned 32-byte payload.
 
@@ -255,6 +256,14 @@ Both `game_map` variants store the header in block 0. Block 4 holds the inline n
 | `mp_makin_day.ff` | `0x7579B0` | `0x1BC503F` | `0x1BFB536` | `0xE60AAC` | `col_map_mp` |
 | `mp_kneedeep.ff` | `0xA53D37` | `0x271FE8E` | `0x27676B8` | `0x188CF1E` | `col_map_mp` |
 | `nazi_zombie_factory.ff` | `0x3927C16` | `0x53AEF18` | `0x54145D7` | `0x22DCA98` | `col_map_sp` |
+
+Both collision-map types share the PS3 loader. The fixed header is in block 0. Positions (`+0x58` count and `+0x5C` pointer) are three big-endian floats per vertex. Triangle indices (`+0x70` count and `+0x74` pointer) are three big-endian 16-bit indices per triangle. The brush array at `+0xA0` aligns to 16 bytes in block 4 and uses `0x50`-byte records. Dynamic-entity runtime arrays consume no file bytes. Open a verified collision-map row in the Asset Pool to inspect the triangle mesh and brush bounds.
+
+| Retail PS3 zone | Collision-map end (exclusive) | Block 4 after collision map |
+| --- | --- | --- |
+| `mp_makin_day.ff` | `0x2217AA1` | `0x147CC24` |
+| `mp_kneedeep.ff` | `0x2D6EA7C` | `0x1E940EC` |
+| `nazi_zombie_factory.ff` | `0x59D0E30` | `0x28990A4` |
 
 ### WaW console TechSets
 
@@ -269,7 +278,7 @@ A leading comma marks a named asset reference. The retail PS3 multiplayer patch'
 
 Each PS3 pass can contain a `0x22`-byte inline vertex declaration, vertex and pixel shader headers with optional microcode, and an array of eight-byte shader arguments. The array precedes any inline vector literals.
 
-After exact replay stops, PS3 TechSet discovery checks the remaining bodies against asset-pool order and neighboring FX, model, and weapon headers. An empty XModel can have the same header as an empty TechSet, so a name and header alone are insufficient. Recovered file offsets do not extend the block-4 string map. Xbox 360 uses a separate layout.
+Beyond the last verified range, PS3 TechSet discovery checks the remaining bodies against asset-pool order and neighboring FX, model, and weapon headers. An empty XModel can have the same header as an empty TechSet, so a name and header alone are insufficient. Recovered file offsets do not extend the block 4 string map. Xbox 360 uses a separate layout.
 
 Double-click a PS3 TechSet or choose **View slots…** to inspect all 51 slots and the rendering passes for a selected technique. Shared slots show their packed pointer. A repeated address can identify an inline technique when an independent XString or an adjacent TechSet confirms the block position. The viewer labels these layout matches and keeps ambiguous pointers unresolved. A comma reference can show its slots when the target definition is present in the zone. The viewer is read-only.
 

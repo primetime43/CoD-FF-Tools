@@ -762,7 +762,7 @@ class Program
                 }
 
                 if (isWaWConsole && !isXbox360)
-                    PrintWaWPs3AssetReplay(zone, poolStart, assetCount, blockLarge, showAssetRanges);
+                    PrintWaWPs3AssetRanges(zone, poolStart, assetCount, blockLarge, showAssetRanges);
             }
         }
 
@@ -773,38 +773,38 @@ class Program
         }
     }
 
-    static void PrintWaWPs3AssetReplay(byte[] zone, int poolStart, uint assetCount, uint blockLarge, bool showAssetRanges)
+    static void PrintWaWPs3AssetRanges(byte[] zone, int poolStart, uint assetCount, uint blockLarge, bool showAssetRanges)
     {
-        var replay = WaWStringReferences.Create(zone, isXbox360: false, [], collectTechSets: true,
+        var references = WaWStringReferences.Create(zone, isXbox360: false, [], collectTechSets: true,
             collectAssetRanges: showAssetRanges);
         Console.WriteLine();
         Console.WriteLine("== WaW PS3 Asset Range Verification ==");
-        if (replay.ReplayEndOffset == 0)
+        if (references.VerifiedEndOffset == 0)
         {
             Console.WriteLine("  Could not begin range verification using the inline asset table and block sizes.");
             return;
         }
 
-        Console.WriteLine($"  {replay.ReplayedAssetCount} of {assetCount} asset ranges verified");
-        Console.WriteLine($"  Verified data end: 0x{replay.ReplayEndOffset:X}");
-        string blockStatus = replay.ReplayEndBlockOffset == blockLarge ? " [matches header]" : "";
-        Console.WriteLine($"  Block 4 cursor:    0x{replay.ReplayEndBlockOffset:X} / 0x{blockLarge:X}{blockStatus}");
-        Console.WriteLine($"  TechSets read:     {replay.TechSets.Count}");
-        if (replay.ReplayedAssetCount < assetCount)
+        Console.WriteLine($"  {references.VerifiedAssetCount} of {assetCount} asset ranges verified");
+        Console.WriteLine($"  Verified data end: 0x{references.VerifiedEndOffset:X}");
+        string blockStatus = references.VerifiedEndBlockOffset == blockLarge ? " [matches header]" : "";
+        Console.WriteLine($"  Block 4 cursor:    0x{references.VerifiedEndBlockOffset:X} / 0x{blockLarge:X}{blockStatus}");
+        Console.WriteLine($"  TechSets read:     {references.TechSets.Count}");
+        if (references.VerifiedAssetCount < assetCount)
         {
-            int index = replay.ReplayedAssetCount;
+            int index = references.VerifiedAssetCount;
             uint type = ReadU32BE(zone, poolStart + index * ZoneAssetPool.RecordSize);
             var assetType = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)type;
             Console.WriteLine($"  Stopped before record {index + 1} ({assetType}, type 0x{type:X2}).");
         }
 
-        if (showAssetRanges && replay.AssetRanges.Count > 0)
+        if (showAssetRanges && references.AssetRanges.Count > 0)
         {
             Console.WriteLine();
             Console.WriteLine("  Record  Type                      Pool offset  Start        End (excl.)  Size        Name");
-            for (int i = 0; i < replay.AssetRanges.Count; i++)
+            for (int i = 0; i < references.AssetRanges.Count; i++)
             {
-                var range = replay.AssetRanges[i];
+                var range = references.AssetRanges[i];
                 var type = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)range.TypeId;
                 string size = $"0x{range.EndOffset - range.StartOffset:X}";
                 string name = range.Name is { Length: > 0 } storedName

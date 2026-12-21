@@ -3,8 +3,8 @@ using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
-/// <summary>Replays packed file bytes and persistent block-4 allocations for PS3 WaW assets.</summary>
-internal ref partial struct WaWPs3AssetReplay
+/// <summary>Reads PS3 WaW assets and tracks their file offsets and block 4 allocations.</summary>
+internal ref partial struct WaWPs3AssetReader
 {
     private const uint Inline = uint.MaxValue;
     private const uint Insert = uint.MaxValue - 1;
@@ -16,8 +16,9 @@ internal ref partial struct WaWPs3AssetReplay
     private int _block;
     private readonly bool _collectMenus;
     private WaWMenuList? _menuList;
+    private WaWCollisionMap? _collisionMap;
 
-    private WaWPs3AssetReplay(ReadOnlySpan<byte> zone, int file, int block, int blockLimit, bool collectMenus)
+    private WaWPs3AssetReader(ReadOnlySpan<byte> zone, int file, int block, int blockLimit, bool collectMenus)
     {
         _zone = zone;
         _file = file;
@@ -26,17 +27,19 @@ internal ref partial struct WaWPs3AssetReplay
         _strings = [];
         _collectMenus = collectMenus;
         _menuList = null;
+        _collisionMap = null;
     }
 
-    public static bool TryWalk(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
+    public static bool TryRead(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
         bool collectMenus, out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
-        out WaWMenuList? menuList)
+        out WaWMenuList? menuList, out WaWCollisionMap? collisionMap)
     {
         endFile = file;
         endBlock = block;
         strings = [];
         menuList = null;
-        var reader = new WaWPs3AssetReplay(zone, file, block, blockLimit, collectMenus);
+        collisionMap = null;
+        var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus);
         bool success = type switch
         {
             CoD5AssetTypePS3.physpreset => reader.PhysicsPreset(),
@@ -50,6 +53,7 @@ internal ref partial struct WaWPs3AssetReplay
             CoD5AssetTypePS3.xmodel => reader.Model(),
             CoD5AssetTypePS3.material => reader.Material(),
             CoD5AssetTypePS3.image => reader.Image(),
+            CoD5AssetTypePS3.col_map_sp or CoD5AssetTypePS3.col_map_mp => reader.CollisionMap(),
             CoD5AssetTypePS3.com_map => reader.CommonWorld(),
             CoD5AssetTypePS3.game_map_sp or CoD5AssetTypePS3.game_map_mp => reader.GameWorld(),
             CoD5AssetTypePS3.gfx_map => reader.GraphicsWorld(),
@@ -65,6 +69,7 @@ internal ref partial struct WaWPs3AssetReplay
         endBlock = reader._block;
         strings = reader._strings;
         menuList = reader._menuList;
+        collisionMap = reader._collisionMap;
         return true;
     }
 
@@ -269,6 +274,8 @@ internal ref partial struct WaWPs3AssetReplay
         return true;
     }
 
+    private bool EffectPointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Effect());
+
     private bool ImpactEffects()
     {
         if (!Take(8, out int header) || !XString(Word(header)))
@@ -280,11 +287,8 @@ internal ref partial struct WaWPs3AssetReplay
         if (!Array(16 * 35, 4, out int effects, out int end))
             return false;
         for (int field = effects; field < end; field += 4)
-        {
-            uint pointer = Word(field);
-            if (pointer >= Insert && (!ReserveAlias(pointer) || !Effect()))
+            if (!EffectPointer(Word(field)))
                 return false;
-        }
         return true;
     }
 

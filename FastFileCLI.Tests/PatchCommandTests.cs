@@ -85,9 +85,9 @@ public class PatchCommandTests
         FastFileConstants.WriteUInt32BigEndian(zone, 0x18, (uint)(rawFiles[1].HeaderOffset - rawFiles[0].HeaderOffset));
 
         byte[] updated = WaWPs3RawFileEditor.Replace(zone, rawFiles[0].HeaderOffset, "repacked"u8.ToArray());
-        var replay = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
-        Assert.Equal(2, replay.ReplayedAssetCount);
-        Assert.Equal(FastFileConstants.ReadBigEndianInt32(updated, 0x18), replay.ReplayEndBlockOffset);
+        var references = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
+        Assert.Equal(2, references.VerifiedAssetCount);
+        Assert.Equal(FastFileConstants.ReadBigEndianInt32(updated, 0x18), references.VerifiedEndBlockOffset);
         Assert.Equal("repacked"u8.ToArray(), RawFileScanner.ReadWaWPs3RawFiles(updated)[0].Data);
     }
 
@@ -107,9 +107,9 @@ public class PatchCommandTests
         Assert.Equal("first"u8.ToArray(), result[0].Data);
         Assert.Equal("second\0\0"u8.ToArray(), result[1].Data);
         Assert.Equal(zone.Length, updated.Length);
-        var replay = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
-        Assert.Equal("KEY_TEST", replay.AssetRanges[2].Name);
-        Assert.Equal(FastFileConstants.ReadBigEndianInt32(updated, 0x18), replay.ReplayEndBlockOffset);
+        var references = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
+        Assert.Equal("KEY_TEST", references.AssetRanges[2].Name);
+        Assert.Equal(FastFileConstants.ReadBigEndianInt32(updated, 0x18), references.VerifiedEndBlockOffset);
     }
 
     [Fact]

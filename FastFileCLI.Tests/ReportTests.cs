@@ -53,7 +53,7 @@ public class ReportTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Report_WaWPs3_ShowsAssetReplayBoundary(bool supportedBody)
+    public void Report_WaWPs3_ShowsAssetRangeVerification(bool supportedBody)
     {
         using var dir = new TempDir();
         var prefix = FfBuilder.BuildMinimalWaWZone()[..0x3C];

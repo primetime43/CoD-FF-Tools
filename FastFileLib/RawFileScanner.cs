@@ -64,11 +64,11 @@ public static class RawFileScanner
 {
     internal const int MaxRawFileSize = 10_000_000;
 
-    /// <summary>Reads only rawfile records verified by PS3 WaW replay.</summary>
-    public static IReadOnlyList<RawFileLocation> ReadWaWPs3RawFiles(byte[] zoneData, WaWStringReferences? replay = null)
+    /// <summary>Reads PS3 WaW rawfiles with verified asset ranges.</summary>
+    public static IReadOnlyList<RawFileLocation> ReadWaWPs3RawFiles(byte[] zoneData, WaWStringReferences? references = null)
     {
-        replay ??= WaWStringReferences.Create(zoneData, false, [], collectAssetRanges: true);
-        return replay.AssetRanges
+        references ??= WaWStringReferences.Create(zoneData, false, [], collectAssetRanges: true);
+        return references.AssetRanges
             .Where(range => range.TypeId == (uint)GameDefinitions.CoD5AssetTypePS3.rawfile)
             .Select(range => TryParseAt(zoneData, range.StartOffset, GameVersion.WaW, isPC: false)!)
             .ToArray();

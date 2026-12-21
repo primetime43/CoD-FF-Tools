@@ -67,8 +67,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
     ///     itemDef_s **items;         // +0x134
     ///   };                           // end 0x138
     ///
-    /// PS3 zone replay supplies exact menu and item boundaries. The legacy scan uses
-    /// the same fixed fields for other platforms and for records beyond PS3 replay.
+    /// The PS3 asset reader supplies exact menu and item boundaries. The legacy scan uses
+    /// the same fixed fields for other platforms and for records beyond the verified PS3 ranges.
     /// </summary>
     public class Cod5MenuDeserializer
     {

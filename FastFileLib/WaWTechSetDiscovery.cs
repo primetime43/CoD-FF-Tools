@@ -4,7 +4,7 @@ using FastFileLib.GameDefinitions;
 namespace FastFileLib;
 
 /// <summary>
-/// Recovers PS3 TechSet bodies past gaps in the stream replay. Offsets recovered here
+/// Recovers PS3 TechSet bodies beyond the last verified asset range. Offsets recovered here
 /// are file offsets only. The skipped assets leave the block-4 position unknown.
 /// </summary>
 public static class WaWTechSetDiscovery

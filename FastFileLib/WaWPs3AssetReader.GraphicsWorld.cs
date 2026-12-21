@@ -1,6 +1,6 @@
 namespace FastFileLib;
 
-internal ref partial struct WaWPs3AssetReplay
+internal ref partial struct WaWPs3AssetReader
 {
     private bool GraphicsWorld()
     {
@@ -16,7 +16,7 @@ internal ref partial struct WaWPs3AssetReplay
             return false;
 
         // The header interleaves serialized arrays with runtime-only visibility buffers.
-        // Runtime allocations in block 1 leave both replay cursors unchanged.
+        // Runtime allocations in block 1 use neither packed bytes nor block 4 space.
         return WorldImages(world + 0x108, Word(world + 0x104), 0x10, 0x0C) &&
             WorldArray(world + 0x114, Word(world + 0x110), 0x20) &&
             PackedOrArray(world + 0x11C, Word(world + 8), 0x14, 4) &&

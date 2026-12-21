@@ -184,6 +184,12 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Asset pool search filter
             assetPoolSearchTextBox.TextChanged += AssetPoolSearchTextBox_TextChanged;
+            assetPoolListView.DoubleClick += (_, _) => ViewSelectedCollisionMap();
+            assetPoolListView.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Enter && ViewSelectedCollisionMap())
+                    e.SuppressKeyPress = true;
+            };
 
             // Reflect the persisted theme in the View > Dark Mode toggle.
             darkModeToolStripMenuItem.Checked = ThemeManager.IsDark;
@@ -4857,18 +4863,18 @@ namespace Call_of_Duty_FastFile_Editor
                               (_menuLists?.Count ?? 0) + (_techSets?.Count ?? 0) + (_xanims?.Count ?? 0) +
                               (_stringTables?.Count ?? 0);
             int totalAssets = _zoneAssetRecords.Count;
-            var replayRanges = _processResult?.WaWAssetRanges ?? [];
-            int replayEnd = _processResult?.WaWReplayEndOffset ?? 0;
-            bool hasWaWReplay = totalAssets > 0 && replayEnd > 0 && (replayRanges.Count == 0
-                ? replayEnd == _assetPoolEndOffset
-                : replayRanges[0].PoolOffset == _zoneAssetRecords[0].AssetPoolRecordOffset);
+            var verifiedRanges = _processResult?.WaWAssetRanges ?? [];
+            int verifiedEnd = _processResult?.WaWVerifiedEndOffset ?? 0;
+            bool hasWaWRangeVerification = totalAssets > 0 && verifiedEnd > 0 && (verifiedRanges.Count == 0
+                ? verifiedEnd == _assetPoolEndOffset
+                : verifiedRanges[0].PoolOffset == _zoneAssetRecords[0].AssetPoolRecordOffset);
 
             // Columns for the list view
             assetPoolListView.Columns.Add($"Index", 60);
             assetPoolListView.Columns.Add("Asset Type", 120);
             assetPoolListView.Columns.Add("Pool Offset", 90);
             assetPoolListView.Columns.Add("Data Start", 90);
-            bool allRangesVerified = hasWaWReplay && replayRanges.Count == totalAssets;
+            bool allRangesVerified = hasWaWRangeVerification && verifiedRanges.Count == totalAssets;
             assetPoolListView.Columns.Add(allRangesVerified ? "End Offset (Exclusive)" : "Data End", 90);
             assetPoolListView.Columns.Add("Size", 70);
             assetPoolListView.Columns.Add("Name", 250);
@@ -4881,8 +4887,8 @@ namespace Call_of_Duty_FastFile_Editor
             pool.SubItems.Add($"0x{_assetPoolEndOffset:X}");
             pool.SubItems.Add("");
             pool.SubItems.Add($"0x{(_assetPoolEndOffset - _assetPoolStartOffset):X}");
-            pool.SubItems.Add(hasWaWReplay
-                ? $"{replayRanges.Count:N0} of {totalAssets:N0} asset ranges verified"
+            pool.SubItems.Add(hasWaWRangeVerification
+                ? $"{verifiedRanges.Count:N0} of {totalAssets:N0} asset ranges verified"
                 : $"Total: {totalAssets} assets, {totalParsed} parsed");
             pool.SubItems.Add("");
             pool.Font = new System.Drawing.Font(assetPoolListView.Font, System.Drawing.FontStyle.Bold);
@@ -5098,9 +5104,9 @@ namespace Call_of_Duty_FastFile_Editor
                         : "Located";
                 }
 
-                if (hasWaWReplay && i < replayRanges.Count)
+                if (hasWaWRangeVerification && i < verifiedRanges.Count)
                 {
-                    var range = replayRanges[i];
+                    var range = verifiedRanges[i];
                     if (range.PoolOffset == record.AssetPoolRecordOffset && range.TypeId == (uint)assetTypeValue)
                     {
                         isParsed = true;
@@ -5132,17 +5138,24 @@ namespace Call_of_Duty_FastFile_Editor
                                 ? $"Unresolved name (0x{pointer:X8})"
                                 : "Unnamed asset";
                         }
+
+                        if (range.CollisionMap.HasValue)
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = "Double-click or press Enter to view the collision map.";
+                            status = "Range verified (collision preview)";
+                        }
                     }
                 }
-                else if (hasWaWReplay && i == replayRanges.Count)
+                else if (hasWaWRangeVerification && i == verifiedRanges.Count)
                 {
                     name = "Name not read";
-                    dataStart = $"0x{replayEnd:X}";
+                    dataStart = $"0x{verifiedEnd:X}";
                     dataEnd = size = "-";
                     status = "Range verification stopped here";
                     isParsed = false;
                 }
-                else if (hasWaWReplay)
+                else if (hasWaWRangeVerification)
                 {
                     status = isParsed ? $"Range unverified ({status})" : "Range unverified";
                     if (string.IsNullOrEmpty(name) || name == "-")
@@ -5180,6 +5193,18 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>
         /// Filters the asset pool list view based on search text.
         /// </summary>
+        private bool ViewSelectedCollisionMap()
+        {
+            if (assetPoolListView.SelectedItems.Count != 1 ||
+                assetPoolListView.SelectedItems[0].Tag is not WaWAssetRange range ||
+                _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
+                return false;
+
+            using var viewer = new CollisionMapViewerForm(range, zone);
+            viewer.ShowDialog(this);
+            return true;
+        }
+
         private void AssetPoolSearchTextBox_TextChanged(object? sender, EventArgs e)
         {
             string searchText = assetPoolSearchTextBox.Text.Trim();

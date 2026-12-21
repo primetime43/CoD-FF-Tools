@@ -1,0 +1,182 @@
+namespace FastFileLib;
+
+internal ref partial struct WaWPs3AssetReader
+{
+    private bool CollisionMap()
+    {
+        if (!Take(0x14C, out int map) || !XString(Word(map)) ||
+            !PackedOrArray(map + 0x0C, Word(map + 8), 0x14, 4) ||
+            !CollisionStaticModels(map) ||
+            !WorldArray(map + 0x1C, Word(map + 0x18), 0x48) ||
+            !CollisionPlaneRecords(map + 0x24, Word(map + 0x20), 0x0C) ||
+            !WorldArray(map + 0x2C, Word(map + 0x28), 1, 1) ||
+            !CollisionPlaneRecords(map + 0x34, Word(map + 0x30), 8) ||
+            !WorldArray(map + 0x3C, Word(map + 0x38), 0x2C) ||
+            !WorldArray(map + 0x4C, Word(map + 0x48), 2, 2) ||
+            !CollisionLeafBrushNodes(map) ||
+            !WorldArray(map + 0x54, Word(map + 0x50), 4) ||
+            !CollisionMeshArrays(map, out int vertices, out int triangles) ||
+            !WorldArray(map + 0x80, Word(map + 0x7C), 0x1C) ||
+            !CollisionPartitions(map) ||
+            !WorldArray(map + 0x90, Word(map + 0x8C), 0x20, 16) ||
+            !WorldArray(map + 0x98, Word(map + 0x94), 0x48) ||
+            !CollisionBrushes(map, out int brushes))
+            return false;
+
+        ulong visibilityBytes = (ulong)Word(map + 0xA4) * Word(map + 0xA8);
+        if ((Word(map + 0xAC) != 0 &&
+            (visibilityBytes > uint.MaxValue || !WorldArray(map + 0xAC, (uint)visibilityBytes, 1, 1))) ||
+            !CollisionMapEntities(Word(map + 0xB4)) ||
+            !CollisionBoxBrush(Word(map + 0xB8)) ||
+            !CollisionDynamicEntities(map + 0x110, HalfWord(map + 0x106)) ||
+            !CollisionDynamicEntities(map + 0x114, HalfWord(map + 0x108)) ||
+            !CollisionConstraints(map))
+            return false;
+
+        _collisionMap = new WaWCollisionMap(vertices, vertices < 0 ? 0 : (int)Word(map + 0x58),
+            triangles, triangles < 0 ? 0 : (int)Word(map + 0x70),
+            brushes, brushes < 0 ? 0 : HalfWord(map + 0x9C), Word(map + 0x10));
+        return true;
+    }
+
+    private bool CollisionStaticModels(int map)
+    {
+        if (Word(map + 0x14) == 0)
+            return true;
+        const int size = 0x50;
+        if (!Array(Word(map + 0x10), size, out int model, out int end))
+            return false;
+        for (; model < end; model += size)
+            if (!ModelPointer(Word(model + 4)))
+                return false;
+        return true;
+    }
+
+    private bool CollisionPlaneRecords(int pointerField, uint count, int stride)
+    {
+        if (Word(pointerField) == 0)
+            return true;
+        if (!Array(count, stride, out int record, out int end))
+            return false;
+        for (; record < end; record += stride)
+            if (!PackedOrArray(record, 1, 0x14, 4))
+                return false;
+        return true;
+    }
+
+    private bool CollisionLeafBrushNodes(int map)
+    {
+        if (Word(map + 0x44) == 0)
+            return true;
+        const int size = 0x14;
+        if (!Array(Word(map + 0x40), size, out int node, out int end))
+            return false;
+        for (; node < end; node += size)
+        {
+            int count = (short)HalfWord(node + 2);
+            if (count > 0 && !PackedOrArray(node + 8, (uint)count, 2, 2))
+                return false;
+        }
+        return true;
+    }
+
+    private bool CollisionMeshArrays(int map, out int vertices, out int triangles)
+    {
+        vertices = triangles = -1;
+        uint triangleCount = Word(map + 0x70);
+        uint walkableBytes = (uint)(((3UL * triangleCount + 31) / 32) * 4);
+        return (Word(map + 0x5C) == 0 || Array(Word(map + 0x58), 0x0C, out vertices, out _)) &&
+            WorldArray(map + 0x64, Word(map + 0x60), 0x0C) &&
+            WorldArray(map + 0x6C, Word(map + 0x68), 2, 2) &&
+            (Word(map + 0x74) == 0 || Array(triangleCount, 6, out triangles, out _, 2)) &&
+            WorldArray(map + 0x78, walkableBytes, 1, 1);
+    }
+
+    private bool CollisionPartitions(int map)
+    {
+        if (Word(map + 0x88) == 0)
+            return true;
+        const int size = 0x14;
+        if (!Array(Word(map + 0x84), size, out int partition, out int end))
+            return false;
+        for (; partition < end; partition += size)
+            if (!PackedOrArray(partition + 0x10, 1, 0x1C, 4))
+                return false;
+        return true;
+    }
+
+    private bool CollisionBrushes(int map, out int brushes)
+    {
+        brushes = -1;
+        if (Word(map + 0xA0) == 0)
+            return true;
+        const int size = 0x50;
+        if (!Array(HalfWord(map + 0x9C), size, out int brush, out int end, 16))
+            return false;
+        brushes = brush;
+        for (; brush < end; brush += size)
+            if (!CollisionBrush(brush))
+                return false;
+        return true;
+    }
+
+    private bool CollisionBrush(int brush) =>
+        CollisionBrushSide(Word(brush + 0x20)) &&
+        PackedOrArray(brush + 0x30, 1, 1, 1) && PackedOrArray(brush + 0x4C, 1, 0x0C, 4);
+
+    private bool CollisionBoxBrush(uint pointer) => pointer < Insert ||
+        (pointer == Inline && Array(1, 0x50, out int box, out _, 16) && CollisionBrush(box));
+
+    private bool CollisionBrushSide(uint pointer) => pointer < Insert ||
+        (pointer == Inline && Array(1, 0x0C, out int side, out _) && PackedOrArray(side, 1, 0x14, 4));
+
+    private bool CollisionMapEntities(uint pointer) =>
+        pointer < Insert || (ReserveAlias(pointer) && Take(0x0C, out int entities) &&
+            XString(Word(entities)) && WorldArray(entities + 4, Word(entities + 8), 1, 1));
+
+    private bool CollisionDynamicEntities(int pointerField, uint count)
+    {
+        if (Word(pointerField) == 0)
+            return true;
+        const int size = 0x54;
+        if (!Array(count, size, out int entity, out int end))
+            return false;
+        for (; entity < end; entity += size)
+        {
+            if (!ModelPointer(Word(entity + 0x20)) || !EffectPointer(Word(entity + 0x28)) ||
+                !CollisionModelPieces(Word(entity + 0x2C)) || !PhysicsPresetPointer(Word(entity + 0x30)))
+                return false;
+        }
+        return true;
+    }
+
+    private bool CollisionModelPieces(uint pointer)
+    {
+        if (pointer != Inline)
+            return pointer != Insert;
+        const int size = 0x10;
+        if (!Array(1, 0x0C, out int header, out _) || !XString(Word(header)))
+            return false;
+        if (Word(header + 8) == 0)
+            return true;
+        if (!Array(Word(header + 4), size, out int piece, out int end))
+            return false;
+        for (; piece < end; piece += size)
+            if (!ModelPointer(Word(piece)))
+                return false;
+        return true;
+    }
+
+    private bool CollisionConstraints(int map)
+    {
+        if (Word(map + 0x144) == 0)
+            return true;
+        const int size = 0x98;
+        if (!Array(Word(map + 0x140), size, out int constraint, out int end))
+            return false;
+        for (; constraint < end; constraint += size)
+            if (!PhysicsConstraintFields(constraint))
+                return false;
+        return true;
+    }
+}
