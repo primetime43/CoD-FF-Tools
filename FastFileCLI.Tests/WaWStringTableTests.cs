@@ -484,6 +484,74 @@ public class WaWStringTableTests
         Assert.False(refs.TryResolve(0x80000011, out _, out _));
     }
 
+    [Fact]
+    public void SharedReferences_FollowPs3WeaponsInNativeFieldOrder()
+    {
+        var prefix = new byte[0x44];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 2);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 0x1A); // Weapon.
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, 0x23); // StringTable.
+        WriteWord(prefix, 0x40, uint.MaxValue);
+        var weapon = new byte[0x9AC];
+        foreach (int field in new[] { 0, 80, 380, 388, 624, 2176, 2184, 2192, 2460 })
+            WriteWord(weapon, field, uint.MaxValue);
+        WriteWord(weapon, 12, uint.MaxValue - 1);
+        WriteWord(weapon, 2200, 1);
+        var model = new byte[0xD4];
+        WriteWord(model, 0, uint.MaxValue);
+        var effect = new byte[0x24];
+        WriteWord(effect, 0, uint.MaxValue);
+        var soundNames = new byte[31 * 4];
+        WriteWord(soundNames, 0, uint.MaxValue);
+        byte[] sound = [0xFF, 0xFF, 0xFF, 0xFF];
+        var constraint = new byte[0x1DC];
+        WriteWord(constraint, 424, uint.MaxValue);
+
+        byte[] weaponBody = [.. weapon, .. "rifle\0"u8, .. model, .. "model\0idle\0"u8, .. effect,
+            .. "fx/one\0"u8, .. sound, .. "shot\0"u8, .. soundNames, .. sound, .. "bounce\0graph\0"u8,
+            .. new byte[16], .. constraint, .. "joint\0"u8];
+        byte[] tableBody = BuildAliasTable([0x80000011, 0x8000001D, 0x80000023, 0x80000028,
+            0x80000035, 0x800000BD, 0x800000C4, 0x800002B9], []);
+        byte[] zone = [.. prefix, .. weaponBody, .. tableBody];
+        int tableStart = prefix.Length + weaponBody.Length;
+        Assert.True(WaWStringTableReader.TryRead(zone, tableStart, out var table));
+        var refs = WaWStringReferences.Create(zone, false, [table]);
+        Assert.Equal(2, refs.ReplayedAssetCount);
+        Assert.Equal(zone.Length, refs.ReplayEndOffset);
+        Assert.Equal(new[] { "rifle", "model", "idle", "fx/one", "shot", "bounce", "graph", "joint" },
+            Assert.Single(refs.ResolveTables([table])).Cells.Select(cell => cell.Value));
+
+        var truncated = WaWStringReferences.Create(zone[..(tableStart - 1)], false, [table]);
+        Assert.Equal(0, truncated.ReplayedAssetCount);
+        Assert.Equal(prefix.Length, truncated.ReplayEndOffset);
+        Assert.False(truncated.TryResolve(0x80000011, out _, out _));
+    }
+
+    [Fact]
+    public void SharedReferences_WalkAnEmptyWaWRawFileBeforeTheZoneTail()
+    {
+        var prefix = new byte[0x3C];
+        WriteWord(prefix, 0x18, 18);
+        WriteWord(prefix, 0x2C, 1);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 0x22);
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        byte[] raw = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, .. "patch_mp\0\0"u8];
+        byte[] zone = [.. prefix, .. raw, 0xA5, 0x5A];
+
+        var refs = WaWStringReferences.Create(zone, false, [], lastLocalizeOffset: prefix.Length);
+        Assert.Equal(1, refs.ReplayedAssetCount);
+        Assert.Equal(prefix.Length + raw.Length, refs.ReplayEndOffset);
+        Assert.Equal(18, refs.ReplayEndBlockOffset);
+
+        zone[prefix.Length + raw.Length - 1] = 1;
+        refs = WaWStringReferences.Create(zone, false, [], lastLocalizeOffset: prefix.Length);
+        Assert.Equal(0, refs.ReplayedAssetCount);
+    }
+
     private static byte[] BuildAliasTable(uint[] pointers, ReadOnlySpan<byte> text)
     {
         var body = new byte[0x1F + pointers.Length * 4 + text.Length];

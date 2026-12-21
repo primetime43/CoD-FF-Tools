@@ -218,11 +218,12 @@ For a shared cell, subtract one from the stored pointer. The high three bits sel
 | Sound alias list | `0x0C` | Name and `0xB8`-byte aliases followed by their strings and optional sound files |
 | XModel | `0xD4` | Skeleton arrays, `0x50`-byte surfaces and their buffers, material pointers, collision data, and supported physics geometry |
 | Material | `0xD0` | Name, TechSet pointer, `0x10`-byte textures, constants, and state-bit pointers |
-| Image | `0x34` | Name at `+0x30` for images whose load-definition pointer at `+0x2C` is null |
+| Image | `0x34` | Name at `+0x30`. Streaming images reserve their payload in block 2 or 3 and consume no packed payload bytes |
+| Weapon | `0x9AC` | Names, model and material references, effects, sound-name wrappers, accuracy graph points, and constraint records |
 
-Top-level fixed headers load in temporary block 0. Names and persistent arrays allocate in block 4. Streamed sound buffers and some surface vertex buffers consume file bytes in block 6. Inline image load definitions, water textures, and physics constraints are outside this replay.
+Top-level fixed headers load in temporary block 0. Names and persistent arrays allocate in block 4. Streamed sound buffers and some surface vertex buffers consume file bytes in block 6. Non-streaming image payloads, inline water textures, and inline XModel constraint sets are outside this replay.
 
-In the retail PS3 multiplayer patch, replay walks all 22 XModels in the first model run and reaches the first weapon at file offset `0x1A9EDA` after 235 asset records.
+In the retail PS3 multiplayer patch, replay walks all 381 pool records. The last rawfile is `patch_mp` with length zero, followed by one buffer NUL. Its end at file offset `0x2685BE` marks the end of asset replay.
 
 ### WaW console TechSets
 

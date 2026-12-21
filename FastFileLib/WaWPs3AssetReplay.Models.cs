@@ -18,7 +18,7 @@ internal ref partial struct WaWPs3AssetReplay
         if (!PackedOrArray(model + 0x08, bones, 2, 2) ||
             !PackedOrArray(model + 0x0C, children, 1, 1) ||
             !PackedOrArray(model + 0x10, children, 8, 2) ||
-            !PackedOrArray(model + 0x14, children, 12, 4) ||
+            !PackedOrArray(model + 0x14, children, 16, 4) ||
             !PackedOrArray(model + 0x18, bones, 1, 1) ||
             !PackedOrArray(model + 0x1C, bones, 0x20, 4))
             return false;
@@ -210,5 +210,8 @@ internal ref partial struct WaWPs3AssetReplay
     private bool ImagePointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Image());
 
     private bool Image() =>
-        Take(0x34, out int header) && XString(Word(header + 0x30)) && Word(header + 0x2C) == 0;
+        Take(0x34, out int header) && XString(Word(header + 0x30)) &&
+        // The streaming flag selects block 2 or 3. The loader reserves the
+        // payload there, but this allocation consumes no packed file bytes.
+        (Word(header + 0x2C) == 0 || _zone[header + 0x2B] != 0);
 }

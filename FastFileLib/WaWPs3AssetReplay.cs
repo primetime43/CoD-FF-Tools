@@ -41,6 +41,7 @@ internal ref partial struct WaWPs3AssetReplay
             CoD5AssetTypePS3.xmodel => reader.Model(),
             CoD5AssetTypePS3.material => reader.Material(),
             CoD5AssetTypePS3.image => reader.Image(),
+            CoD5AssetTypePS3.weapon => reader.Weapon(),
             _ => false
         };
         if (!success)

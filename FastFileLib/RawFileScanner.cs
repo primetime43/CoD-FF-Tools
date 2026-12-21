@@ -191,7 +191,8 @@ public static class RawFileScanner
 
         var loc = gameVersion == GameVersion.MW2
             ? TryParseMw2Header(zoneData, markerEnd, nameStart, nameEnd, isPC)
-            : TryParseStandardHeader(zoneData, markerEnd, nameStart, nameEnd, isPC);
+            : TryParseStandardHeader(zoneData, markerEnd, nameStart, nameEnd, isPC,
+                allowEmpty: gameVersion == GameVersion.WaW);
 
         if (loc is null) return null;
         loc.Name = name;
@@ -219,7 +220,8 @@ public static class RawFileScanner
     /// docs/PC_WaW_FastFile_Format.md, PC WaW stores all multi-byte values
     /// little-endian (including the rawfile size); console is big-endian.
     /// </summary>
-    private static RawFileLocation? TryParseStandardHeader(byte[] data, int markerEnd, int nameStart, int nameEnd, bool isPC)
+    private static RawFileLocation? TryParseStandardHeader(byte[] data, int markerEnd, int nameStart, int nameEnd,
+        bool isPC, bool allowEmpty = false)
     {
         int sizeOffset = markerEnd - 7;
         int headerStart = sizeOffset - 4;
@@ -229,10 +231,11 @@ public static class RawFileScanner
         if (!IsFfMarker(data, headerStart)) return null;
 
         int size = isPC ? ReadInt32LittleEndian(data, sizeOffset) : ReadInt32BigEndian(data, sizeOffset);
-        if (size <= 0 || size > MaxRawFileSize) return null;
+        if (size < 0 || size > MaxRawFileSize || (size == 0 && !allowEmpty)) return null;
 
         int dataOffset = nameEnd + 1;
         if (dataOffset + size > data.Length) return null;
+        if (size == 0 && (dataOffset >= data.Length || data[dataOffset] != 0)) return null;
 
         byte[] payload = new byte[size];
         Buffer.BlockCopy(data, dataOffset, payload, 0, size);
