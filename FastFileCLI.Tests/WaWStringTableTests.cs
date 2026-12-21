@@ -749,6 +749,60 @@ public class WaWStringTableTests
         Assert.Empty(truncated.AssetRanges);
     }
 
+    [Theory]
+    [InlineData(0x10u)] // GameWorldSp.
+    [InlineData(0x11u)] // GameWorldMp.
+    public void ReplayGameWorld_FollowsInlinePathsAndSkipsPackedChildren(uint type)
+    {
+        var prefix = new byte[0x44];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 2);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, type);
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, 0x23); // StringTable.
+        WriteWord(prefix, 0x40, uint.MaxValue);
+
+        var world = new byte[0x2C];
+        WriteWord(world, 0, uint.MaxValue);
+        WriteWord(world, 4, 1);
+        foreach (int pointer in new[] { 8, 0x0C, 0x14, 0x18, 0x20, 0x28 })
+            WriteWord(world, pointer, uint.MaxValue);
+        WriteWord(world, 0x1C, 3);
+        WriteWord(world, 0x24, 2);
+        var node = new byte[0x80];
+        BinaryPrimitives.WriteUInt16BigEndian(node.AsSpan(0x3E), 1);
+        WriteWord(node, 0x40, uint.MaxValue);
+
+        var branch = new byte[0x10]; // Axis zero is a branch.
+        WriteWord(branch, 8, uint.MaxValue);
+        WriteWord(branch, 0x0C, uint.MaxValue);
+        var packedBranch = new byte[0x10];
+        WriteWord(packedBranch, 0, 2);
+        WriteWord(packedBranch, 8, 0x800000BD);
+        WriteWord(packedBranch, 0x0C, uint.MaxValue);
+        var leaf = new byte[0x10];
+        WriteWord(leaf, 0, uint.MaxValue);
+        WriteWord(leaf, 8, 1);
+        WriteWord(leaf, 0x0C, uint.MaxValue);
+
+        byte[] body = [.. world, .. "world\0"u8, .. node, .. new byte[12], .. new byte[7],
+            .. branch, .. leaf, .. leaf, 0, 1, .. packedBranch, .. leaf, 0, 2, 0, 3];
+        int nextAsset = prefix.Length + body.Length;
+        byte[] zone = [.. prefix, .. body, .. BuildAliasTable([0x80000011], [])];
+        Assert.True(WaWStringTableReader.TryRead(zone, nextAsset, out var table));
+
+        var replay = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
+        Assert.Equal(2, replay.ReplayedAssetCount);
+        Assert.Equal("world", replay.AssetRanges[0].Name);
+        Assert.Equal(nextAsset, replay.AssetRanges[0].EndOffset);
+        Assert.Equal(0x104, replay.AssetRanges[0].BlockEndOffset);
+        Assert.Equal("world", replay.ResolveTables([table])[0].Cells[0].Value);
+
+        var truncated = WaWStringReferences.Create(zone[..(nextAsset - 1)], false, [], collectAssetRanges: true);
+        Assert.Empty(truncated.AssetRanges);
+    }
+
     [Fact]
     public void SharedReferences_WalkAnEmptyWaWRawFileBeforeTheZoneTail()
     {
