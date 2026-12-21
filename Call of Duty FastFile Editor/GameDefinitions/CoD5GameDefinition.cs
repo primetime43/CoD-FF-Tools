@@ -251,7 +251,8 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
         /// <summary>
         /// Attempts to parse a localize entry at the exact given offset.
         /// </summary>
-        private (LocalizedEntry? entry, int nextOffset) TryParseLocalizeAtOffset(byte[] zoneData, int offset)
+        internal static (LocalizedEntry? entry, int nextOffset) TryParseLocalizeAtOffset(byte[] zoneData, int offset,
+            int? verifiedEnd = null)
         {
             if (offset + 9 > zoneData.Length) // Need at least marker + 1 byte
             {
@@ -296,8 +297,9 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
                 currentOffset += key.Length + 1;
             }
 
-            // Validate key is not empty and looks like a valid localize key
-            if (string.IsNullOrEmpty(key) || !IsValidLocalizeKey(key))
+            // An asset-pool range verifies the boundary, so the discovery heuristic is unnecessary.
+            if (string.IsNullOrEmpty(key) ||
+                (verifiedEnd.HasValue ? currentOffset != verifiedEnd.Value : !IsValidLocalizeKey(key)))
             {
                 return (null, currentOffset);
             }

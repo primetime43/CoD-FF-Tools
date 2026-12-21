@@ -1,6 +1,7 @@
 using Call_of_Duty_FastFile_Editor.GameDefinitions;
 using Call_of_Duty_FastFile_Editor.Models;
 using Call_of_Duty_FastFile_Editor.ZoneParsers;
+using CoD5AssetTypePS3 = FastFileLib.GameDefinitions.CoD5AssetTypePS3;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -928,16 +929,19 @@ namespace Call_of_Duty_FastFile_Editor.Services
             List<ZoneAssetRecord> records, bool collectTechSets, bool collectAssetRanges)
         {
             var tables = result.StringTables.Select(table => table.WaWTable!).ToArray();
-            var references = result.LocalizedEntries.Where(entry => entry.SharedTextPointer.HasValue).ToArray();
-            if (!collectAssetRanges && references.Length == 0 && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
+            bool hasSharedLocalize = result.LocalizedEntries.Any(entry => entry.SharedTextPointer.HasValue);
+            if (!collectAssetRanges && !hasSharedLocalize && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
                 return;
 
-            int lastLocalizeOffset = references.Length == 0 ? -1 : result.LocalizedEntries.Max(entry => entry.StartOfFileHeader);
+            int lastLocalizeOffset = hasSharedLocalize ? result.LocalizedEntries.Max(entry => entry.StartOfFileHeader) : -1;
             var resolver = FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset,
                 collectTechSets, collectAssetRanges);
             result.WaWAssetRanges = resolver.AssetRanges;
             if (collectAssetRanges)
+            {
                 result.WaWReplayEndOffset = resolver.ReplayEndOffset;
+                ApplyWaWReplayLocalize(zoneData, resolver, result, records);
+            }
             if (collectTechSets)
             {
                 var recovered = FastFileLib.WaWTechSetDiscovery.RecoverPs3(zoneData, resolver.TechSets,
@@ -964,9 +968,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
             }
             var sharedOffsets = new HashSet<int>();
             var resolvedEntries = new Dictionary<int, LocalizedEntry>();
-            foreach (var entry in references)
+            foreach (var entry in result.LocalizedEntries)
             {
-                if (!resolver.TryResolve(entry.SharedTextPointer!.Value, out int offset, out var bytes))
+                if (entry.SharedTextPointer is not uint pointer || !resolver.TryResolve(pointer, out int offset, out var bytes))
                     continue;
 
                 entry.SharedTextOffset = offset;
@@ -1003,6 +1007,40 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     records[i] = record;
                 }
             }
+        }
+
+        private static void ApplyWaWReplayLocalize(byte[] zoneData, FastFileLib.WaWStringReferences resolver,
+            AssetRecordCollection result, List<ZoneAssetRecord> records)
+        {
+            if (resolver.AssetRanges.Count == 0 || records.Count == 0 ||
+                resolver.AssetRanges[0].PoolOffset != records[0].AssetPoolRecordOffset)
+                return;
+
+            var entries = new List<LocalizedEntry>();
+            for (int i = 0; i < resolver.AssetRanges.Count && i < records.Count; i++)
+            {
+                var range = resolver.AssetRanges[i];
+                var record = records[i];
+                if (range.TypeId != (uint)CoD5AssetTypePS3.localize ||
+                    record.AssetType_COD5 != CoD5AssetTypePS3.localize || record.AssetPoolRecordOffset != range.PoolOffset)
+                    continue;
+                var (entry, _) = CoD5GameDefinition.TryParseLocalizeAtOffset(zoneData, range.StartOffset, range.EndOffset);
+                if (entry == null)
+                    continue;
+
+                entry.AdditionalData = "Structure-based (COD5)";
+                entries.Add(entry);
+                entry.UpdateAssetRecord(ref record);
+                record.HeaderStartOffset = range.StartOffset;
+                record.Content = entry.DisplayText;
+                record.AdditionalData = entry.AdditionalData;
+                records[i] = record;
+            }
+
+            // A partial replay can still have localization entries after its stopping point.
+            if (resolver.ReplayedAssetCount < records.Count)
+                entries.AddRange(result.LocalizedEntries.Where(entry => entry.StartOfFileHeader >= resolver.ReplayEndOffset));
+            result.LocalizedEntries = entries;
         }
 
         private static void FindWaWStringTables(byte[] zoneData, int startOffset, int expected, List<StringTable> tables)
