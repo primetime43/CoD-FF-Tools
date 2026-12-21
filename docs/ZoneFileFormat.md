@@ -186,6 +186,8 @@ Each localized string entry:
 [N bytes]  Reference key (null-terminated)
 ```
 
+On WaW PS3 and Xbox 360, the first word is the text pointer and the second is the key pointer. For an inline key, a packed text pointer consumes no string bytes before the key. The editor uses the block 4 map below to display and export the shared text. Shared entries and known inline sources are read-only in the Localize tab. Unresolved values show their pointer and are skipped in Localize export.
+
 ## WaW String Tables
 
 PS3 type `0x23` and Xbox 360 type `0x22` use a 16-byte big-endian StringTable header.

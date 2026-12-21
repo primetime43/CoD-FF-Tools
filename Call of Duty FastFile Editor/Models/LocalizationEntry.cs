@@ -47,6 +47,13 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public int KeyStartOffset { get; set; }
 
+        public uint? SharedTextPointer { get; init; }
+        public int? SharedTextOffset { get; set; }
+        public bool IsSharedTextSource { get; set; }
+        public bool HasUnresolvedText => SharedTextPointer.HasValue && !SharedTextOffset.HasValue;
+        public bool IsReadOnlyText => SharedTextPointer.HasValue || IsSharedTextSource;
+        public string DisplayText => HasUnresolvedText ? $"[unresolved 0x{SharedTextPointer:X8}]" : LocalizedText;
+
         /// <summary>
         /// Additional data about how this entry was parsed (e.g., "Structure-based" or "Pattern matching").
         /// </summary>

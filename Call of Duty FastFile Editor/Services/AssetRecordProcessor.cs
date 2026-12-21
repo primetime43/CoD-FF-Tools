@@ -143,8 +143,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
                             // Update the asset record with localize info
                             var assetRecord = zoneAssetRecords[i];
                             assetRecord.AssetRecordEndOffset = nextOffset;
+                            assetRecord.HeaderStartOffset = entry.StartOfFileHeader;
                             assetRecord.Name = entry.Key;
-                            assetRecord.Content = entry.LocalizedText;
+                            assetRecord.Content = entry.DisplayText;
                             assetRecord.AdditionalData = assetRecordMethod;
                             zoneAssetRecords[i] = assetRecord;
 
@@ -913,15 +914,65 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 if (result.StringTables.Count < expected)
                     FindWaWStringTables(zoneData, assetPoolEndOffset, expected, result.StringTables);
 
-                var wawTables = result.StringTables.Select(table => table.WaWTable!).ToArray();
-                var resolvedTables = FastFileLib.WaWStringReferences.Resolve(zoneData, openedFastFile.IsXbox360, wawTables);
-                for (int i = 0; i < resolvedTables.Count; i++)
-                    result.StringTables[i].WaWTable = resolvedTables[i];
+                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords);
             }
 
             // Save the updated asset records into the result container.
             result.UpdatedRecords = zoneAssetRecords;
             return result;
+        }
+
+        private static void ResolveWaWSharedText(byte[] zoneData, bool isXbox360, AssetRecordCollection result,
+            List<ZoneAssetRecord> records)
+        {
+            var tables = result.StringTables.Select(table => table.WaWTable!).ToArray();
+            var references = result.LocalizedEntries.Where(entry => entry.SharedTextPointer.HasValue).ToArray();
+            if (references.Length == 0 && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
+                return;
+
+            int lastLocalizeOffset = references.Length == 0 ? -1 : result.LocalizedEntries.Max(entry => entry.StartOfFileHeader);
+            var resolver = FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset);
+            var sharedOffsets = new HashSet<int>();
+            var resolvedEntries = new Dictionary<int, LocalizedEntry>();
+            foreach (var entry in references)
+            {
+                if (!resolver.TryResolve(entry.SharedTextPointer!.Value, out int offset, out var bytes))
+                    continue;
+
+                entry.SharedTextOffset = offset;
+                entry.TextBytes = bytes.ToArray();
+                sharedOffsets.Add(offset);
+                resolvedEntries.TryAdd(entry.StartOfFileHeader, entry);
+            }
+
+            var resolvedTables = resolver.ResolveTables(tables);
+            for (int i = 0; i < resolvedTables.Count; i++)
+            {
+                result.StringTables[i].WaWTable = resolvedTables[i];
+                foreach (var cell in resolvedTables[i].Cells)
+                {
+                    if (cell.Pointer != uint.MaxValue && cell.StringOffset is int offset)
+                        sharedOffsets.Add(offset);
+                }
+            }
+
+            foreach (var entry in result.LocalizedEntries)
+            {
+                int inlineTextOffset = entry.StartOfFileHeader + 8;
+                entry.IsSharedTextSource = entry.KeyStartOffset > inlineTextOffset && sharedOffsets.Contains(inlineTextOffset);
+            }
+
+            int localizeId = FastFileLib.FastFileConstants.GetLocalizeAssetType(FastFileLib.GameVersion.WaW, isXbox360, isPC: false);
+            for (int i = 0; i < records.Count; i++)
+            {
+                var record = records[i];
+                int type = isXbox360 ? (int)record.AssetType_COD5_Xbox360 : (int)record.AssetType_COD5;
+                if (type == localizeId && resolvedEntries.TryGetValue(record.HeaderStartOffset, out var entry))
+                {
+                    record.Content = entry.LocalizedText;
+                    records[i] = record;
+                }
+            }
         }
 
         private static void FindWaWStringTables(byte[] zoneData, int startOffset, int expected, List<StringTable> tables)

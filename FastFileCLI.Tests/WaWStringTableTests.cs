@@ -112,6 +112,34 @@ public class WaWStringTableTests
         Assert.Equal("inline,tag,value,key,test.cfg,inline,[unresolved 0x8000008A],[unresolved 0x60000031]\n", csv.ToString());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SharedReferences_ResolveLocalizeValuesWithoutStringTables(bool isXbox360)
+    {
+        var prefix = new byte[0x44];
+        WriteWord(prefix, 0x18, 0x100);
+        WriteWord(prefix, 0x2C, 2);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        uint localizeId = isXbox360 ? 0x18u : 0x19u;
+        WriteWord(prefix, 0x34, localizeId);
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, localizeId);
+        WriteWord(prefix, 0x40, uint.MaxValue);
+        byte[] owner = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, .. "shared text\0FIRST_KEY\0"u8];
+        byte[] reference = [0x80, 0, 0, 0x11, 0xFF, 0xFF, 0xFF, 0xFF, .. "SECOND_KEY\0"u8];
+        byte[] zone = [.. prefix, .. owner, .. reference];
+
+        var map = WaWStringReferences.Create(zone, isXbox360, [], prefix.Length + owner.Length);
+
+        Assert.True(map.TryResolve(0x80000011, out int offset, out var bytes));
+        Assert.Equal(0x4C, offset);
+        Assert.True(bytes.Span.SequenceEqual("shared text"u8));
+        Assert.False(map.TryResolve(0x80000012, out _, out _));
+        Assert.False(map.TryResolve(0, out _, out _));
+        Assert.False(map.TryResolve(uint.MaxValue, out _, out _));
+    }
+
     private static byte[] BuildAliasTable(uint[] pointers, ReadOnlySpan<byte> text)
     {
         var body = new byte[0x1F + pointers.Length * 4 + text.Length];

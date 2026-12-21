@@ -2139,6 +2139,7 @@ namespace Call_of_Duty_FastFile_Editor
             localizeListView.View = View.Details;
             localizeListView.FullRowSelect = true;
             localizeListView.GridLines = true;
+            localizeListView.ShowItemToolTips = true;
 
             // Add the required columns with "Text" as the last column.
             localizeListView.Columns.Add("Key", 120);
@@ -2160,7 +2161,9 @@ namespace Call_of_Duty_FastFile_Editor
                 lvi.SubItems.Add($"0x{entry.StartOfFileHeader:X}");
                 lvi.SubItems.Add($"0x{entry.EndOfFileHeader:X}");
                 lvi.SubItems.Add($"0x{size:X}");
-                lvi.SubItems.Add(entry.LocalizedText);
+                lvi.SubItems.Add(entry.DisplayText);
+                if (entry.IsReadOnlyText)
+                    lvi.ToolTipText = "Shared string · Read-only";
 
                 // Add the ListViewItem to the ListView.
                 localizeListView.Items.Add(lvi);
@@ -4246,6 +4249,9 @@ namespace Call_of_Duty_FastFile_Editor
             // Check each entry - if any has increased in size, can't patch
             foreach (var entry in _localizedEntries)
             {
+                if (entry.IsReadOnlyText)
+                    continue;
+
                 // New entries (StartOfFileHeader == 0) can't be patched
                 if (entry.StartOfFileHeader == 0)
                 {
@@ -4287,8 +4293,8 @@ namespace Call_of_Duty_FastFile_Editor
 
             foreach (var entry in _localizedEntries)
             {
-                if (entry.StartOfFileHeader == 0)
-                    continue; // Skip new entries (shouldn't happen if CanPatchLocalizeInPlace was checked)
+                if (entry.StartOfFileHeader == 0 || entry.IsReadOnlyText)
+                    continue;
 
                 int textStart = entry.StartOfFileHeader + 8; // After the FF marker
                 byte[] textBytes = entry.TextBytes ?? Array.Empty<byte>();
@@ -4377,15 +4383,24 @@ namespace Call_of_Duty_FastFile_Editor
                 "# Escape sequences: \\t = tab, \\n = newline, \\r = carriage return, \\\\ = backslash"
             };
 
+            int unresolved = 0;
             foreach (var entry in _localizedEntries)
             {
+                if (entry.HasUnresolvedText)
+                {
+                    unresolved++;
+                    continue;
+                }
                 string key = EscapeLocalizeValue(entry.Key ?? string.Empty);
                 string text = EscapeLocalizeValue(entry.LocalizedText ?? string.Empty);
                 lines.Add($"{key}\t{text}");
             }
 
             File.WriteAllLines(dialog.FileName, lines, Encoding.UTF8);
-            MessageBox.Show($"Exported {_localizedEntries.Count} entries to:\n{dialog.FileName}", "Export Localize", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            string status = $"Exported {_localizedEntries.Count - unresolved} entries to:\n{dialog.FileName}";
+            if (unresolved > 0)
+                status += $"\n\nSkipped {unresolved} entries with unresolved shared text.";
+            MessageBox.Show(status, "Export Localize", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void importLocalizeFromTxtMenuItem_Click(object sender, EventArgs e)
@@ -4451,7 +4466,7 @@ namespace Call_of_Duty_FastFile_Editor
                 .Where(e => !string.IsNullOrWhiteSpace(e.Key))
                 .ToDictionary(e => e.Key, StringComparer.OrdinalIgnoreCase);
 
-            int updated = 0, added = 0, skipped = 0;
+            int updated = 0, added = 0, skipped = 0, readOnly = 0;
 
             foreach (var rawLine in lines)
             {
@@ -4480,6 +4495,12 @@ namespace Call_of_Duty_FastFile_Editor
 
                 if (map.TryGetValue(key, out var existing))
                 {
+                    if (existing.IsReadOnlyText)
+                    {
+                        if (!string.Equals(existing.LocalizedText, text, StringComparison.Ordinal))
+                            readOnly++;
+                        continue;
+                    }
                     existing.LocalizedText = text;
                     updated++;
                 }
@@ -4511,7 +4532,10 @@ namespace Call_of_Duty_FastFile_Editor
                 _localizeNeedsRebuild = true; // Force full zone rebuild after import
             }
 
-            MessageBox.Show($"Import complete.\nUpdated: {updated}\nAdded: {added}\nSkipped: {skipped}", "Import Localize", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            string status = $"Import complete.\nUpdated: {updated}\nAdded: {added}\nSkipped: {skipped}";
+            if (readOnly > 0)
+                status += $"\nShared strings kept read-only: {readOnly}";
+            MessageBox.Show(status, "Import Localize", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void localizeListView_DoubleClick(object sender, EventArgs e)
@@ -4527,9 +4551,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             var entry = _localizedEntries[index];
             string currentKey = entry.Key ?? "(no key)";
-            string currentText = entry.LocalizedText ?? string.Empty;
-
-            string? newText = PromptForLocalizeEdit(currentKey, currentText);
+            string? newText = PromptForLocalizeEdit(currentKey, entry.DisplayText, entry.IsReadOnlyText);
             if (newText == null)
                 return;
 
@@ -4544,13 +4566,13 @@ namespace Call_of_Duty_FastFile_Editor
             System.Diagnostics.Debug.WriteLine($"[DEBUG]   LocalizedText='{entry.LocalizedText}'");
         }
 
-        private static string? PromptForLocalizeEdit(string key, string currentText)
+        private static string? PromptForLocalizeEdit(string key, string currentText, bool readOnly)
         {
             int originalLength = currentText?.Length ?? 0;
 
             using var form = new Form
             {
-                Text = $"Edit Localize: {key}",
+                Text = readOnly ? $"View Localize: {key}" : $"Edit Localize: {key}",
                 StartPosition = FormStartPosition.CenterParent,
                 MinimizeBox = false,
                 MaximizeBox = false,
@@ -4577,7 +4599,8 @@ namespace Call_of_Duty_FastFile_Editor
                 ScrollBars = ScrollBars.Vertical,
                 Location = new Point(10, 35),
                 Size = new Size(620, 270),
-                Text = currentText
+                Text = currentText,
+                ReadOnly = readOnly
             };
 
             // Update character count label
@@ -4591,17 +4614,25 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             textbox.TextChanged += (s, e) => UpdateCharCount();
-            UpdateCharCount(); // Initial update
+            if (readOnly)
+                charCountLabel.Text = "Shared string · Read-only";
+            else
+                UpdateCharCount();
 
-            var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(455, 320), Width = 80 };
-            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(550, 320), Width = 80 };
+            var cancel = new Button { Text = readOnly ? "Close" : "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(550, 320), Width = 80 };
 
             form.Controls.Add(label);
             form.Controls.Add(charCountLabel);
             form.Controls.Add(textbox);
-            form.Controls.Add(ok);
+            if (readOnly)
+                form.AcceptButton = cancel;
+            else
+            {
+                var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(455, 320), Width = 80 };
+                form.Controls.Add(ok);
+                form.AcceptButton = ok;
+            }
             form.Controls.Add(cancel);
-            form.AcceptButton = ok;
             form.CancelButton = cancel;
 
             return form.ShowDialog() == DialogResult.OK ? textbox.Text : null;
@@ -4617,7 +4648,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
 
             item.SubItems[0].Text = entry.Key ?? "-";
-            item.SubItems[4].Text = entry.LocalizedText ?? string.Empty;
+            item.SubItems[4].Text = entry.DisplayText;
         }
 
         private static string EscapeLocalizeValue(string value)

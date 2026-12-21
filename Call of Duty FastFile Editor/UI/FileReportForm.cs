@@ -656,7 +656,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             var fields = new StringBuilder();
             fields.AppendLine($"Key            : {entry.Key}");
-            fields.AppendLine($"Localized text : {entry.LocalizedText}");
+            fields.AppendLine($"Localized text : {entry.DisplayText}");
             fields.AppendLine();
             fields.AppendLine($"Header location: 0x{entry.StartOfFileHeader:X} - 0x{entry.EndOfFileHeader:X}");
             fields.AppendLine($"Data location  : 0x{entry.StartOfFileData:X} - 0x{entry.EndOfFileData:X}");

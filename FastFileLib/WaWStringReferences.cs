@@ -5,48 +5,68 @@ using FastFileLib.GameDefinitions;
 namespace FastFileLib;
 
 /// <summary>Maps shared WaW XStrings by replaying known block-4 allocations from the zone prefix.</summary>
-public static class WaWStringReferences
+public sealed class WaWStringReferences
 {
     private const int StringBlock = 4;
     private const uint BlockOffsetMask = 0x1FFFFFFF;
     private const uint InlinePointer = uint.MaxValue;
     private const int MaxStringBytes = 16_384;
+    private readonly byte[] _zone;
+    private readonly Dictionary<int, (int Offset, int Length)> _strings;
+
+    private WaWStringReferences(byte[] zone, Dictionary<int, (int Offset, int Length)> strings)
+    {
+        _zone = zone;
+        _strings = strings;
+    }
+
+    public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
+        int lastLocalizeOffset = -1) => new(zone, MapStrings(zone, isXbox360, tables, lastLocalizeOffset));
+
+    public bool TryResolve(uint pointer, out int offset, out ReadOnlyMemory<byte> bytes)
+    {
+        offset = -1;
+        bytes = default;
+        if (pointer is 0 or InlinePointer)
+            return false;
+
+        uint packed = pointer - 1;
+        if (packed >> 29 != StringBlock || !_strings.TryGetValue((int)(packed & BlockOffsetMask), out var location))
+            return false;
+
+        offset = location.Offset;
+        bytes = _zone.AsMemory(offset, location.Length);
+        return true;
+    }
 
     public static IReadOnlyList<WaWStringTable> Resolve(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables)
     {
         if (!tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
             return tables;
 
-        var strings = MapStrings(zone, isXbox360, tables);
-        if (strings.Count == 0)
-            return tables;
-
-        return tables.Select(table => ResolveTable(zone, table, strings)).ToArray();
+        return Create(zone, isXbox360, tables).ResolveTables(tables);
     }
 
-    private static WaWStringTable ResolveTable(byte[] zone, WaWStringTable table,
-        Dictionary<int, (int Offset, int Length)> strings)
+    public IReadOnlyList<WaWStringTable> ResolveTables(IReadOnlyList<WaWStringTable> tables) =>
+        _strings.Count == 0 ? tables : tables.Select(ResolveTable).ToArray();
+
+    private WaWStringTable ResolveTable(WaWStringTable table)
     {
         WaWStringTableCell[]? resolved = null;
         for (int i = 0; i < table.Cells.Count; i++)
         {
             var cell = table.Cells[i];
-            if (!cell.IsUnresolved)
-                continue;
-
-            uint packed = cell.Pointer - 1;
-            if (packed >> 29 != StringBlock || !strings.TryGetValue((int)(packed & BlockOffsetMask), out var location))
+            if (!cell.IsUnresolved || !TryResolve(cell.Pointer, out int offset, out var bytes))
                 continue;
 
             resolved ??= table.Cells.ToArray();
-            resolved[i] = new WaWStringTableCell(cell.Pointer, location.Offset,
-                Encoding.Latin1.GetString(zone, location.Offset, location.Length));
+            resolved[i] = new WaWStringTableCell(cell.Pointer, offset, Encoding.Latin1.GetString(bytes.Span));
         }
         return resolved == null ? table : table with { Cells = resolved };
     }
 
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
-        IReadOnlyList<WaWStringTable> tables)
+        IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset)
     {
         var strings = new Dictionary<int, (int Offset, int Length)>();
         if (!WaWZoneAssetList.TryReadScriptStrings(zone, isXbox360, out _, out int assetTableStart, out var scriptStrings))
@@ -67,15 +87,18 @@ public static class WaWStringReferences
         }
 
         int fileCursor = assetTableStart + tableSize;
-        int lastTableOffset = tables.Max(table => table.HeaderOffset);
+        int lastAssetOffset = lastLocalizeOffset;
         var tablesByOffset = new Dictionary<int, WaWStringTable>();
         foreach (var table in tables)
+        {
             tablesByOffset.TryAdd(table.HeaderOffset, table);
+            lastAssetOffset = Math.Max(lastAssetOffset, table.HeaderOffset);
+        }
         uint localizeId = FastFileConstants.GetLocalizeAssetType(GameVersion.WaW, isXbox360, isPC: false);
         uint rawfileId = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, isXbox360, isPC: false);
         uint stringTableId = isXbox360 ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePS3.stringtable;
 
-        for (int record = assetTableStart; record < assetTableStart + tableSize && fileCursor <= lastTableOffset;
+        for (int record = assetTableStart; record < assetTableStart + tableSize && fileCursor <= lastAssetOffset;
             record += ZoneAssetPool.RecordSize)
         {
             uint type = ReadWord(zone, record);

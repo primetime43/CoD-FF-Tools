@@ -435,6 +435,11 @@ namespace Call_of_Duty_FastFile_Editor.Services
             // Ensure lists are not null
             rawFileNodes ??= new List<RawFileNode>();
             localizedEntries ??= new List<LocalizedEntry>();
+            if (localizedEntries.FirstOrDefault(entry => entry.HasUnresolvedText) is { } unresolved)
+            {
+                Debug.WriteLine($"[ZoneFileBuilder] Cannot rebuild: '{unresolved.Key}' has an unresolved shared value.");
+                return null;
+            }
 
             try
             {

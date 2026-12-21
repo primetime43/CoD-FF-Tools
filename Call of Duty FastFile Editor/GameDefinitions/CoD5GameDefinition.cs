@@ -113,7 +113,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
         ///
         /// Case B - Key only inline (first 4 bytes != FF):
         ///   [XX XX XX XX FF FF FF FF] [Key\0]
-        ///   Value is empty/external when first 4 bytes are not all FF.
+        ///   A zero value pointer is null. A packed value is resolved after parsing the zone.
         ///
         /// This method first tries to parse at the exact offset. If that fails,
         /// it will search forward up to 64 bytes to find a valid marker (handles alignment/padding).
@@ -204,8 +204,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
             }
 
             // Check if first 4 bytes are also FF (both inline)
-            bool valuePointerIsFF = zoneData[offset] == 0xFF && zoneData[offset + 1] == 0xFF &&
-                                    zoneData[offset + 2] == 0xFF && zoneData[offset + 3] == 0xFF;
+            uint valuePointer = ReadUInt32BE(zoneData, offset);
 
             int currentOffset = offset + 8; // Position after the 8-byte marker
 
@@ -213,7 +212,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
             string key;
             int keyStartOffset;
 
-            if (valuePointerIsFF)
+            if (valuePointer == uint.MaxValue)
             {
                 // Case A: Both pointers are FF - read value then key
                 localizedValue = ReadNullTerminatedString(zoneData, currentOffset);
@@ -226,7 +225,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
             }
             else
             {
-                // Case B: Only key pointer is FF - value is empty, read only key
+                // A null or packed value consumes no inline bytes before the key.
                 localizedValue = string.Empty;
                 keyStartOffset = currentOffset; // Key starts immediately after marker
                 key = ReadNullTerminatedString(zoneData, currentOffset);
@@ -245,7 +244,8 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
                 LocalizedText = localizedValue,
                 StartOfFileHeader = offset,
                 EndOfFileHeader = currentOffset,
-                KeyStartOffset = keyStartOffset
+                KeyStartOffset = keyStartOffset,
+                SharedTextPointer = valuePointer is 0 or uint.MaxValue ? null : valuePointer
             };
 
             return (entry, currentOffset);
