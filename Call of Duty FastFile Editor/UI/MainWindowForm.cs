@@ -3502,98 +3502,140 @@ namespace Call_of_Duty_FastFile_Editor
         private MapEntsData _mapEntsData;
         private ClipMapAsset _clipMapAsset;
         private TreeView _collisionEntityTreeView;
-        private ListView _collisionPropertyListView;
+        private DataGridView _collisionPropertyGrid;
         private ListView _collisionMaterialsListView;
-        private TextBox _collisionSearchTextBox;
+        private ToolStripTextBox _collisionSearchTextBox;
         private TextBox _collisionMaterialSearchTextBox;
         private Label _collisionStatusLabel;
         private Label _collisionMaterialStatusLabel;
-        private TabControl _collisionSubTabControl;
+        private Label _collisionEntityTitle = null!;
+        private Label _collisionEntityOffset = null!;
+        private Button _collisionEditEntityButton = null!;
 
         private void PopulateCollision_Map_Asset_StringData()
         {
-            // Parse full collision map data using the new ClipMapParser
-            bool isPC = _openedFastFile?.IsPC ?? false;
-            _clipMapAsset = ClipMapParser.ParseClipMap(_openedFastFile.OpenedFastFileZone, isPC);
+            ClearCollisionMapView();
+            var zone = _openedFastFile.OpenedFastFileZone;
+            _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC);
             _mapEntsData = _clipMapAsset?.MapEnts;
-
-            // Check if we have any data to show
+            WaWAssetRange[] geometry = _processResult?.WaWAssetRanges.Where(range => range.CollisionMap.HasValue)
+                .ToArray() ?? [];
             bool hasEntities = _mapEntsData?.Entities?.Count > 0;
             bool hasMaterials = _clipMapAsset?.Materials?.Count > 0;
 
-            if (!hasEntities && !hasMaterials)
+            if (geometry.Length == 0 && !hasEntities && !hasMaterials)
             {
-                // Hide the tab page if there's no data to show
                 mainTabControl.TabPages.Remove(collision_Map_AssetTabPage);
                 return;
             }
 
-            // Update tab text to show summary
-            int entityCount = _mapEntsData?.Entities?.Count ?? 0;
-            int materialCount = _clipMapAsset?.Materials?.Count ?? 0;
-            collision_Map_AssetTabPage.Text = $"Collision Map ({entityCount} entities, {materialCount} materials)";
+            collision_Map_AssetTabPage.Text = "Collision Map";
+            if (!mainTabControl.TabPages.Contains(collision_Map_AssetTabPage))
+                mainTabControl.TabPages.Insert(Math.Min(1, mainTabControl.TabPages.Count), collision_Map_AssetTabPage);
 
-            // Clear existing controls and build the UI
-            collision_Map_AssetTabPage.Controls.Clear();
-            BuildCollisionMapUI();
-            PopulateCollisionEntityTree();
-            PopulateCollisionMaterialsList();
-            UpdateCollisionStatus();
-        }
-
-        private void BuildCollisionMapUI()
-        {
-            // Create a sub-TabControl for different collision map data types
-            _collisionSubTabControl = new TabControl
+            var sections = new TabControl
             {
                 Dock = DockStyle.Fill,
                 Padding = new Point(6, 3)
             };
+            if (geometry.Length > 0)
+                sections.TabPages.Add(BuildCollisionGeometryTab(geometry, zone.Data));
+            if (hasEntities)
+            {
+                var entitiesTab = new TabPage("Entities");
+                BuildEntitiesTabUI(entitiesTab);
+                sections.TabPages.Add(entitiesTab);
+                PopulateCollisionEntityTree();
+            }
+            if (hasMaterials)
+            {
+                var materialsTab = new TabPage("Materials");
+                BuildMaterialsTabUI(materialsTab);
+                sections.TabPages.Add(materialsTab);
+                PopulateCollisionMaterialsList();
+            }
+            if (hasEntities || hasMaterials)
+            {
+                var summaryTab = new TabPage("Summary");
+                BuildSummaryTabUI(summaryTab);
+                sections.TabPages.Add(summaryTab);
+            }
 
-            // === Entities Tab ===
-            var entitiesTab = new TabPage("Map Entities");
-            BuildEntitiesTabUI(entitiesTab);
-            _collisionSubTabControl.TabPages.Add(entitiesTab);
+            collision_Map_AssetTabPage.Controls.Add(sections);
+            ThemeManager.ApplyTheme(sections);
+        }
 
-            // === Materials Tab ===
-            var materialsTab = new TabPage("Collision Materials");
-            BuildMaterialsTabUI(materialsTab);
-            _collisionSubTabControl.TabPages.Add(materialsTab);
+        private static TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone)
+        {
+            var tab = new TabPage("Geometry");
+            var host = new Panel { Dock = DockStyle.Fill };
+            tab.Controls.Add(host);
+            ShowGeometry(0);
+            if (geometry.Length == 1)
+                return tab;
 
-            // === Summary Tab ===
-            var summaryTab = new TabPage("Summary");
-            BuildSummaryTabUI(summaryTab);
-            _collisionSubTabControl.TabPages.Add(summaryTab);
+            var maps = new ComboBox
+            {
+                Dock = DockStyle.Top,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                AccessibleName = "Collision map"
+            };
+            foreach (var range in geometry)
+                maps.Items.Add(range.Name is { Length: > 0 } name ? $"{name}  (0x{range.StartOffset:X})" : $"0x{range.StartOffset:X}");
+            maps.SelectedIndex = 0;
+            maps.SelectedIndexChanged += (_, _) => ShowGeometry(maps.SelectedIndex);
+            tab.Controls.Add(maps);
+            return tab;
 
-            // Add the sub-tab control to the main collision tab
-            collision_Map_AssetTabPage.Controls.Add(_collisionSubTabControl);
+            void ShowGeometry(int index)
+            {
+                if (index < 0)
+                    return;
+                if (host.Controls.Count > 0)
+                    host.Controls[0].Dispose();
+                var preview = new CollisionMapPreviewControl(geometry[index], zone) { Dock = DockStyle.Fill };
+                host.Controls.Add(preview);
+                ThemeManager.ApplyTheme(preview);
+            }
+        }
+
+        private void ClearCollisionMapView()
+        {
+            while (collision_Map_AssetTabPage.Controls.Count > 0)
+                collision_Map_AssetTabPage.Controls[0].Dispose();
+            _clipMapAsset = null;
+            _mapEntsData = null;
         }
 
         private void BuildEntitiesTabUI(TabPage tab)
         {
-            // Create toolbar panel
-            var toolbarPanel = new Panel { Dock = DockStyle.Top, Height = 30 };
+            var export = new ToolStripDropDownButton("Export");
+            export.DropDownItems.Add("Entity file (.ent)", null, CollisionExportEntities_Click);
+            export.DropDownItems.Add("Raw entity text (.txt)", null, CollisionExportRaw_Click);
+            var expandAll = new ToolStripButton("Expand all");
+            expandAll.Click += (_, _) => _collisionEntityTreeView.ExpandAll();
+            var collapseAll = new ToolStripButton("Collapse all");
+            collapseAll.Click += (_, _) => _collisionEntityTreeView.CollapseAll();
 
-            var exportEntitiesBtn = new Button { Text = "Export Entities", Location = new Point(5, 3), AutoSize = true };
-            exportEntitiesBtn.Click += CollisionExportEntities_Click;
-
-            var exportRawBtn = new Button { Text = "Export Raw", Location = new Point(110, 3), AutoSize = true };
-            exportRawBtn.Click += CollisionExportRaw_Click;
-
-            var expandAllBtn = new Button { Text = "Expand All", Location = new Point(200, 3), AutoSize = true };
-            expandAllBtn.Click += (s, e) => _collisionEntityTreeView?.ExpandAll();
-
-            var collapseAllBtn = new Button { Text = "Collapse All", Location = new Point(285, 3), AutoSize = true };
-            collapseAllBtn.Click += (s, e) => _collisionEntityTreeView?.CollapseAll();
-
-            var searchLabel = new Label { Text = "Search:", Location = new Point(380, 7), AutoSize = true };
-            _collisionSearchTextBox = new TextBox { Location = new Point(430, 4), Width = 200 };
+            _collisionSearchTextBox = new ToolStripTextBox
+            {
+                AutoSize = false,
+                Width = 230,
+                AccessibleName = "Filter entities",
+                ToolTipText = "Search class names, properties, and values"
+            };
             _collisionSearchTextBox.TextChanged += CollisionSearchTextBox_TextChanged;
+            var clear = new ToolStripButton("Clear") { Enabled = false, AccessibleName = "Clear entity filter" };
+            clear.Click += (_, _) => _collisionSearchTextBox.Clear();
+            _collisionSearchTextBox.TextChanged += (_, _) => clear.Enabled = _collisionSearchTextBox.TextLength > 0;
+            var toolbar = new ToolStrip(new ToolStripLabel("Filter"), _collisionSearchTextBox, clear,
+                new ToolStripSeparator(), expandAll, collapseAll, new ToolStripSeparator(), export)
+            { GripStyle = ToolStripGripStyle.Hidden };
 
-            toolbarPanel.Controls.AddRange(new Control[] { exportEntitiesBtn, exportRawBtn, expandAllBtn, collapseAllBtn, searchLabel, _collisionSearchTextBox });
-
-            // Create status label
-            _collisionStatusLabel = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft, BorderStyle = BorderStyle.Fixed3D };
+            _collisionStatusLabel = new Label
+            {
+                Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(6, 0, 0, 0)
+            };
 
             // Entity tree view
             _collisionEntityTreeView = new TreeView
@@ -3601,53 +3643,80 @@ namespace Call_of_Duty_FastFile_Editor
                 Dock = DockStyle.Fill,
                 HideSelection = false,
                 ShowNodeToolTips = true,
-                Scrollable = true // Enable both vertical and horizontal scrolling
+                AccessibleName = "Entities by class"
             };
             _collisionEntityTreeView.AfterSelect += CollisionEntityTreeView_AfterSelect;
             _collisionEntityTreeView.NodeMouseDoubleClick += CollisionEntityTreeView_NodeMouseDoubleClick;
 
-            // Property list view
-            _collisionPropertyListView = new ListView
+            _collisionPropertyGrid = new DataGridView
             {
                 Dock = DockStyle.Fill,
-                View = View.Details,
-                FullRowSelect = true,
-                GridLines = true
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                RowHeadersVisible = false,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                BackgroundColor = SystemColors.Window,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                SelectionMode = DataGridViewSelectionMode.CellSelect,
+                ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText,
+                AccessibleName = "Selected entity properties"
             };
-            _collisionPropertyListView.Columns.Add("Property", 150);
-            _collisionPropertyListView.Columns.Add("Value", -2);
+            _collisionPropertyGrid.BackgroundColorChanged += (sender, _) =>
+            {
+                if (!ThemeManager.IsDark && sender is DataGridView grid && grid.BackgroundColor != SystemColors.Window)
+                    grid.BackgroundColor = SystemColors.Window;
+            };
+            _collisionPropertyGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Property", FillWeight = 25 });
+            _collisionPropertyGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Value", FillWeight = 75 });
 
-            // Create split container with 40% for tree, 60% for properties
+            _collisionEntityTitle = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            _collisionEntityOffset = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+            _collisionEditEntityButton = new Button { Anchor = AnchorStyles.Right, AutoSize = true, Text = "Edit entity" };
+            _collisionEditEntityButton.Click += (_, _) =>
+            {
+                if (_collisionEntityTreeView.SelectedNode?.Tag is MapEntity entity)
+                    ShowMapEntityEditor(entity);
+            };
+            var detailsHeader = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, Height = 52, Padding = new Padding(5, 3, 5, 3), ColumnCount = 2, RowCount = 2
+            };
+            detailsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            detailsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            detailsHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            detailsHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            detailsHeader.Controls.Add(_collisionEntityTitle, 0, 0);
+            detailsHeader.Controls.Add(_collisionEntityOffset, 0, 1);
+            detailsHeader.Controls.Add(_collisionEditEntityButton, 1, 0);
+            detailsHeader.SetRowSpan(_collisionEditEntityButton, 2);
+
             var splitContainer = new SplitContainer
             {
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Vertical,
-                SplitterWidth = 4,
-                FixedPanel = FixedPanel.None,
-                Panel1MinSize = 100,
-                Panel2MinSize = 100,
-                SplitterIncrement = 1
+                SplitterWidth = 6,
+                FixedPanel = FixedPanel.Panel1
             };
 
             splitContainer.Panel1.Controls.Add(_collisionEntityTreeView);
-            splitContainer.Panel2.Controls.Add(_collisionPropertyListView);
+            splitContainer.Panel2.Controls.Add(_collisionPropertyGrid);
+            splitContainer.Panel2.Controls.Add(detailsHeader);
 
-            // Add controls to tab in correct order
             tab.Controls.Add(splitContainer);
             tab.Controls.Add(_collisionStatusLabel);
-            tab.Controls.Add(toolbarPanel);
+            tab.Controls.Add(toolbar);
 
-            // Use SplitterMoved to ensure minimum is respected, set initial distance on first paint
-            bool initialized = false;
-            splitContainer.Paint += (s, e) =>
+            splitContainer.SizeChanged += SetInitialSplit;
+            SetInitialSplit(splitContainer, EventArgs.Empty);
+            void SetInitialSplit(object? sender, EventArgs e)
             {
-                if (!initialized && splitContainer.Width > 250)
-                {
-                    initialized = true;
-                    try { splitContainer.SplitterDistance = (int)(splitContainer.Width * 0.4); }
-                    catch { }
-                }
-            };
+                if (splitContainer.Width < 480)
+                    return;
+                splitContainer.SizeChanged -= SetInitialSplit;
+                splitContainer.SplitterDistance = Math.Clamp(splitContainer.Width / 3, 220, 340);
+            }
         }
 
         private void BuildMaterialsTabUI(TabPage tab)
@@ -3860,35 +3929,27 @@ namespace Call_of_Duty_FastFile_Editor
         {
             if (_collisionEntityTreeView == null || _mapEntsData == null) return;
 
+            MapEntity? selectedEntity = _collisionEntityTreeView.SelectedNode?.Tag as MapEntity;
             _collisionEntityTreeView.BeginUpdate();
             _collisionEntityTreeView.Nodes.Clear();
 
             IEnumerable<MapEntity> entities = _mapEntsData.Entities;
 
-            // Apply search filter if provided
             if (!string.IsNullOrWhiteSpace(searchFilter))
             {
-                string filter = searchFilter.ToLowerInvariant();
+                string filter = searchFilter.Trim();
                 entities = entities.Where(e =>
-                    e.ClassName.ToLowerInvariant().Contains(filter) ||
-                    e.Properties.Any(p => p.Key.ToLowerInvariant().Contains(filter) || p.Value.ToLowerInvariant().Contains(filter)));
+                    e.ClassName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                    e.Properties.Any(p => p.Key.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                        p.Value.Contains(filter, StringComparison.OrdinalIgnoreCase)));
             }
 
-            // Add header info node
-            var headerNode = new TreeNode($"Map Ents: {_mapEntsData.DataSize:N0} bytes @ 0x{_mapEntsData.SizeOffset:X}")
+            TreeNode? firstMatch = null;
+            TreeNode? selectedMatch = null;
+            int displayedCount = 0;
+            foreach (var group in entities.GroupBy(e => e.ClassName).OrderBy(g => g.Key))
             {
-                NodeFont = new Font(_collisionEntityTreeView.Font, FontStyle.Bold)
-            };
-            headerNode.Nodes.Add($"Data Offset: 0x{_mapEntsData.DataStartOffset:X}");
-            headerNode.Nodes.Add($"Total Entities: {_mapEntsData.Entities.Count}");
-            _collisionEntityTreeView.Nodes.Add(headerNode);
-
-            // Group entities by classname
-            var groupedEntities = entities.GroupBy(e => e.ClassName).OrderBy(g => g.Key);
-
-            foreach (var group in groupedEntities)
-            {
-                var groupNode = new TreeNode($"{group.Key} ({group.Count()})") { Tag = group.Key };
+                var groupNode = new TreeNode($"{group.Key} ({group.Count():N0})");
 
                 foreach (var entity in group)
                 {
@@ -3898,35 +3959,55 @@ namespace Call_of_Duty_FastFile_Editor
                         ToolTipText = $"Offset: 0x{entity.SourceOffset:X}"
                     };
                     groupNode.Nodes.Add(entityNode);
+                    firstMatch ??= entityNode;
+                    if (ReferenceEquals(entity, selectedEntity))
+                        selectedMatch = entityNode;
+                    displayedCount++;
                 }
 
                 _collisionEntityTreeView.Nodes.Add(groupNode);
             }
 
-            headerNode.Expand();
+            var selection = selectedMatch ?? firstMatch;
+            _collisionEntityTreeView.SelectedNode = selection;
+            if (selection?.Parent is { } selectedClass && selectedMatch == null)
+            {
+                selectedClass.Expand();
+                _collisionEntityTreeView.TopNode = selectedClass;
+            }
+            else
+            {
+                selection?.EnsureVisible();
+            }
+            if (selection == null)
+                ShowCollisionEntity(null);
             _collisionEntityTreeView.EndUpdate();
+
+            int totalCount = _mapEntsData.Entities.Count;
+            int classCount = _collisionEntityTreeView.Nodes.Count;
+            string count = displayedCount == totalCount ? $"{totalCount:N0} entities" : $"{displayedCount:N0} of {totalCount:N0} entities";
+            _collisionStatusLabel.Text = $"{count}  •  {classCount:N0} {(classCount == 1 ? "class" : "classes")}";
         }
 
         private void CollisionEntityTreeView_AfterSelect(object sender, TreeViewEventArgs e)
         {
-            if (_collisionPropertyListView == null) return;
+            ShowCollisionEntity(e.Node);
+        }
 
-            _collisionPropertyListView.Items.Clear();
+        private void ShowCollisionEntity(TreeNode? node)
+        {
+            _collisionPropertyGrid.Rows.Clear();
+            var entity = node?.Tag as MapEntity;
+            _collisionEditEntityButton.Enabled = entity != null;
+            _collisionEntityTitle.Text = entity?.DisplayName ?? node?.Text ?? "No matching entities";
+            _collisionEntityOffset.Text = entity != null ? $"Zone offset 0x{entity.SourceOffset:X}" :
+                node != null ? "Select an entity in this class." : string.Empty;
+            if (entity == null)
+                return;
 
-            if (e.Node?.Tag is MapEntity entity)
-            {
-                // Add offset info
-                _collisionPropertyListView.Items.Add(new ListViewItem(new[] { "(Offset)", $"0x{entity.SourceOffset:X}" }) { ForeColor = Color.Gray });
-
-                // Add properties sorted by key
-                foreach (var prop in entity.Properties.OrderBy(p => p.Key))
-                {
-                    var item = new ListViewItem(new[] { prop.Key, prop.Value });
-                    if (prop.Key.Equals("classname", StringComparison.OrdinalIgnoreCase))
-                        item.ForeColor = Color.Blue;
-                    _collisionPropertyListView.Items.Add(item);
-                }
-            }
+            foreach (var prop in entity.Properties.OrderBy(p => p.Key))
+                _collisionPropertyGrid.Rows.Add(prop.Key, prop.Value);
+            _collisionPropertyGrid.ClearSelection();
         }
 
         private void CollisionEntityTreeView_NodeMouseDoubleClick(object? sender, TreeNodeMouseClickEventArgs e)
@@ -4076,7 +4157,7 @@ namespace Call_of_Duty_FastFile_Editor
                     }
 
                     // Update the property list view
-                    CollisionEntityTreeView_AfterSelect(this, new TreeViewEventArgs(_collisionEntityTreeView?.SelectedNode));
+                    ShowCollisionEntity(_collisionEntityTreeView.SelectedNode);
 
                     // Update the tree node display name
                     if (_collisionEntityTreeView?.SelectedNode != null)
@@ -4095,7 +4176,6 @@ namespace Call_of_Duty_FastFile_Editor
         private void CollisionSearchTextBox_TextChanged(object sender, EventArgs e)
         {
             PopulateCollisionEntityTree(_collisionSearchTextBox?.Text);
-            UpdateCollisionStatus();
         }
 
         private void CollisionExportEntities_Click(object sender, EventArgs e)
@@ -4153,19 +4233,6 @@ namespace Call_of_Duty_FastFile_Editor
                     MessageBox.Show($"Export failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
-        }
-
-        private void UpdateCollisionStatus()
-        {
-            if (_collisionStatusLabel == null || _mapEntsData == null) return;
-
-            int displayedCount = _collisionEntityTreeView?.Nodes.Cast<TreeNode>()
-                .Skip(1) // Skip header node
-                .Sum(n => n.Nodes.Count) ?? 0;
-
-            int entityTypes = _mapEntsData.Entities.GroupBy(e => e.ClassName).Count();
-
-            _collisionStatusLabel.Text = $"Total: {_mapEntsData.Entities.Count} entities | Types: {entityTypes} | Showing: {displayedCount} | Size: {_mapEntsData.DataSize:N0} bytes";
         }
 
         private void listView_MouseDownCopy(object sender, MouseEventArgs e)
@@ -5395,7 +5462,7 @@ namespace Call_of_Duty_FastFile_Editor
             ShowStringTablePreview(null);
             stringTablesListView.Items.Clear();
             stringTablesListView.Columns.Clear();
-            treeViewMapEnt.Nodes.Clear();
+            ClearCollisionMapView();
 
             // Clear menu files UI
             menuFilesTreeView.Nodes.Clear();

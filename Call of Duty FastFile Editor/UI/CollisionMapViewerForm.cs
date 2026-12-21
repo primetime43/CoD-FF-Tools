@@ -13,10 +13,23 @@ internal sealed class CollisionMapViewerForm : Form
         Size = new Size(1050, 730);
         MinimumSize = new Size(640, 400);
 
+        var preview = new CollisionMapPreviewControl(asset, zone) { Dock = DockStyle.Fill };
+        Controls.Add(preview);
+        Shown += (_, _) => preview.FocusViewport();
+    }
+}
+
+internal sealed class CollisionMapPreviewControl : UserControl
+{
+    private readonly CollisionPreview _preview;
+
+    public CollisionMapPreviewControl(WaWAssetRange asset, byte[] zone)
+    {
         WaWCollisionMap map = asset.CollisionMap.GetValueOrDefault();
         bool hasGeometry = map.TryReadGeometry(zone, out var vertices, out var indices, out var brushes);
         var preview = new CollisionPreview(vertices, indices, brushes) { Dock = DockStyle.Fill };
-        var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        _preview = preview;
+        var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Viewing angle" };
         views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric"]);
         views.SelectedIndex = 0;
         views.SelectedIndexChanged += (_, _) => preview.SetView(views.SelectedIndex);
@@ -32,7 +45,7 @@ internal sealed class CollisionMapViewerForm : Form
         preview.ShowBrushes(bounds.Checked);
         preview.Fit();
         var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), mesh, bounds) { GripStyle = ToolStripGripStyle.Hidden };
-        var status = new StatusStrip();
+        var status = new StatusStrip { SizingGrip = false };
         status.Items.Add(new ToolStripStatusLabel(hasGeometry
             ? $"{map.TriangleCount:N0} triangles  •  {map.BrushCount:N0} brushes  •  {map.StaticModelCount:N0} static models"
             : "Geometry could not be read from the zone."));
@@ -41,8 +54,9 @@ internal sealed class CollisionMapViewerForm : Form
         Controls.Add(preview);
         Controls.Add(toolbar);
         Controls.Add(status);
-        Shown += (_, _) => preview.Focus();
     }
+
+    public void FocusViewport() => _preview.Focus();
 
     private sealed class CollisionPreview : Control
     {
@@ -68,8 +82,6 @@ internal sealed class CollisionMapViewerForm : Form
             _brushes = brushes;
             DoubleBuffered = true;
             ResizeRedraw = true;
-            BackColor = Color.FromArgb(25, 29, 35);
-            ForeColor = Color.Gainsboro;
             TabStop = true;
             SetView(0);
         }
@@ -150,12 +162,14 @@ internal sealed class CollisionMapViewerForm : Form
             }
         }
 
+        protected override void OnPaintBackground(PaintEventArgs e) => e.Graphics.Clear(Color.FromArgb(25, 29, 35));
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             if (_indices.Length == 0 && _brushes.Length == 0)
             {
-                TextRenderer.DrawText(e.Graphics, "No collision geometry to display", Font, ClientRectangle, ForeColor,
+                TextRenderer.DrawText(e.Graphics, "No collision geometry to display", Font, ClientRectangle, Color.Gainsboro,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 return;
             }

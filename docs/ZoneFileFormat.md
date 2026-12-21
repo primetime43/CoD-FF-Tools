@@ -257,7 +257,7 @@ Both `game_map` variants store the header in block 0. Block 4 holds the inline n
 | `mp_kneedeep.ff` | `0xA53D37` | `0x271FE8E` | `0x27676B8` | `0x188CF1E` | `col_map_mp` |
 | `nazi_zombie_factory.ff` | `0x3927C16` | `0x53AEF18` | `0x54145D7` | `0x22DCA98` | `col_map_sp` |
 
-Both collision-map types share the PS3 loader. The fixed header is in block 0. Positions (`+0x58` count and `+0x5C` pointer) are three big-endian floats per vertex. Triangle indices (`+0x70` count and `+0x74` pointer) are three big-endian 16-bit indices per triangle. The brush array at `+0xA0` aligns to 16 bytes in block 4 and uses `0x50`-byte records. Dynamic-entity runtime arrays consume no file bytes. Open a verified collision-map row in the Asset Pool to inspect the triangle mesh and brush bounds.
+Both collision-map types share the PS3 loader. The fixed header is in block 0. Positions (`+0x58` count and `+0x5C` pointer) are three big-endian floats per vertex. Triangle indices (`+0x70` count and `+0x74` pointer) are three big-endian 16-bit indices per triangle. The brush array at `+0xA0` aligns to 16 bytes in block 4 and uses `0x50`-byte records. Dynamic-entity runtime arrays consume no file bytes. The editor shows the verified mesh and brush bounds in **Collision Map → Geometry**. The **Entities** and **Materials** tabs contain their respective search and export tools.
 
 | Retail PS3 zone | Collision-map end (exclusive) | Block 4 after collision map |
 | --- | --- | --- |
