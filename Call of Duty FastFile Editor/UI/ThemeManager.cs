@@ -195,6 +195,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
             // renderer (ToolStripManager.Renderer) handles backgrounds globally.
             foreach (Control child in control.Controls)
                 ApplyToControl(child);
+
+            if (control is StringTableViewer tableViewer)
+                tableViewer.ApplyGridTheme(dark);
         }
 
         #region ListView (dark column headers via owner-draw)

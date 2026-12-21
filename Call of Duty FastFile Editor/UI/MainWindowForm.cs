@@ -152,6 +152,7 @@ namespace Call_of_Duty_FastFile_Editor
         public MainWindowForm(IRawFileService rawFileService)
         {
             InitializeComponent();
+            InitializeStringTablesLayout();
             _rawFileService = rawFileService;
             textEditorControlEx1.SyntaxHighlighting = "C#";
             this.SetProgramTitle();
@@ -3113,82 +3114,103 @@ namespace Call_of_Duty_FastFile_Editor
             item.SubItems[10].Text = weapon.MaxAmmo.ToString();
         }
 
-        /// <summary>
-        /// Populates the String Tables tab with parsed StringTable assets.
-        /// </summary>
-        private void PopulateStringTables()
+        private SplitContainer _stringTablesSplit = null!;
+        private StringTableViewer? _stringTablePreview;
+
+        private void InitializeStringTablesLayout()
         {
-            // Check if we have any string tables in our processed results.
-            if (_stringTables == null || _stringTables.Count <= 0)
+            _stringTablesSplit = new SplitContainer
             {
-                mainTabControl.TabPages.Remove(stringTablesTabPage); // hide the tab page if there's no data to show
-                return;
-            }
+                Dock = DockStyle.Fill,
+                Width = 650,
+                FixedPanel = FixedPanel.Panel1,
+                SplitterDistance = 300,
+                Panel1MinSize = 150,
+                Panel2MinSize = 160
+            };
+            stringTablesInstructionLabel.Hide();
+            stringTablesListView.MultiSelect = false;
+            stringTablesListView.HideSelection = false;
+            stringTablesListView.ShowItemToolTips = true;
+            _stringTablesSplit.Panel1.Controls.Add(stringTablesListView);
+            stringTablesTabPage.Controls.Add(_stringTablesSplit);
 
-            // Ensure the tab is shown
-            if (!mainTabControl.TabPages.Contains(stringTablesTabPage))
-            {
-                mainTabControl.TabPages.Add(stringTablesTabPage);
-            }
-
-            // Clear any existing items and columns.
-            stringTablesListView.Items.Clear();
-            stringTablesListView.Columns.Clear();
-
-            // Set up the ListView.
-            stringTablesListView.View = View.Details;
-            stringTablesListView.FullRowSelect = true;
-            stringTablesListView.GridLines = true;
-
-            // Add the required columns.
-            stringTablesListView.Columns.Add("Table Name", 350);
-            stringTablesListView.Columns.Add("Rows", 70);
-            stringTablesListView.Columns.Add("Columns", 70);
-            stringTablesListView.Columns.Add("Cells", 80);
-            stringTablesListView.Columns.Add("Start Offset", 100);
-            stringTablesListView.Columns.Add("End Offset", 100);
-
-            // Loop through each string table.
-            foreach (var table in _stringTables)
-            {
-                // Create a new ListViewItem with the TableName as the main text.
-                ListViewItem lvi = new ListViewItem(table.TableName);
-
-                // Add subitems.
-                lvi.SubItems.Add(table.RowCount.ToString());
-                lvi.SubItems.Add(table.ColumnCount.ToString());
-                lvi.SubItems.Add(table.CellCount.ToString());
-                lvi.SubItems.Add($"0x{table.StartOfFileHeader:X}");
-                lvi.SubItems.Add($"0x{table.DataEndPosition:X}");
-
-                // Store the string table reference for double-click handling
-                lvi.Tag = table;
-
-                // Add the ListViewItem to the ListView.
-                stringTablesListView.Items.Add(lvi);
-            }
-
-            // Auto-resize columns to fit header size.
-            stringTablesListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
+            stringTablesListView.SelectedIndexChanged += (_, _) => ShowStringTablePreview(SelectedStringTable());
+            stringTablesListView.ClientSizeChanged += (_, _) => ResizeStringTableList();
         }
 
-        /// <summary>
-        /// Opens the StringTableViewerForm when a string table is double-clicked.
-        /// </summary>
-        private void stringTablesListView_DoubleClick(object? sender, EventArgs e)
+        private void PopulateStringTables()
         {
-            if (stringTablesListView.SelectedItems.Count == 0)
+            stringTablesListView.Items.Clear();
+            stringTablesListView.Columns.Clear();
+            ShowStringTablePreview(null);
+            if (_stringTables == null || _stringTables.Count <= 0)
+            {
+                mainTabControl.TabPages.Remove(stringTablesTabPage);
+                return;
+            }
+
+            if (!mainTabControl.TabPages.Contains(stringTablesTabPage))
+                mainTabControl.TabPages.Add(stringTablesTabPage);
+
+            stringTablesListView.Columns.Add("Table", 210);
+            stringTablesListView.Columns.Add("Rows × cols", 75);
+            foreach (var table in _stringTables)
+            {
+                var item = new ListViewItem(table.TableName)
+                {
+                    Tag = table,
+                    ToolTipText = $"{table.TableName}\n{table.CellCount:N0} cells  •  Zone 0x{table.StartOfFileHeader:X}–0x{table.DataEndPosition:X}"
+                };
+                item.SubItems.Add($"{table.RowCount:N0} × {table.ColumnCount:N0}");
+                stringTablesListView.Items.Add(item);
+            }
+
+            ResizeStringTableList();
+            stringTablesListView.Items[0].Selected = true;
+            ShowStringTablePreview(_stringTables[0]);
+        }
+
+        private void ResizeStringTableList()
+        {
+            if (stringTablesListView.Columns.Count == 2)
+                stringTablesListView.Columns[0].Width = Math.Max(75, stringTablesListView.ClientSize.Width -
+                    stringTablesListView.Columns[1].Width - SystemInformation.VerticalScrollBarWidth);
+        }
+
+        private StringTable? SelectedStringTable() => stringTablesListView.SelectedItems.Count == 0
+            ? null
+            : stringTablesListView.SelectedItems[0].Tag as StringTable;
+
+        private void ShowStringTablePreview(StringTable? table)
+        {
+            if (ReferenceEquals(_stringTablePreview?.Table, table))
                 return;
 
-            var selectedItem = stringTablesListView.SelectedItems[0];
-            var stringTable = selectedItem.Tag as StringTable;
-
-            if (stringTable != null)
+            _stringTablePreview?.Dispose();
+            _stringTablePreview = null;
+            if (table != null)
             {
-                using (var viewer = new StringTableViewerForm(stringTable))
-                {
-                    viewer.ShowDialog(this);
-                }
+                _stringTablePreview = new StringTableViewer(table, embedded: true, (_, _) => OpenStringTableWindow(table));
+                _stringTablesSplit.Panel2.Controls.Add(_stringTablePreview);
+            }
+        }
+
+        private void stringTablesListView_DoubleClick(object? sender, EventArgs e)
+        {
+            if (SelectedStringTable() is { } table)
+                OpenStringTableWindow(table);
+        }
+
+        private void OpenStringTableWindow(StringTable table)
+        {
+            var headers = table.ViewerHeaders;
+            using var viewer = new StringTableViewerForm(table);
+            viewer.ShowDialog(this);
+            if (!ReferenceEquals(headers, table.ViewerHeaders) && ReferenceEquals(_stringTablePreview?.Table, table))
+            {
+                ShowStringTablePreview(null);
+                ShowStringTablePreview(table);
             }
         }
 
@@ -5126,6 +5148,7 @@ namespace Call_of_Duty_FastFile_Editor
             weaponsListView.Columns.Clear();
             imagesListView.Items.Clear();
             imagesListView.Columns.Clear();
+            ShowStringTablePreview(null);
             stringTablesListView.Items.Clear();
             stringTablesListView.Columns.Clear();
             treeViewMapEnt.Nodes.Clear();

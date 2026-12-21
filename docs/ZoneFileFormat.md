@@ -201,7 +201,7 @@ For an inline name and array, the NUL-terminated CSV path follows the header, th
 
 For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and the supported asset prefix (`localize`, `rawfile`, `stringtable`). The file's byte cursor stays packed while allocations in block 4 can align to four bytes. Replay stops at the first asset it cannot walk.
 
-The viewer and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.
+Select a table in **String Tables** to preview it in the tab. Double-click or choose **Open in window** for a separate view. The grid and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.
 
 The viewer recognizes numbered placeholder rows such as `a0,b1,c2` by their contents. **Show row 0** reveals them. Tables with a first text row offer **Use row 0 as headers**. **Column headers…** sets display names for any loaded table. CSV export still includes the original row 0 and excludes custom display names.
 

@@ -8,43 +8,52 @@ using System.Windows.Forms;
 
 namespace Call_of_Duty_FastFile_Editor.UI
 {
-    /// <summary>
-    /// Form for viewing StringTable data in a grid format.
-    /// Displays the CSV-like data with proper columns and rows.
-    /// </summary>
     public class StringTableViewerForm : Form
     {
+        public StringTableViewerForm(StringTable stringTable)
+        {
+            ArgumentNullException.ThrowIfNull(stringTable);
+            Text = $"String Table – {stringTable.TableName}";
+            Size = stringTable.WaWTable == null ? new Size(900, 600) : new Size(1080, 650);
+            MinimumSize = new Size(600, 400);
+            StartPosition = FormStartPosition.CenterParent;
+            Controls.Add(new StringTableViewer(stringTable, embedded: false, (_, _) => Close()));
+        }
+    }
+
+    /// <summary>Shared table grid, header controls, and CSV export for the tab and separate window.</summary>
+    internal sealed class StringTableViewer : UserControl
+    {
         private readonly StringTable _stringTable;
+        private readonly bool _embedded;
         private DataGridView dataGridView;
         private Label infoLabel;
         private Button exportButton;
-        private Button closeButton;
         private CheckBox headerRowOption;
         private Button columnHeadersButton;
         private string[]? legacyCsvHeaders;
         private int firstVisibleWaWRow;
 
-        public StringTableViewerForm(StringTable stringTable)
+        internal StringTable Table => _stringTable;
+
+        internal StringTableViewer(StringTable stringTable, bool embedded, EventHandler windowAction)
         {
-            _stringTable = stringTable ?? throw new ArgumentNullException(nameof(stringTable));
-            InitializeComponent();
+            _stringTable = stringTable;
+            _embedded = embedded;
+            Dock = DockStyle.Fill;
+            InitializeComponent(windowAction);
             PopulateData();
         }
 
-        private void InitializeComponent()
+        private void InitializeComponent(EventHandler windowAction)
         {
-            this.Text = $"StringTable Viewer - {_stringTable.TableName}";
-            this.Size = _stringTable.WaWTable == null ? new Size(900, 600) : new Size(1080, 650);
-            this.MinimumSize = new Size(600, 400);
-            this.StartPosition = FormStartPosition.CenterParent;
-
             // Info label at top
             infoLabel = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 40,
+                Height = _embedded ? 50 : 40,
                 Padding = new Padding(5),
-                BackColor = Color.FromArgb(240, 240, 240)
+                AutoEllipsis = true
             };
 
             // DataGridView for the table data
@@ -66,17 +75,19 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var buttonPanel = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom,
-                Height = 40,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(5)
             };
 
-            closeButton = new Button
+            var windowButton = new Button
             {
-                Text = "Close",
-                Width = 80
+                Text = _embedded ? "Open in window" : "Close",
+                AutoSize = true,
+                MinimumSize = new Size(80, 0)
             };
-            closeButton.Click += (s, e) => this.Close();
+            windowButton.Click += windowAction;
 
             exportButton = new Button
             {
@@ -93,7 +104,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 Margin = new Padding(9, 5, 9, 0)
             };
             columnHeadersButton = new Button { Text = "Column headers…", AutoSize = true, Enabled = false };
-            buttonPanel.Controls.Add(closeButton);
+            buttonPanel.Controls.Add(windowButton);
             buttonPanel.Controls.Add(exportButton);
             buttonPanel.Controls.Add(columnHeadersButton);
             buttonPanel.Controls.Add(headerRowOption);
@@ -103,20 +114,44 @@ namespace Call_of_Duty_FastFile_Editor.UI
             this.Controls.Add(buttonPanel);
         }
 
-        protected override void OnShown(EventArgs e)
+        protected override void OnLoad(EventArgs e)
         {
-            base.OnShown(e);
-            ResizeWaWColumns();
+            base.OnLoad(e);
+            ThemeManager.ApplyTheme(this);
+            BeginInvoke(() =>
+            {
+                if (!IsDisposed)
+                    ResizeWaWColumns();
+            });
+        }
+
+        internal void ApplyGridTheme(bool dark)
+        {
+            if (!dark)
+                dataGridView.BackgroundColor = SystemColors.Window;
+            if (dataGridView.VirtualMode)
+                dataGridView.AlternatingRowsDefaultCellStyle.BackColor = dark ? Color.Empty : SystemColors.Control;
         }
 
         private void ResizeWaWColumns()
         {
-            if (_stringTable.WaWTable == null || dataGridView.ColumnCount == 0)
+            if (_stringTable.WaWTable is not { } table || dataGridView.ColumnCount == 0)
                 return;
 
-            dataGridView.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.DisplayedCells);
+            int sampleRows = Math.Min(dataGridView.RowCount, Math.Min(32, Math.Max(1, 2048 / table.ColumnCount)));
             foreach (DataGridViewColumn column in dataGridView.Columns)
-                column.Width = Math.Clamp(column.Width, 55, 280);
+            {
+                int width = TextRenderer.MeasureText(column.HeaderText, dataGridView.Font).Width;
+                for (int row = 0; row < sampleRows && width < 280; row++)
+                {
+                    var cell = table.Cells[(row + firstVisibleWaWRow) * table.ColumnCount + column.Index];
+                    string value = cell.IsUnresolved ? "Ref" : cell.DisplayText;
+                    if (value.Length > 80)
+                        value = value[..80];
+                    width = Math.Max(width, TextRenderer.MeasureText(value, dataGridView.Font).Width);
+                }
+                column.Width = Math.Clamp(width + 12, 55, 280);
+            }
 
             int columnWidths = dataGridView.Columns.GetColumnsWidth(DataGridViewElementStates.Visible);
             int spareWidth = dataGridView.ClientSize.Width - dataGridView.RowHeadersWidth -
@@ -165,8 +200,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 int unresolved = wawTable.Cells.Count(cell => cell.IsUnresolved);
                 dataGridView.VirtualMode = true;
-                dataGridView.BackgroundColor = SystemColors.Window;
-                dataGridView.AlternatingRowsDefaultCellStyle.BackColor = SystemColors.Control;
                 dataGridView.Columns[0].Frozen = true;
                 WaWStringTableCell CellAt(int row, int col) =>
                     wawTable.Cells[(row + firstVisibleWaWRow) * columnCount + col];
@@ -179,7 +212,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         return;
 
                     e.Value = "Ref";
-                    e.CellStyle.ForeColor = SystemColors.GrayText;
+                    e.CellStyle.ForeColor = ThemeManager.IsDark ? Color.Silver : SystemColors.GrayText;
                     e.FormattingApplied = true;
                 };
                 dataGridView.CellToolTipTextNeeded += (_, e) =>
@@ -284,7 +317,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 }
 
                 int visibleRows = rowCount - (hideRowZero ? 1 : 0);
-                infoLabel.Text = $"{visibleRows:N0} rows × {dataGridView.ColumnCount:N0} columns  •  Offset 0x{_stringTable.StartOfFileHeader:X}";
+                infoLabel.Text = (_embedded ? _stringTable.TableName + Environment.NewLine : "") +
+                    $"{visibleRows:N0} rows × {dataGridView.ColumnCount:N0} columns  •  Zone 0x{_stringTable.StartOfFileHeader:X}–0x{_stringTable.DataEndPosition:X}";
                 if (placeholderRow)
                     infoLabel.Text += "  •  Row 0 contains placeholder labels.";
                 if (unresolved > 0)
@@ -378,7 +412,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var bounds = new Rectangle(e.RowBounds.Left + 17, e.RowBounds.Top,
                 dataGridView.RowHeadersWidth - 21, e.RowBounds.Height);
             TextRenderer.DrawText(e.Graphics, (e.RowIndex + firstVisibleWaWRow).ToString(), dataGridView.Font, bounds,
-                SystemColors.ControlText, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                dataGridView.RowHeadersDefaultCellStyle.ForeColor, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         }
 
         /// <summary>
