@@ -1,4 +1,5 @@
 ﻿using Call_of_Duty_FastFile_Editor.Services;
+using FastFileLib;
 using System.Diagnostics;
 using System.Text;
 
@@ -26,8 +27,25 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
         // Each item is (Offset, Text).
         public List<(int Offset, string Text)>? Cells { get; set; }
+        public WaWStringTable? WaWTable { get; set; }
+        public int CellCount => WaWTable?.Cells.Count ?? Cells?.Count ?? 0;
 
         public string AdditionalData { get; set; }
+
+        public static StringTable FromWaW(WaWStringTable table) => new()
+        {
+            WaWTable = table,
+            TableName = table.Name,
+            RowCount = table.RowCount,
+            ColumnCount = table.ColumnCount,
+            RowCountOffset = table.HeaderOffset + 8,
+            ColumnCountOffset = table.HeaderOffset + 4,
+            TableNameOffset = table.HeaderOffset + 0x10,
+            StartOfFileHeader = table.HeaderOffset,
+            EndOfFileHeader = table.CellArrayOffset,
+            DataStartPosition = table.StringDataOffset,
+            DataEndPosition = table.EndOffset
+        };
 
         public void UpdateAssetRecord(ref ZoneAssetRecord assetRecord)
         {

@@ -86,7 +86,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
             if (fastFile.IsCod4File)
                 return isXbox360 ? _cod4Xbox : _cod4Ps3;
             if (fastFile.IsCod5File)
-                return isXbox360 ? _cod5Xbox : _cod5Ps3;
+                return fastFile.IsXbox360 ? _cod5Xbox : _cod5Ps3;
             if (fastFile.IsMW2File)
                 return isXbox360 ? _mw2Xbox : _mw2Ps3;
             if (fastFile.IsGhostsFile)

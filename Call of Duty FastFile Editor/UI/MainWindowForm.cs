@@ -3157,7 +3157,7 @@ namespace Call_of_Duty_FastFile_Editor
                 // Add subitems.
                 lvi.SubItems.Add(table.RowCount.ToString());
                 lvi.SubItems.Add(table.ColumnCount.ToString());
-                lvi.SubItems.Add((table.Cells?.Count ?? 0).ToString());
+                lvi.SubItems.Add(table.CellCount.ToString());
                 lvi.SubItems.Add($"0x{table.StartOfFileHeader:X}");
                 lvi.SubItems.Add($"0x{table.DataEndPosition:X}");
 
@@ -4829,7 +4829,7 @@ namespace Call_of_Duty_FastFile_Editor
                     int tableSize = stringTable.DataEndPosition - stringTable.StartOfFileHeader;
                     size = $"0x{tableSize:X}";
                     string parseMethod = !string.IsNullOrEmpty(stringTable.AdditionalData) ? stringTable.AdditionalData : "Parsed";
-                    status = $"{parseMethod} ({stringTable.RowCount}x{stringTable.ColumnCount}, {stringTable.Cells?.Count ?? 0} cells)";
+                    status = $"{parseMethod} ({stringTable.RowCount}x{stringTable.ColumnCount}, {stringTable.CellCount} cells)";
                     stringTableIndex++;
                 }
                 else if (isWeapon && _weapons != null && weaponIndex < _weapons.Count)

@@ -85,6 +85,9 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
                    assetType == ColMapMPAssetType;
         }
 
+        public override StringTable? ParseStringTable(byte[] zoneData, int offset) =>
+            FastFileLib.WaWStringTableReader.TryRead(zoneData, offset, out var table) ? StringTable.FromWaW(table) : null;
+
         public override bool IsMaterialType(int assetType) => assetType == MaterialAssetType;
         public override bool IsTechSetType(int assetType) => assetType == TechSetAssetType;
         public bool IsColMapType(int assetType) => assetType == ColMapSPAssetType || assetType == ColMapMPAssetType;

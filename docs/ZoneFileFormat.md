@@ -186,6 +186,25 @@ Each localized string entry:
 [N bytes]  Reference key (null-terminated)
 ```
 
+## WaW String Tables
+
+PS3 type `0x23` and Xbox 360 type `0x22` use a 16-byte big-endian StringTable header.
+
+| Header offset | Field |
+|---------------|-------|
+| `+0x00` | Name pointer |
+| `+0x04` | Column count |
+| `+0x08` | Row count |
+| `+0x0C` | Cell array pointer |
+
+For an inline name and array, the NUL-terminated CSV path follows the header, then `rows × columns` four-byte cell pointers in row order. The inline cell strings follow the array. A zero cell pointer consumes no bytes. `0xFFFFFFFF` consumes one string through its NUL. Shared references use stream offsets and consume no string bytes at this position.
+
+For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and the supported asset prefix (`localize`, `rawfile`, `stringtable`). The file's byte cursor stays packed while allocations in block 4 can align to four bytes. Replay stops at the first asset it cannot walk.
+
+The viewer and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.
+
+For `mp/leaderboardlookup1.csv`, the viewer labels the board ID, lookup key, numeric selectors, and stat labels. **Show row 0** reveals the CSV's `a1`–`g9` placeholder labels. Other WaW tables offer **Use row 0 as headers** when the first row contains text. CSV export always includes the original row 0.
+
 ## Footer Section
 
 ### CoD4/WaW Footer (12+ bytes)

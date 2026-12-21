@@ -299,6 +299,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     }
                     else if (gameDefinition.IsStringTableType(assetTypeValue))
                     {
+                        if (gameDefinition is CoD5GameDefinition && i > 0 && indexOfLastAssetRecordParsed != i - 1)
+                            continue;
+
                         // Parse stringtable using game-specific parser
                         StringTable? stringTable = gameDefinition.ParseStringTable(zoneData, startingOffset);
 
@@ -312,8 +315,12 @@ namespace Call_of_Duty_FastFile_Editor.Services
                             var assetRecord = zoneAssetRecords[i];
                             assetRecord.AssetRecordEndOffset = stringTable.DataEndPosition;
                             assetRecord.Name = stringTable.TableName;
-                            assetRecord.Content = $"{stringTable.RowCount}x{stringTable.ColumnCount} ({stringTable.Cells?.Count ?? 0} cells)";
+                            assetRecord.Content = $"{stringTable.RowCount}x{stringTable.ColumnCount} ({stringTable.CellCount} cells)";
                             assetRecord.AdditionalData = assetRecordMethod;
+                            assetRecord.HeaderStartOffset = stringTable.StartOfFileHeader;
+                            assetRecord.HeaderEndOffset = stringTable.EndOfFileHeader;
+                            assetRecord.AssetDataStartPosition = stringTable.DataStartPosition;
+                            assetRecord.AssetDataEndOffset = stringTable.DataEndPosition;
                             zoneAssetRecords[i] = assetRecord;
 
                             indexOfLastAssetRecordParsed = i;
@@ -632,7 +639,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                 Debug.WriteLine($"[AssetRecordProcessor] Expected {expectedStringTableCount} stringtables, already parsed {alreadyParsedStringTables}, remaining {remainingStringTables}");
 
-                if (remainingStringTables > 0)
+                if (remainingStringTables > 0 && gameDefinition is not CoD5GameDefinition)
                 {
                     // Get indices of unparsed stringtable asset records
                     // Search from index 0 because StringTables may appear before the index where parsing stopped
@@ -900,9 +907,41 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 }
             }
 
+            if (gameDefinition is CoD5GameDefinition)
+            {
+                int expected = CountExpectedAssetType(openedFastFile, zoneAssetRecords, 0, gameDefinition.StringTableAssetType);
+                if (result.StringTables.Count < expected)
+                    FindWaWStringTables(zoneData, assetPoolEndOffset, expected, result.StringTables);
+
+                var wawTables = result.StringTables.Select(table => table.WaWTable!).ToArray();
+                var resolvedTables = FastFileLib.WaWStringReferences.Resolve(zoneData, openedFastFile.IsXbox360, wawTables);
+                for (int i = 0; i < resolvedTables.Count; i++)
+                    result.StringTables[i].WaWTable = resolvedTables[i];
+            }
+
             // Save the updated asset records into the result container.
             result.UpdatedRecords = zoneAssetRecords;
             return result;
+        }
+
+        private static void FindWaWStringTables(byte[] zoneData, int startOffset, int expected, List<StringTable> tables)
+        {
+            var knownOffsets = tables.Select(table => table.StartOfFileHeader).ToHashSet();
+            while (tables.Count < expected)
+            {
+                var candidate = FastFileLib.WaWStringTableReader.FindNext(zoneData, startOffset);
+                if (candidate == null)
+                    break;
+
+                startOffset = candidate.EndOffset;
+                if (knownOffsets.Add(candidate.HeaderOffset))
+                {
+                    var table = StringTable.FromWaW(candidate);
+                    table.AdditionalData = "StringTable signature";
+                    tables.Add(table);
+                }
+            }
+            tables.Sort((left, right) => left.StartOfFileHeader.CompareTo(right.StartOfFileHeader));
         }
 
         /// <summary>
