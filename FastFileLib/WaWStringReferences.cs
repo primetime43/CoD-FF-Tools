@@ -283,13 +283,19 @@ public sealed class WaWStringReferences
                     AddTechSetString(name);
                 if (assetRanges != null)
                 {
-                    // In these readers the root name is the first XString visited.
-                    // A packed or null root name may precede inline names of nested assets.
-                    int nameField = type == (uint)CoD5AssetTypePS3.image ? 0x30 : 0;
-                    namePointer = ReadWord(zone, start + nameField);
-                    if (namePointer == InlinePointer && inlineNames.Count > 0)
+                    int nameField = (CoD5AssetTypePS3)type switch
                     {
-                        var name = inlineNames[0];
+                        CoD5AssetTypePS3.image => 0x30,
+                        CoD5AssetTypePS3.gfx_map => 4,
+                        _ => 0
+                    };
+                    // GfxWorld can serialize an auxiliary string before its name.
+                    int nameIndex = type == (uint)CoD5AssetTypePS3.gfx_map &&
+                        ReadWord(zone, start) == InlinePointer ? 1 : 0;
+                    namePointer = ReadWord(zone, start + nameField);
+                    if (namePointer == InlinePointer && inlineNames.Count > nameIndex)
+                    {
+                        var name = inlineNames[nameIndex];
                         assetName = Encoding.Latin1.GetString(zone, name.FileOffset, name.Length);
                     }
                 }

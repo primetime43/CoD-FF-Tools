@@ -228,6 +228,7 @@ Replay supplies asset names from inline strings and resolved packed references. 
 | Material | `0xD0` | Name, TechSet pointer, `0x10`-byte textures, constants, and state-bit pointers |
 | Image | `0x34` | Name at `+0x30`, followed by any non-streaming payload |
 | Common world (`com_map`) | `0x40` | Name, primary lights, and two grid arrays |
+| Graphics world (`gfx_map`) | `0x330` | Name at `+0x04`, indices, cells, lights, vertices, visibility, and draw data |
 | Light definition | `0x10` | Name and attenuation image |
 | Font | `0x18` | Name, two materials, and `0x18`-byte glyph records |
 | Weapon | `0x9AC` | Names, model and material references, effects, sound-name wrappers, accuracy graph points, and constraint records |
@@ -244,7 +245,13 @@ On PS3, each rawfile's fixed header loads in block 0. Its name and length-plus-N
 
 In `com_map`, count/pointer pairs at `+0x08/+0x0C`, `+0x20/+0x24`, and `+0x38/+0x3C` describe four-byte-aligned arrays with strides `0x48`, `0x08`, and `0x0C`. Inline light names follow the light array in record order, using the pointer at light offset `+0x44`. Entries in the last array with a nonzero pointer at `+0x08` each load an aligned 32-byte payload.
 
-The retail PS3 `mp_makin_day.ff`, `mp_kneedeep.ff`, and `nazi_zombie_factory.ff` replay through `com_map` and stop at `gfx_map` after 165, 165, and 4,832 records respectively.
+In `gfx_map`, the world header loads in block 0. Names, cells, light-grid data, and most draw arrays use block 4. The primary vertex array aligns to 16 bytes in block 4. Its secondary buffer consumes the byte count at `+0x4C` from the file in block 6. Runtime visibility arrays in block 1 reserve memory without consuming file bytes.
+
+| Retail PS3 zone | `gfx_map` file range (end exclusive) | Block 4 after `gfx_map` | Next asset |
+| --- | --- | --- | --- |
+| `mp_makin_day.ff` | `0x7579B0`–`0x1BC503F` | `0xE2A5E0` | `game_map_mp` |
+| `mp_kneedeep.ff` | `0xA53D37`–`0x271FE8E` | `0x1845720` | `game_map_mp` |
+| `nazi_zombie_factory.ff` | `0x3927C16`–`0x53AEF18` | `0x2277404` | `game_map_sp` |
 
 ### WaW console TechSets
 

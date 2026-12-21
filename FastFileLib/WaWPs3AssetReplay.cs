@@ -51,6 +51,7 @@ internal ref partial struct WaWPs3AssetReplay
             CoD5AssetTypePS3.material => reader.Material(),
             CoD5AssetTypePS3.image => reader.Image(),
             CoD5AssetTypePS3.com_map => reader.CommonWorld(),
+            CoD5AssetTypePS3.gfx_map => reader.GraphicsWorld(),
             CoD5AssetTypePS3.lightdef => reader.LightDefinition(),
             CoD5AssetTypePS3.font => reader.Font(),
             CoD5AssetTypePS3.weapon => reader.Weapon(),

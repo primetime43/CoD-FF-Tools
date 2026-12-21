@@ -707,6 +707,49 @@ public class WaWStringTableTests
     }
 
     [Fact]
+    public void ReplayGraphicsWorld_UsesRowAxisAndKeepsStreamedBytesOutOfBlockFour()
+    {
+        var prefix = new byte[0x44];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 2);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 0x13); // GfxWorld.
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, 0x23); // StringTable.
+        WriteWord(prefix, 0x40, uint.MaxValue);
+
+        var world = new byte[0x330];
+        WriteWord(world, 0, uint.MaxValue);
+        WriteWord(world, 4, uint.MaxValue);
+        WriteWord(world, 0x3C, 1);
+        WriteWord(world, 0x40, uint.MaxValue);
+        WriteWord(world, 0x4C, 3);
+        WriteWord(world, 0x50, uint.MaxValue);
+        WriteWord(world, 0x104, 9);
+        WriteWord(world, 0x10C, uint.MaxValue); // Runtime allocation in block 1.
+        const int grid = 0x138;
+        BinaryPrimitives.WriteUInt16BigEndian(world.AsSpan(grid + 0x0C), 11);
+        BinaryPrimitives.WriteUInt16BigEndian(world.AsSpan(grid + 0x12), 13);
+        WriteWord(world, grid + 0x14, 2);
+        WriteWord(world, grid + 0x1C, uint.MaxValue);
+
+        byte[] worldBody = [.. world, .. "base\0render\0"u8, .. new byte[6], .. new byte[16], 1, 2, 3];
+        byte[] zone = [.. prefix, .. worldBody, .. BuildAliasTable([0x80000011, 0x80000016], [])];
+        int nextAsset = prefix.Length + worldBody.Length;
+        Assert.True(WaWStringTableReader.TryRead(zone, nextAsset, out var table));
+
+        var replay = WaWStringReferences.Create(zone, false, [table], collectAssetRanges: true);
+        Assert.Equal(2, replay.ReplayedAssetCount);
+        Assert.Equal("render", replay.AssetRanges[0].Name);
+        Assert.Equal(nextAsset, replay.AssetRanges[0].EndOffset);
+        Assert.Equal(0x40, replay.AssetRanges[0].BlockEndOffset);
+        Assert.Equal(new[] { "base", "render" }, replay.ResolveTables([table])[0].Cells.Select(cell => cell.Value));
+
+        var truncated = WaWStringReferences.Create(zone[..(nextAsset - 1)], false, [], collectAssetRanges: true);
+        Assert.Empty(truncated.AssetRanges);
+    }
+
+    [Fact]
     public void SharedReferences_WalkAnEmptyWaWRawFileBeforeTheZoneTail()
     {
         var prefix = new byte[0x3C];

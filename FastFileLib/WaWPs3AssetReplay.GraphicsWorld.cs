@@ -1,0 +1,177 @@
+namespace FastFileLib;
+
+internal ref partial struct WaWPs3AssetReplay
+{
+    private bool GraphicsWorld()
+    {
+        if (!Take(0x330, out int world) || !Strings(world, [0, 4]) ||
+            !WorldArray(world + 0x14, Word(world + 0x10), 2, 2) ||
+            !WorldArray(world + 0x2C, Word(world + 0x28), 4) ||
+            !ImagePointer(Word(world + 0x30)) || !XString(Word(world + 0x38)))
+            return false;
+
+        uint outdoorLight = Word(world + 0xE8);
+        if (outdoorLight == Inline && (!Array(1, 0x40, out int outdoor, out _) ||
+            !WorldLightPointer(Word(outdoor + 0x3C))))
+            return false;
+
+        // The header interleaves serialized arrays with runtime-only visibility buffers.
+        // Runtime allocations in block 1 leave both replay cursors unchanged.
+        return WorldImages(world + 0x108, Word(world + 0x104), 0x10, 0x0C) &&
+            WorldArray(world + 0x114, Word(world + 0x110), 0x20) &&
+            PackedOrArray(world + 0x11C, Word(world + 8), 0x14, 4) &&
+            WorldArray(world + 0x120, Word(world + 0x0C), 2, 2) &&
+            WorldCells(world + 0x12C, Word(world + 0x118), 0) &&
+            WorldImages(world + 0x134, Word(world + 0x130), 8, 0, 4) &&
+            WorldLightGrid(world + 0x138) &&
+            WorldArray(world + 0x17C, Word(world + 0x178), 0x38) &&
+            WorldMaterials(world + 0x1A0, Word(world + 0x19C), 8, 0) &&
+            WorldArray(world + 0x40, Word(world + 0x3C), 0x10, 16) &&
+            (Word(world + 0x50) == 0 || TakeBytes(Word(world + 0x4C))) &&
+            MaterialPointer(Word(world + 0x1A8)) && MaterialPointer(Word(world + 0x1AC)) &&
+            ImagePointer(Word(world + 0x244)) &&
+            WorldShadowGeometry(world) && WorldLightRegions(world) && WorldDrawData(world) &&
+            WorldArray(world + 0x304, Word(world + 0x300), 0x18) &&
+            WorldArray(world + 0x30C, Word(world + 0x308), 0x0C) &&
+            WorldArray(world + 0x314, Word(world + 0x310), 4) &&
+            WorldArray(world + 0x320, Word(world + 0x31C) & ~15U, 1) &&
+            WorldArray(world + 0x328, Word(world + 0x324) & ~15U, 1) &&
+            MaterialPointer(Word(world + 0x32C));
+    }
+
+    private bool WorldCells(int pointerField, uint count, int depth)
+    {
+        if (Word(pointerField) == 0)
+            return true;
+        if (!Array(count, 0x38, out int cell, out int end))
+            return false;
+        for (; cell < end; cell += 0x38)
+        {
+            if (Word(cell + 0x1C) != 0)
+            {
+                if (!Array(Word(cell + 0x18), 0x28, out int tree, out int treeEnd))
+                    return false;
+                for (; tree < treeEnd; tree += 0x28)
+                    if (!PackedOrArray(tree + 0x20, HalfWord(tree + 0x1E), 2, 2))
+                        return false;
+            }
+
+            if (Word(cell + 0x24) != 0)
+            {
+                if (!Array(Word(cell + 0x20), 0x44, out int portal, out int portalEnd))
+                    return false;
+                for (; portal < portalEnd; portal += 0x44)
+                {
+                    if ((Word(portal + 0x20) == Inline &&
+                        (depth >= 64 || !WorldCells(portal + 0x20, 1, depth + 1))) ||
+                        !WorldArray(portal + 0x24, _zone[portal + 0x28], 0x0C))
+                        return false;
+                }
+            }
+
+            if (!WorldArray(cell + 0x2C, Word(cell + 0x28), 4) ||
+                !WorldArray(cell + 0x34, _zone[cell + 0x30], 1, 1))
+                return false;
+        }
+        return true;
+    }
+
+    private bool WorldLightGrid(int grid)
+    {
+        if (Word(grid + 0x1C) != 0)
+        {
+            uint rowAxis = Word(grid + 0x14);
+            if (rowAxis > 2)
+                return false;
+            int axis = grid + (int)rowAxis * 2;
+            int rows = HalfWord(axis + 0x0E) - HalfWord(axis + 8) + 1;
+            if (rows < 0 || !Array((uint)rows, 2, out _, out _, 2))
+                return false;
+        }
+        return WorldArray(grid + 0x24, Word(grid + 0x20), 1, 1) &&
+            WorldArray(grid + 0x2C, Word(grid + 0x28), 4) &&
+            WorldArray(grid + 0x34, Word(grid + 0x30), 0xA8);
+    }
+
+    private bool WorldShadowGeometry(int world)
+    {
+        if (Word(world + 0x264) == 0)
+            return true;
+        if (!Array(Word(world + 0xFC), 0x0C, out int light, out int end))
+            return false;
+        for (; light < end; light += 0x0C)
+            if (!WorldArray(light + 4, HalfWord(light), 2, 2) ||
+                !WorldArray(light + 8, HalfWord(light + 2), 2, 2))
+                return false;
+        return true;
+    }
+
+    private bool WorldLightRegions(int world)
+    {
+        if (Word(world + 0x268) == 0)
+            return true;
+        if (!Array(Word(world + 0xFC), 8, out int region, out int end))
+            return false;
+        for (; region < end; region += 8)
+        {
+            if (Word(region + 4) == 0)
+                continue;
+            if (!Array(Word(region), 0x50, out int hull, out int hullEnd))
+                return false;
+            for (; hull < hullEnd; hull += 0x50)
+                if (!WorldArray(hull + 0x4C, Word(hull + 0x48), 0x14))
+                    return false;
+        }
+        return true;
+    }
+
+    private bool WorldDrawData(int world)
+    {
+        int draw = world + 0x26C;
+        if (!WorldArray(draw + 0x44, Word(draw + 4), 2, 2) ||
+            !WorldArray(draw + 0x48, Word(draw), 0x1C) ||
+            !WorldMaterials(draw + 0x4C, Word(world + 0x20), 0x38, 0x18) ||
+            !WorldArray(draw + 0x50, Word(world + 0x100), 0x20))
+            return false;
+
+        if (Word(draw + 0x54) == 0)
+            return true;
+        if (!Array(Word(draw), 0x3C, out int instance, out int end))
+            return false;
+        for (; instance < end; instance += 0x3C)
+            if (!ModelPointer(Word(instance + 0x20)))
+                return false;
+        return true;
+    }
+
+    private bool WorldArray(int pointerField, uint count, int stride, int alignment = 4) =>
+        Word(pointerField) == 0 || Array(count, stride, out _, out _, alignment);
+
+    private bool WorldImages(int pointerField, uint count, int stride, int imageField, int secondImageField = -1)
+    {
+        if (Word(pointerField) == 0)
+            return true;
+        if (!Array(count, stride, out int record, out int end))
+            return false;
+        for (; record < end; record += stride)
+            if (!ImagePointer(Word(record + imageField)) ||
+                (secondImageField >= 0 && !ImagePointer(Word(record + secondImageField))))
+                return false;
+        return true;
+    }
+
+    private bool WorldMaterials(int pointerField, uint count, int stride, int materialField)
+    {
+        if (Word(pointerField) == 0)
+            return true;
+        if (!Array(count, stride, out int record, out int end))
+            return false;
+        for (; record < end; record += stride)
+            if (!MaterialPointer(Word(record + materialField)))
+                return false;
+        return true;
+    }
+
+    private bool WorldLightPointer(uint pointer) =>
+        pointer < Insert || ReserveAlias(pointer) && LightDefinition();
+}
