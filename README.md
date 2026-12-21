@@ -4,22 +4,7 @@ Tools for extracting, editing, and building Call of Duty FastFile (.ff) archives
 
 ## Supported Games
 
-| Game | PS3 | Xbox 360 | PC | Wii |
-|------|-----|----------|-----|-----|
-| CoD4: Modern Warfare | Full | Full | Partial | Extract |
-| WaW: World at War | Full | Full | **Partial+menus** | **Partial** |
-| MW2: Modern Warfare 2 | Full | **Full (unverified)** ¹ | **Partial** | - |
-
-**Full** = decompress, edit all asset types, recompress
-**Full (unverified)** = code path complete, hardware load test pending
-**Partial** = decompress, edit rawfile + localize, recompress (other asset types listed but skipped)
-**Partial+menus** = Partial, plus read-only menulist parsing (per-menu rect / colors / itemCount / window name)
-**Extract** = decompress to zone only (no asset editing)
-
-¹ MW2 Xbox 360 shares the same `MW2GameDefinition` as PS3 (rawfile / localize / weapon / partial menu support), with the library handling the platform differences (48-byte zone header, MW2 Xbox 360 asset enum, single-zlib-stream save, IW4 authed-chunks decode at `0x25` for signed retail files). Round-trip has not yet been verified on real Xbox 360 hardware.
-
-> Xbox 360 needs a patched XEX to load modified FastFiles. Signed files are saved as unsigned (RSA cannot be regenerated).
-> MW2 PC retail files use IW4's signed "authed chunks" format on read; saves emit the unsigned variant.
+The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing support varies by game, platform and asset type. See [Supported Formats](docs/SupportedFormats.md) for the current matrix and the [WaW zone map](docs/ZoneFileFormat.md#waw-ps3-and-xbox-360-asset-scan) for console asset scanning and script-string indexes.
 
 ## Asset Support
 
@@ -47,7 +32,7 @@ Tools for extracting, editing, and building Call of Duty FastFile (.ff) archives
 |------|-------------|
 | FastFile Editor | Edit raw files, localized strings, weapons, and menus inside existing FastFiles. Async loader with drag/drop, File Report viewer, and a logging tab. |
 | FastFile Compiler | Build new FastFiles from scratch using raw files and localized strings. Platform dropdown for PS3 / Xbox 360 (signed or unsigned) / PC / Wii. |
-| FastFile Converter | Convert FastFiles between platforms (PS3 ↔ Xbox 360 in-place; rebuild path for anything → PC, anything → Wii, and MW2 PS3 ↔ MW2 PC) |
+| FastFile Converter | Patch compatible same-layout zones or rebuild rawfile and localize assets for the target platform |
 | FastFile Extractor | Simple extract/repack utility for zone files |
 | FastFile CLI (`ffcli`) | Command-line tool for FastFile/zone operations |
 

@@ -498,6 +498,7 @@ public static class FastFileConverter
                 "would be corrupt. Use ConvertUsingBaseZone (rebuilds the zone in the target byte order).");
         }
 
+        int assetDataStart = ConvertAssetTypeIDs(zoneData, sourceInfo, targetPlatform);
         if (zoneData.Length < sourceHeaderSize) return 0;  // zone too small to have header
 
         // Read existing block-size fields in SOURCE endianness so we can preserve them (or use
@@ -559,11 +560,8 @@ public static class FastFileConverter
             }
         }
 
-        ConvertAssetTypeIDs(zoneData, sourceInfo, targetPlatform);
-
         // Replace platform-specific asset references (e.g., xenon_controller -> ps3_controller).
-        // String-level replacement, endianness-independent.
-        int replacements = ReplacePlatformAssetReferences(zoneData, targetPlatform);
+        int replacements = ReplacePlatformAssetReferences(zoneData, targetPlatform, assetDataStart);
 
         File.WriteAllBytes(zonePath, zoneData);
         return replacements;
@@ -612,7 +610,7 @@ public static class FastFileConverter
     /// For PS3 -> Xbox: replaces "ps3_" prefixed assets with "xenon_" equivalents.
     /// </summary>
     /// <returns>Number of replacements made</returns>
-    private static int ReplacePlatformAssetReferences(byte[] zoneData, Platform targetPlatform)
+    private static int ReplacePlatformAssetReferences(byte[] zoneData, Platform targetPlatform, int assetDataStart)
     {
         int totalReplacements = 0;
 
@@ -637,7 +635,7 @@ public static class FastFileConverter
             byte[] replaceBytes = Encoding.ASCII.GetBytes(replaceStr);
 
             // Find and replace all occurrences
-            int index = 0;
+            int index = assetDataStart;
             while ((index = FindBytes(zoneData, searchBytes, index)) >= 0)
             {
                 // Replace the bytes, handling length differences
@@ -696,9 +694,9 @@ public static class FastFileConverter
     /// Xbox 360: techset=0x08, image=0x09, rawfile=0x21, stringtable=0x22
     /// PS3:      vertexshader=0x08, techset=0x09, image=0x0A, rawfile=0x22, stringtable=0x23
     /// Both platforms use [4-byte type][4-byte ptr] field order - NO swap needed.
-    /// Note: CoD4 uses PS3-style offsets on ALL platforms.
+    /// Returns the first asset body offset when the full inline table has been validated.
     /// </summary>
-    private static void ConvertAssetTypeIDs(byte[] zoneData, FastFileInfo sourceInfo, Platform targetPlatform)
+    private static int ConvertAssetTypeIDs(byte[] zoneData, FastFileInfo sourceInfo, Platform targetPlatform)
     {
         GameVersion gameVersion = sourceInfo.GameVersion;
         bool sourceIsPC = sourceInfo.IsPC;
@@ -711,15 +709,19 @@ public static class FastFileConverter
         // No-op when source and target use the same asset enum: nothing to shift.
         int sourceEnumKey = EnumKey(sourceIsXbox360, sourceIsPC, sourceIsWii);
         int targetEnumKey = EnumKey(targetIsXbox360, targetIsPC, targetIsWii);
-        if (sourceEnumKey == targetEnumKey) return;
+        if (sourceEnumKey == targetEnumKey) return 0;
+
+        if (gameVersion == GameVersion.WaW && !sourceInfo.IsSigned && !sourceIsPC && !sourceIsWii &&
+            (targetPlatform == Platform.PS3 || targetPlatform == Platform.Xbox360))
+            return RemapWaWConsoleAssetTable(zoneData, sourceIsXbox360, sourceEnumKey, targetEnumKey);
 
         // Locate AssetCount + AssetsPtr using the source's layout offsets, and read AssetCount
         // in the source's endianness. Without these the asset pool walker can't bound its loop.
         int assetCountOffset = FastFileConstants.GetAssetCountOffset(
             gameVersion, sourceIsXbox360, sourceIsPC, sourceIsWii);
-        if (assetCountOffset + 4 > zoneData.Length) return;
+        if (assetCountOffset + 4 > zoneData.Length) return 0;
         int assetCount = (int)ReadUInt32(zoneData, assetCountOffset, sourceIsPC);
-        if (assetCount <= 0 || assetCount > 100_000) return;
+        if (assetCount <= 0 || assetCount > 100_000) return 0;
 
         // Asset pool starts immediately after the header (or after the script string region,
         // when ScriptStringCount > 0). Pattern-scan for it using the source's byte order:
@@ -727,7 +729,7 @@ public static class FastFileConverter
         //   LE source: [XX 00 00 00] [FF FF FF FF]
         // Scanning two consecutive records reduces false positives on padding bytes.
         int assetPoolStart = FindAssetPoolStart(zoneData, sourceIsPC, scanMax: 0x4000);
-        if (assetPoolStart < 0) return;
+        if (assetPoolStart < 0) return 0;
 
         // For each entry, remap the type ID from source enum to target enum, then write it back
         // in the target's endianness. (Source and target type-byte positions differ when
@@ -755,6 +757,39 @@ public static class FastFileConverter
 
             offset += 8;
         }
+        return 0;
+    }
+
+    private static int RemapWaWConsoleAssetTable(byte[] zoneData, bool sourceIsXbox360,
+        int sourceEnumKey, int targetEnumKey)
+    {
+        if (!WaWZoneAssetList.TryLocate(zoneData, sourceIsXbox360, out _, out int tableStart))
+            throw new InvalidDataException("Could not validate the WaW inline script strings and asset table for conversion.");
+
+        int countOffset = FastFileConstants.GetAssetCountOffset(GameVersion.WaW, sourceIsXbox360, isPC: false);
+        int assetCount = (int)ReadUInt32(zoneData, countOffset, isLE: false);
+        var targetTypes = new byte[assetCount];
+        for (int i = 0; i < assetCount; i++)
+        {
+            int recordOffset = tableStart + i * ZoneAssetPool.RecordSize;
+            byte sourceType = (byte)ReadUInt32(zoneData, recordOffset, isLE: false);
+            var ps3Type = (CoD5AssetTypePS3)ToPs3Type(sourceType, GameVersion.WaW, sourceEnumKey);
+            int? targetType = FromPs3Type((int)ps3Type, GameVersion.WaW, targetEnumKey);
+            if (targetType is null || ps3Type is CoD5AssetTypePS3.material or CoD5AssetTypePS3.pixelshader
+                or CoD5AssetTypePS3.techset or CoD5AssetTypePS3.image or CoD5AssetTypePS3.loaded_sound
+                or CoD5AssetTypePS3.gfx_map)
+            {
+                throw new InvalidDataException(
+                    $"WaW asset #{i} at 0x{recordOffset:X} ({ps3Type}, source type 0x{sourceType:X2}) " +
+                    "requires a target-platform asset body. Use the asset from a zone built for the target platform.");
+            }
+            targetTypes[i] = (byte)targetType.Value;
+        }
+
+        for (int i = 0; i < assetCount; i++)
+            WriteUInt32(zoneData, tableStart + i * ZoneAssetPool.RecordSize, targetTypes[i], isLE: false);
+
+        return tableStart + assetCount * ZoneAssetPool.RecordSize;
     }
 
     /// <summary>

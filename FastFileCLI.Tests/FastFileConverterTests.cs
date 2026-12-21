@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
 using FastFileLib;
@@ -328,6 +329,73 @@ public class FastFileConverterTests
             File.Delete(sourceFf);
             if (File.Exists(outputFf)) File.Delete(outputFf);
         }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Convert_UnsignedWaWConsole_RemapsSingleAssetAtDeclaredOffset(bool sourceIsXbox, bool hasTags)
+    {
+        using var dir = new TempDir();
+        const int headerSize = 0x34;
+        int scriptCount = hasTags ? 0x1000 : 0;
+        string tag = sourceIsXbox ? "xenon_controller_top" : "ps3_controller_top";
+        int stringsStart = headerSize + scriptCount * 4;
+        int tableStart = stringsStart + (hasTags ? tag.Length + 1 : 0);
+        byte[] zone = new byte[tableStart + 8 + 16];
+        void Write(int offset, uint value) => BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(offset), value);
+
+        Write(0x00, (uint)(zone.Length - headerSize));
+        Write(0x08, sourceIsXbox ? 0x0A90u : 0x10B0u);
+        Write(0x24, (uint)scriptCount);
+        Write(0x2C, 1);
+        Write(0x30, uint.MaxValue);
+        if (hasTags)
+        {
+            Write(0x28, uint.MaxValue);
+            Write(stringsStart - 4, uint.MaxValue);
+            Encoding.ASCII.GetBytes(tag, zone.AsSpan(stringsStart));
+        }
+        Write(tableStart, sourceIsXbox ? 0x21u : 0x22u);
+        Write(tableStart + 4, uint.MaxValue);
+
+        string source = dir.Write("source.ff", FfBuilder.BuildWaWPs3(zone));
+        string output = Path.Combine(dir.Path, "output.ff");
+        string decoded = Path.Combine(dir.Path, "output.zone");
+
+        var result = FastFileConverter.Convert(source, output, sourceIsXbox ? Platform.PS3 : Platform.Xbox360);
+
+        Assert.True(result.Success, result.Message);
+        FastFileProcessor.Decompress(output, decoded);
+        byte[] converted = File.ReadAllBytes(decoded);
+        Assert.Equal(sourceIsXbox ? 0x22u : 0x21u, BinaryPrimitives.ReadUInt32BigEndian(converted.AsSpan(tableStart)));
+        Assert.Equal(zone[headerSize..tableStart], converted[headerSize..tableStart]);
+    }
+
+    [Theory]
+    [InlineData(0x08u, 0xFFFFFFFFu, "vertexshader")]
+    [InlineData(0x06u, 0xFFFFFFFFu, "material")]
+    [InlineData(0x22u, 0x00000000u, "Could not validate")]
+    public void Convert_UnsignedWaWConsole_RejectsInvalidOrIncompatibleTableBeforeWriting(
+        uint secondType, uint secondPointer, string expectedReason)
+    {
+        using var dir = new TempDir();
+        byte[] zone = FfBuilder.BuildMinimalWaWZone();
+        BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x2C), 2);
+        BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x30), uint.MaxValue);
+        BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x3C), secondType);
+        BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x40), secondPointer);
+        string source = dir.Write("source.ff", FfBuilder.BuildWaWPs3(zone));
+        byte[] existing = [1, 2, 3];
+        string output = dir.Write("output.ff", existing);
+
+        var result = FastFileConverter.Convert(source, output, Platform.Xbox360);
+
+        Assert.False(result.Success);
+        Assert.Contains(expectedReason, result.Message);
+        Assert.Equal(existing, File.ReadAllBytes(output));
     }
 
     [Fact]

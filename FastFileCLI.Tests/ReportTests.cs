@@ -91,6 +91,20 @@ public class ReportTests
         Assert.False(WaWZoneAssetList.TryLocate(zone[..0x52], isXbox360: false, out _, out _));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WaWZoneAssetList_PreservesNullAndEmptyScriptStringSlots(bool isXbox360)
+    {
+        byte[] zone = BuildWaWZoneWithScriptStrings(isXbox360);
+
+        Assert.True(WaWZoneAssetList.TryReadScriptStrings(zone, isXbox360,
+            out int stringsStart, out int tableStart, out var slots));
+        Assert.Equal(0x40, stringsStart);
+        Assert.Equal(0x43, tableStart);
+        Assert.Equal(new WaWScriptString[] { new(null, 0), new(0x40, 1), new(0x42, 0) }, slots);
+    }
+
     [Fact]
     public void Report_MW2Ps3_PrintsExtendedHeaderSection()
     {

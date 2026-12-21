@@ -6,27 +6,26 @@ This document describes the zone file format for Call of Duty FastFiles (CoD4, W
 
 A zone file is the decompressed content of a FastFile (.ff). Zone offsets below are byte offsets from the start of the decompressed zone.
 
-## Block-Framed FastFile Structure
+## Block-Framed FastFiles
+
+This layout describes the standard unsigned CoD4 and WaW PS3 block stream. See the [PC](PC_WaW_FastFile_Format.md) and [Wii](Wii_WaW_FastFile_Format.md) notes for their single-stream containers and the [MW2 PS3 reference](MW2_PS3_FastFile_Format.md) for its extended header.
 
 ```
-[8 bytes]  Magic: "IWffu100" (unsigned) or "IWff0100" (signed)
+[8 bytes]  Magic: "IWffu100"
 [4 bytes]  Version (big-endian):
            - CoD4: 0x00000001
            - WaW:  0x00000183
-           - MW2:  0x0000010D
 [N bytes]  Compressed blocks (each block: 2-byte length + compressed data)
 [2 bytes]  End marker: 0x00 0x01
 ```
 
-### Compressed Block Format
-
-Each compressed block:
+Each block stores a big-endian length followed by that many bytes. The tool writes zlib data with the first two header bytes removed and the Adler-32 trailer retained.
 ```
-[2 bytes]  Block length (big-endian) - length of compressed data
-[N bytes]  Compressed data (zlib without 2-byte header, WITH 4-byte Adler-32 checksum)
+0x0001                      End of stream
+0x0000 with ≥64 KiB left    Copy the next 64 KiB verbatim (observed in WaW PS3 UI files)
+0x0000 with <64 KiB left    Accepted as end of stream by the reader
+Other value N               Read and inflate the next N bytes
 ```
-
-**Important:** The compressed data is zlib format with the 2-byte header stripped but the 4-byte Adler-32 checksum retained.
 
 ## Zone File Structure
 
@@ -82,6 +81,10 @@ Both platforms use the 52-byte header above. Counts, pointer words and asset typ
 
 The [inline reader](../FastFileLib/WaWZoneAssetList.cs) reserves room for the full asset table before reading strings. It accepts up to 16,384 string slots, 4,096 bytes per inline string including the terminator, and 100,000 asset records. Unsupported pointer values, missing terminators, truncated tables and out-of-range type IDs fail the scan. For zones with script strings, `ffcli report` flags scan failures and omits the type counts. The editor tries its legacy parser after a failed inline scan.
 
+The editor's Tags view shows the zero-based slot index for each validated WaW script string. A null slot has no string offset. An empty inline string shows its terminator's offset.
+
+For unsigned PS3-to-Xbox 360 and Xbox 360-to-PS3 conversion, the converter validates the full inline table before remapping IDs and preserves the script-string bytes. It reports the record index and offset when an asset requires a target-platform body, including PS3 vertex shaders and the platform-specific material, pixel shader, techset, image, loaded sound and graphics map layouts.
+
 #### Worked example
 
 With `ScriptStringCount = 3` and `AssetCount = 2`, the string data starts at `0x34 + 3 × 4 = 0x40`.
@@ -122,13 +125,17 @@ Each asset entry is 8 bytes:
 
 ### Asset Type IDs
 
-| Game | RawFile Type | Localize Type |
+| Game / platform | RawFile Type | Localize Type |
 |------|--------------|---------------|
-| CoD4 | 0x21 (33) | 0x18 (24) |
+| CoD4 PS3 | 0x21 (33) | 0x18 (24) |
+| CoD4 Xbox 360 / Wii | 0x20 (32) | 0x17 (23) |
+| CoD4 PC | 0x1F (31) | 0x16 (22) |
 | WaW PS3 | 0x22 (34) | 0x19 (25) |
 | WaW Xbox 360 | 0x21 (33) | 0x18 (24) |
 | WaW PC / Wii | 0x20 (32) | 0x17 (23) |
-| MW2 | 0x23 (35) | 0x1A (26) |
+| MW2 PS3 | 0x23 (35) | 0x1A (26) |
+| MW2 Xbox 360 | 0x22 (34) | 0x19 (25) |
+| MW2 PC | 0x24 (36) | 0x1B (27) |
 
 The inline WaW type ID ranges are `0x00`–`0x24` on PS3 and `0x00`–`0x23` on Xbox 360.
 
@@ -148,14 +155,12 @@ Rawfile entry layout depends on game + platform. `FastFileLib.RawFileScanner` is
 ### CoD4 / WaW (all platforms) — 12-byte header
 ```
 [4 bytes]  Marker: 0xFF 0xFF 0xFF 0xFF
-[4 bytes]  Data size (big-endian)
+[4 bytes]  Data size (little-endian on PC, big-endian on PS3/Xbox 360/Wii)
 [4 bytes]  Pointer marker: 0xFF 0xFF 0xFF 0xFF
 [N bytes]  Filename (null-terminated ASCII string)
 [N bytes]  File data
 [1 byte]   Null terminator: 0x00
 ```
-PC zones use the same BE size field here — only the outer zone header switches endianness on PC.
-
 ### MW2 PS3 / Xbox 360 — subsequent files (16-byte header)
 ```
 [4 bytes]  Marker: 0xFF 0xFF 0xFF 0xFF
@@ -199,49 +204,3 @@ Each localized string entry:
 [4 bytes]  Marker: 0xFF 0xFF 0xFF 0xFF
 [N bytes]  Zone name (null-terminated with extra null)
 ```
-
-## Padding
-
-The zone file is padded with null bytes to align to a 64KB (0x10000) boundary.
-
-## Common Issues and Solutions
-
-### Issue: Game crashes on load
-**Cause:** Missing or incorrect MemAlloc1/MemAlloc2 values
-**Solution:** Ensure correct memory allocation values for the game version
-
-### Issue: Game hangs/infinite loading
-**Cause:** Incorrect AssetCount (missing +1 for final entry)
-**Solution:** AssetCount must include all entries including the final rawfile entry
-
-### Issue: Corrupted data after decompression
-**Cause:** Missing Adler-32 checksum in compressed blocks
-**Solution:** Use zlib compression and strip only the 2-byte header, keep the 4-byte checksum
-
-### Issue: FF file not recognized
-**Cause:** Missing end marker
-**Solution:** Ensure FF file ends with 0x00 0x01 after last compressed block
-
-## Patching vs Rebuilding
-
-When modifying zone files:
-
-### Patching (modifying existing zone)
-- Only update ZoneSize header field
-- Do NOT modify BlockSizeLarge (it's for memory allocation, set at creation)
-- Shift data and update raw file size fields as needed
-
-### Rebuilding (creating new zone)
-- Calculate all header values fresh
-- Include correct MemAlloc values
-- Include final rawfile entry in asset table
-- Count all assets including final entry for AssetCount
-- Pad to 64KB boundary
-
-**Recommendation:** When increasing raw file sizes, rebuild the zone from scratch rather than patching. This ensures all values are correctly calculated.
-
-## References
-
-- CoD Research: https://github.com/primetime43/CoD-Research
-- FastFileLib source code
-- Zone.md documentation

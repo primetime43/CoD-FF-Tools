@@ -297,8 +297,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 tags.Add(new ZoneAsset_TagEntry
                 {
                     Tag = tag,
-                    OffsetDec = tagStart,
-                    OffsetHex = tagStart.ToString("X")
+                    OffsetDec = tagStart
                 });
 
                 offset += bytesRead;

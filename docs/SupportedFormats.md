@@ -7,7 +7,7 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 | Game | PS3 | Xbox 360 | PC | Wii |
 |------|-----|----------|-----|-----|
 | CoD4: Modern Warfare | ✅ Full | ✅ Full | 🟡 Partial | 🟡 Partial ✅ |
-| WaW: World at War | ✅ Full | ✅ Full | 🟡 Partial | 🟡 Partial ✅ |
+| WaW: World at War | ✅ Full | ✅ Full | 🟡 Partial + menus | 🟡 Partial ✅ |
 | MW2: Modern Warfare 2 | ✅ Full | 🔬 Full (unverified) | 🟡 Partial | ➖ |
 | Ghosts | 🟡 Partial+lua | ❓ Untested | ❓ Untested | ➖ |
 
@@ -21,7 +21,7 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 | Ghosts | `0x0000022E` | — | ➖ |
 
 ### Legend
-- ✅ **Full** - Decompress, parse assets, edit, and recompress
+- ✅ **Full** - Decompress, edit supported assets, and recompress
 - 🟡 **Partial** - Decompress, parse + edit rawfile/localize, recompress (round-trip verified). Other asset types currently skipped.
 - 🟡 **Partial ✅** - Same scope as Partial, **plus in-game load verified on real hardware**.
 - 🟡 **Partial+lua** (Ghosts PS3) - Decompress + zone walk + name resolution for rawfile / scriptfile / luafile; no recompress.
@@ -31,11 +31,10 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 - ❓ **Untested** - No samples available; format may or may not match the verified platform
 - ➖ **Not Available** - Game not released on this platform
 
-### PC Notes
-- PC WaW save uses a single zlib stream (not the 64KB block format used by console).
-- Round-trip is byte-stable for WaW PC: decompress → recompress → decompress produces identical zone bytes (verified against 4 retail samples).
-- Editable asset types on CoD4/WaW PC: **rawfile** (.cfg / .gsc / .csc / etc.) and **localize**.
-- Other asset types (weapon, menufile, xanim, stringtable, material, techset, image) are detected and listed but not yet parsed on PC.
+### WaW Notes
+
+- PS3 and Xbox 360 use the [WaW asset scan](ZoneFileFormat.md#waw-ps3-and-xbox-360-asset-scan) for inline script-string lists. The Tags view preserves indexes, and `ffcli report` shows platform-specific asset names. The unsigned console converter validates the asset table before remapping IDs.
+- [PC](PC_WaW_FastFile_Format.md) supports rawfile and localize editing plus supported fields in parsed menus. [Wii](Wii_WaW_FastFile_Format.md) supports rawfile and localize editing, with in-game testing of edited rawfiles.
 
 ### MW2 PC Notes
 - **Distinct from CoD4/WaW PC.** MW2 PC has:
@@ -65,13 +64,6 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 - Only PS3 verified. Xbox 360 / Wii-U / PC variants use shifted asset type IDs and aren't wired up.
 - See `docs/Ghosts_FastFile_Format.md` for the format reference and `docs/Ghosts_Extraction_Howto.md` for the extraction algorithm.
 
-### Wii Notes
-- WaW Wii uses a **single zlib stream** like PC (not block format), but the zone is **big-endian** like PS3.
-- Zone header is **56 bytes** (8 blockSize slots — has an extra `BlockSizeIndex` slot that PS3 doesn't).
-- Editable asset types on Wii: **rawfile** and **localize** (same scope as PC).
-- **Both CoD4 Wii (Reflex Edition) and WaW Wii have been verified in-game on real Wii hardware** — edited rawfiles (mods) round-trip through the editor, recompress into a loadable FF, and the modded behaviour shows up in actual gameplay. End-to-end verification, not just "the FF parses".
-- **Asset type enum is asymmetric across Wii**: WaW Wii uses the **WaW PC enum** (`CoD5AssetTypePC`, drops both pixelshader+vertexshader); CoD4 Wii (Reflex Edition) uses the **CoD4 Xbox 360 enum** (`CoD4AssetTypeXbox360`, drops vertexshader only, keeps `pixelshader` at `0x05`). Verified against retail Reflex load FFs (`ac130_load.ff`: 1×0x07 image + 3×0x06 techset + 1×0x20 rawfile fits only the Xbox 360 enum). `FastFileConstants.GetRawFileAssetType` / `GetLocalizeAssetType` branch on `(isXbox360 || isWii)` for CoD4 → `0x20`/`0x17`, but on `(isPC || isWii)` for WaW → `0x20`/`0x17`. CoD4 Wii also extends the enum with `packindex = 0x22` for `.pak` texture archives.
-
 ### Xbox 360 Notes
 - Xbox 360 requires a **patched XEX** to load modified FastFiles
 - Original signed FastFiles are converted to unsigned format when saving
@@ -91,7 +83,7 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 | Game | PS3 | Xbox 360 | PC | Wii |
 |------|-----|----------|-----|-----|
 | CoD4 | Block (raw deflate) | Block (raw deflate) | Single stream (zlib) ¹ | Single stream (zlib) ¹ |
-| WaW | Block (raw deflate) | Block (raw deflate) | Single stream (zlib) | Single stream (zlib) |
+| WaW | Block (raw deflate) | Block (standard unsigned output) | Single stream (zlib) | Single stream (zlib) |
 | MW2 | Block (raw deflate) | Single stream (zlib) | Single stream (unsigned) / **Authed chunks (signed)** ² | ➖ |
 
 ¹ Verified directly for WaW PC, WaW Wii, and CoD4 Wii (Reflex Edition) against retail samples and in-game loads. CoD4 PC presumed same shape but no samples available to confirm.
@@ -117,7 +109,7 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 | Support Level | Asset Types | Capabilities |
 |---------------|-------------|--------------|
 | ✅ **Full** | `rawfile`, `localize`, `weapon` | Parse, view, edit, save |
-| 🟡 **Partial** | `menufile` (MenuList) | MenuList wrapper + menu[0] only; tree shown in **Menus** tab. `menuDef_t` binary deserializer not implemented yet — multi-menu files (like `ui_mp/menus.txt` with 276 menus) show as `name (N menus)` with a single `menu (binary parsing pending)` placeholder child. Single-menu files (like `ui_mp/main.menu`) flatten to one row. |
+| 🟡 **Partial** | `menufile` (MenuList) | View parsed menus and edit supported fields in place. See [Menu Parsing](Menu_Parsing.md). |
 | 👁️ **View Only** | `stringtable`, `xanim`, `material`, `techset`, `image`, `col_map_sp`, `col_map_mp` | Parse and display, no editing |
 | 📋 **Detected** | All others | Shows in asset pool, no parsing |
 
@@ -137,7 +129,7 @@ All assets in the zone pool are automatically detected and displayed. The tables
 | image | `0x08` | 👁️ View |
 | col_map_sp | `0x0C` | 👁️ View |
 | col_map_mp | `0x0D` | 👁️ View |
-| menufile | `0x16` | ✅ Full |
+| menufile | `0x16` | 🟡 Partial |
 | localize | `0x18` | ✅ Full |
 | weapon | `0x19` | ✅ Full |
 | rawfile | `0x21` | ✅ Full |
@@ -145,19 +137,19 @@ All assets in the zone pool are automatically detected and displayed. The tables
 
 ### Call of Duty: World at War
 
-| Asset Type | ID | Support |
-|------------|-----|---------|
-| xanim | `0x04` | 👁️ View |
-| material | `0x06` | 👁️ View |
-| techset | `0x09` | 👁️ View |
-| image | `0x0A` | 👁️ View |
-| col_map_sp | `0x0D` | 👁️ View |
-| col_map_mp | `0x0E` | 👁️ View |
-| menufile | `0x17` | ✅ Full |
-| localize | `0x19` | ✅ Full |
-| weapon | `0x1A` | ✅ Full |
-| rawfile | `0x22` | ✅ Full |
-| stringtable | `0x23` | 👁️ View |
+| Asset type | PS3 | Xbox 360 | PC / Wii | Editor support |
+|------------|-----|----------|----------|----------------|
+| xanim | `0x04` | `0x04` | `0x04` | View on PS3 / Xbox 360 |
+| material | `0x06` | `0x06` | `0x06` | View on PS3 / Xbox 360 |
+| techset | `0x09` | `0x08` | `0x07` | View on PS3 / Xbox 360 |
+| image | `0x0A` | `0x09` | `0x08` | View on PS3 / Xbox 360 |
+| col_map_sp | `0x0D` | `0x0C` | `0x0B` | View on PS3 / Xbox 360 |
+| col_map_mp | `0x0E` | `0x0D` | `0x0C` | View on PS3 / Xbox 360 |
+| menufile | `0x17` | `0x16` | `0x15` | Edit supported fields on PS3 / Xbox 360 / PC |
+| localize | `0x19` | `0x18` | `0x17` | Edit on all four platforms |
+| weapon | `0x1A` | `0x19` | `0x18` | Edit on PS3 / Xbox 360 |
+| rawfile | `0x22` | `0x21` | `0x20` | Edit on all four platforms |
+| stringtable | `0x23` | `0x22` | `0x21` | View on PS3 / Xbox 360 |
 
 ### Call of Duty: Modern Warfare 2 (PS3)
 
@@ -169,7 +161,7 @@ All assets in the zone pool are automatically detected and displayed. The tables
 | image | `0x0A` | 👁️ View |
 | col_map_sp | `0x0E` | 👁️ View |
 | col_map_mp | `0x0F` | 👁️ View |
-| menufile | `0x19` | ✅ Full |
+| menufile | `0x19` | 🟡 Partial |
 | localize | `0x1A` | ✅ Full |
 | weapon | `0x1B` | ✅ Full |
 | rawfile | `0x23` | ✅ Full |
@@ -181,7 +173,7 @@ IDs shift **−1** from PS3 for types ≥ `0x07` because Xbox 360 lacks `vertexs
 
 | Asset Type | ID | Support |
 |------------|-----|---------|
-| menufile | `0x17` | ✅ Full |
+| menufile | `0x17` | 🟡 Partial |
 | menu | `0x18` | 📋 Detected |
 | localize | `0x19` | ✅ Full |
 | weapon | `0x1A` | ✅ Full |
@@ -272,8 +264,7 @@ When a zone is rebuilt (due to size changes or import):
 ### Known Limitations
 - Xbox 360 requires patched XEX to load modified FastFiles
 - Cannot edit binary assets (models, textures, sounds, etc.)
-- PC WaW/CoD4: rawfile and localize editing supported; other asset types are listed but not parsed/editable yet
-- Wii WaW: rawfile and localize editing supported; same scope as PC
+- CoD4 PC: rawfile and localize editing supported
 - **MW2 PC**: rawfile and localize editing supported. Saves always produce the unsigned variant — signed retail files (multiplayer, patch) round-trip to unsigned outputs since RSA re-signing requires Infinity Ward's private key. See `docs/MW2_PC_FastFile_Format.md`.
 - Some edge cases in localize parsing for unusual character encodings
 
@@ -281,136 +272,9 @@ When a zone is rebuilt (due to size changes or import):
 
 ## File Format Reference
 
-### FastFile Structure - PS3/Unsigned (.ff)
-```
-┌─────────────────────────────────┐
-│ Header (12 bytes)               │
-│  - Magic: "IWffu100" (8 bytes)  │
-│  - Version: 4 bytes (big-endian)│
-├─────────────────────────────────┤
-│ [MW2 only] Extended Header      │
-│  - 25 bytes metadata            │
-├─────────────────────────────────┤
-│ Compressed Block 1              │
-│  - Size: 2 bytes (big-endian)   │
-│  - Data: up to 64KB compressed  │
-├─────────────────────────────────┤
-│ Compressed Block N...           │
-├─────────────────────────────────┤
-│ End Marker: 0x00 0x01           │
-└─────────────────────────────────┘
-```
-
-### FastFile Structure - Xbox 360 Signed (CoD4/WaW)
-```
-┌─────────────────────────────────┐
-│ Header (12 bytes)               │
-│  - Magic: "IWff0100" (8 bytes)  │
-│  - Version: 4 bytes (big-endian)│
-├─────────────────────────────────┤
-│ Streaming Header (8 bytes)      │
-│  - Magic: "IWffs100"            │
-├─────────────────────────────────┤
-│ Hash Table (0x3FF8 bytes)       │
-│  - SHA-1 hashes for validation  │
-├─────────────────────────────────┤
-│ Single Zlib Stream              │
-│  - Entire zone as one stream    │
-└─────────────────────────────────┘
-```
-
-### FastFile Structure - MW2 Xbox 360
-```
-┌─────────────────────────────────┐
-│ Header (12 bytes)               │
-│  - Magic: "IWffu100" (8 bytes)  │
-│  - Version: 4 bytes (big-endian)│
-├─────────────────────────────────┤
-│ Extended Header (25 bytes)      │
-│  - allowOnlineUpdate (1 byte)   │
-│  - fileCreationTime (8 bytes)   │
-│  - region (4 bytes)             │
-│  - entryCount (4 bytes)         │
-│  - fileSizes (8 bytes)          │
-├─────────────────────────────────┤
-│ Single Zlib Stream              │
-│  - Entire zone as one stream    │
-└─────────────────────────────────┘
-```
-
-### FastFile Structure - MW2 PC (Unsigned)
-```
-┌─────────────────────────────────┐
-│ Header (12 bytes)               │
-│  - Magic: "IWffu100" (8 bytes)  │
-│  - Version: 4 bytes (LE) = 0x114│
-├─────────────────────────────────┤
-│ Preamble (9 bytes)              │
-│  - allowOnlineUpdate (1 byte)   │
-│  - fileCreationTime (8 bytes)   │
-│  - (NO region/entryCount/sizes) │
-├─────────────────────────────────┤
-│ Single Zlib Stream @ 0x15       │
-│  - Entire zone as one stream    │
-└─────────────────────────────────┘
-```
-
-### FastFile Structure - MW2 PC (Signed) — Authed Chunks
-```
-┌─────────────────────────────────┐
-│ Header (12 bytes)               │
-│  - Magic: "IWff0100" (8 bytes)  │
-│  - Version: 4 bytes (LE) = 0x114│
-├─────────────────────────────────┤
-│ Preamble (9 bytes)              │
-│  - allowOnlineUpdate + time     │
-├─────────────────────────────────┤
-│ DB_AuthHeader (8144 bytes)      │  @ 0x15
-│  - "IWffs100" magic (8 bytes)   │
-│  - reserved (4 bytes)           │
-│  - subheaderHash SHA-256 (32 B) │
-│  - signedSubheaderHash RSA-2048 │
-│  - fastfileName (32 bytes)      │
-│  - reserved (4 bytes)           │
-│  - masterBlockHashes[244]       │   (244 × SHA-256 = 7808 B)
-├─────────────────────────────────┤
-│ Padding (48 bytes)              │  pad to AUTHED_CHUNK_SIZE 0x2000
-├─────────────────────────────────┤
-│ Authed Chunk Group 0  @ 0x2055  │
-│  ┌─Chunk 0 (8KB): hash table──┐ │  256 × SHA-256 for chunks 1-256
-│  │  (SKIP for decompression)  │ │  this chunk's hash matches
-│  └────────────────────────────┘ │  masterBlockHashes[0]
-│  ┌─Chunk 1 (8KB): zlib data ──┐ │  @ 0x4015
-│  ├─Chunk 2 (8KB): zlib data ──┤ │
-│  │     ... (256 chunks) ...   │ │
-│  └─Chunk 256 (8KB): zlib data ┘ │
-├─────────────────────────────────┤
-│ Authed Chunk Group 1, 2, ...    │  same shape, masterBlockHashes[N]
-└─────────────────────────────────┘
-```
-
-### Zone Structure (.zone)
-```
-┌─────────────────────────────────┐
-│ Zone Header (52 bytes)          │
-│  - Memory allocation values     │
-│  - Asset counts and pointers    │
-├─────────────────────────────────┤
-│ Asset Pool                      │
-│  - Asset entries (8 bytes each) │
-│  - [type: 4 bytes][ptr: 4 bytes]│
-├─────────────────────────────────┤
-│ Asset Data                      │
-│  - RawFile data                 │
-│  - Localize entries             │
-│  - Other asset data             │
-├─────────────────────────────────┤
-│ Footer                          │
-│  - Zone name (null-terminated)  │
-└─────────────────────────────────┘
-```
-
----
+- [Zone layouts, block framing and the WaW console scan](ZoneFileFormat.md)
+- [WaW PC](PC_WaW_FastFile_Format.md) and [WaW / CoD4 Wii](Wii_WaW_FastFile_Format.md)
+- [MW2 PS3](MW2_PS3_FastFile_Format.md) and [MW2 PC](MW2_PC_FastFile_Format.md)
 
 ## References
 

@@ -1,6 +1,6 @@
 # Menu Parsing & Menus Tab
 
-Detailed notes on the editor's **Menus** tab, the WaW (CoD5) menu binary layout, Treyarch zone-serialized pointer conventions, and the WaW PS3 `0x0000`-prefixed raw block extension.
+Notes on the editor's **Menus** tab and the WaW (CoD5) menu layout. See [block framing](ZoneFileFormat.md#block-framed-fastfiles) for WaW PS3 UI FastFiles.
 
 ## Menus tab display rules
 
@@ -40,26 +40,6 @@ PC menuDef field offsets diverge from console after `staticFlags` (0x4C):
 
 `Cod5MenuDeserializer.Offsets` (nested struct) computes all field offsets from the `isPC` flag using two shift constants (−12 after windowDef, −24 after cursorItem).
 
-## Treyarch zone-serialized pointer conventions
+## WaW menu pointer validation
 
-Pointer fields in a serialized zone can hold:
-- `0` — null
-- `0xFFFFFFFF` — "inline placeholder", real data follows immediately after the parent struct
-- High-bit-set value (e.g. `0x82579FFE`) — **pre-link resolved pointer**: the zone compiler has already filled in the runtime address. Mask off the high bit (`v & 0x7FFFFFFF`) to get a zone-internal offset. Both PS3 and PC WaW zones use this convention; ignoring it loses ~60 real menus per UI zone (e.g. `main_text` has `soundName = 0x8094D084` because the linker pre-resolved the sound asset pointer).
-
-`Cod5MenuDeserializer.IsValidZonePointer` enforces exactly these three cases. Any other value (small ints, float-shaped values, etc.) means "not a real pointer" → the candidate isn't a menuDef_t.
-
-This is a loose WaW *validation* heuristic and is distinct from the IW4 (`ZonePointer`) Direct/Alias model — see `docs/IW4_Zone_Read_Path.md`.
-
-## WaW PS3 ui.ff: `0x0000`-prefixed raw blocks
-
-UI zones for WaW PS3 use an extension to the standard 64 KB block format: a length prefix of `0x0000` means "the next 64 KB are stored uncompressed; copy them verbatim and continue." Treyarch added this so already-compressed payloads (Bink video frames, packed audio, DDS textures with internal compression) don't waste CPU on near-zero-ratio deflate. The standard end marker is still `0x0001`. `FastFileProcessor.DecompressStandardBlocks` handles both:
-
-```
-length = 0x0001  → end of stream
-length = 0x0000 + ≥64 KB left  → next 64 KB are stored raw, consume and continue
-length = 0x0000 + <64 KB left  → tolerant EOF (some files end with 0x0000)
-length = N       → next N bytes are raw deflate, decompress and continue
-```
-
-Without this, retail `ui.ff` decompresses to ~1.8 MB instead of its full ~50 MB and the Bink intro video is truncated.
+The menu scanner accepts `0` as null and `0xFFFFFFFF` as inline. It also accepts plausible high-bit-set values during its struct-fit check. That check only screens candidates. The high-bit-set value needs field-specific loader evidence before it can be used to resolve a serialized reference.

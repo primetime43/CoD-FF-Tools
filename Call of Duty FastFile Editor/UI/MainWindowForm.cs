@@ -2089,31 +2089,27 @@ namespace Call_of_Duty_FastFile_Editor
             // Fetch the results
             _tags = TagOperations.FindTags(_openedFastFile.OpenedFastFileZone);
 
+            tagsListView.Items.Clear();
+            tagsListView.Columns.Clear();
             if (_tags == null)
                 return;
 
             tagsListView.View = View.Details;
-            tagsListView.Columns.Clear();
-            tagsListView.Items.Clear();
             tagsListView.MultiSelect = true;
             tagsListView.FullRowSelect = true;
+            bool showIndexes = _tags.TagEntries.Any(entry => entry.ScriptStringIndex.HasValue);
+            if (showIndexes)
+                tagsListView.Columns.Add("Index", 65);
             tagsListView.Columns.Add("Tag (" + _tags.TagEntries.Count + ")", 100);
             tagsListView.Columns.Add("Offset", 100);
 
-            // Sort the TagEntries by OffsetDec in ascending order
-            var sortedTagEntries = _tags.TagEntries
-                .OrderBy(entry => entry.OffsetDec)
-                .ToList();
-
-            // Now tagsInfo.TagEntries holds all entries
             foreach (var entry in _tags.TagEntries)
             {
-                // 1) Tag
-                // 2) Hex offset
-                var lvi = new ListViewItem(entry.Tag);
-
-                // Hex offset (for example "0x1AC4AC0")
-                lvi.SubItems.Add("0x" + entry.OffsetHex);
+                string tag = entry.Tag switch { null => "(null)", "" => "(empty)", _ => entry.Tag };
+                var lvi = new ListViewItem(showIndexes ? entry.ScriptStringIndex?.ToString() ?? "" : tag);
+                if (showIndexes)
+                    lvi.SubItems.Add(tag);
+                lvi.SubItems.Add(entry.OffsetDec is int offset ? $"0x{offset:X}" : "");
 
                 tagsListView.Items.Add(lvi);
             }

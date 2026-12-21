@@ -2,6 +2,9 @@ using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
+/// <summary>One script-string slot. A null offset represents a null pointer. Length excludes the terminator.</summary>
+public readonly record struct WaWScriptString(int? Offset, int Length);
+
 /// <summary>Locates the inline script strings and asset table in a console WaW zone.</summary>
 public static class WaWZoneAssetList
 {
@@ -11,9 +14,19 @@ public static class WaWZoneAssetList
     private const int MaxStringBytes = 4_096;
     private const int MaxAssets = 100_000;
 
-    public static bool TryLocate(byte[] zone, bool isXbox360, out int stringsStart, out int assetTableStart)
+    public static bool TryLocate(byte[] zone, bool isXbox360, out int stringsStart, out int assetTableStart) =>
+        TryRead(zone, isXbox360, readScriptStrings: false, out stringsStart, out assetTableStart, out _);
+
+    /// <summary>Returns one entry per pointer slot in serialized index order.</summary>
+    public static bool TryReadScriptStrings(byte[] zone, bool isXbox360, out int stringsStart,
+        out int assetTableStart, out WaWScriptString[] scriptStrings) =>
+        TryRead(zone, isXbox360, readScriptStrings: true, out stringsStart, out assetTableStart, out scriptStrings);
+
+    private static bool TryRead(byte[] zone, bool isXbox360, bool readScriptStrings, out int stringsStart,
+        out int assetTableStart, out WaWScriptString[] scriptStrings)
     {
         stringsStart = assetTableStart = 0;
+        scriptStrings = [];
         int headerSize = FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, isXbox360, isPC: false);
         if (zone.Length < headerSize)
             return false;
@@ -35,10 +48,11 @@ public static class WaWZoneAssetList
         if (firstString > latestTableStart)
             return false;
 
+        var slots = readScriptStrings ? new WaWScriptString[stringCount] : [];
         int cursor = firstString;
-        for (int pointerOffset = headerSize; pointerOffset < firstString; pointerOffset += WordSize)
+        for (int index = 0; index < (int)stringCount; index++)
         {
-            uint pointer = Read(pointerOffset);
+            uint pointer = Read(headerSize + index * WordSize);
             if (pointer == 0)
                 continue;
             if (pointer != InlinePointer)
@@ -47,6 +61,8 @@ public static class WaWZoneAssetList
             int terminator = zone.AsSpan(cursor, Math.Min(latestTableStart - cursor, MaxStringBytes)).IndexOf((byte)0);
             if (terminator < 0)
                 return false;
+            if (readScriptStrings)
+                slots[index] = new WaWScriptString(cursor, terminator);
             cursor += terminator + 1;
         }
 
@@ -60,6 +76,7 @@ public static class WaWZoneAssetList
 
         stringsStart = firstString;
         assetTableStart = cursor;
+        scriptStrings = slots;
         return true;
     }
 

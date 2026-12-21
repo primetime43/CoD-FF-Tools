@@ -1,4 +1,5 @@
-﻿using Call_of_Duty_FastFile_Editor.Services; // for Utilities.ReadStringAtOffset
+﻿using FastFileLib;
+using System.Text;
 
 namespace Call_of_Duty_FastFile_Editor.Models
 {
@@ -15,9 +16,9 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
     public class ZoneAsset_TagEntry
     {
-        public string Tag { get; set; }
-        public int OffsetDec { get; set; }
-        public string OffsetHex { get; set; }
+        public string? Tag { get; set; }
+        public int? OffsetDec { get; set; }
+        public int? ScriptStringIndex { get; set; }
     }
 
     /// <summary>
@@ -38,6 +39,29 @@ namespace Call_of_Duty_FastFile_Editor.Models
                 return null;
 
             byte[] zoneBytes = zone.Data;
+            if (zone.ParentFastFile is { IsCod5File: true, IsPC: false, IsWii: false } fastFile &&
+                zone.ScriptStringCount > 0 && WaWZoneAssetList.TryReadScriptStrings(zoneBytes, fastFile.IsXbox360,
+                    out int stringsStart, out int tableStart, out var slots))
+            {
+                var indexedTags = new TagCollection
+                {
+                    TagSectionStartOffset = stringsStart,
+                    TagSectionEndOffset = tableStart
+                };
+                for (int index = 0; index < slots.Length; index++)
+                {
+                    var slot = slots[index];
+                    indexedTags.TagEntries.Add(new ZoneAsset_TagEntry
+                    {
+                        ScriptStringIndex = index,
+                        OffsetDec = slot.Offset,
+                        Tag = slot.Offset is int stringOffset
+                            ? Encoding.ASCII.GetString(zoneBytes, stringOffset, slot.Length)
+                            : null
+                    });
+                }
+                return indexedTags;
+            }
 
             // Use pre-parsed tag section offsets if available (set by StructureBasedZoneParser)
             int tagSectionStart = zone.TagSectionStartOffset > 0
@@ -83,8 +107,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
                 tagEntries.Add(new ZoneAsset_TagEntry
                 {
                     Tag = tag,
-                    OffsetDec = currentOffset,
-                    OffsetHex = currentOffset.ToString("X")
+                    OffsetDec = currentOffset
                 });
 
                 offset += tag.Length + 1; // +1 for null terminator
@@ -119,7 +142,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
             if (end == offset)
                 return string.Empty;
 
-            return System.Text.Encoding.ASCII.GetString(data, offset, end - offset);
+            return Encoding.ASCII.GetString(data, offset, end - offset);
         }
 
         /// <summary>
