@@ -53,6 +53,66 @@ public class PatchCommandTests
     }
 
     [Fact]
+    public void Patch_WaWPs3_RejectsMovingOtherAssetsAndCanKeepTheAllocation()
+    {
+        using var dir = new TempDir();
+        byte[] zone = new ZoneBuilder(GameVersion.WaW, "patch_test", "PS3")
+            .AddRawFile(new RawFile("target.gsc", "original"u8.ToArray()))
+            .AddLocalizedEntry(new LocalizedEntry("KEY_TEST", "text"))
+            .Build();
+        string zonePath = dir.Write("test.zone", zone);
+        string contentPath = dir.Write("short.txt", "new"u8.ToArray());
+
+        var refused = CliRunner.Run("patch", zonePath, "target.gsc", contentPath);
+        Assert.Equal(1, refused.ExitCode);
+        Assert.Contains("relocate the block 4 data", refused.Stderr);
+        Assert.Equal(zone, File.ReadAllBytes(zonePath));
+
+        var patched = CliRunner.Run("patch", zonePath, "target.gsc", contentPath, "--keep-allocation");
+        Assert.Equal(0, patched.ExitCode);
+        var target = RawFileScanner.ReadWaWPs3RawFiles(File.ReadAllBytes(zonePath)).Single(file => file.Name == "target.gsc");
+        Assert.Equal("new\0\0\0\0\0"u8.ToArray(), target.Data);
+    }
+
+    [Fact]
+    public void Patch_WaWPs3_RepairsTheOldRawOnlyBlockAllocation()
+    {
+        byte[] zone = new ZoneBuilder(GameVersion.WaW, "patch_test", "PS3")
+            .AddRawFile(new RawFile("plain_name", "original"u8.ToArray()))
+            .Build();
+        var rawFiles = RawFileScanner.ReadWaWPs3RawFiles(zone);
+        Assert.Equal(new[] { "plain_name", "patch_test" }, rawFiles.Select(file => file.Name));
+        FastFileConstants.WriteUInt32BigEndian(zone, 0x18, (uint)(rawFiles[1].HeaderOffset - rawFiles[0].HeaderOffset));
+
+        byte[] updated = WaWPs3RawFileEditor.Replace(zone, rawFiles[0].HeaderOffset, "repacked"u8.ToArray());
+        var replay = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
+        Assert.Equal(2, replay.ReplayedAssetCount);
+        Assert.Equal(FastFileConstants.ReadBigEndianInt32(updated, 0x18), replay.ReplayEndBlockOffset);
+        Assert.Equal("repacked"u8.ToArray(), RawFileScanner.ReadWaWPs3RawFiles(updated)[0].Data);
+    }
+
+    [Fact]
+    public void WaWPs3RawFileTransfer_MovesOnlyPaddingWithoutRelocatingLaterAssets()
+    {
+        byte[] zone = new ZoneBuilder(GameVersion.WaW, "patch_test", "PS3")
+            .AddRawFile(new RawFile("first.gsc", "first\0\0"u8.ToArray()))
+            .AddRawFile(new RawFile("second.gsc", "second"u8.ToArray()))
+            .AddLocalizedEntry(new LocalizedEntry("KEY_TEST", "text"))
+            .Build();
+        var raw = RawFileScanner.ReadWaWPs3RawFiles(zone);
+        Assert.Throws<InvalidDataException>(() => WaWPs3RawFileEditor.Transfer(zone, raw[0].HeaderOffset, raw[1].HeaderOffset, 3));
+
+        byte[] updated = WaWPs3RawFileEditor.Transfer(zone, raw[0].HeaderOffset, raw[1].HeaderOffset, 2);
+        var result = RawFileScanner.ReadWaWPs3RawFiles(updated);
+        Assert.Equal("first"u8.ToArray(), result[0].Data);
+        Assert.Equal("second\0\0"u8.ToArray(), result[1].Data);
+        Assert.Equal(zone.Length, updated.Length);
+        var replay = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
+        Assert.Equal("KEY_TEST", replay.AssetRanges[2].Name);
+        Assert.Equal(FastFileConstants.ReadBigEndianInt32(updated, 0x18), replay.ReplayEndBlockOffset);
+    }
+
+    [Fact]
     public void Patch_WaWPc_WritesSizeFieldLittleEndian()
     {
         // Regression for the bug that motivated this rewrite: the legacy patch

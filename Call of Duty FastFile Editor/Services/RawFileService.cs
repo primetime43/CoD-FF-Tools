@@ -135,6 +135,19 @@ namespace Call_of_Duty_FastFile_Editor.Services
             // Detect endianness so we write the size fields the way the game's loader reads them.
             bool isPC = currentZone.ParentFastFile?.IsPC ?? false;
 
+            if (currentZone.ParentFastFile is { IsCod5File: true, IsPC: false, IsWii: false, IsXbox360: false })
+            {
+                var verified = WaWPs3RawFileEditor.Replace(zoneData, rawFileNode.StartOfFileHeader, newContent);
+                File.WriteAllBytes(zoneFilePath, verified);
+                rawFileNode.MaxSize = newSize;
+                rawFileNode.RawFileEndPosition = rawFileNode.CodeStartPosition + newSize + 1;
+                rawFileNode.RawFileBytes = newContent;
+                rawFileNode.RawFileContent = Encoding.UTF8.GetString(newContent);
+                currentZone.LoadData();
+                currentZone.ReadHeaderFields();
+                return;
+            }
+
             int oldDataStart = rawFileNode.CodeStartPosition;
             int oldDataEnd = oldDataStart + oldSize;
             int tailLength = zoneData.Length - oldDataEnd;
@@ -232,6 +245,13 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                         // Compute the byte difference between the new and old name lengths (including null terminators).
                         int byteDifference = newNameLengthWithNull - oldNameLengthWithNull;
+                        if (byteDifference != 0 &&
+                            openedFastFile is { IsCod5File: true, IsPC: false, IsWii: false, IsXbox360: false })
+                        {
+                            MessageBox.Show("The new name must use the same number of bytes to keep zone references stable.",
+                                "Raw File Rename", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            return;
+                        }
 
                         // Read the entire zone file into memory.
                         byte[] zoneFileData = File.ReadAllBytes(zoneFilePath);
@@ -429,6 +449,8 @@ namespace Call_of_Duty_FastFile_Editor.Services
         /// <returns>True if compression was detected and properties were updated</returns>
         private static bool TryDetectAndUpdateCompression(RawFileNode rawFileNode)
         {
+            if (RawFileNode.CurrentZone?.ParentFastFile is { IsMW2File: false })
+                return false;
             byte[]? zoneData = RawFileNode.CurrentZone?.Data;
             if (zoneData == null)
                 return false;

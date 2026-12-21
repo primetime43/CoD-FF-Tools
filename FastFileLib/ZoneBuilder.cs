@@ -190,7 +190,14 @@ public class ZoneBuilder
         WriteUInt32(header, 0x0C, 0);                                // BlockSizePhysical
         WriteUInt32(header, 0x10, 0);                                // BlockSizeRuntime
         WriteUInt32(header, 0x14, 0);                                // BlockSizeVirtual
-        WriteUInt32(header, 0x18, (uint)(_rawFilesSize + _localizedSize)); // BlockSizeLarge
+        int largeSize = _rawFilesSize + _localizedSize;
+        if (_gameVersion == GameVersion.WaW && !_isPC && !_isXbox360 && !_isWii)
+        {
+            // WaW PS3 keeps the asset table and asset strings/buffers in block 4.
+            // Fixed asset headers load in block 0, including the final empty rawfile header.
+            largeSize += _assetTableSize + _footerSize - 12 - 12 * _rawFiles.Count - 8 * _localizedEntries.Count;
+        }
+        WriteUInt32(header, 0x18, (uint)largeSize);                    // BlockSizeLarge
         WriteUInt32(header, 0x1C, 0);                                // BlockSizeCallback
 
         // BlockSizeVertex slot exists on every layout EXCEPT MW2 Xbox 360 (48-byte).

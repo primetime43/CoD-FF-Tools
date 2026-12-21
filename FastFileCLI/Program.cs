@@ -122,7 +122,7 @@ class Program
         Console.WriteLine("  compress, c <file.zone> <out.ff>       Compress a zone into a FastFile");
         Console.WriteLine("  list, ls <file.ff|.zone> [-v]          List raw files in a FF/zone");
         Console.WriteLine("  extract, x <file> <dir> [--filter X]   Extract raw files");
-        Console.WriteLine("  patch, p <file.zone> <name> <content>  Patch a raw file in place");
+        Console.WriteLine("  patch, p <file.zone> <name> <content> [--keep-allocation]  Patch a raw file");
         Console.WriteLine("  help [command]                         Detailed help for a command");
         Console.WriteLine();
         Console.WriteLine("Globs: most read commands accept shell-style wildcards.");
@@ -223,7 +223,7 @@ class Program
 
             case "patch":
             case "p":
-                Console.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file>");
+                Console.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file> [--keep-allocation]");
                 Console.WriteLine();
                 Console.WriteLine("Replaces the contents of a raw file in place. Content must fit in the");
                 Console.WriteLine("existing slot - use the GUI editor to grow a raw file.");
@@ -1059,7 +1059,7 @@ class Program
     {
         if (args.Length < 3)
         {
-            Console.Error.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file>");
+            Console.Error.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file> [--keep-allocation]");
             return 1;
         }
 
@@ -1073,10 +1073,16 @@ class Program
         var (zoneData, gv, isPC) = LoadZoneContext(zonePath);
         byte[] newContent = File.ReadAllBytes(contentPath);
 
-        var rawFiles = RawFileScanner.FindRawFiles(zoneData, gv, isPC);
-        var target = rawFiles.FirstOrDefault(rf =>
-            rf.Name.Equals(rawFileName, StringComparison.OrdinalIgnoreCase) ||
-            rf.Name.EndsWith("/" + rawFileName, StringComparison.OrdinalIgnoreCase));
+        bool wawPs3 = gv == GameVersion.WaW && FastFileSaveService.DetectFromZone(zoneData).platform == "PS3";
+        var rawFiles = wawPs3
+            ? RawFileScanner.ReadWaWPs3RawFiles(zoneData)
+            : RawFileScanner.FindRawFiles(zoneData, gv, isPC);
+        var matches = rawFiles.Where(rf => rf.Name.Equals(rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length == 0)
+            matches = rawFiles.Where(rf => rf.Name.EndsWith("/" + rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (matches.Length > 1)
+            throw new InvalidDataException($"Raw file name is ambiguous: {string.Join(", ", matches.Select(file => file.Name))}.");
+        var target = matches.SingleOrDefault();
 
         if (target == null)
         {
@@ -1085,6 +1091,21 @@ class Program
             foreach (var rf in rawFiles.Take(10)) Console.Error.WriteLine($"  {rf.Name}");
             if (rawFiles.Count > 10) Console.Error.WriteLine($"  ... and {rawFiles.Count - 10} more");
             return 1;
+        }
+
+        if (wawPs3)
+        {
+            int contentLength = newContent.Length;
+            if (args.Skip(3).Contains("--keep-allocation"))
+            {
+                if (newContent.Length > target.DataSize)
+                    throw new InvalidDataException("The replacement is larger than the current allocation.");
+                Array.Resize(ref newContent, target.DataSize);
+            }
+            byte[] updated = WaWPs3RawFileEditor.Replace(zoneData, target.HeaderOffset, newContent);
+            File.WriteAllBytes(zonePath, updated);
+            Console.WriteLine($"Patched: {target.Name} ({contentLength} content bytes, allocation {target.DataSize} -> {newContent.Length}).");
+            return 0;
         }
 
         // Compute the on-disk payload for the new content. MW2 entries store payloads
@@ -1240,11 +1261,15 @@ class Program
             var info = FastFileInfo.FromFile(inputPath);
             gv = info.GameVersion;
             isPC = info.IsPC;
+            if (gv == GameVersion.WaW && info.Platform == "PS3")
+                return RawFileScanner.ReadWaWPs3RawFiles(zoneData);
         }
         else
         {
             gv = FastFileInfo.DetectGameFromZoneData(zoneData);
             isPC = FastFileInfo.IsZoneDataPC(zoneData);
+            if (gv == GameVersion.WaW && FastFileSaveService.DetectFromZone(zoneData).platform == "PS3")
+                return RawFileScanner.ReadWaWPs3RawFiles(zoneData);
         }
         return RawFileScanner.FindRawFiles(zoneData, gv, isPC);
     }

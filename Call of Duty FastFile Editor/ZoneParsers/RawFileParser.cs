@@ -63,7 +63,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         /// offset so it remains a stable per-entry identifier (the Editor uses
         /// it to match tree-view nodes back to rawfile entries).
         /// </summary>
-        private static RawFileNode ToRawFileNode(RawFileLocation loc)
+        internal static RawFileNode ToRawFileNode(RawFileLocation loc)
         {
             int onDiskSize = loc.CompressedSize > 0 ? loc.CompressedSize : loc.DataSize;
             // CoD4/WaW entries have a trailing null byte between adjacent entries; MW2
@@ -74,6 +74,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             {
                 PatternIndexPosition = loc.NameOffset,
                 StartOfFileHeader = loc.HeaderOffset,
+                CodeStartPosition = loc.DataOffset,
                 HeaderSize = loc.HeaderSize,
                 FileName = loc.Name,
                 MaxSize = loc.DataSize,

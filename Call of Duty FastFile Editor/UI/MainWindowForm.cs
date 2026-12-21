@@ -668,6 +668,8 @@ namespace Call_of_Duty_FastFile_Editor
             bool loadMenuFiles = true, bool loadStringTables = true, bool loadWeapons = true, bool loadImages = true, bool loadTechSets = true)
         {
             var zone = _openedFastFile.OpenedFastFileZone;
+            increaseFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize File" : "Increase File Size";
+            increaseRawFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize Raw File" : "Increase Raw File Size";
 
             // Set the zone asset records to this form's field
             _zoneAssetRecords = zone.ZoneFileAssets.ZoneAssetRecords;
@@ -726,7 +728,7 @@ namespace Call_of_Duty_FastFile_Editor
                 (_processResult.MenuLists ?? new List<MenuList>()).Select(m => m.Name),
                 StringComparer.OrdinalIgnoreCase);
             _rawFileNodes = loadRawFiles
-                ? _processResult.RawFileNodes.Where(r => !menuListNames.Contains(r.FileName)).ToList()
+                ? _processResult.RawFileNodes.Where(r => IsWaWPs3Open || !menuListNames.Contains(r.FileName)).ToList()
                 : new List<RawFileNode>();
             RawFileNode.CurrentZone = zone;
             _localizedEntries = loadLocalizedEntries ? _processResult.LocalizedEntries : new List<LocalizedEntry>();
@@ -1390,9 +1392,9 @@ namespace Call_of_Duty_FastFile_Editor
 
                 foreach (var node in _rawFileNodes)
                 {
-                    if (node.HasUnsavedChanges && !string.IsNullOrEmpty(node.RawFileContent))
+                    if (node.HasUnsavedChanges && (IsWaWPs3Open || !string.IsNullOrEmpty(node.RawFileContent)))
                     {
-                        byte[] newContent = Encoding.UTF8.GetBytes(node.RawFileContent);
+                        byte[] newContent = Encoding.UTF8.GetBytes(node.RawFileContent ?? "");
 
                         // Handle internally compressed raw files (MW2 16-byte header format)
                         if (node.IsCompressed && node.CompressedSize > 0)
@@ -1468,7 +1470,7 @@ namespace Call_of_Duty_FastFile_Editor
                             if (newContent.Length > node.MaxSize)
                             {
                                 MessageBox.Show($"Raw file '{node.FileName}' content ({newContent.Length} bytes) exceeds max size ({node.MaxSize} bytes).\n\n" +
-                                                "Use 'Increase File Size' option first, or reduce content size.",
+                                                "Resize the allocation or reduce the content size.",
                                                 "Content Too Large",
                                                 MessageBoxButtons.OK,
                                                 MessageBoxIcon.Warning);
@@ -1762,6 +1764,13 @@ namespace Call_of_Duty_FastFile_Editor
                     {
                         try
                         {
+                            if (IsWaWPs3Open && newFileMaxSize > existingNode.MaxSize)
+                            {
+                                if (CanResizeWaWRawFiles())
+                                    SaveWaWRawResize(WaWPs3RawFileEditor.Replace(_openedFastFile.OpenedFastFileZone.Data,
+                                        existingNode.StartOfFileHeader, rawFileContent));
+                                return;
+                            }
                             if (newFileMaxSize > existingNode.MaxSize)
                                 _rawFileService.IncreaseSize(_openedFastFile.ZoneFilePath, existingNode, rawFileContent);
                             else
@@ -5314,16 +5323,12 @@ namespace Call_of_Duty_FastFile_Editor
             if (_openedFastFile == null)
                 return;
 
-            // 1) Fully re-read the zone file bytes from disk
-            _openedFastFile.OpenedFastFileZone.LoadData();
-
-            // 2) Re-run your asset record processing logic
-            //    This updates _rawFileNodes, _zoneAssetRecords, _stringTables, etc.
-            LoadAssetRecordsData();
-
-            // 3) Rebuild the entire UI
-            //    (Clears the TreeView/ListViews and reloads all data)
+            var zone = _openedFastFile.OpenedFastFileZone;
+            zone.LoadData();
+            zone.ReadHeaderFields();
+            zone.ParseAssetPool();
             ResetAllViews();
+            LoadAssetRecordsData();
             LoadZoneDataToUI();
         }
 
@@ -5472,11 +5477,79 @@ namespace Call_of_Duty_FastFile_Editor
         /// Adjust the size of the selected raw file node.
         /// Rebuilds the entire zone file to avoid data corruption from byte shifting.
         /// </summary>
+        private bool IsWaWPs3Open => _openedFastFile is { IsCod5File: true, IsPC: false, IsWii: false, IsXbox360: false };
+
+        private bool CanResizeWaWRawFiles()
+        {
+            if (!_hasUnsavedChanges)
+                return true;
+            MessageBox.Show("Save pending changes before resizing raw files.", "Raw File Resize",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
+
+        private void SaveWaWRawResize(byte[] data)
+        {
+            var file = _openedFastFile;
+            string suffix = $".{Guid.NewGuid():N}.tmp";
+            string zoneTemp = file.ZoneFilePath + suffix;
+            string ffTemp = file.FfFilePath + suffix;
+            try
+            {
+                File.WriteAllBytes(zoneTemp, data);
+                if (!file.IsFromZoneFile)
+                    FastFileSave.Save(zoneTemp, ffTemp, file);
+                File.Move(zoneTemp, file.ZoneFilePath, overwrite: true);
+                if (!file.IsFromZoneFile)
+                {
+                    try
+                    {
+                        File.Move(ffTemp, file.FfFilePath, overwrite: true);
+                    }
+                    catch
+                    {
+                        File.WriteAllBytes(file.ZoneFilePath, file.OpenedFastFileZone.Data);
+                        throw;
+                    }
+                }
+            }
+            finally
+            {
+                File.Delete(zoneTemp);
+                File.Delete(ffTemp);
+            }
+
+            RefreshZoneData();
+        }
+
         private void increaseFileSizeToolStripMenuItem_Click(object sender, EventArgs e)
         {
             RawFileNode selectedNode = GetSelectedRawFileNode();
             if (selectedNode == null)
                 return;
+            if (IsWaWPs3Open)
+            {
+                if (!CanResizeWaWRawFiles())
+                    return;
+                using var dialog = new RawFileSizeAdjust { CurrentFileSize = selectedNode.MaxSize, AllowShrink = true };
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    return;
+                try
+                {
+                    byte[] content = selectedNode.RawFileBytes;
+                    if (dialog.NewFileSize < content.Length &&
+                        content.AsSpan(dialog.NewFileSize).IndexOfAnyExcept((byte)0) >= 0)
+                        throw new InvalidDataException("The requested size would truncate file content. Remove that content before resizing.");
+                    Array.Resize(ref content, dialog.NewFileSize);
+                    SaveWaWRawResize(WaWPs3RawFileEditor.Replace(_openedFastFile.OpenedFastFileZone.Data,
+                        selectedNode.StartOfFileHeader, content));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Raw File Resize", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                return;
+            }
 
             // Show warning about how this feature works
             var warningResult = MessageBox.Show(
@@ -5579,7 +5652,10 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            using (var transferForm = new SpaceTransferForm(_rawFileNodes))
+            bool verifiedTransfer = IsWaWPs3Open;
+            if (verifiedTransfer && !CanResizeWaWRawFiles())
+                return;
+            using (var transferForm = new SpaceTransferForm(_rawFileNodes, verifiedTransfer))
             {
                 if (transferForm.ShowDialog(this) == DialogResult.OK)
                 {
@@ -5588,6 +5664,12 @@ namespace Call_of_Duty_FastFile_Editor
                         var donor = transferForm.SelectedDonor;
                         var recipient = transferForm.SelectedRecipient;
                         int bytesToTransfer = transferForm.BytesToTransfer;
+                        if (verifiedTransfer)
+                        {
+                            SaveWaWRawResize(WaWPs3RawFileEditor.Transfer(_openedFastFile.OpenedFastFileZone.Data,
+                                donor.StartOfFileHeader, recipient.StartOfFileHeader, bytesToTransfer));
+                            return;
+                        }
                         bool useInPlace = transferForm.UseInPlaceTransfer;
 
                         // Store old values in case we need to revert
@@ -5830,6 +5912,11 @@ namespace Call_of_Duty_FastFile_Editor
         // There's a lot of duplicate code around this issue. This needs revisited & fixed/cleaned up
         private void ReloadAllRawFileNodesAndUI()
         {
+            if (IsWaWPs3Open)
+            {
+                RefreshZoneData();
+                return;
+            }
             // Reparse the raw file nodes from disk
             _rawFileNodes = RawFileParser.ExtractAllRawFilesSizeAndName(_openedFastFile.ZoneFilePath);
             RawFileNode.CurrentZone = _openedFastFile.OpenedFastFileZone;
@@ -5840,8 +5927,8 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void reloadRawFilesPatternMatchingToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            LoadAssetRecordsData(forcePatternMatching: true);
             ResetAllViews();
+            LoadAssetRecordsData(forcePatternMatching: true);
             LoadZoneDataToUI();
         }
 

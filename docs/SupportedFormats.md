@@ -205,7 +205,11 @@ Other MW2 PC asset types (`techset`, `xanim`, `material`, `image`) are listed in
 | Edit | ✅ | Modify text content directly |
 | Extract | ✅ | Save raw file to disk |
 | Inject | ✅ | Replace raw file content from external file |
-| Resize | ✅ | Increase file size allocation (triggers zone rebuild) |
+| Resize | 🟡 | WaW PS3 verifies new allocations and can transfer trailing padding. Other editor paths may rebuild the zone. |
+
+For WaW PS3, the Raw Files tab and CLI use verified rawfile records, including extensionless entries and empty payloads. Normal editor saves keep the allocation and pad shorter content. **Resize Raw File** changes the allocation where replay confirms that later data stays valid. **Transfer Space Between Files** moves trailing zero padding between verified rawfiles. A size change that would move a referenced address or another asset's block 4 data is rejected.
+
+`ffcli patch` requests the exact replacement size. On WaW PS3, pass `--keep-allocation` to pad a shorter replacement and keep the original size.
 
 ### Menus (menufile) Operations
 

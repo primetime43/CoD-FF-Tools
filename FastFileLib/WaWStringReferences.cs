@@ -10,6 +10,8 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
+    public int BlockStartOffset { get; init; }
+    public int BlockEndOffset { get; init; }
 }
 
 /// <summary>Maps shared WaW XStrings by replaying known block-4 allocations from the zone prefix.</summary>
@@ -42,6 +44,7 @@ public sealed class WaWStringReferences
     public int ReplayedAssetCount { get; }
     public int ReplayEndOffset { get; }
     public int ReplayEndBlockOffset { get; }
+    internal bool HasLegacyRawAllocation { get; private init; }
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
         int lastLocalizeOffset = -1, bool collectTechSets = false, bool collectAssetRanges = false)
@@ -50,8 +53,40 @@ public sealed class WaWStringReferences
         List<WaWAssetRange>? assetRanges = collectAssetRanges ? [] : null;
         var strings = MapStrings(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets ? techSets : null,
             assetRanges, out int count, out int end, out int endBlock);
+        if (!isXbox360 && assetRanges != null && zone.Length >= FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, false) &&
+            (count != ReadWord(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false)) ||
+                endBlock != ReadWord(zone, FastFileConstants.BlockSizeLargeOffset)) &&
+            IsLegacyRawZoneCandidate(zone, out int table, out int assetCount))
+        {
+            var legacyRanges = new List<WaWAssetRange>();
+            var legacyStrings = MapStrings(zone, false, tables, lastLocalizeOffset, null, legacyRanges,
+                out int legacyCount, out int legacyEnd, out int legacyBlock, useFullBlockLimit: true);
+            if (legacyCount == assetCount &&
+                ReadWord(zone, FastFileConstants.BlockSizeLargeOffset) ==
+                    legacyRanges[^1].StartOffset - table - assetCount * ZoneAssetPool.RecordSize &&
+                ReadWord(zone, 0) == legacyEnd - FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, false))
+            {
+                return new WaWStringReferences(zone, legacyStrings, techSets, legacyRanges.AsReadOnly(),
+                    legacyCount, legacyEnd, legacyBlock) { HasLegacyRawAllocation = true };
+            }
+        }
         return new WaWStringReferences(zone, strings, techSets,
             assetRanges is null ? [] : assetRanges.AsReadOnly(), count, end, endBlock);
+    }
+
+    private static bool IsLegacyRawZoneCandidate(byte[] zone, out int table, out int count)
+    {
+        count = 0;
+        if (!WaWZoneAssetList.TryLocate(zone, false, out _, out table) ||
+            table != FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, false))
+            return false;
+        count = (int)ReadWord(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false));
+        if (count == 0 || ReadWord(zone, table + (count - 1) * ZoneAssetPool.RecordSize) != (uint)CoD5AssetTypePS3.rawfile)
+            return false;
+        for (int i = 0; i < count; i++)
+            if (ReadWord(zone, table + i * ZoneAssetPool.RecordSize) is not ((uint)CoD5AssetTypePS3.rawfile or (uint)CoD5AssetTypePS3.localize))
+                return false;
+        return true;
     }
 
     public bool TryResolve(uint pointer, out int offset, out ReadOnlyMemory<byte> bytes)
@@ -102,7 +137,8 @@ public sealed class WaWStringReferences
 
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
         IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets,
-        List<WaWAssetRange>? assetRanges, out int replayedAssetCount, out int replayEndOffset, out int replayEndBlockOffset)
+        List<WaWAssetRange>? assetRanges, out int replayedAssetCount, out int replayEndOffset, out int replayEndBlockOffset,
+        bool useFullBlockLimit = false)
     {
         replayedAssetCount = replayEndOffset = replayEndBlockOffset = 0;
         var strings = new Dictionary<int, (int Offset, int Length)>();
@@ -112,7 +148,7 @@ public sealed class WaWStringReferences
         int headerSize = FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, isXbox360, isPC: false);
         int countOffset = FastFileConstants.GetAssetCountOffset(GameVersion.WaW, isXbox360, isPC: false);
         int tableSize = (int)ReadWord(zone, countOffset) * ZoneAssetPool.RecordSize;
-        uint blockSize = ReadWord(zone, FastFileConstants.BlockSizeLargeOffset);
+        uint blockSize = useFullBlockLimit ? BlockOffsetMask + 1 : ReadWord(zone, FastFileConstants.BlockSizeLargeOffset);
         int blockCursor = Align4(assetTableStart - headerSize) + tableSize;
         if (blockCursor > blockSize || blockSize > BlockOffsetMask + 1)
             return strings;
@@ -143,6 +179,7 @@ public sealed class WaWStringReferences
             record += ZoneAssetPool.RecordSize)
         {
             int start = fileCursor;
+            int blockStart = blockCursor;
             uint type = ReadWord(zone, record);
             uint namePointer = 0;
             string? assetName = null;
@@ -267,7 +304,10 @@ public sealed class WaWStringReferences
             {
                 if (namePointer is not (0 or InlinePointer))
                     (packedNames ??= []).Add((assetRanges.Count, namePointer));
-                assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor) { Name = assetName, MenuList = menuList });
+                assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
+                {
+                    Name = assetName, MenuList = menuList, BlockStartOffset = blockStart, BlockEndOffset = blockCursor
+                });
             }
             replayedAssetCount++;
             replayEndOffset = fileCursor;

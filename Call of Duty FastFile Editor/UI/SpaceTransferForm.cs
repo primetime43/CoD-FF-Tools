@@ -9,6 +9,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
     public partial class SpaceTransferForm : Form
     {
         private List<RawFileNode> _rawFileNodes;
+        private readonly bool _verifiedOnly;
         private ListView _donorListView;
         private ListView _recipientListView;
         private NumericUpDown _bytesToTransferNumeric;
@@ -26,9 +27,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private RadioButton _inPlaceRadio;
         private RadioButton _rebuildRadio;
 
-        public SpaceTransferForm(List<RawFileNode> rawFileNodes)
+        public SpaceTransferForm(List<RawFileNode> rawFileNodes, bool verifiedOnly = false)
         {
             _rawFileNodes = rawFileNodes;
+            _verifiedOnly = verifiedOnly;
             InitializeComponents();
             PopulateListViews();
         }
@@ -225,6 +227,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 Checked = false
             };
             modeGroupBox.Controls.Add(_rebuildRadio);
+            if (_verifiedOnly)
+            {
+                _inPlaceRadio.Text = "Verified in-place transfer";
+                _rebuildRadio.Visible = false;
+            }
 
             this.Controls.Add(modeGroupBox);
         }
@@ -233,7 +240,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             foreach (var node in _rawFileNodes.OrderBy(n => n.FileName))
             {
-                int usedSize = node.RawFileBytes?.Length ?? 0;
+                int usedSize = node.MaxSize - GetFreeSpace(node);
                 int allocatedSize = node.MaxSize;
                 int freeSpace = allocatedSize - usedSize;
 
@@ -275,7 +282,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             if (_donorListView.SelectedItems.Count > 0)
             {
                 var node = (RawFileNode)_donorListView.SelectedItems[0].Tag;
-                int freeSpace = node.MaxSize - (node.RawFileBytes?.Length ?? 0);
+                int freeSpace = GetFreeSpace(node);
                 _donorInfoLabel.Text = $"Selected: {node.FileName}\nFree space available: {freeSpace:N0} bytes";
 
                 _bytesToTransferNumeric.Maximum = freeSpace;
@@ -344,6 +351,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _transferButton.Enabled = true;
         }
 
+        private int GetFreeSpace(RawFileNode node)
+        {
+            byte[] bytes = node.RawFileBytes ?? [];
+            int used = _verifiedOnly ? bytes.AsSpan().LastIndexOfAnyExcept((byte)0) + 1 : bytes.Length;
+            return Math.Max(0, node.MaxSize - used);
+        }
+
         private void TransferButton_Click(object sender, EventArgs e)
         {
             SelectedDonor = (RawFileNode)_donorListView.SelectedItems[0].Tag;
@@ -351,7 +365,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             BytesToTransfer = (int)_bytesToTransferNumeric.Value;
             UseInPlaceTransfer = _inPlaceRadio.Checked;
 
-            string modeText = UseInPlaceTransfer
+            string modeText = _verifiedOnly ? "The tool will verify the transfer before saving." : UseInPlaceTransfer
                 ? "This will modify the zone in-place, preserving all assets."
                 : "This will rebuild the zone (only raw files and localized entries will be kept).";
 

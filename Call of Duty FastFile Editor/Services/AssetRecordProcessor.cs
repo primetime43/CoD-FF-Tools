@@ -116,6 +116,21 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     // Use game-specific parser based on asset type
                     if (gameDefinition.IsRawFileType(assetTypeValue))
                     {
+                        if (ps3Replay != null && i < ps3Replay.AssetRanges.Count)
+                        {
+                            var range = ps3Replay.AssetRanges[i];
+                            if (range.PoolOffset == zoneAssetRecords[i].AssetPoolRecordOffset)
+                            {
+                                var record = zoneAssetRecords[i];
+                                record.AssetRecordEndOffset = range.EndOffset;
+                                zoneAssetRecords[i] = record;
+                                indexOfLastAssetRecordParsed = i;
+                            }
+                            continue;
+                        }
+                        if (ps3Replay != null)
+                            continue;
+
                         // Parse rawfile using game-specific parser
                         RawFileNode? node = gameDefinition.ParseRawFile(zoneData, startingOffset);
 
@@ -400,7 +415,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 // NOT subtract result.RawFileNodes.Count again - doing so caused a negative value
                 // (e.g., patch.ff: 11 remaining - 12 already parsed = -1) which made the while loop
                 // never execute.
-                int remainingRawFiles = CountExpectedAssetType(openedFastFile, zoneAssetRecords,
+                int remainingRawFiles = ps3Replay != null ? 0 : CountExpectedAssetType(openedFastFile, zoneAssetRecords,
                     structureParsingStoppedAtIndex, gameDefinition.RawFileAssetType);
 
                 Debug.WriteLine($"[AssetRecordProcessor] Remaining rawfiles to find via pattern matching: {remainingRawFiles}");
@@ -956,6 +971,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
             if (ps3Replay != null)
             {
                 result.WaWReplayEndOffset = resolver.ReplayEndOffset;
+                ApplyWaWReplayRawFiles(zoneData, resolver, result, records);
                 ApplyWaWReplayLocalize(zoneData, resolver, result, records);
                 ApplyWaWReplayMenus(zoneData, resolver, result, records);
             }
@@ -1024,6 +1040,26 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     records[i] = record;
                 }
             }
+        }
+
+        private static void ApplyWaWReplayRawFiles(byte[] zoneData, FastFileLib.WaWStringReferences replay,
+            AssetRecordCollection result, List<ZoneAssetRecord> records)
+        {
+            var verified = FastFileLib.RawFileScanner.ReadWaWPs3RawFiles(zoneData, replay)
+                .Select(RawFileParser.ToRawFileNode).ToDictionary(node => node.StartOfFileHeader);
+            for (int i = 0; i < replay.AssetRanges.Count && i < records.Count; i++)
+            {
+                var range = replay.AssetRanges[i];
+                var record = records[i];
+                if (record.AssetPoolRecordOffset != range.PoolOffset ||
+                    !verified.TryGetValue(range.StartOffset, out var node))
+                    continue;
+                node.AdditionalData = "Structure-based (COD5)";
+                node.UpdateAssetRecord(ref record);
+                records[i] = record;
+            }
+
+            result.RawFileNodes = verified.Values.OrderBy(node => node.StartOfFileHeader).ToList();
         }
 
         private static void ApplyWaWReplayMenus(byte[] zoneData, FastFileLib.WaWStringReferences resolver,

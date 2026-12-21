@@ -9,6 +9,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         /// Gets or sets the current file size. Should be set before showing the form.
         /// </summary>
         public int CurrentFileSize { get; set; }
+        public bool AllowShrink { get; set; }
 
         /// <summary>
         /// Gets the new file size entered by the user.
@@ -24,15 +25,25 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             // Update the current size label and set the minimum for the numeric control.
             lblCurrentSize.Text = $"Current file size: {CurrentFileSize} bytes";
-            nudNewSize.Minimum = CurrentFileSize + 1;
-            nudNewSize.Value = CurrentFileSize + 1; // Default to just 1 byte larger.
+            if (AllowShrink)
+            {
+                Text = "Resize Raw File";
+                lblInstruction.Text = "Enter a new allocation in bytes. Shrinking removes trailing zero padding.";
+                nudNewSize.Minimum = 0;
+                nudNewSize.Value = CurrentFileSize;
+            }
+            else
+            {
+                nudNewSize.Minimum = CurrentFileSize + 1;
+                nudNewSize.Value = CurrentFileSize + 1;
+            }
         }
 
         private void btnOK_Click(object sender, EventArgs e)
         {
-            if (nudNewSize.Value <= CurrentFileSize)
+            if (nudNewSize.Value == CurrentFileSize || (!AllowShrink && nudNewSize.Value < CurrentFileSize))
             {
-                MessageBox.Show("The new file size must be greater than the current file size.",
+                MessageBox.Show(AllowShrink ? "Enter a different size." : "The new size must be greater than the current file size.",
                     "Invalid Size", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }

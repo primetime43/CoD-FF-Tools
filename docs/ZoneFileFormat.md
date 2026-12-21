@@ -239,6 +239,8 @@ Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x
 
 Replay reaches the declared block-4 size for the retail PS3 multiplayer patch (381 records), `code_post_gfx.ff` (3,143), and `code_post_gfx_mp.ff` (3,614). The multiplayer patch ends at file offset `0x2685BE` after the empty `patch_mp` rawfile and its buffer NUL.
 
+On PS3, each rawfile's fixed header loads in block 0. Its name and length-plus-NUL payload occupy block 4, along with the asset table. After a resize, the tool writes the block-4 size calculated by replay, including downstream alignment. Freshly built rawfile/localize zones use the same allocation rules.
+
 The retail PS3 `mp_makin_day.ff` map replays 131 of 862 records. Its first unread body is record 132, `com_map`, at packed zone offset `0x59EB2F`.
 
 ### WaW console TechSets

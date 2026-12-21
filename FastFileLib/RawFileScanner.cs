@@ -62,7 +62,17 @@ public sealed class RawFileLocation
 /// </summary>
 public static class RawFileScanner
 {
-    private const int MaxRawFileSize = 10_000_000;
+    internal const int MaxRawFileSize = 10_000_000;
+
+    /// <summary>Reads only rawfile records verified by PS3 WaW replay.</summary>
+    public static IReadOnlyList<RawFileLocation> ReadWaWPs3RawFiles(byte[] zoneData, WaWStringReferences? replay = null)
+    {
+        replay ??= WaWStringReferences.Create(zoneData, false, [], collectAssetRanges: true);
+        return replay.AssetRanges
+            .Where(range => range.TypeId == (uint)GameDefinitions.CoD5AssetTypePS3.rawfile)
+            .Select(range => TryParseAt(zoneData, range.StartOffset, GameVersion.WaW, isPC: false)!)
+            .ToArray();
+    }
 
     /// <summary>
     /// Enumerates every rawfile entry in <paramref name="zoneData"/>.
