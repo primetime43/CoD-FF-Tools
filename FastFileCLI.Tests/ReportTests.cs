@@ -67,18 +67,18 @@ public class ReportTests
         var report = CliRunner.Run("report", path, "--asset-ranges");
 
         Assert.Equal(0, report.ExitCode);
-        Assert.Contains("== WaW PS3 Asset Replay ==", report.Stdout);
+        Assert.Contains("== WaW PS3 Asset Range Verification ==", report.Stdout);
         if (supportedBody)
         {
-            Assert.Contains("Records replayed:  1 / 1", report.Stdout);
-            Assert.Contains("Asset data end:    0x52", report.Stdout);
+            Assert.Contains("1 of 1 asset ranges verified", report.Stdout);
+            Assert.Contains("Verified data end: 0x52", report.Stdout);
             Assert.Contains("Block 4 cursor:    0x12 / 0x12 [matches header]", report.Stdout);
             Assert.Matches(@"1\s+rawfile\s+0x00000034\s+0x0000003C\s+0x00000052\s+0x16", report.Stdout);
         }
         else
         {
-            Assert.Contains("Records replayed:  0 / 1", report.Stdout);
-            Assert.Contains("Asset data end:    0x3C", report.Stdout);
+            Assert.Contains("0 of 1 asset ranges verified", report.Stdout);
+            Assert.Contains("Verified data end: 0x3C", report.Stdout);
             Assert.Contains("Stopped before record 1 (vertexshader, type 0x08)", report.Stdout);
             Assert.DoesNotContain("End (excl.)", report.Stdout);
         }

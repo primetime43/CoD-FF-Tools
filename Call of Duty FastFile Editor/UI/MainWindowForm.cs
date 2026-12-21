@@ -4868,7 +4868,8 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.Columns.Add("Asset Type", 120);
             assetPoolListView.Columns.Add("Pool Offset", 90);
             assetPoolListView.Columns.Add("Data Start", 90);
-            assetPoolListView.Columns.Add("Data End", 90);
+            bool allRangesVerified = hasWaWReplay && replayRanges.Count == totalAssets;
+            assetPoolListView.Columns.Add(allRangesVerified ? "End Offset (Exclusive)" : "Data End", 90);
             assetPoolListView.Columns.Add("Size", 70);
             assetPoolListView.Columns.Add("Name", 250);
             assetPoolListView.Columns.Add("Status", 200);
@@ -4881,7 +4882,7 @@ namespace Call_of_Duty_FastFile_Editor
             pool.SubItems.Add("");
             pool.SubItems.Add($"0x{(_assetPoolEndOffset - _assetPoolStartOffset):X}");
             pool.SubItems.Add(hasWaWReplay
-                ? $"Total: {totalAssets} assets, {replayRanges.Count} replayed"
+                ? $"{replayRanges.Count:N0} of {totalAssets:N0} asset ranges verified"
                 : $"Total: {totalAssets} assets, {totalParsed} parsed");
             pool.SubItems.Add("");
             pool.Font = new System.Drawing.Font(assetPoolListView.Font, System.Drawing.FontStyle.Bold);
@@ -5106,13 +5107,13 @@ namespace Call_of_Duty_FastFile_Editor
                         dataStart = $"0x{range.StartOffset:X}";
                         dataEnd = $"0x{range.EndOffset:X}";
                         size = $"0x{range.EndOffset - range.StartOffset:X}";
-                        status = "Replay verified (end exclusive)";
+                        status = "Range verified";
                         if (range.Name is { Length: > 0 } storedName)
                         {
                             bool isReference = !isLocalize && storedName.Length > 1 && storedName[0] == ',';
                             name = isReference ? storedName[1..] : storedName;
                             if (isReference)
-                                status = "Named reference (replay verified)";
+                                status = "Range verified (named reference)";
                             if (range.TypeId == (uint)FastFileLib.GameDefinitions.CoD5AssetTypePS3.fx)
                             {
                                 int separator = name.LastIndexOfAny(['/', '\\']);
@@ -5138,12 +5139,12 @@ namespace Call_of_Duty_FastFile_Editor
                     name = "Name not read";
                     dataStart = $"0x{replayEnd:X}";
                     dataEnd = size = "-";
-                    status = "Replay stopped here";
+                    status = "Range verification stopped here";
                     isParsed = false;
                 }
                 else if (hasWaWReplay)
                 {
-                    status = isParsed ? $"Outside replay ({status})" : "Beyond replay";
+                    status = isParsed ? $"Range unverified ({status})" : "Range unverified";
                     if (string.IsNullOrEmpty(name) || name == "-")
                         name = "Name not read";
                 }

@@ -207,11 +207,11 @@ For an inline name and array, the NUL-terminated CSV path follows the header, th
 
 For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give the offset within it. The editor maps block 4 string starts by replaying the script-string list, asset records, and supported asset bodies. Both consoles support `localize`, `rawfile`, and `stringtable` replay. The file cursor stays packed while block 4 allocations can align. Replay stops at the first unsupported body.
 
-### WaW PS3 asset replay
+### WaW PS3 asset range verification
 
-`ffcli report` runs the same asset replay as the editor and prints the record count, packed zone end offset, and block-4 cursor against the header size. Add `--asset-ranges` to list each verified record's type, pool offset, and packed zone range, also shown in the editor's Asset Pool. Range ends are exclusive. When replay stops, the next record has a known start and no verified end.
+`ffcli report` and the editor's Asset Pool use the same verifier. The CLI prints the number of verified ranges, the packed zone end, and the block-4 cursor against the header size. Add `--asset-ranges` to list each verified record's type, pool offset, and packed zone range. A verified end is exclusive. If verification stops, the next record has a known start and an unknown end.
 
-Replay supplies asset names from inline strings and resolved packed references. The Asset Pool shows FX basenames and labels comma-prefixed entries as named references. The full FX path is searchable and available on hover. The CLI reports the stored name. The editor reads inline localization keys at verified record boundaries, including keys with hyphens such as `PATCH_STG-44_UPGRADED`.
+Asset names come from inline strings and resolved packed references. The Asset Pool shows FX basenames and labels comma-prefixed entries as named references. The full FX path is searchable and available on hover. The CLI reports the stored name. The editor reads inline localization keys at verified record boundaries, including keys with hyphens such as `PATCH_STG-44_UPGRADED`.
 
 | Asset | Fixed header | Inline data used by replay |
 | --- | --- | --- |

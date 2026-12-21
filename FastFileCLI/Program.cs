@@ -181,7 +181,7 @@ class Program
                 Console.WriteLine("  - Compressed data stream start/length/end-marker");
                 Console.WriteLine("  - Zone header (if decompression succeeds), with MemAlloc validation");
                 Console.WriteLine("  - Asset pool type counts");
-                Console.WriteLine("  - WaW PS3 asset replay (--asset-ranges lists each verified range)");
+                Console.WriteLine("  - WaW PS3 asset range verification (--asset-ranges lists each verified range)");
                 Console.WriteLine("  - Detected format issues");
                 Console.WriteLine();
                 Console.WriteLine("Designed to be pasted into bug reports - it tells you everything a maintainer");
@@ -778,18 +778,18 @@ class Program
         var replay = WaWStringReferences.Create(zone, isXbox360: false, [], collectTechSets: true,
             collectAssetRanges: showAssetRanges);
         Console.WriteLine();
-        Console.WriteLine("== WaW PS3 Asset Replay ==");
+        Console.WriteLine("== WaW PS3 Asset Range Verification ==");
         if (replay.ReplayEndOffset == 0)
         {
-            Console.WriteLine("  Could not start replay from the inline asset table and block sizes.");
+            Console.WriteLine("  Could not begin range verification using the inline asset table and block sizes.");
             return;
         }
 
-        Console.WriteLine($"  Records replayed:  {replay.ReplayedAssetCount} / {assetCount}");
-        Console.WriteLine($"  Asset data end:    0x{replay.ReplayEndOffset:X}");
+        Console.WriteLine($"  {replay.ReplayedAssetCount} of {assetCount} asset ranges verified");
+        Console.WriteLine($"  Verified data end: 0x{replay.ReplayEndOffset:X}");
         string blockStatus = replay.ReplayEndBlockOffset == blockLarge ? " [matches header]" : "";
         Console.WriteLine($"  Block 4 cursor:    0x{replay.ReplayEndBlockOffset:X} / 0x{blockLarge:X}{blockStatus}");
-        Console.WriteLine($"  TechSets replayed: {replay.TechSets.Count}");
+        Console.WriteLine($"  TechSets read:     {replay.TechSets.Count}");
         if (replay.ReplayedAssetCount < assetCount)
         {
             int index = replay.ReplayedAssetCount;
