@@ -123,7 +123,7 @@ internal ref partial struct WaWPs3AssetReplay
                 return pointer == 0 || Align(4) && TakeBlock(0x20, out _);
             case 6:
                 return pointer == 0 || Align(4) && TakeBlock(0x180, out int list) &&
-                    XString(Word(list)) && MaterialPointer(Word(list + 0x174)) &&
+                    XString(Word(list + 0x134)) && MaterialPointer(Word(list + 0x174)) &&
                     MaterialPointer(Word(list + 0x178)) && MaterialPointer(Word(list + 0x17C));
             case 12:
                 if (pointer == 0)

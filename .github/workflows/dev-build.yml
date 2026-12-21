@@ -1,10 +1,7 @@
 name: Dev Build
 
 on:
-  push:
-    branches:
-      - dev
-  workflow_dispatch:  # Allows manual trigger from GitHub UI
+  workflow_dispatch:
 
 jobs:
   build:

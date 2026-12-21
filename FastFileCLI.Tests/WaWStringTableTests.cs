@@ -386,14 +386,18 @@ public class WaWStringTableTests
         WriteWord(menu, 0x134, uint.MaxValue);
         var item = new byte[0x1D8];
         WriteWord(item, 0, uint.MaxValue);
+        WriteWord(item, 0x108, 6); // List-box item.
+        WriteWord(item, 0x190, uint.MaxValue);
         WriteWord(item, 0x198, 1);
         WriteWord(item, 0x19C, uint.MaxValue);
+        var listBox = new byte[0x180];
+        WriteWord(listBox, 0x134, uint.MaxValue);
         var operand = new byte[0x0C];
         WriteWord(operand, 0, 1);
         WriteWord(operand, 4, 2);
         WriteWord(operand, 8, uint.MaxValue);
         byte[] menus = [.. menuList, .. "list\0"u8, .. inline, .. menu, .. "menu\0"u8, .. inline,
-            .. item, .. "item\0"u8, .. inline, .. operand, .. "condition\0"u8];
+            .. item, .. "item\0"u8, .. listBox, .. "activate\0"u8, .. inline, .. operand, .. "condition\0"u8];
 
         var effect = new byte[0x24];
         WriteWord(effect, 0, uint.MaxValue);
@@ -405,7 +409,7 @@ public class WaWStringTableTests
         WriteWord(element, 0xC0, uint.MaxValue);
         WriteWord(element, 0xDC, uint.MaxValue);
         byte[] effects = [.. effect, .. "fx/one\0"u8, .. element, .. "snd\0fx/child\0"u8];
-        byte[] tableBody = BuildAliasTable([0x80000209, 0x80000221, 0x8000022B, 0x80000335, 0x80000339], []);
+        byte[] tableBody = BuildAliasTable([0x80000209, 0x80000391, 0x800003AD, 0x800003B7, 0x800004C1, 0x800004C5], []);
         byte[] zone = [.. prefix, .. menus, .. effects, .. tableBody];
         int tableStart = prefix.Length + menus.Length + effects.Length;
         Assert.True(WaWStringTableReader.TryRead(zone, tableStart, out var table));
@@ -414,15 +418,15 @@ public class WaWStringTableTests
         Assert.Equal(3, refs.ReplayedAssetCount);
         Assert.Equal(zone.Length, refs.ReplayEndOffset);
         var resolved = Assert.Single(refs.ResolveTables([table]));
-        Assert.Equal(new[] { "item", "condition", "fx/one", "snd", "fx/child" },
+        Assert.Equal(new[] { "item", "activate", "condition", "fx/one", "snd", "fx/child" },
             resolved.Cells.Select(cell => cell.Value));
 
         // A failed effect contributes neither its partial strings nor its cursors.
         var incomplete = WaWStringReferences.Create(zone[..(tableStart - 1)], false, [table]);
         Assert.Equal(1, incomplete.ReplayedAssetCount);
         Assert.Equal(prefix.Length + menus.Length, incomplete.ReplayEndOffset);
-        Assert.Equal(0x22A, incomplete.ReplayEndBlockOffset);
-        Assert.False(incomplete.TryResolve(0x8000022B, out _, out _));
+        Assert.Equal(0x3B6, incomplete.ReplayEndBlockOffset);
+        Assert.False(incomplete.TryResolve(0x800003B7, out _, out _));
     }
 
     [Fact]

@@ -231,6 +231,8 @@ TechSets use the layout below. Most fixed headers load in temporary block 0. Str
 
 Streaming images reserve their payload in block 2 or 3. Non-streaming images consume packed payload bytes in block 5 or 6. Replay sizes the mip chain from the embedded format, channel remap, dimensions, and mip count, rounds it up to 128 bytes per face, and accounts for all six cubemap faces. Supported combinations cover B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45. Other combinations and inline water textures stop replay.
 
+Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x134` precedes three optional materials at `+0x174`, `+0x178`, and `+0x17C`. The item expressions follow this payload.
+
 Replay reaches the declared block-4 size for the retail PS3 multiplayer patch (381 records), `code_post_gfx.ff` (3,143), and `code_post_gfx_mp.ff` (3,614). The multiplayer patch ends at file offset `0x2685BE` after the empty `patch_mp` rawfile and its buffer NUL.
 
 ### WaW console TechSets
