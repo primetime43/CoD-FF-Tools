@@ -138,11 +138,13 @@ internal sealed class WaWModelReadContext
     private readonly Dictionary<(WaWModelBufferKind Kind, uint Pointer), (int Offset, int Count)> _buffers = new();
     public readonly Dictionary<uint, WaWModelMaterial> Materials = new();
     public readonly Dictionary<uint, WaWModelImage> Images = new();
+    public readonly Dictionary<uint, WaWModel> ModelAliases = new();
     private readonly List<(int Stream, int Offset, WaWModelImage Image)> _streamedImages = new();
     private readonly long[] _streamSizes = new long[2];
     public WaWModelImage? Image { get; set; }
     public WaWModelImage? MaterialColorImage { get; set; }
     public WaWModel? Model { get; set; }
+    public WaWGraphicsWorld? GraphicsWorld { get; set; }
 
     public void Register(WaWModelBufferKind kind, int blockOffset, int fileOffset, int count)
     {

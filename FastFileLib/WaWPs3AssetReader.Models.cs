@@ -2,7 +2,28 @@ namespace FastFileLib;
 
 internal ref partial struct WaWPs3AssetReader
 {
-    private bool ModelPointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Model());
+    private bool ModelPointer(uint pointer) => ModelPointer(pointer, out _);
+
+    private bool ModelPointer(uint pointer, out WaWModel? model)
+    {
+        model = null;
+        if (pointer < Insert)
+        {
+            _models?.ModelAliases.TryGetValue(pointer, out model);
+            return true;
+        }
+
+        int aliasOffset = (_block + 3) & ~3;
+        if (!ReserveAlias(pointer) || !Model(collect: _models != null))
+            return false;
+        if (_models != null)
+        {
+            model = _models.Model;
+            if (model != null && pointer == Insert)
+                _models.ModelAliases[WaWModelReadContext.Block4Pointer(aliasOffset)] = model;
+        }
+        return true;
+    }
 
     private bool Model(bool collect = false)
     {

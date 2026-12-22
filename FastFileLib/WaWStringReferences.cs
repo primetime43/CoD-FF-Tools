@@ -10,6 +10,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWCollisionMap? CollisionMap { get; init; }
     public WaWMapEntities? MapEntities { get; init; }
     public WaWModel? Model { get; init; }
+    public WaWGraphicsWorld? GraphicsWorld { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -335,11 +336,16 @@ public sealed class WaWStringReferences
                     {
                         models.Images[slot] = models.Image;
                     }
+                    else if (type == (uint)CoD5AssetTypePS3.xmodel && models.Model != null)
+                    {
+                        models.ModelAliases[slot] = models.Model;
+                    }
                 }
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
                     Name = assetName, MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
                     Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,
+                    GraphicsWorld = type == (uint)CoD5AssetTypePS3.gfx_map ? models?.GraphicsWorld : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }

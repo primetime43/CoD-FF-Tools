@@ -3596,6 +3596,13 @@ namespace Call_of_Duty_FastFile_Editor
             {
                 var geometryTab = BuildCollisionGeometryTab(geometry, zone.Data, out var selectMap);
                 sections.TabPages.Add(geometryTab);
+                var renderedMaps = ranges.Where(range => range.GraphicsWorld != null && range.Name != null)
+                    .Select(range => (World: range, Collision: geometry.FirstOrDefault(collision => collision.Name != null &&
+                        string.Equals(Path.GetFileNameWithoutExtension(collision.Name), Path.GetFileNameWithoutExtension(range.Name),
+                            StringComparison.OrdinalIgnoreCase))))
+                    .Where(pair => pair.Collision.CollisionMap.HasValue).ToArray();
+                if (renderedMaps.Length > 0)
+                    AddRenderedMapTab(sections, renderedMaps, zone.Data);
                 _getCollisionEntityMapAction = entity =>
                 {
                     if (_mapEntsData == null || !entity.TryGetOrigin(out var origin))
@@ -3646,6 +3653,46 @@ namespace Call_of_Duty_FastFile_Editor
 
             collision_Map_AssetTabPage.Controls.Add(sections);
             ThemeManager.ApplyTheme(sections);
+        }
+
+        private static void AddRenderedMapTab(TabControl sections, (WaWAssetRange World, WaWAssetRange Collision)[] worlds, byte[] zone)
+        {
+            var tab = new TabPage("Rendered Map");
+            sections.TabPages.Add(tab);
+            sections.Selected += LoadOnSelect;
+
+            void LoadOnSelect(object? sender, TabControlEventArgs e)
+            {
+                if (e.TabPage != tab)
+                    return;
+                sections.Selected -= LoadOnSelect;
+                var host = new Panel { Dock = DockStyle.Fill };
+                tab.Controls.Add(host);
+                ShowWorld(0);
+                if (worlds.Length == 1)
+                    return;
+
+                var maps = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Rendered map" };
+                foreach (var world in worlds)
+                    maps.Items.Add(world.World.Name!);
+                maps.SelectedIndex = 0;
+                maps.SelectedIndexChanged += (_, _) => ShowWorld(maps.SelectedIndex);
+                tab.Controls.Add(maps);
+                ThemeManager.ApplyTheme(maps);
+
+                void ShowWorld(int index)
+                {
+                    if (index < 0)
+                        return;
+                    if (host.Controls.Count > 0)
+                        host.Controls[0].Dispose();
+                    var pair = worlds[index];
+                    var preview = new WaWGraphicsWorldPreview(pair.World.GraphicsWorld!, pair.Collision.CollisionMap.GetValueOrDefault(), zone)
+                    { Dock = DockStyle.Fill };
+                    host.Controls.Add(preview);
+                    ThemeManager.ApplyTheme(preview);
+                }
+            }
         }
 
         private static TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone,

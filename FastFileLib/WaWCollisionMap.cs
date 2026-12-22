@@ -86,6 +86,27 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
         return assignments;
     }
 
+    public (Vector3 Min, Vector3 Max)? ReadDryMeshBounds(ReadOnlySpan<byte> zone)
+    {
+        if (!TryReadGeometry(zone, out var vertices, out var indices, out _))
+            return null;
+        var materials = ReadMaterials(zone);
+        int[] assignments = ReadTriangleMaterialIndices(zone);
+        Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+        for (int i = 0; i < indices.Length; i++)
+        {
+            int material = i / 3 < assignments.Length ? assignments[i / 3] : -1;
+            if (((uint)material < (uint)materials.Length && materials[material].IsWater) || indices[i] >= vertices.Length)
+                continue;
+            Vector3 point = vertices[indices[i]];
+            if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z))
+                continue;
+            min = Vector3.Min(min, point);
+            max = Vector3.Max(max, point);
+        }
+        return float.IsFinite(min.X) ? (min, max) : null;
+    }
+
     public bool TryReadGeometry(ReadOnlySpan<byte> zone, out Vector3[] vertices, out ushort[] indices,
         out (Vector3 Minimum, Vector3 Maximum)[] brushes)
     {

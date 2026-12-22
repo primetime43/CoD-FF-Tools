@@ -5,7 +5,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool GraphicsWorld()
     {
         if (!Take(0x330, out int world) || !Strings(world, [0, 4]) ||
-            !WorldArray(world + 0x14, Word(world + 0x10), 2, 2) ||
+            !WorldArray(world + 0x14, Word(world + 0x10), 2, out int indices, 2) ||
             !WorldArray(world + 0x2C, Word(world + 0x28), 4) ||
             !ImagePointer(Word(world + 0x30)) || !XString(Word(world + 0x38)))
             return false;
@@ -17,7 +17,7 @@ internal ref partial struct WaWPs3AssetReader
 
         // The header interleaves serialized arrays with runtime-only visibility buffers.
         // Runtime allocations in block 1 use neither packed bytes nor block 4 space.
-        return WorldImages(world + 0x108, Word(world + 0x104), 0x10, 0x0C) &&
+        if (!(WorldImages(world + 0x108, Word(world + 0x104), 0x10, 0x0C) &&
             WorldArray(world + 0x114, Word(world + 0x110), 0x20) &&
             PackedOrArray(world + 0x11C, Word(world + 8), 0x14, 4) &&
             WorldArray(world + 0x120, Word(world + 0x0C), 2, 2) &&
@@ -26,17 +26,27 @@ internal ref partial struct WaWPs3AssetReader
             WorldLightGrid(world + 0x138) &&
             WorldArray(world + 0x17C, Word(world + 0x178), 0x38) &&
             WorldMaterials(world + 0x1A0, Word(world + 0x19C), 8, 0) &&
-            WorldArray(world + 0x40, Word(world + 0x3C), 0x10, 16) &&
+            WorldArray(world + 0x40, Word(world + 0x3C), 0x10, out int positions, 16)))
+            return false;
+
+        int layer = Word(world + 0x50) == 0 ? -1 : _file;
+        if (!(
             (Word(world + 0x50) == 0 || TakeBytes(Word(world + 0x4C))) &&
             MaterialPointer(Word(world + 0x1A8)) && MaterialPointer(Word(world + 0x1AC)) &&
             ImagePointer(Word(world + 0x244)) &&
-            WorldShadowGeometry(world) && WorldLightRegions(world) && WorldDrawData(world) &&
+            WorldShadowGeometry(world) && WorldLightRegions(world) && WorldDrawData(world, out var surfaces, out var models) &&
             WorldArray(world + 0x304, Word(world + 0x300), 0x18) &&
             WorldArray(world + 0x30C, Word(world + 0x308), 0x0C) &&
             WorldArray(world + 0x314, Word(world + 0x310), 4) &&
             WorldArray(world + 0x320, Word(world + 0x31C) & ~15U, 1) &&
             WorldArray(world + 0x328, Word(world + 0x324) & ~15U, 1) &&
-            MaterialPointer(Word(world + 0x32C));
+            MaterialPointer(Word(world + 0x32C))))
+            return false;
+
+        if (_models != null)
+            _models.GraphicsWorld = new WaWGraphicsWorld(positions, positions < 0 ? 0 : (int)Word(world + 0x3C),
+                layer, layer < 0 ? 0 : (int)Word(world + 0x4C), indices, indices < 0 ? 0 : (int)Word(world + 0x10), surfaces, models);
+        return true;
     }
 
     private bool WorldCells(int pointerField, uint count, int depth)
@@ -125,27 +135,46 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool WorldDrawData(int world)
+    private bool WorldDrawData(int world, out WaWWorldSurface[] surfaces, out WaWWorldModel[] models)
     {
+        surfaces = [];
+        models = [];
         int draw = world + 0x26C;
         if (!WorldArray(draw + 0x44, Word(draw + 4), 2, 2) ||
             !WorldArray(draw + 0x48, Word(draw), 0x1C) ||
-            !WorldMaterials(draw + 0x4C, Word(world + 0x20), 0x38, 0x18) ||
+            !WorldMaterials(draw + 0x4C, Word(world + 0x20), 0x38, 0x18, out surfaces) ||
             !WorldArray(draw + 0x50, Word(world + 0x100), 0x20))
             return false;
 
         if (Word(draw + 0x54) == 0)
             return true;
-        if (!Array(Word(draw), 0x3C, out int instance, out int end))
+        int blockStart = (_block + 3) & ~3;
+        if (!Array(Word(draw), 0x3C, out int start, out int end))
             return false;
-        for (; instance < end; instance += 0x3C)
-            if (!ModelPointer(Word(instance + 0x20)))
+        if (_models != null)
+            models = new WaWWorldModel[(end - start) / 0x3C];
+        for (int instance = start; instance < end; instance += 0x3C)
+        {
+            if (!ModelPointer(Word(instance + 0x20), out var model))
                 return false;
+            if (_models != null)
+            {
+                models[(instance - start) / 0x3C] = new WaWWorldModel(instance, model);
+                if (model != null)
+                    _models.ModelAliases[WaWModelReadContext.Block4Pointer(blockStart + instance - start + 0x20)] = model;
+            }
+        }
         return true;
     }
 
     private bool WorldArray(int pointerField, uint count, int stride, int alignment = 4) =>
-        Word(pointerField) == 0 || Array(count, stride, out _, out _, alignment);
+        WorldArray(pointerField, count, stride, out _, alignment);
+
+    private bool WorldArray(int pointerField, uint count, int stride, out int offset, int alignment = 4)
+    {
+        offset = -1;
+        return Word(pointerField) == 0 || Array(count, stride, out offset, out _, alignment);
+    }
 
     private bool WorldImages(int pointerField, uint count, int stride, int imageField, int secondImageField = -1)
     {
@@ -160,15 +189,32 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool WorldMaterials(int pointerField, uint count, int stride, int materialField)
+    private bool WorldMaterials(int pointerField, uint count, int stride, int materialField) =>
+        WorldMaterials(pointerField, count, stride, materialField, out _);
+
+    private bool WorldMaterials(int pointerField, uint count, int stride, int materialField, out WaWWorldSurface[] surfaces)
     {
+        surfaces = [];
         if (Word(pointerField) == 0)
             return true;
-        if (!Array(count, stride, out int record, out int end))
+        int blockStart = (_block + 3) & ~3;
+        if (!Array(count, stride, out int start, out int end))
             return false;
-        for (; record < end; record += stride)
-            if (!MaterialPointer(Word(record + materialField)))
+        if (_models != null && stride == 0x38)
+            surfaces = new WaWWorldSurface[count];
+        for (int record = start; record < end; record += stride)
+        {
+            uint pointer = Word(record + materialField);
+            if (!MaterialPointer(pointer, out var material))
                 return false;
+            if (_models != null && (material.Name != null || material.ColorImage != null))
+                _models.Materials[WaWModelReadContext.Block4Pointer(blockStart + record - start + materialField)] = material;
+            if (surfaces.Length != 0)
+            {
+                surfaces[(record - start) / stride] = new WaWWorldSurface(Word(record), Word(record + 4), Word(record + 8),
+                    HalfWord(record + 0x0C), Word(record + 0x10), HalfWord(record + 0x0E), material with { Pointer = pointer });
+            }
+        }
         return true;
     }
 

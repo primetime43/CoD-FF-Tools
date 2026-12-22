@@ -61,6 +61,9 @@
     <Compile Update="UI\TechSetViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\WaWGraphicsWorldPreview.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Update="UI\WaWModelViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>

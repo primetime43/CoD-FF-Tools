@@ -310,7 +310,11 @@ Drag the marker in the current view plane. Use **Top (XY)** to preserve height o
 | `mp_kneedeep.ff` | `0x2D2A823` | `0x2D2A82F` | 245,202 | 2,345 |
 | `nazi_zombie_factory.ff` | `0x5986C5A` | `0x5986C66` | 281,187 | 2,398 |
 
-A textured world view uses the `gfx_map` draw surfaces, vertex layer data, and material images. Makin Day’s graphics world contains 247 image headers with payload in the trailing stream and four with no payload.
+**Collision Map → Rendered Map** uses the matching `gfx_map` for textured terrain and buildings. **Props** adds the placed XModels at their lowest stored LOD. **Geometry** shows the collision mesh. **Fit** frames the dry collision bounds. The rendered preview uses color maps with simple lighting and skips the sky, dynamic water, and shadow-caster passes.
+
+The `0x38`-byte draw surfaces use the layer byte offset at `+0x00`, position batch base at `+0x04`, first vertex and vertex count at `+0x08` and `+0x0C`, and triangle count and first index at `+0x0E` and `+0x10`. The 16-bit indices are relative to the position batch. Adjacent batches give the layer stride. The big-endian float UV pair starts at layer record `+0x04`. The material pointer is at surface `+0x18`.
+
+The `0x3C`-byte prop draw record stores its origin at `+0x04`, three signed 11/11/10-bit axes at `+0x10`, scale at `+0x1C`, and XModel pointer at `+0x20`.
 
 #### PS3 XModel
 

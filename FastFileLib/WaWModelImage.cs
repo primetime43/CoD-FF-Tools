@@ -149,12 +149,58 @@ public sealed class WaWModelImage
         ((first >> shift & 255) * a + (second >> shift & 255) * b) / (a + b);
 }
 
-public sealed class WaWModelTexture(int width, int height, int[] pixels)
+public sealed class WaWModelTexture
 {
-    public int Sample(Vector2 uv)
+    private readonly Mip[] _mips;
+    private readonly Vector2 _size;
+
+    internal WaWModelTexture(int width, int height, int[] pixels)
     {
-        int x = Math.Min(width - 1, (int)((uv.X - MathF.Floor(uv.X)) * width));
-        int y = Math.Min(height - 1, (int)((uv.Y - MathF.Floor(uv.Y)) * height));
-        return pixels[y * width + x];
+        _size = new Vector2(width, height);
+        var levels = new List<Mip> { new(width, height, pixels) };
+        while (width > 1 || height > 1)
+        {
+            int nextWidth = (width + 1) / 2;
+            int nextHeight = (height + 1) / 2;
+            var reduced = new int[nextWidth * nextHeight];
+            for (int y = 0; y < nextHeight; y++)
+            {
+                int top = (2 * y) * width, bottom = Math.Min(2 * y + 1, height - 1) * width;
+                for (int x = 0; x < nextWidth; x++)
+                {
+                    int left = 2 * x, right = Math.Min(left + 1, width - 1);
+                    int a = pixels[top + left], b = pixels[top + right];
+                    int c = pixels[bottom + left], d = pixels[bottom + right];
+                    int Channel(int shift) => ((a >> shift & 255) + (b >> shift & 255) +
+                        (c >> shift & 255) + (d >> shift & 255)) / 4;
+                    reduced[y * nextWidth + x] = Channel(24) << 24 | Channel(16) << 16 | Channel(8) << 8 | Channel(0);
+                }
+            }
+            width = nextWidth;
+            height = nextHeight;
+            pixels = reduced;
+            levels.Add(new Mip(width, height, pixels));
+        }
+        _mips = levels.ToArray();
+    }
+
+    public int Sample(Vector2 uv) => _mips[0].Sample(uv);
+
+    public Mip ForFootprint(Vector2 dx, Vector2 dy)
+    {
+        float footprintSquared = MathF.Max((dx * _size).LengthSquared(), (dy * _size).LengthSquared());
+        int level = footprintSquared > 1 && float.IsFinite(footprintSquared)
+            ? Math.Min(_mips.Length - 1, (int)(MathF.Log2(footprintSquared) / 2)) : 0;
+        return _mips[level];
+    }
+
+    public readonly struct Mip(int width, int height, int[] pixels)
+    {
+        public int Sample(Vector2 uv)
+        {
+            int x = Math.Min(width - 1, (int)((uv.X - MathF.Floor(uv.X)) * width));
+            int y = Math.Min(height - 1, (int)((uv.Y - MathF.Floor(uv.Y)) * height));
+            return pixels[y * width + x];
+        }
     }
 }

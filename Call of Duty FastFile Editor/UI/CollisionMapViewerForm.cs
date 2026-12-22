@@ -214,18 +214,20 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private Action<Vector3>? _moveEntity;
         private (Point Mouse, Vector3 Position)? _entityDragStart;
         private readonly WaWModelBone[] _bones;
+        private readonly (Vector3 Min, Vector3 Max)? _focusBounds;
         private bool _showSkeleton;
         private ModelTextureMapping? _textures;
 
         public event EventHandler? OrbitChanged;
 
         public CollisionPreview(Vector3[] vertices, int[] indices, (Vector3 Minimum, Vector3 Maximum)[] brushes,
-            WaWModelBone[]? bones = null)
+            WaWModelBone[]? bones = null, (Vector3 Min, Vector3 Max)? focusBounds = null)
         {
             _vertices = vertices;
             _indices = indices;
             _brushes = brushes;
             _bones = bones ?? [];
+            _focusBounds = focusBounds;
             _surface = new CollisionSurfaceRenderer(vertices.Length);
             _projected = new Vector3[vertices.Length];
             _projectedBrushes = new (Vector2, Vector2)[brushes.Length];
@@ -295,12 +297,26 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     max = Vector2.Max(max, projected);
                 }
             }
+            float focusDepth = hasMesh ? _meshDepth : _brushDepth;
+            if (_focusBounds is { } bounds)
+            {
+                min = new Vector2(float.PositiveInfinity);
+                max = new Vector2(float.NegativeInfinity);
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    var point = Plane(Project(new Vector3((corner & 1) == 0 ? bounds.Min.X : bounds.Max.X,
+                        (corner & 2) == 0 ? bounds.Min.Y : bounds.Max.Y, (corner & 4) == 0 ? bounds.Min.Z : bounds.Max.Z)));
+                    min = Vector2.Min(min, point);
+                    max = Vector2.Max(max, point);
+                }
+                focusDepth = Project(bounds.Min / 2 + bounds.Max / 2).Z;
+            }
             Vector2 size = max - min;
             if (IsFinite(size))
             {
                 _center = min / 2 + max / 2;
                 _extent = Vector2.Max(size, Vector2.One);
-                _pivotDepth = hasMesh ? _meshDepth : _brushDepth;
+                _pivotDepth = focusDepth;
             }
             _zoom = 1;
             _pan = Vector2.Zero;

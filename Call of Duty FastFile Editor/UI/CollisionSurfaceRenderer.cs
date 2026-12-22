@@ -110,11 +110,13 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             : Color.FromArgb(materialColor.R * intensity / 200, materialColor.G * intensity / 200,
                 materialColor.B * intensity / 200).ToArgb();
         Vector2 uv0 = default, uv1 = default, uv2 = default;
+        WaWModelTexture.Mip mip = default;
         if (texture != null && coordinates != null)
         {
             uv0 = coordinates[first];
             uv1 = coordinates[second] - uv0;
             uv2 = coordinates[third] - uv0;
+            mip = texture.ForFootprint((ac.Y * uv1 - ab.Y * uv2) / area, (ab.X * uv2 - ac.X * uv1) / area);
         }
 
         // Interpolate depth with barycentric coordinates at each pixel center.
@@ -133,9 +135,9 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                 float z = a.Z + u * ab.Z + v * ac.Z;
                 if (z > _depth[pixel])
                 {
-                    if (texture != null)
+                    if (texture != null && coordinates != null)
                     {
-                        int texel = texture.Sample(uv0 + u * uv1 + v * uv2);
+                        int texel = mip.Sample(uv0 + u * uv1 + v * uv2);
                         if ((uint)texel >> 24 < 128)
                             continue;
                         color = unchecked((int)0xFF000000) | ((texel >> 16 & 255) * intensity / 200 << 16) |
