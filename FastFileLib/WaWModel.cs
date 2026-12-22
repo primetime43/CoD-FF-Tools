@@ -84,6 +84,8 @@ public sealed class WaWModel
 
     public int BoneCount { get; }
     public int RootCount { get; }
+    internal string? AssetName { get; init; }
+    internal uint AssetNamePointer { get; init; }
     internal int BoneNameOffset { get; }
     internal int ParentOffset { get; }
     internal int BonePoseOffset { get; }
@@ -139,6 +141,7 @@ internal sealed class WaWModelReadContext
     public readonly Dictionary<uint, WaWModelMaterial> Materials = new();
     public readonly Dictionary<uint, WaWModelImage> Images = new();
     public readonly Dictionary<uint, WaWModel> ModelAliases = new();
+    public readonly Dictionary<uint, WaWEffectReference> EffectVisualSlots = new();
     private readonly List<(int Stream, int Offset, WaWModelImage Image)> _streamedImages = new();
     private readonly long[] _streamSizes = new long[2];
     public WaWModelImage? Image { get; set; }
@@ -148,6 +151,7 @@ internal sealed class WaWModelReadContext
     public WaWNavigationGraph? Navigation { get; set; }
     public WaWPrimaryLight[]? PrimaryLights { get; set; }
     public WaWLightDefinition? LightDefinition { get; set; }
+    public WaWEffect? Effect { get; set; }
 
     public void Register(WaWModelBufferKind kind, int blockOffset, int fileOffset, int count)
     {

@@ -52,7 +52,7 @@ internal ref partial struct WaWPs3AssetReader
             CoD5AssetTypePS3.physconstraints => reader.PhysicsConstraints(),
             CoD5AssetTypePS3.menufile => reader.MenuList(),
             CoD5AssetTypePS3.menu => reader.StandaloneMenu(),
-            CoD5AssetTypePS3.fx => reader.Effect(),
+            CoD5AssetTypePS3.fx => reader.Effect(collect: models != null),
             CoD5AssetTypePS3.impactfx => reader.ImpactEffects(),
             CoD5AssetTypePS3.xanim => reader.Animation(),
             CoD5AssetTypePS3.sound => reader.Sound(),
@@ -284,23 +284,51 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool Effect()
+    private bool Effect(bool collect = false)
     {
         if (!Take(0x24, out int header) || !XString(Word(header)))
             return false;
+
+        uint looping = Word(header + 0x10);
+        uint oneShot = Word(header + 0x14);
+        uint emission = Word(header + 0x18);
+        ulong count = (ulong)looping + oneShot + emission;
         if (Word(header + 0x20) == 0)
+        {
+            if (collect)
+                _models!.Effect = new WaWEffect(0, 0, 0, []);
             return true;
-        ulong count = (ulong)Word(header + 0x10) + Word(header + 0x14) + Word(header + 0x18);
+        }
+        int blockStart = (_block + 3) & ~3;
         if (count > uint.MaxValue || !Array((uint)count, FxElementSize, out int elements, out int end))
             return false;
+        List<WaWEffectElement>? records = collect ? new((int)count) : null;
         for (int element = elements; element < end; element += FxElementSize)
         {
+            List<WaWEffectReference>? references = collect ? [] : null;
             if (Word(element + 0xB8) != 0 && !Array((uint)_zone[element + 0xB6] + 1, 0x60, out _, out _) ||
                 Word(element + 0xBC) != 0 && !Array((uint)_zone[element + 0xB7] + 1, 0x30, out _, out _) ||
-                !EffectVisuals(element) || !Strings(element, [0xDC, 0xE0, 0xE4]) ||
+                !EffectVisuals(element, blockStart + element - elements, references) ||
+                !EffectString(element + 0xDC, WaWEffectReferenceKind.Effect, "Child at +0xDC", references) ||
+                !EffectString(element + 0xE0, WaWEffectReferenceKind.Effect, "Child at +0xE0", references) ||
+                !EffectString(element + 0xE4, WaWEffectReferenceKind.Effect, "Child at +0xE4", references) ||
                 (Word(element + 0xF8) != 0 && !EffectTrail()))
                 return false;
+
+            if (records != null)
+            {
+                int index = records.Count;
+                var group = index < looping ? WaWEffectElementGroup.Looping :
+                    (uint)index < (ulong)looping + oneShot ? WaWEffectElementGroup.OneShot : WaWEffectElementGroup.Emission;
+                records.Add(new WaWEffectElement(index, element, group, _zone[element + 0xB4], _zone[element + 0xB5],
+                    Word(element), new WaWEffectTimeRange((int)Word(element + 0x28), (int)Word(element + 0x2C)),
+                    new WaWEffectTimeRange((int)Word(element + 0x30), (int)Word(element + 0x34)),
+                    group == WaWEffectElementGroup.Looping ? (int)Word(element + 4) : null,
+                    group == WaWEffectElementGroup.Looping ? (int)Word(element + 8) : null, references!.AsReadOnly()));
+            }
         }
+        if (records != null)
+            _models!.Effect = new WaWEffect((int)looping, (int)oneShot, (int)emission, records.AsReadOnly());
         return true;
     }
 
@@ -322,30 +350,76 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool EffectVisuals(int element)
+    private bool EffectVisuals(int element, int elementBlock, List<WaWEffectReference>? references)
     {
         uint pointer = Word(element + 0xC0);
         byte type = _zone[element + 0xB4];
         uint count = _zone[element + 0xB5];
         if (type != 10 && count <= 1)
-            return EffectVisual(type, pointer);
+            return EffectVisual(type, element + 0xC0, elementBlock + 0xC0, "Visual 1", count == 0 ? null : references);
         if (pointer == 0)
             return true;
+        int blockStart = (_block + 3) & ~3;
         if (!Array(count, type == 10 ? 8 : 4, out int visuals, out int end))
             return false;
         for (int visual = visuals; visual < end; visual += 4)
-            if (!EffectVisual(type, Word(visual)))
+        {
+            int index = (visual - visuals) / 4;
+            string slot = references == null ? "" : type == 10
+                ? $"Decal {index / 2 + 1}, material {index % 2 + 1}"
+                : $"Visual {index + 1}";
+            if (!EffectVisual(type, visual, blockStart + visual - visuals, slot, references))
                 return false;
+        }
         return true;
     }
 
-    private bool EffectVisual(byte type, uint pointer) => type switch
+    private bool EffectVisual(byte type, int field, int blockOffset, string slot, List<WaWEffectReference>? references)
     {
-        6 => ModelPointer(pointer),
-        7 or 8 => true,
-        9 or 11 => XString(pointer),
-        _ => MaterialPointer(pointer)
-    };
+        uint pointer = Word(field);
+        switch (type)
+        {
+            case 6:
+                if (!ModelPointer(pointer, out var model))
+                    return false;
+                RecordEffectVisual(new WaWEffectReference(slot, field, WaWEffectReferenceKind.Model, pointer, model?.AssetName)
+                    { NamePointer = model?.AssetNamePointer ?? 0 }, blockOffset, references);
+                return true;
+            case 7 or 8:
+                return true;
+            case 9:
+                return EffectString(field, WaWEffectReferenceKind.SoundAlias, slot, references, includeEmpty: true);
+            case 11:
+                return EffectString(field, WaWEffectReferenceKind.Effect, slot, references, includeEmpty: true);
+            default:
+                int body = _file;
+                if (!MaterialPointer(pointer, out var material))
+                    return false;
+                RecordEffectVisual(new WaWEffectReference(slot, field, WaWEffectReferenceKind.Material, pointer, material.Name)
+                    { NamePointer = pointer >= Insert ? Word(body) : 0 }, blockOffset, references);
+                return true;
+        }
+    }
+
+    private void RecordEffectVisual(WaWEffectReference reference, int blockOffset, List<WaWEffectReference>? references)
+    {
+        references?.Add(reference);
+        if (_models != null && reference.Pointer != 0)
+            _models.EffectVisualSlots[WaWModelReadContext.Block4Pointer(blockOffset)] = reference;
+    }
+
+    private bool EffectString(int field, WaWEffectReferenceKind kind, string slot,
+        List<WaWEffectReference>? references, bool includeEmpty = false)
+    {
+        uint pointer = Word(field);
+        int nameIndex = _strings.Count;
+        if (!XString(pointer))
+            return false;
+        if (references != null && (includeEmpty || pointer != 0))
+            references.Add(new WaWEffectReference(slot, field, kind, pointer,
+                _strings.Count > nameIndex ? ReadModelString(nameIndex) : null));
+        return true;
+    }
 
     private bool EffectTrail()
     {

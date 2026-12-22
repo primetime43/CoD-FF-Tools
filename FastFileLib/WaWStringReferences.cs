@@ -14,6 +14,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWNavigationGraph? Navigation { get; init; }
     public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
     public WaWLightDefinition? LightDefinition { get; init; }
+    public WaWEffect? Effect { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -354,6 +355,7 @@ public sealed class WaWStringReferences
                     PrimaryLights = type == (uint)CoD5AssetTypePS3.com_map && models?.PrimaryLights is { } lights
                         ? Array.AsReadOnly(lights) : null,
                     LightDefinition = type == (uint)CoD5AssetTypePS3.lightdef ? models?.LightDefinition : null,
+                    Effect = type == (uint)CoD5AssetTypePS3.fx ? models?.Effect : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }
@@ -393,6 +395,15 @@ public sealed class WaWStringReferences
                     {
                         LightDefinition = definition with { AttenuationName = definition.AttenuationName ?? image.Name, AttenuationImage = image }
                     };
+                else if (range.Effect is { Elements.Count: > 0 } effect && models != null)
+                {
+                    var elements = effect.Elements.Select(element => element with
+                    {
+                        References = Array.AsReadOnly(element.References.Select(reference =>
+                            reference with { Name = reference.Name ?? ResolveEffectName(reference, models) }).ToArray())
+                    });
+                    assetRanges[i] = range with { Effect = effect with { Elements = Array.AsReadOnly(elements.ToArray()) } };
+                }
             }
         }
         return strings;
@@ -402,6 +413,34 @@ public sealed class WaWStringReferences
             if (value is { } text)
                 strings.Add(text.BlockOffset, (text.FileOffset, text.Length));
         }
+
+        string? ResolveEffectName(WaWEffectReference reference, WaWModelReadContext context)
+        {
+            HashSet<uint>? visited = null;
+            while (true)
+            {
+                if (reference.Name != null)
+                    return reference.Name;
+                string? name = reference.Kind switch
+                {
+                    WaWEffectReferenceKind.Material => context.Materials.GetValueOrDefault(reference.Pointer).Name
+                        ?? ReadEffectString(reference.NamePointer),
+                    WaWEffectReferenceKind.Model => context.ModelAliases.TryGetValue(reference.Pointer, out var model)
+                        ? model.AssetName ?? ReadEffectString(model.AssetNamePointer)
+                        : ReadEffectString(reference.NamePointer),
+                    _ => ReadEffectString(reference.Pointer)
+                };
+                if (name != null)
+                    return name;
+                if (!context.EffectVisualSlots.TryGetValue(reference.Pointer, out var slot) ||
+                    slot.Kind != reference.Kind || !(visited ??= []).Add(reference.Pointer))
+                    return null;
+                reference = slot;
+            }
+        }
+
+        string? ReadEffectString(uint pointer) => TryGetStringLocation(strings, pointer, out var name)
+            ? Encoding.Latin1.GetString(zone, name.Offset, name.Length) : null;
     }
 
     private static void ResolveCollisionMapEntities(List<WaWAssetRange> ranges)

@@ -27,6 +27,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Model(bool collect = false)
     {
+        int nameIndex = _strings.Count;
         if (!Take(0xD4, out int model) || !XString(Word(model)))
             return false;
 
@@ -88,7 +89,11 @@ internal ref partial struct WaWPs3AssetReader
                 if (count != 0 && first + count <= surfaceData.Length)
                     lods.Add(new WaWModelLod(i, BitConverter.UInt32BitsToSingle(Word(lod)), first, count));
             }
-            _models!.Model = new WaWModel((int)bones, (int)roots, boneNames, parents, bonePose, surfaceData, materialData, lods);
+            _models!.Model = new WaWModel((int)bones, (int)roots, boneNames, parents, bonePose, surfaceData, materialData, lods)
+            {
+                AssetName = Word(model) == Inline ? ReadModelString(nameIndex) : null,
+                AssetNamePointer = Word(model)
+            };
         }
         return (Word(model + 0x88) == 0 || Array(Word(model + 0x8C), 0x24, out _, out _)) &&
             (Word(model + 0x94) == 0 || Array(bones, 0x28, out _, out _)) &&

@@ -185,7 +185,8 @@ namespace Call_of_Duty_FastFile_Editor
             this.DragDrop += MainWindowForm_DragDrop;
 
             // Asset pool search filter
-            mainTabControl.Selected += XModelsTabSelected;
+            mainTabControl.Selected += AssetTabSelected;
+            mainTabControl.ShowToolTips = true;
             InitializeAssetPoolFilters();
             assetPoolListView.DoubleClick += (_, _) => ViewSelectedAsset();
             assetPoolListView.KeyDown += (_, e) =>
@@ -882,7 +883,7 @@ namespace Call_of_Duty_FastFile_Editor
                     mainTabControl.TabPages.Remove(tagsTabPage);
                 }
             }
-            PopulateXModelsTab();
+            PopulateAssetTabs();
         }
 
         /// <summary>
@@ -5495,6 +5496,11 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.Tag = range;
                             lvi.ToolTipText = "Double-click or press Enter to view the XModel.";
                         }
+                        else if (range.Effect != null)
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = $"{lvi.ToolTipText}\nDouble-click or press Enter to inspect the effect.".TrimStart();
+                        }
                     }
                 }
                 else if (hasWaWRangeVerification && i == verifiedRanges.Count)
@@ -5541,13 +5547,18 @@ namespace Call_of_Duty_FastFile_Editor
 
         private bool ViewSelectedAsset()
         {
-            if (assetPoolListView.SelectedItems.Count != 1 ||
-                assetPoolListView.SelectedItems[0].Tag is not WaWAssetRange range ||
-                _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
+            return assetPoolListView.SelectedItems.Count == 1 && OpenAssetInspector(assetPoolListView.SelectedItems[0]);
+        }
+
+        private bool OpenAssetInspector(ListViewItem row)
+        {
+            if (row.Tag is not WaWAssetRange range || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
                 return false;
 
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone) :
-                range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) : null;
+                range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
+                range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Tag)
+                    .OfType<WaWAssetRange>().Where(asset => asset.Effect != null)) : null;
             if (viewer == null)
                 return false;
             viewer.ShowDialog(this);
@@ -5709,7 +5720,7 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.Items.Clear();
             assetPoolListView.Columns.Clear();
             _allAssetPoolItems.Clear();
-            ClearXModelsTab();
+            ClearAssetTabs();
             ResetAssetPoolFilters();
             tagsListView.Items.Clear();
             tagsListView.Columns.Clear();

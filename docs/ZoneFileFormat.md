@@ -354,6 +354,25 @@ Use the type dropdown in **Asset Pool** to narrow the inventory to one asset typ
 | `mp_kneedeep.ff` | 147 | 1,354 |
 | `nazi_zombie_factory.ff` | 311 | 2,194 |
 
+### WaW PS3 effects
+
+The `fx` asset (type `0x1C`) has a `0x24`-byte header. The name pointer is at `+0x00`, the looping, one-shot, and emission counts are at `+0x10`, `+0x14`, and `+0x18`, and the element array pointer is at `+0x20`. The array stores those groups in order, with a `0x100`-byte stride.
+
+| Element offset | Field |
+| --- | --- |
+| `+0x00` | Flags |
+| `+0x04`, `+0x08` | Loop interval in milliseconds and repeat count for looping elements |
+| `+0x28`, `+0x30` | Spawn delay and lifetime as signed 32-bit base and amplitude pairs in milliseconds |
+| `+0xB4`, `+0xB5` | Visual type and count |
+| `+0xB6`–`+0xBC` | Velocity and appearance sample interval counts and pointers. An inline array contains one more sample than its interval count, at strides `0x60` and `0x30`. |
+| `+0xC0` | Visual union. One direct pointer or an array for multiple visuals. Decal type 10 uses an array of two material pointers per visual. Type 6 uses models, types 7–8 have no visual asset, and types 9 and 11 use sound-alias and child-effect names. Other types use materials. |
+| `+0xDC`, `+0xE0`, `+0xE4` | Child-effect names stored as XStrings |
+| `+0xF8` | Trail data pointer |
+
+Packed model and material references can target a scalar visual slot or an array entry in block 4. The reader tracks those slots while walking effects.
+
+Open an effect from the Effects tab or Asset Pool to inspect emitters and references. Named references use a leading comma and open a local definition by full asset name when available. The inspector shows the stored pointer when a reference name cannot be resolved.
+
 ### WaW console TechSets
 
 | Platform | Fixed header size | Technique pointers |

@@ -5,8 +5,7 @@ namespace Call_of_Duty_FastFile_Editor;
 
 public partial class MainWindowForm
 {
-    private TabPage? _xModelsTab;
-    private Action? _activateXModels;
+    private readonly Dictionary<TabPage, Action?> _assetTabs = new();
     private readonly ComboBox _assetPoolTypeFilter = new()
     {
         DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, DropDownWidth = 210, AccessibleName = "Asset type"
@@ -60,54 +59,147 @@ public partial class MainWindowForm
     {
         "col_map_mp" => "Collision Maps (MP)",
         "col_map_sp" => "Collision Maps (SP)",
+        "col_map" => "Collision Map",
         "com_map" => "Common World",
         "fx" => "Effects",
         "game_map_mp" => "Game World (MP)",
         "game_map_sp" => "Game World (SP)",
         "gfx_map" => "Graphics World",
+        "image" => "Images",
+        "impactfx" => "Impact Effects",
         "lightdef" => "Light Definitions",
+        "localize" => "Localize",
         "map_ents" => "Map Entities",
+        "material" => "Materials",
+        "menu" => "Menu Definitions",
+        "menufile" => "Menus",
         "physpreset" => "Physics Presets",
+        "physconstraints" => "Physics Constraints",
         "rawfile" => "Raw Files",
         "sound" => "Sounds",
+        "snddriverglobals" => "Sound Driver Globals",
+        "stringtable" => "String Tables",
+        "structureddatadef" => "Struct Data",
+        "techset" => "TechSets",
         "weapon" => "Weapons",
         "xanim" => "XAnims",
         "xmodel" => "XModels",
         _ => type
     };
 
-    private void XModelsTabSelected(object? sender, TabControlEventArgs e)
+    private void AssetTabSelected(object? sender, TabControlEventArgs e)
     {
-        if (_xModelsTab != null && e.TabPage == _xModelsTab)
+        if (e.TabPage is { } page && _assetTabs.TryGetValue(page, out var activate) && activate != null)
         {
-            var activate = _activateXModels;
-            _activateXModels = null;
-            activate?.Invoke();
+            _assetTabs[page] = null;
+            activate();
         }
     }
 
-    private void PopulateXModelsTab()
+    private void PopulateAssetTabs()
     {
-        ClearXModelsTab();
+        string? selectedType = mainTabControl.SelectedTab is { } selected && _assetTabs.ContainsKey(selected)
+            ? selected.Name : null;
+        ClearAssetTabs();
         if (_openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
             return;
 
-        var rows = _allAssetPoolItems.Where(row => string.Equals(row.SubItems[1].Text, "xmodel", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (rows.Length == 0)
-            return;
+        var types = _allAssetPoolItems.GroupBy(row => row.SubItems[1].Text, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(group => AssetTypeFilterLabel(group.Key), StringComparer.OrdinalIgnoreCase).ToArray();
+        bool hasMenuFiles = types.Any(group => string.Equals(group.Key, "menufile", StringComparison.OrdinalIgnoreCase));
+        var usedPages = new HashSet<TabPage>();
+        foreach (var group in types)
+        {
+            string type = group.Key.ToLowerInvariant();
+            var dedicated = GetDedicatedAssetTab(type, hasMenuFiles);
+            if (dedicated != null && mainTabControl.TabPages.Contains(dedicated) && usedPages.Add(dedicated))
+                continue;
 
-        _xModelsTab = CreateXModelsTab(rows, zone, out _activateXModels);
-        int animationTab = mainTabControl.TabPages.IndexOf(xAnimsTabPage);
-        int poolTab = mainTabControl.TabPages.IndexOf(assetPoolTabPage);
-        mainTabControl.TabPages.Insert(animationTab >= 0 ? animationTab + 1 : Math.Max(0, poolTab), _xModelsTab);
-        ThemeManager.ApplyTheme(_xModelsTab);
+            var rows = group.ToArray();
+            if (type == "xmodel")
+            {
+                var page = CreateXModelsTab(rows, zone, out var activate);
+                Register(page, type, activate);
+                int animationTab = mainTabControl.TabPages.IndexOf(xAnimsTabPage);
+                int poolTab = mainTabControl.TabPages.IndexOf(assetPoolTabPage);
+                mainTabControl.TabPages.Insert(animationTab >= 0 ? animationTab + 1 : poolTab, page);
+                ThemeManager.ApplyTheme(page);
+            }
+            else
+            {
+                var page = new TabPage(AssetTypeFilterLabel(group.Key));
+                Register(page, type, () => PopulateAssetListTab(page, rows, type == "fx"));
+                mainTabControl.TabPages.Add(page);
+            }
+        }
+        if (selectedType != null && mainTabControl.TabPages.ContainsKey(selectedType))
+            mainTabControl.SelectedTab = mainTabControl.TabPages[selectedType];
+
+        void Register(TabPage page, string type, Action activate)
+        {
+            page.Name = type;
+            page.ToolTipText = type;
+            _assetTabs.Add(page, activate);
+        }
     }
 
-    private void ClearXModelsTab()
+    private TabPage? GetDedicatedAssetTab(string type, bool hasMenuFiles) => type switch
     {
-        _activateXModels = null;
-        _xModelsTab?.Dispose();
-        _xModelsTab = null;
+        "rawfile" => rawFilesPage,
+        "localize" => localizeTabPage,
+        "menufile" => menuFilesTabPage,
+        "menu" when !hasMenuFiles => menuFilesTabPage,
+        "techset" => techSetsTabPage,
+        "xanim" => xAnimsTabPage,
+        "weapon" => weaponsTabPage,
+        "image" => imagesTabPage,
+        "stringtable" => stringTablesTabPage,
+        "structureddatadef" => _structDataTabPage,
+        "material" => _materialsTabPage,
+        "col_map" or "col_map_sp" or "col_map_mp" => collision_Map_AssetTabPage,
+        _ => null
+    };
+
+    private void ClearAssetTabs()
+    {
+        var pages = _assetTabs.Keys.ToArray();
+        _assetTabs.Clear();
+        foreach (var page in pages)
+            page.Dispose();
+    }
+
+    private void PopulateAssetListTab(TabPage page, ListViewItem[] rows, bool effects)
+    {
+        var list = CreateAssetList(("Name", 300));
+        if (effects)
+            list.Columns.Add("Emitters", 75);
+        list.Columns.Add("Index", 65);
+        list.Columns.Add("Pool offset", 90);
+        list.Columns.Add("Data start", 90);
+        list.Columns.Add("Data end", 90);
+        list.Columns.Add("Size", 75);
+        list.Columns.Add("Status", 235);
+        list.AccessibleName = page.Text;
+        list.DoubleClick += (_, _) => OpenSelected();
+        list.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter && OpenSelected())
+                e.SuppressKeyPress = true;
+        };
+        page.Controls.Add(CreateAssetBrowser(rows, list, source =>
+        {
+            var item = new ListViewItem(source.SubItems[6].Text) { Tag = source, ToolTipText = source.ToolTipText };
+            if (effects)
+                item.SubItems.Add(source.Tag is WaWAssetRange { Effect: { } effect } range && range.Name?.StartsWith(',') != true
+                    ? effect.Elements.Count.ToString("N0") : "—");
+            foreach (int index in new[] { 0, 2, 3, 4, 5, 7 })
+                item.SubItems.Add(source.SubItems[index].Text);
+            return item;
+        }));
+        ThemeManager.ApplyTheme(page);
+
+        bool OpenSelected() => list.SelectedItems.Count == 1 &&
+            list.SelectedItems[0].Tag is ListViewItem source && OpenAssetInspector(source);
     }
 
     private static TabPage CreateXModelsTab(ListViewItem[] rows, byte[] zone, out Action activate)
