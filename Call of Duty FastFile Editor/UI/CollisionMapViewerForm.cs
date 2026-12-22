@@ -190,6 +190,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private Color[] _triangleColors = [];
         private readonly (Vector3 Minimum, Vector3 Maximum)[] _brushes;
         private readonly CollisionSurfaceRenderer _surface;
+        private readonly System.Windows.Forms.Timer? _cameraSettleTimer;
+        private CollisionSurfaceRenderer? _interactiveSurface;
         private readonly Vector3[] _projected;
         private readonly (Vector2 Minimum, Vector2 Maximum)[] _projectedBrushes;
         private (Vector2 Minimum, Vector2 Maximum) _meshBounds;
@@ -200,6 +202,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private Vector2 _pan;
         private Point _dragPoint;
         private MouseButtons _dragButton;
+        private bool _cameraDragging;
+        private bool _projectionDirty;
         private SurfaceMode _surfaceMode;
         private float _yaw;
         private float _pitch;
@@ -223,7 +227,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public event EventHandler? OrbitChanged;
 
         public CollisionPreview(Vector3[] vertices, int[] indices, (Vector3 Minimum, Vector3 Maximum)[] brushes,
-            WaWModelBone[]? bones = null, (Vector3 Min, Vector3 Max)? focusBounds = null)
+            WaWModelBone[]? bones = null, (Vector3 Min, Vector3 Max)? focusBounds = null, bool interactiveRendering = false)
         {
             _vertices = vertices;
             _indices = indices;
@@ -233,6 +237,15 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _surface = new CollisionSurfaceRenderer(vertices.Length);
             _projected = new Vector3[vertices.Length];
             _projectedBrushes = new (Vector2, Vector2)[brushes.Length];
+            if (interactiveRendering)
+            {
+                _cameraSettleTimer = new System.Windows.Forms.Timer { Interval = 120 };
+                _cameraSettleTimer.Tick += (_, _) =>
+                {
+                    _cameraSettleTimer.Stop();
+                    Invalidate();
+                };
+            }
             DoubleBuffered = true;
             ResizeRedraw = true;
             TabStop = true;
@@ -275,7 +288,6 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             _indices = indices;
             _triangleColors = colors;
-            UpdateMeshBounds();
             Fit();
         }
 
@@ -284,6 +296,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Vector2 min = new(float.PositiveInfinity);
             Vector2 max = new(float.NegativeInfinity);
             bool hasMesh = _surfaceMode != SurfaceMode.Hidden && _indices.Length > 0;
+            if (_focusBounds == null)
+            {
+                UpdateProjectedGeometry();
+                if (hasMesh)
+                    UpdateMeshBounds();
+            }
             if (hasMesh)
             {
                 min = _meshBounds.Minimum;
@@ -355,13 +373,21 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _right = new Vector3(-sinYaw, cosYaw, 0);
             _down = new Vector3(cosYaw * sinPitch, sinYaw * sinPitch, -cosPitch);
             _depth = new Vector3(cosYaw * cosPitch, sinYaw * cosPitch, sinPitch);
+            _projectionDirty = true;
+            _surface.InvalidateProjection();
+            _interactiveSurface?.InvalidateProjection();
+        }
 
+        private void UpdateProjectedGeometry()
+        {
+            if (!_projectionDirty)
+                return;
+            _projectionDirty = false;
             var min = new Vector2(float.PositiveInfinity);
             var max = new Vector2(float.NegativeInfinity);
             float near = float.NegativeInfinity, far = float.PositiveInfinity;
             for (int i = 0; i < _vertices.Length; i++)
                 _projected[i] = Project(_vertices[i]);
-            UpdateMeshBounds();
 
             for (int i = 0; i < _brushes.Length; i++)
             {
@@ -390,7 +416,6 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
             _brushBounds = (min, max);
             _brushDepth = near >= far ? near / 2 + far / 2 : 0;
-            _surface.InvalidateProjection();
 
             void Include(Vector2 point)
             {
@@ -426,6 +451,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private float ViewScale => Math.Min(Math.Max(1, Width - 32) / _extent.X,
             Math.Max(1, Height - 32) / _extent.Y) * _zoom;
 
+        private bool UseInteractiveResolution => _cameraSettleTimer != null && (_cameraDragging || _cameraSettleTimer.Enabled);
+
         protected override void OnPaintBackground(PaintEventArgs e) => e.Graphics.Clear(CollisionSurfaceRenderer.Background);
 
         protected override void OnPaint(PaintEventArgs e)
@@ -440,12 +467,17 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
             Vector2 origin = new Vector2(Width, Height) / 2 + _pan;
             float scale = ViewScale;
+            UpdateProjectedGeometry();
+            bool interactive = UseInteractiveResolution;
             Vector2 Screen(Vector2 point) => (point - _center) * scale + origin;
             bool Visible(Vector2 min, Vector2 max) => max.X >= 0 && min.X <= Width && max.Y >= 0 && min.Y <= Height;
 
             if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
-                _surface.Draw(e.Graphics, _projected, _indices, _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [],
-                    ClientSize, _center, origin, scale, _textures, _lightmaps);
+            {
+                var renderer = interactive ? _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length) : _surface;
+                renderer.Draw(e.Graphics, _projected, _indices, _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [],
+                    ClientSize, _center, origin, scale, _textures, _lightmaps, interactive);
+            }
             else if (_surfaceMode == SurfaceMode.Wireframe)
             {
                 using var path = new GraphicsPath();
@@ -621,6 +653,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _dragPoint = e.Location;
             if (delta == Vector2.Zero)
                 return;
+            _cameraDragging = true;
             if (_dragButton == MouseButtons.Right)
                 Orbit(delta);
             else
@@ -653,6 +686,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
             {
                 FinishEntityDrag(commit: false);
                 _dragButton = MouseButtons.None;
+                if (_cameraDragging)
+                {
+                    _cameraDragging = false;
+                    Invalidate();
+                }
             }
         }
 
@@ -769,6 +807,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _pan -= Plane(projected) * step;
             _pivotDepth += projected.Z * step / ViewScale;
             e.Handled = true;
+            DeferFullResolution();
             Invalidate();
         }
 
@@ -778,16 +817,29 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_entityDragStart != null)
                 return;
             float zoom = Math.Clamp(_zoom * MathF.Pow(1.2f, e.Delta / 120f), 0.1f, 32f);
+            if (zoom == _zoom)
+                return;
             Vector2 cursor = new Vector2(e.X, e.Y) - new Vector2(Width, Height) / 2;
             _pan = cursor - (cursor - _pan) * (zoom / _zoom);
             _zoom = zoom;
+            DeferFullResolution();
             Invalidate();
+        }
+
+        private void DeferFullResolution()
+        {
+            _cameraSettleTimer?.Stop();
+            _cameraSettleTimer?.Start();
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
+            {
                 _surface.Dispose();
+                _interactiveSurface?.Dispose();
+                _cameraSettleTimer?.Dispose();
+            }
             base.Dispose(disposing);
         }
 

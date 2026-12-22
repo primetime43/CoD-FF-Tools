@@ -314,6 +314,8 @@ Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjus
 
 **Collision Map → Rendered Map** uses the matching `gfx_map` for terrain and buildings. Choose **Shaded** or **Wireframe** from the display dropdown. In **Shaded**, **Textures** shows material color maps and **Baked lighting** applies the zone's lightmaps. **Props** adds placed XModels at their lowest stored LOD. Props and surfaces without a usable lightmap use simple shading. **Fit** frames the dry collision bounds. The preview skips sky, dynamic water, and shadow-caster passes.
 
+The shaded preview lowers its resolution during camera movement and redraws at full resolution when the camera stops.
+
 The `0x38`-byte draw surfaces use the layer byte offset at `+0x00`, position batch base at `+0x04`, first vertex and vertex count at `+0x08` and `+0x0C`, and triangle count and first index at `+0x0E` and `+0x10`. The 16-bit indices are relative to the position batch. The material pointer is at `+0x18`. The lightmap index byte is at `+0x1C`, with `0x1F` indicating no lightmap. Adjacent batches give the layer stride. Material UVs start at layer record `+0x04` and lightmap UVs at `+0x0C`. Both are big-endian float pairs.
 
 The world stores the lightmap count at `+0x130` and the pointer to 8-byte primary/secondary image pairs at `+0x134`. Makin Day, Knee Deep, and Der Riese use B8 primary images and A8R8G8B8 secondary images of half the primary's width. The secondary image stacks two RGB planes vertically. The editor combines those planes for a static lighting preview. The game's full lighting equation, including how it uses the primary image and alpha channels, remains unverified.

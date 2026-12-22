@@ -148,7 +148,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             int view = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             views.SelectedIndex = view;
             _preview?.Dispose();
-            _preview = new CollisionPreview(positions, indices, [], focusBounds: focusBounds) { Dock = DockStyle.Fill };
+            _preview = new CollisionPreview(positions, indices, [], focusBounds: focusBounds, interactiveRendering: true)
+            { Dock = DockStyle.Fill };
             ApplyDisplayMode();
             _preview.SetTextures(textures.Checked ? mapping : null);
             _preview.SetLightmaps(lightmaps.Checked ? lightmapMapping : null);
