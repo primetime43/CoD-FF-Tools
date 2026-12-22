@@ -7,6 +7,21 @@ namespace FastFileCLI.Tests;
 
 public class WaWMapEntitiesTests
 {
+    [Fact]
+    public void MovedOrigin_UsesAvailableTextSpaceWithoutChangingPayloadSize()
+    {
+        byte[] text = "{\n\"origin\" \"0 0 0\"\n\"classname\" \"worldspawn\"\n}\n\0"u8.ToArray();
+
+        byte[] edited = WaWMapEntityOriginEditor.Replace(text, new Dictionary<int, string> { [0] = "10 0 0" });
+
+        Assert.Equal(text.Length, edited.Length);
+        Assert.Equal("{\n\"origin\" \"10 0 0\"\n\"classname\"\"worldspawn\"\n}\n\0"u8.ToArray(), edited);
+        Assert.Throws<InvalidDataException>(() => WaWMapEntityOriginEditor.Replace(text,
+            new Dictionary<int, string> { [0] = "123456 123456 123456" }));
+        Assert.Throws<InvalidDataException>(() => WaWMapEntityOriginEditor.Replace(text,
+            new Dictionary<int, string> { [0] = "NaN 0 0" }));
+    }
+
     [Theory]
     [InlineData(0x80000011u, true)]
     [InlineData(0x80000012u, false)]

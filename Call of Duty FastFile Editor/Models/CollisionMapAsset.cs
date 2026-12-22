@@ -269,6 +269,17 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// Parsed entities from the map ents string
         /// </summary>
         public List<MapEntity> Entities { get; set; } = new List<MapEntity>();
+
+        public void WriteEntities(TextWriter writer)
+        {
+            foreach (var entity in Entities)
+            {
+                writer.WriteLine("{");
+                foreach (var property in entity.Properties)
+                    writer.WriteLine($"\"{property.Key}\" \"{property.Value}\"");
+                writer.WriteLine("}");
+            }
+        }
     }
 
     /// <summary>
@@ -332,7 +343,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public static class ClipMapParser
     {
         private static readonly Regex KeyValuePattern = new Regex(
-            @"^""([^""]+)""\s+""([^""]*)""$",
+            @"^""([^""]+)""\s*""([^""]*)""$",
             RegexOptions.Compiled);
 
         /// <summary>

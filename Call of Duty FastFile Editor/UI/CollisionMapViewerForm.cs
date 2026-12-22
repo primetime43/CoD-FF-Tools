@@ -33,6 +33,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
     private readonly CollisionPreview _preview;
     private readonly ToolStripButton _clearEntityMarker = new("Clear marker") { Visible = false };
+    private readonly ToolStripStatusLabel _controlsHint = new()
+    {
+        Spring = true, TextAlign = ContentAlignment.MiddleRight
+    };
+    private const string CameraControls = "Left drag: pan  •  Right drag: orbit  •  Wheel: zoom  •  Arrows: X/Y";
 
     public CollisionMapPreviewControl(WaWAssetRange asset, byte[] zone)
     {
@@ -81,8 +86,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             ? $"{map.TriangleCount:N0} triangles  •  {map.BrushCount:N0} brushes  •  {map.StaticModelCount:N0} static models"
             : "Geometry could not be read from the zone.");
         status.Items.Add(counts);
-        status.Items.Add(new ToolStripStatusLabel("Left drag: pan  •  Right drag: orbit  •  Wheel: zoom  •  Arrows: X/Y")
-        { Spring = true, TextAlign = ContentAlignment.MiddleRight });
+        _controlsHint.Text = CameraControls;
+        status.Items.Add(_controlsHint);
 
         if (hasMaterialColors)
         {
@@ -149,6 +154,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             preview.ClearEntityMarker();
             _clearEntityMarker.Visible = false;
+            _controlsHint.Text = CameraControls;
             FocusViewport();
         };
         toolbar.Items.Add(_clearEntityMarker);
@@ -159,10 +165,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
     public void FocusViewport() => _preview.Focus();
 
-    public void ShowEntity(Vector3 position, string name)
+    public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity)
     {
-        _preview.ShowEntity(position, name);
+        _preview.ShowEntity(position, name, moveEntity);
         _clearEntityMarker.Visible = true;
+        _controlsHint.Text = "Drag marker to move  •  File → Save to keep changes  •  Right drag: orbit  •  Wheel: zoom";
         FocusViewport();
     }
 
@@ -176,6 +183,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
     private sealed class CollisionPreview : Control
     {
+        private const int MarkerRadius = 8;
         private readonly Vector3[] _vertices;
         private ushort[] _indices;
         private Color[] _triangleColors = [];
@@ -202,6 +210,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private float _brushDepth;
         private bool _showBrushes;
         private (Vector3 Position, string Name)? _entityMarker;
+        private Action<Vector3>? _moveEntity;
+        private (Point Mouse, Vector3 Position)? _entityDragStart;
 
         public event EventHandler? OrbitChanged;
 
@@ -222,9 +232,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void SetSurfaceMode(SurfaceMode mode) { _surfaceMode = mode; Invalidate(); }
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
 
-        public void ShowEntity(Vector3 position, string name)
+        public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity)
         {
+            FinishEntityDrag(commit: false);
             _entityMarker = (position, name);
+            _moveEntity = moveEntity;
             Vector3 projected = Project(position);
             _center = Plane(projected);
             _pivotDepth = projected.Z;
@@ -234,7 +246,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void ClearEntityMarker()
         {
+            FinishEntityDrag(commit: false);
             _entityMarker = null;
+            _moveEntity = null;
+            Cursor = Cursors.Default;
             Invalidate();
         }
 
@@ -290,6 +305,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             var (sinYaw, cosYaw) = MathF.SinCos(_yaw);
             var (sinPitch, cosPitch) = MathF.SinCos(_pitch);
+            if (_yaw == -MathF.PI / 2)
+                cosYaw = 0;
+            if (MathF.Abs(_pitch) == MathF.PI / 2)
+                cosPitch = 0;
             _right = new Vector3(-sinYaw, cosYaw, 0);
             _down = new Vector3(cosYaw * sinPitch, sinYaw * sinPitch, -cosPitch);
             _depth = new Vector3(cosYaw * cosPitch, sinYaw * cosPitch, sinPitch);
@@ -428,8 +447,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (!IsFinite(point) || !ClientRectangle.Contains(Point.Round(new PointF(point.X, point.Y))))
                 return;
 
-            const int radius = 8;
-            var circle = new RectangleF(point.X - radius, point.Y - radius, radius * 2, radius * 2);
+            var circle = new RectangleF(point.X - MarkerRadius, point.Y - MarkerRadius, MarkerRadius * 2, MarkerRadius * 2);
             using var background = new SolidBrush(Color.FromArgb(235, 24, 28, 34));
             using var outline = new Pen(Color.FromArgb(255, 213, 79), 2);
             graphics.FillEllipse(background, circle);
@@ -448,9 +466,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
             SizeF size = graphics.MeasureString(name, Font, availableText, format);
             int width = Math.Min((int)Math.Ceiling(size.Width) + 2 * horizontalPadding, Width);
             int height = Math.Min((int)Math.Ceiling(size.Height) + 2 * verticalPadding, Height);
-            int y = (int)point.Y + radius + gap;
+            int y = (int)point.Y + MarkerRadius + gap;
             if (y + height > Height)
-                y = (int)point.Y - radius - gap - height;
+                y = (int)point.Y - MarkerRadius - gap - height;
             var label = new Rectangle(Math.Clamp((int)point.X - width / 2, 0, Width - width),
                 Math.Clamp(y, 0, Height - height), width, height);
             graphics.FillRectangle(background, label);
@@ -484,11 +502,13 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button is MouseButtons.Left or MouseButtons.Right)
+            if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
                 _dragPoint = e.Location;
                 _dragButton = e.Button;
+                if (e.Button == MouseButtons.Left && _entityMarker is { } marker && HitEntityMarker(e.Location))
+                    _entityDragStart = (e.Location, marker.Position);
                 Capture = true;
             }
         }
@@ -497,7 +517,15 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             base.OnMouseMove(e);
             if (!Capture || _dragButton == MouseButtons.None)
+            {
+                Cursor = HitEntityMarker(e.Location) ? Cursors.SizeAll : Cursors.Default;
                 return;
+            }
+            if (_entityDragStart != null)
+            {
+                MoveEntityMarker(e.Location);
+                return;
+            }
             Vector2 delta = new(e.X - _dragPoint.X, e.Y - _dragPoint.Y);
             _dragPoint = e.Location;
             if (delta == Vector2.Zero)
@@ -514,9 +542,62 @@ internal sealed class CollisionMapPreviewControl : UserControl
             base.OnMouseUp(e);
             if (e.Button == _dragButton)
             {
-                _dragButton = MouseButtons.None;
-                Capture = false;
+                if (_entityDragStart != null)
+                {
+                    MoveEntityMarker(e.Location);
+                    FinishEntityDrag(commit: true);
+                }
+                else
+                {
+                    _dragButton = MouseButtons.None;
+                    Capture = false;
+                }
             }
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture)
+            {
+                FinishEntityDrag(commit: false);
+                _dragButton = MouseButtons.None;
+            }
+        }
+
+        private bool HitEntityMarker(Point mouse)
+        {
+            if (_moveEntity == null || _entityMarker is not { } marker)
+                return false;
+            Vector2 point = (Plane(Project(marker.Position)) - _center) * ViewScale + new Vector2(Width, Height) / 2 + _pan;
+            return Vector2.DistanceSquared(point, new Vector2(mouse.X, mouse.Y)) <= MarkerRadius * MarkerRadius;
+        }
+
+        private void MoveEntityMarker(Point mouse)
+        {
+            if (_entityDragStart is not { } start || _entityMarker is not { } marker)
+                return;
+            Vector2 delta = new Vector2(mouse.X - start.Mouse.X, mouse.Y - start.Mouse.Y) / ViewScale;
+            Vector3 position = start.Position + (_right * delta.X + _down * delta.Y);
+            if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z))
+                return;
+            _entityMarker = (position, marker.Name);
+            Cursor = Cursors.SizeAll;
+            Invalidate();
+        }
+
+        private void FinishEntityDrag(bool commit)
+        {
+            if (_entityDragStart is not { } start || _entityMarker is not { } marker)
+                return;
+            _entityDragStart = null;
+            _dragButton = MouseButtons.None;
+            Capture = false;
+            if (!commit)
+                _entityMarker = (start.Position, marker.Name);
+            else if (marker.Position != start.Position)
+                _moveEntity?.Invoke(marker.Position);
+            Invalidate();
         }
 
         private void Orbit(Vector2 delta)
@@ -534,11 +615,19 @@ internal sealed class CollisionMapPreviewControl : UserControl
         }
 
         protected override bool IsInputKey(Keys keyData) =>
-            (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home || base.IsInputKey(keyData);
+            (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home ||
+            (_entityDragStart != null && (keyData & Keys.KeyCode) == Keys.Escape) || base.IsInputKey(keyData);
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (_entityDragStart != null)
+            {
+                if (e.KeyCode == Keys.Escape)
+                    FinishEntityDrag(commit: false);
+                e.Handled = true;
+                return;
+            }
             if (e.KeyCode == Keys.Home)
             {
                 Fit();
@@ -567,6 +656,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
+            if (_entityDragStart != null)
+                return;
             float zoom = Math.Clamp(_zoom * MathF.Pow(1.2f, e.Delta / 120f), 0.1f, 32f);
             Vector2 cursor = new Vector2(e.X, e.Y) - new Vector2(Width, Height) / 2;
             _pan = cursor - (cursor - _pan) * (zoom / _zoom);

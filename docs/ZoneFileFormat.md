@@ -302,6 +302,8 @@ The collision map’s pointer at `+0xB4` selects the `map_ents` body. `0xFFFFFFF
 
 The `0x0C`-byte header loads in block 0. An inline name precedes the text and occupies block 4. A packed name consumes no file bytes. If the text word is nonzero, exactly the declared count of bytes loads in block 4 with byte alignment. The editor uses this range for **Collision Map → Entities** on PS3 WaW. Double-click an entity with an `origin` or click **Show on map** to center its position in **Geometry**.
 
+Drag the marker in the current view plane. Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjust it. **Esc** cancels a drag. **File → Save** writes moved origins into the current PS3 WaW FastFile or zone. The editor keeps the original entity payload size and offers to save pending moves on close. **Entities → Export → Entity file (.ent)** exports the edited text separately.
+
 | Retail PS3 zone | Entity header | Text offset | Text bytes | Entities |
 | --- | ---: | ---: | ---: | ---: |
 | `mp_makin_day.ff` | `0x21E8FB7` | `0x21E8FC3` | 151,407 | 1,515 |
