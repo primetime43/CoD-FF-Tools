@@ -84,6 +84,16 @@ public class WaWPrimaryLightTests
         Assert.Equal(!referenceOnly, lightDef.AttenuationImage != null);
         Assert.Equal((byte)0x62, lightDef.SamplerState);
         Assert.Equal(19, lightDef.LightmapLookupStart);
+
+        var update = lights[0] with { Color = new Vector3(4, 2, 1), Direction = -2 * Vector3.UnitY, Radius = 800 };
+        WaWPrimaryLightEditor.CreatePatch(zone, lights[0], update).CopyTo(zone, lights[0].RecordOffset);
+        var reopened = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges;
+        Assert.Equal(ranges[1].EndOffset, reopened[1].EndOffset);
+        var edited = reopened[0].PrimaryLights![0];
+        Assert.Equal(update.Color, edited.Color);
+        Assert.Equal(-Vector3.UnitY, edited.Direction);
+        Assert.Equal(800f, edited.Radius);
+        Assert.Equal(lights[1], reopened[0].PrimaryLights![1]);
     }
 
     private static void Word(byte[] buffer, int offset, uint value) => BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(offset), value);

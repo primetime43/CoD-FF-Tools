@@ -274,6 +274,8 @@ A primary light stores its type byte at `+0x00` (0 unused, 1 directional, 2 spot
 
 **Rendered Map → Lights** shows local light positions and draws the selected light's cone or radius. The inspector shows attenuation image names, including reference-only images such as Der Riese's `falloff_linear`. Directional lights are available in the light list. The overlay leaves the baked preview lighting in place.
 
+**Edit light** stages fixed-size `com_map` edits. Directional lights support RGB and direction, point lights support RGB, position and range, and spotlights also support direction and cone half-angles. The gizmo updates immediately. **File → Save** writes the primary-light record. Baked lightmaps and the prop light grid require a lighting rebuild.
+
 In `gfx_map`, the world header loads in block 0. Names, cells, light-grid data, and most draw arrays use block 4. The primary vertex array aligns to 16 bytes in block 4. Its secondary buffer consumes the byte count at `+0x4C` from the file in block 6. Runtime visibility arrays in block 1 reserve memory without consuming file bytes.
 
 Both `game_map` variants store the header in block 0. Block 4 holds the inline name, `0x80`-byte path nodes followed by their `0x0C`-byte link arrays, two node-index arrays, visibility bytes, and `0x10`-byte tree nodes. Tree leaves have a negative split axis and can carry 16-bit node indices. Branches load inline children in order and reuse packed references. The dynamic node array at header offset `+0x0C` reserves space in block 1.
@@ -281,6 +283,8 @@ Both `game_map` variants store the header in block 0. Block 4 holds the inline n
 Each path node stores its type at `+0x00`, its three position floats at `+0x14`, and its link count and pointer at `+0x3E/+0x40`. Each link stores its distance at `+0x00`, a 16-bit target node index at `+0x04`, and the negotiation flag byte at `+0x07`. Node indices are zero-based in table order. A stored link is one-way when its target has no link back to the source.
 
 **Rendered Map → Navigation** displays the stored graph for the matching map. Click a node to highlight its outgoing links. Orange arrows indicate one-way links, and **Esc** clears the selection. The overlay displays zone data before any runtime path changes.
+
+Select an outgoing link and use **Remove link** or **Restore link**, then **File → Save**. A link represents one direction. The editor removes its 12-byte record from the active list and adjusts the owning node's count. For verified visibility layouts, the engine indexes the first `ceil(nodeCount × (nodeCount − 1) / 8)` visibility bytes by node pair. The editor uses the freed bytes as a tail after that table to preserve the removed link and its original slot. The following tree and asset ranges keep their offsets, and removed links are available to restore after reopening.
 
 | Retail PS3 zone | `gfx_map` start | `game_map` start | `game_map` end (exclusive) | Block 4 after `game_map` | Next asset |
 | --- | --- | --- | --- | --- | --- |

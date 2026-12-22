@@ -1,4 +1,4 @@
-﻿using Call_of_Duty_FastFile_Editor.CodeOperations;
+using Call_of_Duty_FastFile_Editor.CodeOperations;
 using Call_of_Duty_FastFile_Editor.Constants;
 using Call_of_Duty_FastFile_Editor.IO;
 using Call_of_Duty_FastFile_Editor.Models;
@@ -354,7 +354,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();
-                if (_pendingEntityMoves.Count > 0)
+                if (HasPendingMapEdits)
                     return;
             }
 
@@ -493,7 +493,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();
-                if (_pendingEntityMoves.Count > 0)
+                if (HasPendingMapEdits)
                     return;
             }
 
@@ -1251,7 +1251,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                 // Check if there were any changes
                 if (result.RawFileChangeCount == 0 && result.MenuChangeCount == 0 && result.LocalizeChangeCount == 0 &&
-                    result.OtherChangeCount == 0 && result.EntityTextPatches.Count == 0)
+                    result.OtherChangeCount == 0 && result.EntityTextPatches.Count == 0 && result.MapBinaryPatches.Count == 0)
                 {
                     MessageBox.Show("No changes to save.", "Save", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
@@ -1266,6 +1266,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (result.LocalizeChangeCount > 0) changes.Add("localize entries");
                 if (result.OtherChangeCount > 0) changes.Add($"{result.OtherChangeCount} value edit(s)");
                 if (result.EntityTextPatches.Count > 0) changes.Add("entity positions");
+                if (result.MapBinaryPatches.Count > 0) changes.Add("map lighting and routes");
 
                 string savedPath = _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
                 MessageBox.Show($"Saved to:\n\n{savedPath}\n\n" +
@@ -1331,6 +1332,7 @@ namespace Call_of_Duty_FastFile_Editor
                         if (result.MenuChangeCount > 0) changes.Add($"{result.MenuChangeCount} menu(s)");
                         if (result.LocalizeChangeCount > 0) changes.Add("localize entries");
                         if (result.EntityTextPatches.Count > 0) changes.Add("entity positions");
+                        if (result.MapBinaryPatches.Count > 0) changes.Add("map lighting and routes");
                         string saveMessage = changes.Count > 0
                             ? $"Patched {string.Join(" and ", changes)}."
                             : "No changes to save.";
@@ -1376,6 +1378,7 @@ namespace Call_of_Duty_FastFile_Editor
             /// separately to keep "No changes to save" from skipping them.</summary>
             public int OtherChangeCount { get; set; }
             public Dictionary<int, byte[]> EntityTextPatches { get; } = new();
+            public Dictionary<int, byte[]> MapBinaryPatches { get; } = new();
         }
 
         // Count of direct byte edits made to zone.Data (IW4 weapon/menu value edits) since the last
@@ -1386,7 +1389,7 @@ namespace Call_of_Duty_FastFile_Editor
         {
             var file = _openedFastFile;
             var zone = file.OpenedFastFileZone;
-            if (result.EntityTextPatches.Count == 0)
+            if (result.EntityTextPatches.Count == 0 && result.MapBinaryPatches.Count == 0)
             {
                 File.WriteAllBytes(file.ZoneFilePath, zone.Data);
                 if (writeFastFile)
@@ -1397,14 +1400,29 @@ namespace Call_of_Duty_FastFile_Editor
                 byte[] data = (byte[])zone.Data.Clone();
                 foreach (var (offset, text) in result.EntityTextPatches)
                     text.CopyTo(data, offset);
+                foreach (var (offset, patch) in result.MapBinaryPatches)
+                    patch.CopyTo(data, offset);
+                IReadOnlyList<WaWAssetRange>? verified = null;
+                if (result.MapBinaryPatches.Count != 0)
+                {
+                    verified = WaWStringReferences.Create(data, false, [], collectAssetRanges: true).AssetRanges;
+                    var prior = _processResult.WaWAssetRanges;
+                    if (!prior.Select(Bounds).SequenceEqual(verified.Select(Bounds)))
+                        throw new InvalidDataException("The edited map did not preserve the verified zone ranges.");
+                }
                 SaveWaWZoneData(data, writeFastFile);
                 zone.Data = data;
-                _pendingEntityMoves.Clear();
+                if (verified != null)
+                    _processResult.WaWAssetRanges = verified;
+                ClearPendingMapEdits();
                 PopulateCollision_Map_Asset_StringData();
             }
 
             if (copyTo != null && !string.Equals(Path.GetFullPath(file.FfFilePath), Path.GetFullPath(copyTo), StringComparison.OrdinalIgnoreCase))
                 File.Copy(file.FfFilePath, copyTo, overwrite: true);
+
+            static (int, uint, int, int, int, int) Bounds(WaWAssetRange range) =>
+                (range.PoolOffset, range.TypeId, range.StartOffset, range.EndOffset, range.BlockStartOffset, range.BlockEndOffset);
         }
 
         /// <summary>
@@ -1415,6 +1433,11 @@ namespace Call_of_Duty_FastFile_Editor
         private ApplyChangesResult ApplyAllChangesToZone()
         {
             var result = new ApplyChangesResult();
+            foreach (var (offset, patch) in _pendingLightEdits)
+                result.MapBinaryPatches.Add(offset, patch);
+            foreach (var (offset, pending) in _pendingNavigationEdits)
+                result.MapBinaryPatches.Add(offset, WaWNavigationLinkEditor.CreatePatch(_openedFastFile.OpenedFastFileZone.Data,
+                    pending.Graph, pending.Links));
             foreach (var (offset, pending) in _pendingEntityMoves)
             {
                 var loaded = _openedFastFile.OpenedFastFileZone.Data.AsSpan(offset, pending.Source.DataSize);
@@ -1632,7 +1655,7 @@ namespace Call_of_Duty_FastFile_Editor
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
         {
             SaveCloseFastFileAndCleanUp(!keepZoneFileToolStripMenuItem.Checked);
-            if (_pendingEntityMoves.Count == 0)
+            if (!HasPendingMapEdits)
                 Close();
         }
 
@@ -3726,10 +3749,16 @@ namespace Call_of_Duty_FastFile_Editor
                 selected = index;
                 preview?.Dispose();
                 var pair = worlds[index];
+                var navigation = pair.Navigation;
+                if (navigation != null && _pendingNavigationEdits.TryGetValue(navigation.HeaderOffset, out var pending))
+                    navigation = WaWNavigationLinkEditor.WithEdits(navigation, pending.Links);
+                var lights = pair.Lights?.Select(light => _pendingLightEdits.TryGetValue(light.RecordOffset, out var bytes)
+                    ? WaWPrimaryLightEditor.ReadPatch(bytes, light) : light).ToArray() ?? [];
                 preview = new WaWGraphicsWorldPreview(pair.World.GraphicsWorld!, pair.Collision.CollisionMap.GetValueOrDefault(),
-                    zone, pair.Entities?.Entities ?? [], pair.Navigation, pair.Lights ?? [], lightDefinitions, pair.Entities is { } source
+                    zone, pair.Entities?.Entities ?? [], navigation, lights, lightDefinitions, pair.Entities is { } source
                         ? (entity, position) => StageCollisionEntityMove(source, entity, position)
-                        : null) { Dock = DockStyle.Fill };
+                        : null, StagePrimaryLight, pair.Navigation is { CanEditLinks: true } graph
+                        ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null) { Dock = DockStyle.Fill };
                 host.Controls.Add(preview);
                 ThemeManager.ApplyTheme(preview);
                 if (maps != null)
@@ -4526,24 +4555,24 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
-        private bool ConfirmPendingEntityMoves()
+        private bool ConfirmPendingMapEdits()
         {
-            if (_pendingEntityMoves.Count == 0)
+            if (!HasPendingMapEdits)
                 return true;
-            var choice = MessageBox.Show("Save moved entity positions before closing this file?", "Unsaved Entity Positions",
+            var choice = MessageBox.Show("Save map edits before closing this file?", "Unsaved Map Edits",
                 MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (choice == DialogResult.Cancel)
                 return false;
             if (choice == DialogResult.Yes)
                 saveFastFileToolStripMenuItem_Click(this, EventArgs.Empty);
             else
-                _pendingEntityMoves.Clear();
-            return _pendingEntityMoves.Count == 0;
+                ClearPendingMapEdits();
+            return !HasPendingMapEdits;
         }
 
         private void SaveCloseFastFileAndCleanUp(bool deleteZoneFile = false)
         {
-            if (!ConfirmPendingEntityMoves())
+            if (!ConfirmPendingMapEdits())
                 return;
             try
             {
@@ -4654,7 +4683,7 @@ namespace Call_of_Duty_FastFile_Editor
         {
             if (_openedFastFile == null)
                 return false;
-            if (_pendingEntityMoves.Count > 0)
+            if (HasPendingMapEdits)
                 throw new InvalidOperationException("The zone rebuild cannot preserve pending entity moves. Export the entity file before rebuilding.");
 
             // Allow rebuilding with just localize entries (raw files can be empty)
@@ -5732,7 +5761,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void MainWindowForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (e.CloseReason == CloseReason.UserClosing && !ConfirmPendingEntityMoves())
+            if (e.CloseReason == CloseReason.UserClosing && !ConfirmPendingMapEdits())
             {
                 e.Cancel = true;
                 return;
@@ -5824,7 +5853,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private bool CanResizeWaWRawFiles()
         {
-            if (!_hasUnsavedChanges && _pendingEntityMoves.Count == 0)
+            if (!_hasUnsavedChanges && !HasPendingMapEdits)
                 return true;
             MessageBox.Show("Save pending changes before resizing raw files.", "Raw File Resize",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -6570,7 +6599,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();
-                if (_pendingEntityMoves.Count > 0)
+                if (HasPendingMapEdits)
                     return;
             }
 

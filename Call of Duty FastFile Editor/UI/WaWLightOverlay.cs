@@ -17,6 +17,8 @@ internal sealed class WaWLightOverlay
 
     public int? SelectedIndex { get; set; }
     public int Count => _lights.Length;
+    public WaWPrimaryLight this[int index] => _lights[index];
+    public void Update(int index, WaWPrimaryLight light) => _lights[index] = light;
 
     public string Label(int index)
     {

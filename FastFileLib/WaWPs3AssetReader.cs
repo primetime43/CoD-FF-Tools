@@ -114,7 +114,7 @@ internal ref partial struct WaWPs3AssetReader
                         BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x2C)..]),
                         BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x30)..]),
                         BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x34)..]),
-                        namePointer, _strings.Count > nameIndex ? ReadModelString(nameIndex) : null);
+                        namePointer, _strings.Count > nameIndex ? ReadModelString(nameIndex) : null) { RecordOffset = light };
                 }
             }
         }

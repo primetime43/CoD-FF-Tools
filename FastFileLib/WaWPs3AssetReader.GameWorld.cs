@@ -12,10 +12,13 @@ internal ref partial struct WaWPs3AssetReader
 
         uint nodeCount = Word(world + 4);
         WaWNavigationNode[] nodes = [];
+        int firstNode = -1, linksStart = -1;
+        bool editable = Word(world + 8) == Inline && nodeCount is > 1 and <= ushort.MaxValue;
         if (Word(world + 8) != 0)
         {
-            if (!Array(nodeCount, nodeSize, out int firstNode, out int end))
+            if (!Array(nodeCount, nodeSize, out firstNode, out int end))
                 return false;
+            linksStart = end;
 
             if (_models != null)
                 nodes = new WaWNavigationNode[nodeCount];
@@ -36,20 +39,34 @@ internal ref partial struct WaWPs3AssetReader
                         int target = HalfWord(link + 4);
                         float distance = BinaryPrimitives.ReadSingleBigEndian(_zone[link..]);
                         if (target < nodeCount && float.IsFinite(distance) && distance >= 0)
-                            links.Add(new WaWNavigationLink(target, distance, _zone[link + 7] != 0));
+                            links.Add(new WaWNavigationLink(target, distance, _zone[link + 7] != 0) { Offset = link });
                     }
+                editable &= links.Count == count && (Word(node + 0x40) is 0 or Inline);
                 nodes[(node - firstNode) / nodeSize] = new WaWNavigationNode(
                     WaWGraphicsWorld.ReadVector(_zone[(node + 0x14)..]), Word(node), links.AsReadOnly());
             }
         }
+        int linksEnd = _file;
 
         // The dynamic node array at +0x0C is reserved in block 1.
         if (!WorldArray(world + 0x14, nodeCount, 2, 2) ||
             !WorldArray(world + 0x18, nodeCount, 2, 2) ||
-            !WorldArray(world + 0x20, Word(world + 0x1C), 1, 1) || !GameWorldTree(world))
+            !WorldArray(world + 0x20, Word(world + 0x1C), 1, out int visibility, 1))
+            return false;
+        int visibilityEnd = _file;
+        if (!GameWorldTree(world))
             return false;
         if (_models != null)
+        {
             _models.Navigation = new WaWNavigationGraph(nodes);
+            if (editable && Word(world + 0x20) == Inline &&
+                Word(world + 0x14) is 0 or Inline && Word(world + 0x18) is 0 or Inline)
+            {
+                int visibilityBytes = (int)(((long)nodeCount * (nodeCount - 1) + 7) / 8);
+                var layout = new WaWNavigationLayout(world, firstNode, linksStart, linksEnd, visibility, visibilityBytes, visibilityEnd);
+                _models.Navigation = WaWNavigationLinkEditor.ReadGraph(_zone, nodes, layout) ?? _models.Navigation;
+            }
+        }
         return true;
     }
 

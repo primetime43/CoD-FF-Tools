@@ -20,7 +20,7 @@ internal sealed class WaWNavigationOverlay
             if (!graph.Nodes[i].HasPosition)
                 continue;
             foreach (var link in graph.Nodes[i].Links)
-                if (link.TargetIndex != i && graph.Nodes[link.TargetIndex].HasPosition &&
+                if (!link.IsRemoved && link.TargetIndex != i && graph.Nodes[link.TargetIndex].HasPosition &&
                     (i < link.TargetIndex || !graph.HasReturnLink(i, link)))
                     edges.Add((i, link.TargetIndex));
         }
@@ -43,8 +43,10 @@ internal sealed class WaWNavigationOverlay
                 17 => "Negotiation end",
                 _ => $"Type {node.Type}"
             };
-            int oneWay = node.Links.Count(link => !_graph.HasReturnLink(index, link));
-            return $"Node {index}  •  {type}  •  {node.Links.Count} outgoing  •  {oneWay} one-way";
+            int oneWay = node.Links.Count(link => !link.IsRemoved && !_graph.HasReturnLink(index, link));
+            int removed = node.Links.Count(link => link.IsRemoved);
+            string summary = $"Node {index}  •  {type}  •  {node.Links.Count - removed} outgoing  •  {oneWay} one-way";
+            return removed == 0 ? summary : $"{summary}  •  {removed} removed";
         }
     }
 
@@ -110,6 +112,8 @@ internal sealed class WaWNavigationOverlay
             using var oneWay = new Pen(Color.Orange, 2);
             foreach (var link in _graph.Nodes[index].Links)
             {
+                if (link.IsRemoved)
+                    continue;
                 Vector2 target = _screen[link.TargetIndex];
                 if (!IsFinite(target))
                     continue;

@@ -26,7 +26,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
     public WaWGraphicsWorldPreview(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
         IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, IReadOnlyList<WaWPrimaryLight> primaryLights,
-        IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity)
+        IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity,
+        Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
+        Func<int, int, bool, WaWNavigationGraph>? editLink)
     {
         _entities = entities;
         _moveEntity = moveEntity;
@@ -57,8 +59,15 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             Available = routes != null,
             ToolTipText = "Show AI path nodes and links"
         };
+        var linkPicker = new ToolStripComboBox
+        {
+            AccessibleName = "Outgoing navigation link", DropDownStyle = ComboBoxStyle.DropDownList,
+            AutoSize = false, Width = 150, Available = false
+        };
+        var linkAction = new ToolStripButton("Remove link") { Available = false };
         var lights = new WaWLightOverlay(primaryLights, lightDefinitions);
         var showLights = new ToolStripCheckBox("Lights") { Available = lights.Count > 0 };
+        var editLightButton = new ToolStripButton("Edit light…") { Available = false };
         var lightPicker = new ToolStripComboBox
         {
             AccessibleName = "Primary light",
@@ -90,7 +99,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _entityClass.SelectedIndex = 0;
         _entityClass.Enabled = _entityOverlay.Enabled = _entityClass.Items.Count > 1;
         var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), display, textures, bakedLighting, props,
-            new ToolStripSeparator(), showNavigation, _entityOverlay, _entityClass, _clearMarker, showLights, lightPicker)
+            new ToolStripSeparator(), showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
+            _clearMarker, showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel();
@@ -128,7 +138,25 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         showNavigation.CheckedChanged += (_, _) =>
         {
             _preview?.SetNavigationOverlay(showNavigation.Checked ? routes : null);
-            UpdateControls();
+            RefreshNavigationDetails();
+        };
+        linkPicker.SelectedIndexChanged += (_, _) => UpdateLinkAction();
+        linkAction.Click += (_, _) =>
+        {
+            if (editLink == null || navigation == null || routes?.SelectedIndex is not int node || linkPicker.SelectedIndex < 1)
+                return;
+            int link = linkPicker.SelectedIndex - 1;
+            try
+            {
+                navigation = editLink(node, link, !navigation.Nodes[node].Links[link].IsRemoved);
+                routes = new WaWNavigationOverlay(navigation) { SelectedIndex = node };
+                _preview?.SetNavigationOverlay(routes);
+                RefreshNavigationDetails(link + 1);
+            }
+            catch (InvalidDataException ex)
+            {
+                MessageBox.Show(this, ex.Message, "Edit navigation link", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
         showLights.CheckedChanged += (_, _) =>
         {
@@ -138,6 +166,18 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         lightPicker.SelectedIndexChanged += (_, _) =>
             _preview?.SelectLight(lightPicker.SelectedIndex > 0 ? lightPicker.SelectedIndex - 1 : null);
+        editLightButton.Click += (_, _) =>
+        {
+            if (lights.SelectedIndex is not int index)
+                return;
+            using var dialog = new WaWLightEditDialog(lights[index], editLight);
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                lights.Update(index, dialog.EditedLight);
+                RefreshLightDetails();
+                _preview?.Invalidate();
+            }
+        };
         _entityOverlay.CheckedChanged += (_, _) => RefreshEntities();
         _entityClass.SelectedIndexChanged += (_, _) =>
         {
@@ -172,7 +212,35 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             lightPicker.SelectedIndex = lights.SelectedIndex.GetValueOrDefault(-1) + 1;
             lightDetails.Text = showLights.Checked ? lights.Details : "";
             lightDetails.Visible = lightDetails.Text.Length > 0;
+            editLightButton.Available = showLights.Checked && lights.SelectedIndex is int index && lights[index].Type is >= 1 and <= 3;
             UpdateControls();
+        }
+
+        void RefreshNavigationDetails(int selection = 0)
+        {
+            linkPicker.Items.Clear();
+            if (showNavigation.Checked && navigation != null && routes?.SelectedIndex is int node && editLink != null)
+            {
+                foreach (var link in navigation.Nodes[node].Links)
+                {
+                    if (linkPicker.Items.Count == 0)
+                        linkPicker.Items.Add("Choose outgoing link");
+                    linkPicker.Items.Add(link.IsRemoved ? $"Node {link.TargetIndex} (removed)" : $"Node {link.TargetIndex}");
+                }
+            }
+            linkPicker.Available = linkPicker.Items.Count > 0;
+            if (linkPicker.Items.Count > 0)
+                linkPicker.SelectedIndex = Math.Min(selection, linkPicker.Items.Count - 1);
+            UpdateLinkAction();
+            UpdateControls();
+        }
+
+        void UpdateLinkAction()
+        {
+            linkAction.Available = linkPicker.Available;
+            linkAction.Enabled = linkPicker.SelectedIndex > 0;
+            linkAction.Text = navigation != null && routes?.SelectedIndex is int node && linkPicker.SelectedIndex > 0 &&
+                navigation.Nodes[node].Links[linkPicker.SelectedIndex - 1].IsRemoved ? "Restore link" : "Remove link";
         }
 
         void ApplyDisplayMode()
@@ -227,7 +295,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview.SetView(view);
             _preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
             _preview.SetNavigationOverlay(showNavigation.Checked ? routes : null);
-            _preview.NavigationSelectionChanged += (_, _) => UpdateControls();
+            _preview.NavigationSelectionChanged += (_, _) => RefreshNavigationDetails();
             _preview.SetLightOverlay(showLights.Checked ? lights : null);
             _preview.LightSelectionChanged += (_, _) => RefreshLightDetails();
             if (_moveEntity != null)
