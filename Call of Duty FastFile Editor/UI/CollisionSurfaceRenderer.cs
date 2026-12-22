@@ -13,7 +13,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     private Bitmap? _image;
     private int[] _pixels = [];
     private float[] _depth = [];
-    private (Vector3[] Vertices, ushort[] Indices, Color[] Colors, Size Size, Vector2 Center, Vector2 Origin, float Scale) _frame;
+    private (Vector3[] Vertices, int[] Indices, Color[] Colors, Size Size, Vector2 Center, Vector2 Origin, float Scale) _frame;
 
     public CollisionSurfaceRenderer(int vertexCount)
     {
@@ -22,7 +22,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 
     public void InvalidateProjection() => _frame = default;
 
-    public void Draw(Graphics graphics, Vector3[] vertices, ushort[] indices, Color[] colors,
+    public void Draw(Graphics graphics, Vector3[] vertices, int[] indices, Color[] colors,
         Size size, Vector2 center, Vector2 origin, float scale)
     {
         if (size.Width <= 0 || size.Height <= 0)
@@ -38,7 +38,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             graphics.DrawImageUnscaled(_image, Point.Empty);
     }
 
-    private void Render(Vector3[] vertices, ushort[] indices, Color[] colors, Size size, Vector2 center, Vector2 origin, float scale)
+    private void Render(Vector3[] vertices, int[] indices, Color[] colors, Size size, Vector2 center, Vector2 origin, float scale)
     {
         if (_image?.Size != size)
         {

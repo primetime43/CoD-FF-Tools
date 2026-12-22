@@ -18,8 +18,10 @@ internal ref partial struct WaWPs3AssetReader
     private WaWMenuList? _menuList;
     private WaWCollisionMap? _collisionMap;
     private WaWMapEntities? _mapEntities;
+    private readonly WaWModelReadContext? _models;
 
-    private WaWPs3AssetReader(ReadOnlySpan<byte> zone, int file, int block, int blockLimit, bool collectMenus)
+    private WaWPs3AssetReader(ReadOnlySpan<byte> zone, int file, int block, int blockLimit, bool collectMenus,
+        WaWModelReadContext? models)
     {
         _zone = zone;
         _file = file;
@@ -30,10 +32,11 @@ internal ref partial struct WaWPs3AssetReader
         _menuList = null;
         _collisionMap = null;
         _mapEntities = null;
+        _models = models;
     }
 
     public static bool TryRead(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
-        bool collectMenus, out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
+        bool collectMenus, WaWModelReadContext? models, out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
         out WaWMenuList? menuList, out WaWCollisionMap? collisionMap, out WaWMapEntities? mapEntities)
     {
         endFile = file;
@@ -42,7 +45,7 @@ internal ref partial struct WaWPs3AssetReader
         menuList = null;
         collisionMap = null;
         mapEntities = null;
-        var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus);
+        var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus, models);
         bool success = type switch
         {
             CoD5AssetTypePS3.physpreset => reader.PhysicsPreset(),
@@ -53,7 +56,7 @@ internal ref partial struct WaWPs3AssetReader
             CoD5AssetTypePS3.impactfx => reader.ImpactEffects(),
             CoD5AssetTypePS3.xanim => reader.Animation(),
             CoD5AssetTypePS3.sound => reader.Sound(),
-            CoD5AssetTypePS3.xmodel => reader.Model(),
+            CoD5AssetTypePS3.xmodel => reader.Model(collect: models != null),
             CoD5AssetTypePS3.material => reader.Material(),
             CoD5AssetTypePS3.image => reader.Image(),
             CoD5AssetTypePS3.col_map_sp or CoD5AssetTypePS3.col_map_mp => reader.CollisionMap(),

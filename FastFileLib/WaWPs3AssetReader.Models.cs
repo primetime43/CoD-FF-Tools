@@ -4,7 +4,7 @@ internal ref partial struct WaWPs3AssetReader
 {
     private bool ModelPointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Model());
 
-    private bool Model()
+    private bool Model(bool collect = false)
     {
         if (!Take(0xD4, out int model) || !XString(Word(model)))
             return false;
@@ -15,33 +15,60 @@ internal ref partial struct WaWPs3AssetReader
         if (roots > bones)
             return false;
         uint children = bones - roots;
-        if (!PackedOrArray(model + 0x08, bones, 2, 2) ||
-            !PackedOrArray(model + 0x0C, children, 1, 1) ||
+        if (!ModelArray(model + 0x08, bones, 2, 2, WaWModelBufferKind.BoneNames, out int boneNames) ||
+            !ModelArray(model + 0x0C, children, 1, 1, WaWModelBufferKind.Parents, out int parents) ||
             !PackedOrArray(model + 0x10, children, 8, 2) ||
             !PackedOrArray(model + 0x14, children, 16, 4) ||
             !PackedOrArray(model + 0x18, bones, 1, 1) ||
-            !PackedOrArray(model + 0x1C, bones, 0x20, 4))
+            !ModelArray(model + 0x1C, bones, 0x20, 4, WaWModelBufferKind.BonePose, out int bonePose))
             return false;
 
+        var surfaceData = collect && Word(model + 0x20) != 0 ? new WaWModelSurface[surfaces] : [];
         if (Word(model + 0x20) != 0)
         {
             const int surfaceSize = 0x50;
             if (!Array(surfaces, surfaceSize, out int list, out int end))
                 return false;
             for (int surface = list; surface < end; surface += surfaceSize)
-                if (!ModelSurface(surface))
+            {
+                if (!ModelSurface(surface, out var data))
                     return false;
+                if (collect)
+                    surfaceData[(surface - list) / surfaceSize] = data;
+            }
         }
 
+        var materialData = collect && Word(model + 0x24) != 0 ? new WaWModelMaterial[surfaces] : [];
         if (Word(model + 0x24) != 0)
         {
+            int materialBlockStart = (_block + 3) & ~3;
             if (!Array(surfaces, 4, out int list, out int end))
                 return false;
             for (int material = list; material < end; material += 4)
-                if (!MaterialPointer(Word(material)))
+            {
+                uint pointer = Word(material);
+                if (!MaterialPointer(pointer, out string? name))
                     return false;
+                if (name != null)
+                    _models!.Materials[WaWModelReadContext.Block4Pointer(materialBlockStart + material - list)] = name;
+                if (collect)
+                    materialData[(material - list) / 4] = new WaWModelMaterial(pointer, name);
+            }
         }
 
+        if (collect)
+        {
+            var lods = new List<WaWModelLod>();
+            for (int i = 0; i < 4; i++)
+            {
+                int lod = model + 0x28 + i * 0x18;
+                int count = HalfWord(lod + 4);
+                int first = HalfWord(lod + 6);
+                if (count != 0 && first + count <= surfaceData.Length)
+                    lods.Add(new WaWModelLod(i, BitConverter.UInt32BitsToSingle(Word(lod)), first, count));
+            }
+            _models!.Model = new WaWModel((int)bones, (int)roots, boneNames, parents, bonePose, surfaceData, materialData, lods);
+        }
         return (Word(model + 0x88) == 0 || Array(Word(model + 0x8C), 0x24, out _, out _)) &&
             (Word(model + 0x94) == 0 || Array(bones, 0x28, out _, out _)) &&
             PhysicsPresetPointer(Word(model + 0xC4)) &&
@@ -49,26 +76,52 @@ internal ref partial struct WaWPs3AssetReader
             PhysicsConstraintsPointer(Word(model + 0xD0));
     }
 
-    private bool ModelSurface(int surface)
+    private bool ModelArray(int field, uint count, int stride, int alignment, WaWModelBufferKind kind, out int offset)
     {
+        offset = -1;
+        uint pointer = Word(field);
+        if (pointer != Inline)
+        {
+            if (_models != null)
+                offset = _models.Resolve(kind, pointer, (int)count);
+            return pointer != Insert;
+        }
+
+        int blockStart = (_block + alignment - 1) & ~(alignment - 1);
+        if (!Array(count, stride, out offset, out _, alignment))
+            return false;
+        _models?.Register(kind, blockStart, offset, (int)count);
+        return true;
+    }
+
+    private bool ModelSurface(int surface, out WaWModelSurface data)
+    {
+        data = default;
         uint blendWords = (uint)(HalfWord(surface + 0x0C) + 3 * HalfWord(surface + 0x0E) +
             5 * HalfWord(surface + 0x10) + 7 * HalfWord(surface + 0x12));
         uint vertices = HalfWord(surface + 2);
         if (!PackedOrArray(surface + 0x14, blendWords, 2, 2) ||
-            !PackedOrArray(surface + 0x18, vertices, 0x10, 16))
+            !ModelArray(surface + 0x18, vertices, 0x10, 16, WaWModelBufferKind.Positions, out int positionOffset))
             return false;
 
         uint secondaryVertices = Word(surface + 0x24);
+        int secondaryOffset = -1;
         if (secondaryVertices == Inline)
         {
             // The streamed vertex buffer consumes file bytes in block 6.
             bool streamed = _zone[surface + 1] == 0 && Word(surface + 0x30) == 1;
-            if (!(streamed ? TakeBytes(vertices * 0x10) : Array(vertices, 0x10, out _, out _, 16)))
+            secondaryOffset = _file;
+            if (!(streamed ? TakeBytes(vertices * 0x10) : ModelArray(surface + 0x24, vertices, 0x10, 16,
+                WaWModelBufferKind.SecondaryVertices, out secondaryOffset)))
                 return false;
         }
         else if (secondaryVertices == Insert)
         {
             return false;
+        }
+        else if (_models != null)
+        {
+            secondaryOffset = _models.Resolve(WaWModelBufferKind.SecondaryVertices, secondaryVertices, (int)vertices);
         }
 
         if (Word(surface + 0x34) == Inline)
@@ -88,7 +141,11 @@ internal ref partial struct WaWPs3AssetReader
             return false;
         }
 
-        return PackedOrArray(surface + 8, HalfWord(surface + 4), 6, 16);
+        uint triangles = HalfWord(surface + 4);
+        if (!ModelArray(surface + 8, triangles, 6, 16, WaWModelBufferKind.Indices, out int indexOffset))
+            return false;
+        data = new WaWModelSurface((int)vertices, (int)triangles, positionOffset, indexOffset, secondaryOffset);
+        return true;
     }
 
     private bool SurfaceCollisionTree() =>
@@ -169,7 +226,31 @@ internal ref partial struct WaWPs3AssetReader
             _ => true
         };
 
-    private bool MaterialPointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Material());
+    private bool MaterialPointer(uint pointer) => MaterialPointer(pointer, out _);
+
+    private bool MaterialPointer(uint pointer, out string? name)
+    {
+        name = null;
+        if (pointer < Insert)
+        {
+            _models?.Materials.TryGetValue(pointer, out name);
+            return true;
+        }
+
+        int aliasOffset = (_block + 3) & ~3;
+        int start = _file;
+        int firstString = _strings.Count;
+        if (!ReserveAlias(pointer) || !Material())
+            return false;
+        if (_models != null && Word(start) == Inline && _strings.Count > firstString)
+        {
+            var text = _strings[firstString];
+            name = System.Text.Encoding.Latin1.GetString(_zone.Slice(text.FileOffset, text.Length));
+            if (pointer == Insert)
+                _models.Materials[WaWModelReadContext.Block4Pointer(aliasOffset)] = name;
+        }
+        return true;
+    }
 
     private bool Material()
     {

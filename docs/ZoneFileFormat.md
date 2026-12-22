@@ -312,6 +312,22 @@ Drag the marker in the current view plane. Use **Top (XY)** to preserve height o
 
 A textured view uses the `gfx_map` draw surfaces, vertex layer data, and material images. Makin Day’s graphics world contains 247 image headers that reference streamed textures and four with no payload. The FastFile stores no inline texture pixels for those images.
 
+#### PS3 XModel
+
+The `0xD4`-byte header starts in block 0. Bytes `+0x04` through `+0x06` give the bone, root, and surface counts. The skeleton pointer at `+0x08` supplies big-endian 16-bit script-string slots. The parent array at `+0x0C` stores the backward index distance for each non-root bone. Each `0x20`-byte pose record at `+0x1C` has its model-space translation at `+0x10`.
+
+Four `0x18`-byte LOD records start at `+0x28`. Each has a big-endian float distance and 16-bit surface count and first surface index at `+0x04` and `+0x06`. The `0x50`-byte surface records use big-endian XYZ floats at the start of each 16-byte position record (`+0x18` pointer) and three big-endian 16-bit vertex indices per triangle (`+0x08` pointer). The `+0x24` secondary stream carries other vertex data. The model’s material pointer array has one slot per surface. Packed references can reuse an earlier slot.
+
+Select a model in **XModels** for the shaded or wireframe preview, LOD selection, and bind-pose skeleton. **Surfaces** lists the stored material names and opens individual meshes in the preview. Double-clicking a verified model in **Asset Pool** opens the same viewer in a separate window.
+
+Use the type dropdown in **Asset Pool** to narrow the inventory to one asset type. Search within that type by name or offset.
+
+| Retail PS3 zone | XModels | Surfaces decoded |
+| --- | ---: | ---: |
+| `mp_makin_day.ff` | 165 | 1,343 |
+| `mp_kneedeep.ff` | 147 | 1,354 |
+| `nazi_zombie_factory.ff` | 311 | 2,194 |
+
 ### WaW console TechSets
 
 | Platform | Fixed header size | Technique pointers |

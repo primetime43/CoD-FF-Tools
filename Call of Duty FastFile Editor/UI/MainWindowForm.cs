@@ -184,11 +184,12 @@ namespace Call_of_Duty_FastFile_Editor
             this.DragDrop += MainWindowForm_DragDrop;
 
             // Asset pool search filter
-            assetPoolSearchTextBox.TextChanged += AssetPoolSearchTextBox_TextChanged;
-            assetPoolListView.DoubleClick += (_, _) => ViewSelectedCollisionMap();
+            mainTabControl.Selected += XModelsTabSelected;
+            InitializeAssetPoolFilters();
+            assetPoolListView.DoubleClick += (_, _) => ViewSelectedAsset();
             assetPoolListView.KeyDown += (_, e) =>
             {
-                if (e.KeyCode == Keys.Enter && ViewSelectedCollisionMap())
+                if (e.KeyCode == Keys.Enter && ViewSelectedAsset())
                     e.SuppressKeyPress = true;
             };
 
@@ -880,6 +881,7 @@ namespace Call_of_Duty_FastFile_Editor
                     mainTabControl.TabPages.Remove(tagsTabPage);
                 }
             }
+            PopulateXModelsTab();
         }
 
         /// <summary>
@@ -5097,9 +5099,10 @@ namespace Call_of_Duty_FastFile_Editor
             pool.SubItems.Add($"0x{_assetPoolEndOffset:X}");
             pool.SubItems.Add("");
             pool.SubItems.Add($"0x{(_assetPoolEndOffset - _assetPoolStartOffset):X}");
-            pool.SubItems.Add(hasWaWRangeVerification
+            _assetPoolSummary = hasWaWRangeVerification
                 ? $"{verifiedRanges.Count:N0} of {totalAssets:N0} asset ranges verified"
-                : $"Total: {totalAssets} assets, {totalParsed} parsed");
+                : $"Total: {totalAssets} assets, {totalParsed} parsed";
+            pool.SubItems.Add(_assetPoolSummary);
             pool.SubItems.Add("");
             pool.Font = new System.Drawing.Font(assetPoolListView.Font, System.Drawing.FontStyle.Bold);
             assetPoolListView.Items.Add(pool);
@@ -5355,6 +5358,11 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.ToolTipText = "Double-click or press Enter to view the collision map.";
                             status = "Range verified (collision preview)";
                         }
+                        else if (range.Model != null)
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = "Double-click or press Enter to view the XModel.";
+                        }
                     }
                 }
                 else if (hasWaWRangeVerification && i == verifiedRanges.Count)
@@ -5396,28 +5404,28 @@ namespace Call_of_Duty_FastFile_Editor
                 _allAssetPoolItems.Add((ListViewItem)assetPoolListView.Items[i].Clone());
             }
 
-            // Clear the search box when loading a new file
-            assetPoolSearchTextBox.Text = "";
+            ResetAssetPoolFilters();
         }
 
-        /// <summary>
-        /// Filters the asset pool list view based on search text.
-        /// </summary>
-        private bool ViewSelectedCollisionMap()
+        private bool ViewSelectedAsset()
         {
             if (assetPoolListView.SelectedItems.Count != 1 ||
                 assetPoolListView.SelectedItems[0].Tag is not WaWAssetRange range ||
                 _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
                 return false;
 
-            using var viewer = new CollisionMapViewerForm(range, zone);
+            using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone) :
+                range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) : null;
+            if (viewer == null)
+                return false;
             viewer.ShowDialog(this);
             return true;
         }
 
-        private void AssetPoolSearchTextBox_TextChanged(object? sender, EventArgs e)
+        private void AssetPoolFilterChanged(object? sender, EventArgs e)
         {
             string searchText = assetPoolSearchTextBox.Text.Trim();
+            string? type = (_assetPoolTypeFilter.SelectedItem as AssetPoolTypeChoice)?.Type;
 
             // If no items stored or no listview items, skip
             if (_allAssetPoolItems == null || _allAssetPoolItems.Count == 0)
@@ -5441,36 +5449,14 @@ namespace Call_of_Duty_FastFile_Editor
                     assetPoolListView.Items.Add(headerItem);
                 }
 
-                // Filter items
-                int matchCount = 0;
-                foreach (var item in _allAssetPoolItems)
-                {
-                    if (string.IsNullOrEmpty(searchText))
-                    {
-                        // No filter - show all
-                        assetPoolListView.Items.Add((ListViewItem)item.Clone());
-                        matchCount++;
-                    }
-                    else
-                    {
-                        bool matches = (item.Tag is string storedName &&
-                            storedName.Contains(searchText, StringComparison.OrdinalIgnoreCase)) ||
-                            item.SubItems.Cast<ListViewItem.ListViewSubItem>()
-                                .Any(subItem => subItem.Text.Contains(searchText, StringComparison.OrdinalIgnoreCase));
-
-                        if (matches)
-                        {
-                            assetPoolListView.Items.Add((ListViewItem)item.Clone());
-                            matchCount++;
-                        }
-                    }
-                }
-
-                // Update header with filter info
-                if (headerItem != null && !string.IsNullOrEmpty(searchText))
-                {
-                    headerItem.SubItems[6].Text = $"Showing {matchCount} of {_allAssetPoolItems.Count} assets";
-                }
+                var matches = _allAssetPoolItems.Where(item =>
+                        (type == null || string.Equals(type, item.SubItems[1].Text, StringComparison.OrdinalIgnoreCase)) &&
+                        MatchesAssetPoolRow(item, searchText))
+                    .Select(item => (ListViewItem)item.Clone()).ToArray();
+                assetPoolListView.Items.AddRange(matches);
+                if (headerItem != null)
+                    headerItem.SubItems[6].Text = type == null && searchText.Length == 0 ? _assetPoolSummary :
+                        $"Showing {matches.Length:N0} of {_allAssetPoolItems.Count:N0} assets";
             }
             finally
             {
@@ -5590,6 +5576,9 @@ namespace Call_of_Duty_FastFile_Editor
             filesTreeView.Nodes.Clear();
             assetPoolListView.Items.Clear();
             assetPoolListView.Columns.Clear();
+            _allAssetPoolItems.Clear();
+            ClearXModelsTab();
+            ResetAssetPoolFilters();
             tagsListView.Items.Clear();
             tagsListView.Columns.Clear();
             localizeListView.Items.Clear();

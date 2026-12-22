@@ -9,6 +9,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
 {
     public WaWCollisionMap? CollisionMap { get; init; }
     public WaWMapEntities? MapEntities { get; init; }
+    public WaWModel? Model { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -177,6 +178,7 @@ public sealed class WaWStringReferences
         uint rawfileId = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, isXbox360, isPC: false);
         uint stringTableId = isXbox360 ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePS3.stringtable;
         List<(int Index, uint Pointer)>? packedNames = null;
+        var models = !isXbox360 && assetRanges != null ? new WaWModelReadContext() : null;
 
         for (int record = assetTableStart;
             record < assetTableStart + tableSize && (techSets != null || assetRanges != null || fileCursor <= lastAssetOffset);
@@ -285,7 +287,7 @@ public sealed class WaWStringReferences
                 blockCursor = techSet.EndBlockOffset;
             }
             else if (!isXbox360 && WaWPs3AssetReader.TryRead(zone, (CoD5AssetTypePS3)type,
-                fileCursor, blockCursor, (int)blockSize, assetRanges != null,
+                fileCursor, blockCursor, (int)blockSize, assetRanges != null, models,
                 out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap, out mapEntities))
             {
                 foreach (var name in inlineNames)
@@ -319,9 +321,18 @@ public sealed class WaWStringReferences
             {
                 if (namePointer is not (0 or InlinePointer))
                     (packedNames ??= []).Add((assetRanges.Count, namePointer));
+                if (models != null && type == (uint)CoD5AssetTypePS3.material)
+                {
+                    string? materialName = assetName;
+                    if (materialName == null && TryGetStringLocation(strings, namePointer, out var name))
+                        materialName = Encoding.Latin1.GetString(zone, name.Offset, name.Length);
+                    if (materialName != null)
+                        models.Materials[WaWModelReadContext.Block4Pointer(Align4(assetTableStart - headerSize) + record - assetTableStart + 4)] = materialName;
+                }
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
                     Name = assetName, MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
+                    Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }

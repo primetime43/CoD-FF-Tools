@@ -21,7 +21,7 @@ internal sealed class CollisionMapViewerForm : Form
 
 internal sealed class CollisionMapPreviewControl : UserControl
 {
-    private enum SurfaceMode { MaterialColors, Shaded, Wireframe, Hidden }
+    internal enum SurfaceMode { MaterialColors, Shaded, Wireframe, Hidden }
 
     private static readonly Color[] MaterialPalette =
     [
@@ -42,7 +42,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
     public CollisionMapPreviewControl(WaWAssetRange asset, byte[] zone)
     {
         WaWCollisionMap map = asset.CollisionMap.GetValueOrDefault();
-        bool hasGeometry = map.TryReadGeometry(zone, out var vertices, out var indices, out var brushes);
+        bool hasGeometry = map.TryReadGeometry(zone, out var vertices, out var storedIndices, out var brushes);
+        int[] indices = Array.ConvertAll(storedIndices, index => (int)index);
         int[] assignments = map.ReadTriangleMaterialIndices(zone);
         var materials = map.ReadMaterials(zone);
         int[] choices = assignments.Where(index => index >= 0 && index < materials.Length).Distinct()
@@ -132,7 +133,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 bool Include(int index) => material >= 0 ? index == material :
                     index < 0 || index >= materials.Length || !materials[index].IsWater;
                 var selectedColors = new Color[assignments.Count(Include)];
-                var selected = new ushort[selectedColors.Length * 3];
+                var selected = new int[selectedColors.Length * 3];
                 int next = 0;
                 for (int triangle = 0; triangle < assignments.Length; triangle++)
                 {
@@ -181,11 +182,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
         return MaterialPalette[value % MaterialPalette.Length];
     }
 
-    private sealed class CollisionPreview : Control
+    internal sealed class CollisionPreview : Control
     {
         private const int MarkerRadius = 8;
         private readonly Vector3[] _vertices;
-        private ushort[] _indices;
+        private int[] _indices;
         private Color[] _triangleColors = [];
         private readonly (Vector3 Minimum, Vector3 Maximum)[] _brushes;
         private readonly CollisionSurfaceRenderer _surface;
@@ -212,14 +213,18 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private (Vector3 Position, string Name)? _entityMarker;
         private Action<Vector3>? _moveEntity;
         private (Point Mouse, Vector3 Position)? _entityDragStart;
+        private readonly WaWModelBone[] _bones;
+        private bool _showSkeleton;
 
         public event EventHandler? OrbitChanged;
 
-        public CollisionPreview(Vector3[] vertices, ushort[] indices, (Vector3 Minimum, Vector3 Maximum)[] brushes)
+        public CollisionPreview(Vector3[] vertices, int[] indices, (Vector3 Minimum, Vector3 Maximum)[] brushes,
+            WaWModelBone[]? bones = null)
         {
             _vertices = vertices;
             _indices = indices;
             _brushes = brushes;
+            _bones = bones ?? [];
             _surface = new CollisionSurfaceRenderer(vertices.Length);
             _projected = new Vector3[vertices.Length];
             _projectedBrushes = new (Vector2, Vector2)[brushes.Length];
@@ -231,6 +236,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void SetSurfaceMode(SurfaceMode mode) { _surfaceMode = mode; Invalidate(); }
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
+        public void ShowSkeleton(bool value) { _showSkeleton = value; Invalidate(); }
 
         public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity)
         {
@@ -253,7 +259,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Invalidate();
         }
 
-        public void SetTriangles(ushort[] indices, Color[] colors)
+        public void SetTriangles(int[] indices, Color[] colors)
         {
             _indices = indices;
             _triangleColors = colors;
@@ -275,6 +281,17 @@ internal sealed class CollisionMapPreviewControl : UserControl
             {
                 min = Vector2.Min(min, _brushBounds.Minimum);
                 max = Vector2.Max(max, _brushBounds.Maximum);
+            }
+            if (!hasMesh && _showSkeleton)
+            {
+                foreach (var bone in _bones)
+                {
+                    if (bone.Position is not { } position)
+                        continue;
+                    Vector2 projected = Plane(Project(position));
+                    min = Vector2.Min(min, projected);
+                    max = Vector2.Max(max, projected);
+                }
             }
             Vector2 size = max - min;
             if (IsFinite(size))
@@ -362,7 +379,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             Vector2 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
             float near = float.NegativeInfinity, far = float.PositiveInfinity;
-            foreach (ushort index in _indices)
+            foreach (int index in _indices)
             {
                 if (index >= _projected.Length || !IsFinite(Plane(_projected[index])))
                     continue;
@@ -388,9 +405,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            if (_indices.Length == 0 && _brushes.Length == 0 && _entityMarker == null)
+            if (_indices.Length == 0 && _brushes.Length == 0 && _entityMarker == null && !_showSkeleton)
             {
-                TextRenderer.DrawText(e.Graphics, "No collision geometry to display", Font, ClientRectangle, Color.Gainsboro,
+                TextRenderer.DrawText(e.Graphics, "No geometry to display", Font, ClientRectangle, Color.Gainsboro,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 return;
             }
@@ -438,6 +455,25 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
 
             DrawAxes(e.Graphics);
+            if (_showSkeleton)
+            {
+                using var pen = new Pen(Color.Gold, 1.5f);
+                foreach (var bone in _bones)
+                {
+                    if (bone.Position is not { } position)
+                        continue;
+                    Vector2 child = Screen(Plane(Project(position)));
+                    if (!IsFinite(child))
+                        continue;
+                    if (bone.Parent is int parent && _bones[parent].Position is { } parentPosition)
+                    {
+                        Vector2 root = Screen(Plane(Project(parentPosition)));
+                        if (IsFinite(root))
+                            e.Graphics.DrawLine(pen, child.X, child.Y, root.X, root.Y);
+                    }
+                    e.Graphics.FillEllipse(Brushes.Gold, child.X - 3, child.Y - 3, 6, 6);
+                }
+            }
             if (_entityMarker is { } marker)
                 DrawEntityMarker(e.Graphics, Screen(Plane(Project(marker.Position))), marker.Name);
         }
