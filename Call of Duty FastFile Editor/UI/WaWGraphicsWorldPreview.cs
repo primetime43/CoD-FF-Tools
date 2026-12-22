@@ -1,3 +1,5 @@
+using System.Numerics;
+using Call_of_Duty_FastFile_Editor.Models;
 using FastFileLib;
 using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
 
@@ -5,8 +7,28 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWGraphicsWorldPreview : UserControl
 {
-    public WaWGraphicsWorldPreview(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone)
+    private readonly IReadOnlyList<MapEntity> _entities;
+    private readonly Action<MapEntity, Vector3>? _moveEntity;
+    private readonly ToolStripButton _entityOverlay = new("Entities") { CheckOnClick = true };
+    private readonly ToolStripComboBox _entityClass = new()
     {
+        AccessibleName = "Entity class",
+        ToolTipText = "Filter entity markers by class",
+        DropDownStyle = ComboBoxStyle.DropDownList,
+        AutoSize = false,
+        Width = 190,
+        DropDownWidth = 270
+    };
+    private readonly ToolStripButton _clearMarker = new("Clear marker") { Visible = false };
+    private readonly List<MapEntity> _visibleEntities = new();
+    private CollisionPreview? _preview;
+    private (MapEntity Entity, Vector3 Position)? _selectedEntity;
+
+    public WaWGraphicsWorldPreview(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
+        IReadOnlyList<MapEntity> entities, Action<MapEntity, Vector3>? moveEntity)
+    {
+        _entities = entities;
+        _moveEntity = moveEntity;
         var mesh = world.ReadMesh(zone);
         if (mesh == null)
         {
@@ -27,17 +49,24 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var textures = new ToolStripButton("Textures") { CheckOnClick = true, Checked = true };
         var wire = new ToolStripButton("Wireframe") { CheckOnClick = true };
         var props = new ToolStripButton("Props") { CheckOnClick = true, Checked = world.Models.Count > 0, Enabled = world.Models.Count > 0 };
-        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), textures, wire, props) { GripStyle = ToolStripGripStyle.Hidden };
+        _entityClass.Items.Add("All entities");
+        foreach (string name in _entities.Where(entity => entity.TryGetOrigin(out _)).Select(entity => entity.ClassName)
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
+            _entityClass.Items.Add(name);
+        _entityClass.SelectedIndex = 0;
+        _entityClass.Enabled = _entityOverlay.Enabled = _entityClass.Items.Count > 1;
+        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), textures, wire, props,
+            new ToolStripSeparator(), _entityOverlay, _entityClass, _clearMarker)
+        { GripStyle = ToolStripGripStyle.Hidden };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel();
         status.Items.Add(counts);
-        status.Items.Add(new ToolStripStatusLabel("Left drag: pan  •  Right drag: orbit  •  Wheel: zoom")
-        { Spring = true, TextAlign = ContentAlignment.MiddleRight });
+        var controls = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleRight };
+        status.Items.Add(controls);
         Controls.Add(host);
         Controls.Add(toolbar);
         Controls.Add(status);
 
-        CollisionPreview? preview = null;
         ModelTextureMapping? mapping = null;
         WaWWorldMesh? propMesh = null;
         var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
@@ -48,12 +77,31 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         views.SelectedIndexChanged += (_, _) =>
         {
             if (views.SelectedIndex is >= 0 and <= 3)
-                preview?.SetView(views.SelectedIndex);
-            preview?.Focus();
+                _preview?.SetView(views.SelectedIndex);
+            _preview?.Focus();
         };
-        fit.Click += (_, _) => { preview?.Fit(); preview?.Focus(); };
-        wire.CheckedChanged += (_, _) => preview?.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
-        textures.CheckedChanged += (_, _) => preview?.SetTextures(textures.Checked ? mapping : null);
+        fit.Click += (_, _) => { _preview?.Fit(); _preview?.Focus(); };
+        wire.CheckedChanged += (_, _) => _preview?.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
+        textures.CheckedChanged += (_, _) => _preview?.SetTextures(textures.Checked ? mapping : null);
+        _entityOverlay.CheckedChanged += (_, _) => RefreshEntities();
+        _entityClass.SelectedIndexChanged += (_, _) =>
+        {
+            if (_selectedEntity is { } selected && !MatchesEntityClass(selected.Entity))
+                ClearEntity();
+            if (_entityOverlay.Checked)
+                RefreshEntities();
+            else
+                _entityOverlay.Checked = true;
+        };
+        _clearMarker.Click += (_, _) =>
+        {
+            ClearEntity();
+            _preview?.Focus();
+        };
+
+        void UpdateControls() => controls.Text = (_entityOverlay.Checked || _selectedEntity.HasValue
+            ? "Drag marker: move entity  •  "
+            : "") + "Left drag: pan  •  Right drag: orbit  •  Wheel: zoom";
 
         void LoadGeometry()
         {
@@ -85,14 +133,74 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
             int view = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             views.SelectedIndex = view;
-            preview?.Dispose();
-            preview = new CollisionPreview(positions, indices, [], focusBounds: focusBounds) { Dock = DockStyle.Fill };
-            preview.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
-            preview.SetTextures(textures.Checked ? mapping : null);
-            preview.SetView(view);
-            preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
-            host.Controls.Add(preview);
+            _preview?.Dispose();
+            _preview = new CollisionPreview(positions, indices, [], focusBounds: focusBounds) { Dock = DockStyle.Fill };
+            _preview.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
+            _preview.SetTextures(textures.Checked ? mapping : null);
+            _preview.SetView(view);
+            _preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
+            if (_moveEntity != null)
+                _preview.SelectEntityLocation = index => ShowEntity(_visibleEntities[index], center: false);
+            host.Controls.Add(_preview);
+            if (_selectedEntity is { } selected)
+                ShowEntity(selected.Entity);
+            RefreshEntities();
             counts.Text = $"{mesh.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {indices.Length / 3:N0} triangles";
         }
+
+        _entityOverlay.CheckedChanged += (_, _) => UpdateControls();
+        _clearMarker.VisibleChanged += (_, _) => UpdateControls();
+        UpdateControls();
+    }
+
+    public bool ShowEntity(MapEntity entity, bool center = true)
+    {
+        if (_preview == null || _moveEntity == null || !entity.TryGetOrigin(out var position))
+            return false;
+
+        _selectedEntity = (entity, position);
+        _preview.ShowEntity(position, entity.DisplayName, moved =>
+        {
+            _moveEntity(entity, moved);
+            _selectedEntity = (entity, moved);
+            RefreshEntities();
+        }, center);
+        _clearMarker.Visible = true;
+        _preview.Focus();
+        return true;
+    }
+
+    public void RefreshEntities()
+    {
+        if (_preview == null)
+            return;
+        _visibleEntities.Clear();
+        var positions = new List<Vector3>();
+        if (_entityOverlay.Checked)
+            foreach (var entity in _entities)
+                if (MatchesEntityClass(entity) && entity.TryGetOrigin(out var position))
+                {
+                    _visibleEntities.Add(entity);
+                    positions.Add(position);
+                }
+        _preview.SetEntityLocations(positions.ToArray());
+
+        if (_selectedEntity is { } selected)
+        {
+            if (!selected.Entity.TryGetOrigin(out var position))
+                ClearEntity();
+            else if (position != selected.Position)
+                ShowEntity(selected.Entity, center: false);
+        }
+    }
+
+    private bool MatchesEntityClass(MapEntity entity) => _entityClass.SelectedIndex <= 0 ||
+        string.Equals(entity.ClassName, _entityClass.SelectedItem as string, StringComparison.OrdinalIgnoreCase);
+
+    private void ClearEntity()
+    {
+        _selectedEntity = null;
+        _preview?.ClearEntityMarker();
+        _clearMarker.Visible = false;
     }
 }

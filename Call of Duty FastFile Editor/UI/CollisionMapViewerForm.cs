@@ -217,6 +217,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private readonly (Vector3 Min, Vector3 Max)? _focusBounds;
         private bool _showSkeleton;
         private ModelTextureMapping? _textures;
+        private Vector3[] _entityLocations = [];
 
         public event EventHandler? OrbitChanged;
 
@@ -241,16 +242,21 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
         public void ShowSkeleton(bool value) { _showSkeleton = value; Invalidate(); }
         public void SetTextures(ModelTextureMapping? textures) { _textures = textures; Invalidate(); }
+        public void SetEntityLocations(Vector3[] locations) { _entityLocations = locations; Invalidate(); }
+        public Func<int, bool>? SelectEntityLocation { get; set; }
 
-        public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity)
+        public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity, bool center = true)
         {
             FinishEntityDrag(commit: false);
             _entityMarker = (position, name);
             _moveEntity = moveEntity;
-            Vector3 projected = Project(position);
-            _center = Plane(projected);
-            _pivotDepth = projected.Z;
-            _pan = Vector2.Zero;
+            if (center)
+            {
+                Vector3 projected = Project(position);
+                _center = Plane(projected);
+                _pivotDepth = projected.Z;
+                _pan = Vector2.Zero;
+            }
             Invalidate();
         }
 
@@ -492,6 +498,28 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     e.Graphics.FillEllipse(Brushes.Gold, child.X - 3, child.Y - 3, 6, 6);
                 }
             }
+            if (_entityLocations.Length > 0)
+            {
+                const int radius = 3;
+                using var dots = new GraphicsPath();
+                foreach (Vector3 location in _entityLocations)
+                {
+                    Vector2 point = Screen(Plane(Project(location)));
+                    if (IsFinite(point) && point.X >= -radius && point.X <= Width + radius &&
+                        point.Y >= -radius && point.Y <= Height + radius)
+                    {
+                        dots.StartFigure();
+                        dots.AddEllipse(point.X - radius, point.Y - radius, radius * 2, radius * 2);
+                    }
+                }
+                if (dots.PointCount > 0)
+                {
+                    dots.FillMode = FillMode.Winding;
+                    using var outline = new Pen(Color.FromArgb(28, 33, 40));
+                    e.Graphics.FillPath(Brushes.LightSkyBlue, dots);
+                    e.Graphics.DrawPath(outline, dots);
+                }
+            }
             if (_entityMarker is { } marker)
                 DrawEntityMarker(e.Graphics, Screen(Plane(Project(marker.Position))), marker.Name);
         }
@@ -561,8 +589,14 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 Focus();
                 _dragPoint = e.Location;
                 _dragButton = e.Button;
-                if (e.Button == MouseButtons.Left && _entityMarker is { } marker && HitEntityMarker(e.Location))
-                    _entityDragStart = (e.Location, marker.Position);
+                if (e.Button == MouseButtons.Left)
+                {
+                    bool hit = HitEntityMarker(e.Location);
+                    if (!hit && FindEntityLocation(e.Location) is int index)
+                        hit = SelectEntityLocation?.Invoke(index) == true;
+                    if (hit && _entityMarker is { } marker)
+                        _entityDragStart = (e.Location, marker.Position);
+                }
                 Capture = true;
             }
         }
@@ -572,7 +606,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             base.OnMouseMove(e);
             if (!Capture || _dragButton == MouseButtons.None)
             {
-                Cursor = HitEntityMarker(e.Location) ? Cursors.SizeAll : Cursors.Default;
+                Cursor = HitEntityMarker(e.Location) || FindEntityLocation(e.Location).HasValue
+                    ? Cursors.SizeAll : Cursors.Default;
                 return;
             }
             if (_entityDragStart != null)
@@ -623,8 +658,36 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             if (_moveEntity == null || _entityMarker is not { } marker)
                 return false;
-            Vector2 point = (Plane(Project(marker.Position)) - _center) * ViewScale + new Vector2(Width, Height) / 2 + _pan;
+            Vector2 point = EntityScreenPosition(Project(marker.Position), ViewScale);
             return Vector2.DistanceSquared(point, new Vector2(mouse.X, mouse.Y)) <= MarkerRadius * MarkerRadius;
+        }
+
+        private Vector2 EntityScreenPosition(Vector3 projected, float scale) =>
+            (Plane(projected) - _center) * scale + new Vector2(Width, Height) / 2 + _pan;
+
+        private int? FindEntityLocation(Point mouse)
+        {
+            if (SelectEntityLocation == null || _entityLocations.Length == 0)
+                return null;
+
+            const int hitRadius = 6;
+            Vector2 cursor = new(mouse.X, mouse.Y);
+            float scale = ViewScale;
+            float bestDistance = hitRadius * hitRadius;
+            float bestDepth = float.NegativeInfinity;
+            int? bestIndex = null;
+            for (int index = 0; index < _entityLocations.Length; index++)
+            {
+                Vector3 projected = Project(_entityLocations[index]);
+                float distance = Vector2.DistanceSquared(EntityScreenPosition(projected, scale), cursor);
+                if (distance < bestDistance || (distance == bestDistance && projected.Z > bestDepth))
+                {
+                    bestIndex = index;
+                    bestDistance = distance;
+                    bestDepth = projected.Z;
+                }
+            }
+            return bestIndex;
         }
 
         private void MoveEntityMarker(Point mouse)
