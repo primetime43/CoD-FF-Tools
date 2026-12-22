@@ -10,6 +10,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using static Call_of_Duty_FastFile_Editor.Service.GitHubReleaseChecker;
@@ -3511,18 +3512,28 @@ namespace Call_of_Duty_FastFile_Editor
         private Label _collisionEntityTitle = null!;
         private Label _collisionEntityOffset = null!;
         private Button _collisionEditEntityButton = null!;
+        private ToolStripButton? _collisionShowOnMapButton;
+        private Func<MapEntity, Action?>? _getCollisionEntityMapAction;
 
         private void PopulateCollision_Map_Asset_StringData()
         {
             ClearCollisionMapView();
             var zone = _openedFastFile.OpenedFastFileZone;
-            WaWAssetRange[] geometry = _processResult?.WaWAssetRanges.Where(range => range.CollisionMap.HasValue)
-                .ToArray() ?? [];
+            var ranges = _processResult?.WaWAssetRanges ?? [];
+            WaWAssetRange[] geometry = ranges.Where(range => range.CollisionMap.HasValue).ToArray();
             var verifiedMaterials = geometry.Length == 0 ? null : geometry
                 .SelectMany(range => range.CollisionMap.GetValueOrDefault().ReadMaterials(zone.Data)).ToArray();
-            _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, verifiedMaterials);
-            _mapEntsData = _clipMapAsset?.MapEnts;
-            bool hasEntities = _mapEntsData?.Entities?.Count > 0;
+            var entitySources = ranges.Select(range => (range.Name, Body: range.CollisionMap?.MapEntities ?? range.MapEntities))
+                .Where(source => source.Body is { TextLength: > 0 })
+                .DistinctBy(source => source.Body!.Value.HeaderOffset)
+                .Select(source => (source.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, source.Body!.Value)))
+                .Where(source => source.Data != null)
+                .ToArray();
+            _mapEntsData = _openedFastFile.IsCod5File && _openedFastFile.Platform == "PS3"
+                ? entitySources.FirstOrDefault().Data
+                : ClipMapParser.ParseMapEnts(zone);
+            _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, verifiedMaterials, _mapEntsData);
+            bool hasEntities = _mapEntsData != null;
             bool hasMaterials = _clipMapAsset?.Materials?.Count > 0;
 
             if (geometry.Length == 0 && !hasEntities && !hasMaterials)
@@ -3541,11 +3552,29 @@ namespace Call_of_Duty_FastFile_Editor
                 Padding = new Point(6, 3)
             };
             if (geometry.Length > 0)
-                sections.TabPages.Add(BuildCollisionGeometryTab(geometry, zone.Data));
+            {
+                var geometryTab = BuildCollisionGeometryTab(geometry, zone.Data, out var selectMap);
+                sections.TabPages.Add(geometryTab);
+                _getCollisionEntityMapAction = entity =>
+                {
+                    if (_mapEntsData == null || !entity.TryGetOrigin(out var origin))
+                        return null;
+                    int mapIndex = Array.FindIndex(geometry, range =>
+                        range.CollisionMap?.MapEntities?.TextOffset == _mapEntsData.DataStartOffset);
+                    if (mapIndex < 0)
+                        return null;
+
+                    return () =>
+                    {
+                        sections.SelectedTab = geometryTab;
+                        selectMap(mapIndex).ShowEntity(origin, entity.DisplayName);
+                    };
+                };
+            }
             if (hasEntities)
             {
                 var entitiesTab = new TabPage("Entities");
-                BuildEntitiesTabUI(entitiesTab);
+                BuildEntitiesTabUI(entitiesTab, entitySources);
                 sections.TabPages.Add(entitiesTab);
                 PopulateCollisionEntityTree();
             }
@@ -3567,12 +3596,14 @@ namespace Call_of_Duty_FastFile_Editor
             ThemeManager.ApplyTheme(sections);
         }
 
-        private static TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone)
+        private static TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone,
+            out Func<int, CollisionMapPreviewControl> selectMap)
         {
             var tab = new TabPage("Geometry");
             var host = new Panel { Dock = DockStyle.Fill };
             tab.Controls.Add(host);
-            ShowGeometry(0);
+            var preview = CreatePreview(0);
+            selectMap = _ => preview;
             if (geometry.Length == 1)
                 return tab;
 
@@ -3585,19 +3616,28 @@ namespace Call_of_Duty_FastFile_Editor
             foreach (var range in geometry)
                 maps.Items.Add(range.Name is { Length: > 0 } name ? $"{name}  (0x{range.StartOffset:X})" : $"0x{range.StartOffset:X}");
             maps.SelectedIndex = 0;
-            maps.SelectedIndexChanged += (_, _) => ShowGeometry(maps.SelectedIndex);
+            maps.SelectedIndexChanged += (_, _) =>
+            {
+                if (maps.SelectedIndex >= 0)
+                {
+                    preview.Dispose();
+                    preview = CreatePreview(maps.SelectedIndex);
+                }
+            };
+            selectMap = index =>
+            {
+                maps.SelectedIndex = index;
+                return preview;
+            };
             tab.Controls.Add(maps);
             return tab;
 
-            void ShowGeometry(int index)
+            CollisionMapPreviewControl CreatePreview(int index)
             {
-                if (index < 0)
-                    return;
-                if (host.Controls.Count > 0)
-                    host.Controls[0].Dispose();
-                var preview = new CollisionMapPreviewControl(geometry[index], zone) { Dock = DockStyle.Fill };
-                host.Controls.Add(preview);
-                ThemeManager.ApplyTheme(preview);
+                var control = new CollisionMapPreviewControl(geometry[index], zone) { Dock = DockStyle.Fill };
+                host.Controls.Add(control);
+                ThemeManager.ApplyTheme(control);
+                return control;
             }
         }
 
@@ -3607,9 +3647,11 @@ namespace Call_of_Duty_FastFile_Editor
                 collision_Map_AssetTabPage.Controls[0].Dispose();
             _clipMapAsset = null;
             _mapEntsData = null;
+            _getCollisionEntityMapAction = null;
+            _collisionShowOnMapButton = null;
         }
 
-        private void BuildEntitiesTabUI(TabPage tab)
+        private void BuildEntitiesTabUI(TabPage tab, (string? Name, MapEntsData Data)[] entitySources)
         {
             var export = new ToolStripDropDownButton("Export");
             export.DropDownItems.Add("Entity file (.ent)", null, CollisionExportEntities_Click);
@@ -3633,6 +3675,33 @@ namespace Call_of_Duty_FastFile_Editor
             var toolbar = new ToolStrip(new ToolStripLabel("Filter"), _collisionSearchTextBox, clear,
                 new ToolStripSeparator(), expandAll, collapseAll, new ToolStripSeparator(), export)
             { GripStyle = ToolStripGripStyle.Hidden };
+            if (_getCollisionEntityMapAction != null)
+            {
+                _collisionShowOnMapButton = new ToolStripButton("Show on map") { Enabled = false };
+                _collisionShowOnMapButton.Click += (_, _) =>
+                {
+                    if (_collisionEntityTreeView.SelectedNode?.Tag is MapEntity entity)
+                        _getCollisionEntityMapAction?.Invoke(entity)?.Invoke();
+                };
+                toolbar.Items.Insert(toolbar.Items.Count - 1, _collisionShowOnMapButton);
+            }
+            if (entitySources.Length > 1)
+            {
+                var sourcePicker = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+                foreach (var (name, data) in entitySources)
+                    sourcePicker.Items.Add($"{name ?? "Map entities"} (0x{data.DataStartOffset:X})");
+                sourcePicker.SelectedIndex = 0;
+                sourcePicker.SelectedIndexChanged += (_, _) =>
+                {
+                    if (sourcePicker.SelectedIndex < 0)
+                        return;
+                    _mapEntsData = entitySources[sourcePicker.SelectedIndex].Data;
+                    _clipMapAsset.MapEnts = _mapEntsData;
+                    PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
+                };
+                toolbar.Items.Insert(0, sourcePicker);
+                toolbar.Items.Insert(0, new ToolStripLabel("Entity source"));
+            }
 
             _collisionStatusLabel = new Label
             {
@@ -3771,7 +3840,13 @@ namespace Call_of_Duty_FastFile_Editor
                 BackColor = SystemColors.Window
             };
 
-            // Build summary text
+            summaryTextBox.Text = BuildCollisionSummary();
+            tab.Enter += (_, _) => summaryTextBox.Text = BuildCollisionSummary();
+            tab.Controls.Add(summaryTextBox);
+        }
+
+        private string BuildCollisionSummary()
+        {
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("=== Collision Map Summary ===");
             sb.AppendLine();
@@ -3830,8 +3905,7 @@ namespace Call_of_Duty_FastFile_Editor
                 }
             }
 
-            summaryTextBox.Text = sb.ToString();
-            tab.Controls.Add(summaryTextBox);
+            return sb.ToString();
         }
 
         private void PopulateCollisionMaterialsList(string searchFilter = null)
@@ -4001,6 +4075,8 @@ namespace Call_of_Duty_FastFile_Editor
             _collisionPropertyGrid.Rows.Clear();
             var entity = node?.Tag as MapEntity;
             _collisionEditEntityButton.Enabled = entity != null;
+            if (_collisionShowOnMapButton != null)
+                _collisionShowOnMapButton.Enabled = entity != null && _getCollisionEntityMapAction?.Invoke(entity) != null;
             _collisionEntityTitle.Text = entity?.DisplayName ?? node?.Text ?? "No matching entities";
             _collisionEntityOffset.Text = entity != null ? $"Zone offset 0x{entity.SourceOffset:X}" :
                 node != null ? "Select an entity in this class." : string.Empty;
@@ -4014,9 +4090,13 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void CollisionEntityTreeView_NodeMouseDoubleClick(object? sender, TreeNodeMouseClickEventArgs e)
         {
-            if (e.Node?.Tag is MapEntity entity)
+            if (e.Button == MouseButtons.Left && e.Node?.Tag is MapEntity entity)
             {
-                ShowMapEntityEditor(entity);
+                var locate = _getCollisionEntityMapAction?.Invoke(entity);
+                if (locate != null)
+                    locate();
+                else
+                    ShowMapEntityEditor(entity);
             }
         }
 

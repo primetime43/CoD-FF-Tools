@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using FastFileLib;
@@ -290,6 +292,24 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public Dictionary<string, string> Properties { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        public bool TryGetOrigin(out Vector3 origin)
+        {
+            origin = default;
+            if (!Properties.TryGetValue("origin", out string? value))
+                return false;
+
+            string[] coordinates = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (coordinates.Length != 3 || !TryReadCoordinate(coordinates[0], out float x) ||
+                !TryReadCoordinate(coordinates[1], out float y) || !TryReadCoordinate(coordinates[2], out float z))
+                return false;
+
+            origin = new Vector3(x, y, z);
+            return true;
+
+            static bool TryReadCoordinate(string text, out float coordinate) =>
+                float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out coordinate) && float.IsFinite(coordinate);
+        }
+
         /// <summary>
         /// Gets a display name for this entity
         /// </summary>
@@ -336,22 +356,28 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public static MapEntsData ParseMapEntsAtOffset(byte[] data, int offset)
         {
-            if (data == null || offset < 0 || offset + 4 > data.Length)
+            if (data == null || offset < 0 || offset > data.Length - 4)
                 return null;
 
             // Read size as big-endian 32-bit integer
             int size = ReadInt32BE(data, offset);
-            if (size <= 0 || offset + 4 + size > data.Length)
+            return ParseMapEntsText(data, offset, offset + 4, size);
+        }
+
+        public static MapEntsData ParseVerifiedMapEnts(byte[] data, WaWMapEntities entities) =>
+            ParseMapEntsText(data, entities.HeaderOffset + 8, entities.TextOffset, entities.TextLength);
+
+        private static MapEntsData ParseMapEntsText(byte[] data, int sizeOffset, int dataStart, int size)
+        {
+            if (dataStart < 0 || size <= 0 || dataStart > data.Length - size)
                 return null;
 
-            int dataStart = offset + 4;
-
-            // Extract the raw text
-            string rawText = Encoding.ASCII.GetString(data, dataStart, size).TrimEnd('\0');
+            // Keep the text index equal to its byte offset in the zone.
+            string rawText = Encoding.Latin1.GetString(data, dataStart, size).TrimEnd('\0');
 
             var mapEnts = new MapEntsData
             {
-                SizeOffset = offset,
+                SizeOffset = sizeOffset,
                 DataSize = size,
                 DataStartOffset = dataStart,
                 RawText = rawText,
@@ -715,16 +741,15 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <summary>
         /// Parses a full ClipMapAsset from zone data, including map ents and materials.
         /// </summary>
-        public static ClipMapAsset ParseClipMap(ZoneFile zone, bool isPC = false,
-            IReadOnlyList<WaWCollisionMaterial>? verifiedMaterials = null)
+        public static ClipMapAsset ParseClipMap(ZoneFile zone, bool isPC,
+            IReadOnlyList<WaWCollisionMaterial>? verifiedMaterials, MapEntsData mapEnts)
         {
             if (zone?.Data == null)
                 return null;
 
             var clipMap = new ClipMapAsset();
 
-            // Parse map entities
-            clipMap.MapEnts = ParseMapEnts(zone);
+            clipMap.MapEnts = mapEnts;
 
             // Parse materials
             clipMap.Materials = verifiedMaterials?.Select(material => new ClipMapMaterial

@@ -290,6 +290,24 @@ Both collision-map types share the PS3 loader. The fixed header is in block 0. P
 
 The PS3 **Materials** tab lists the collision map’s `0x48`-byte material records. The geometry filter and color view follow each collision tree leaf’s material index and partition reference. The preview uses diagnostic colors for those assignments. In the preview, left-drag pans, right-drag orbits, the wheel zooms, and the arrow keys move along the map’s X/Y axes.
 
+#### PS3 map entities (`map_ents`, `0x12`)
+
+The collision map’s pointer at `+0xB4` selects the `map_ents` body. `0xFFFFFFFF` loads a body inline. `0xFFFFFFFE` also reserves a four-byte-aligned alias slot in block 4. A packed pointer can reuse a body through a known slot. A null pointer has no entity body. A standalone `map_ents` asset uses the same body layout.
+
+| Header offset | Big-endian field |
+| --- | --- |
+| `+0x00` | Map name XString pointer |
+| `+0x04` | Entity text presence word |
+| `+0x08` | Entity text byte count, including the trailing NUL in the retail samples |
+
+The `0x0C`-byte header loads in block 0. An inline name precedes the text and occupies block 4. A packed name consumes no file bytes. If the text word is nonzero, exactly the declared count of bytes loads in block 4 with byte alignment. The editor uses this range for **Collision Map → Entities** on PS3 WaW. Double-click an entity with an `origin` or click **Show on map** to center its position in **Geometry**.
+
+| Retail PS3 zone | Entity header | Text offset | Text bytes | Entities |
+| --- | ---: | ---: | ---: | ---: |
+| `mp_makin_day.ff` | `0x21E8FB7` | `0x21E8FC3` | 151,407 | 1,515 |
+| `mp_kneedeep.ff` | `0x2D2A823` | `0x2D2A82F` | 245,202 | 2,345 |
+| `nazi_zombie_factory.ff` | `0x5986C5A` | `0x5986C66` | 281,187 | 2,398 |
+
 A textured view uses the `gfx_map` draw surfaces, vertex layer data, and material images. Makin Day’s graphics world contains 247 image headers that reference streamed textures and four with no payload. The FastFile stores no inline texture pixels for those images.
 
 ### WaW console TechSets

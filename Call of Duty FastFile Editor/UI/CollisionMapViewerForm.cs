@@ -32,6 +32,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
     ];
 
     private readonly CollisionPreview _preview;
+    private readonly ToolStripButton _clearEntityMarker = new("Clear marker") { Visible = false };
 
     public CollisionMapPreviewControl(WaWAssetRange asset, byte[] zone)
     {
@@ -144,12 +145,26 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
         }
 
+        _clearEntityMarker.Click += (_, _) =>
+        {
+            preview.ClearEntityMarker();
+            _clearEntityMarker.Visible = false;
+            FocusViewport();
+        };
+        toolbar.Items.Add(_clearEntityMarker);
         Controls.Add(preview);
         Controls.Add(toolbar);
         Controls.Add(status);
     }
 
     public void FocusViewport() => _preview.Focus();
+
+    public void ShowEntity(Vector3 position, string name)
+    {
+        _preview.ShowEntity(position, name);
+        _clearEntityMarker.Visible = true;
+        FocusViewport();
+    }
 
     private static Color ColorForMaterial(string name)
     {
@@ -186,6 +201,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private float _meshDepth;
         private float _brushDepth;
         private bool _showBrushes;
+        private (Vector3 Position, string Name)? _entityMarker;
 
         public event EventHandler? OrbitChanged;
 
@@ -205,6 +221,23 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void SetSurfaceMode(SurfaceMode mode) { _surfaceMode = mode; Invalidate(); }
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
+
+        public void ShowEntity(Vector3 position, string name)
+        {
+            _entityMarker = (position, name);
+            Vector3 projected = Project(position);
+            _center = Plane(projected);
+            _pivotDepth = projected.Z;
+            _pan = Vector2.Zero;
+            Invalidate();
+        }
+
+        public void ClearEntityMarker()
+        {
+            _entityMarker = null;
+            Invalidate();
+        }
+
         public void SetTriangles(ushort[] indices, Color[] colors)
         {
             _indices = indices;
@@ -336,7 +369,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            if (_indices.Length == 0 && _brushes.Length == 0)
+            if (_indices.Length == 0 && _brushes.Length == 0 && _entityMarker == null)
             {
                 TextRenderer.DrawText(e.Graphics, "No collision geometry to display", Font, ClientRectangle, Color.Gainsboro,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -386,6 +419,43 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
 
             DrawAxes(e.Graphics);
+            if (_entityMarker is { } marker)
+                DrawEntityMarker(e.Graphics, Screen(Plane(Project(marker.Position))), marker.Name);
+        }
+
+        private void DrawEntityMarker(Graphics graphics, Vector2 point, string name)
+        {
+            if (!IsFinite(point) || !ClientRectangle.Contains(Point.Round(new PointF(point.X, point.Y))))
+                return;
+
+            const int radius = 8;
+            var circle = new RectangleF(point.X - radius, point.Y - radius, radius * 2, radius * 2);
+            using var background = new SolidBrush(Color.FromArgb(235, 24, 28, 34));
+            using var outline = new Pen(Color.FromArgb(255, 213, 79), 2);
+            graphics.FillEllipse(background, circle);
+            graphics.DrawEllipse(outline, circle);
+            graphics.DrawLine(outline, point.X - 3, point.Y, point.X + 3, point.Y);
+            graphics.DrawLine(outline, point.X, point.Y - 3, point.X, point.Y + 3);
+
+            const int horizontalPadding = 6;
+            const int verticalPadding = 4;
+            const int gap = 5;
+            var availableText = new SizeF(Width - 2 * horizontalPadding, Height - 2 * verticalPadding);
+            if (availableText.Width <= 0 || availableText.Height <= 0)
+                return;
+
+            using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            SizeF size = graphics.MeasureString(name, Font, availableText, format);
+            int width = Math.Min((int)Math.Ceiling(size.Width) + 2 * horizontalPadding, Width);
+            int height = Math.Min((int)Math.Ceiling(size.Height) + 2 * verticalPadding, Height);
+            int y = (int)point.Y + radius + gap;
+            if (y + height > Height)
+                y = (int)point.Y - radius - gap - height;
+            var label = new Rectangle(Math.Clamp((int)point.X - width / 2, 0, Width - width),
+                Math.Clamp(y, 0, Height - height), width, height);
+            graphics.FillRectangle(background, label);
+            label.Inflate(-horizontalPadding, -verticalPadding);
+            graphics.DrawString(name, Font, Brushes.White, label, format);
         }
 
         private void DrawAxes(Graphics graphics)

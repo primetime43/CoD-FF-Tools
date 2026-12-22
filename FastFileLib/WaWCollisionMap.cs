@@ -9,7 +9,13 @@ public readonly record struct WaWCollisionMaterial(string Name, uint SurfaceFlag
     public bool IsWater => (ContentFlags & 0x20) != 0;
 }
 
-/// <summary>Ranges for the previewable geometry in a verified PS3 WaW collision map.</summary>
+/// <summary>The header and optional entity text of a PS3 WaW map_ents body.</summary>
+public readonly record struct WaWMapEntities(int HeaderOffset, int TextOffset, int TextLength)
+{
+    internal int? AliasBlockOffset { get; init; }
+}
+
+/// <summary>Ranges for the previewable data in a verified PS3 WaW collision map.</summary>
 public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount, int TriangleOffset,
     int TriangleCount, int BrushOffset, int BrushCount, uint StaticModelCount)
 {
@@ -19,6 +25,8 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
     internal int PartitionCount { get; init; }
     internal int TreeOffset { get; init; }
     internal int TreeCount { get; init; }
+    public uint MapEntitiesPointer { get; internal init; }
+    public WaWMapEntities? MapEntities { get; internal init; }
 
     public WaWCollisionMaterial[] ReadMaterials(ReadOnlySpan<byte> zone)
     {

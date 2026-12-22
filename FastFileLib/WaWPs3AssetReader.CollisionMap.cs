@@ -24,9 +24,10 @@ internal ref partial struct WaWPs3AssetReader
             return false;
 
         ulong visibilityBytes = (ulong)Word(map + 0xA4) * Word(map + 0xA8);
+        uint entitiesPointer = Word(map + 0xB4);
         if ((Word(map + 0xAC) != 0 &&
             (visibilityBytes > uint.MaxValue || !WorldArray(map + 0xAC, (uint)visibilityBytes, 1, 1))) ||
-            !CollisionMapEntities(Word(map + 0xB4)) ||
+            !MapEntitiesPointer(entitiesPointer, out var mapEntities) ||
             !CollisionBoxBrush(Word(map + 0xB8)) ||
             !CollisionDynamicEntities(map + 0x110, HalfWord(map + 0x106)) ||
             !CollisionDynamicEntities(map + 0x114, HalfWord(map + 0x108)) ||
@@ -42,7 +43,9 @@ internal ref partial struct WaWPs3AssetReader
             PartitionOffset = partitions,
             PartitionCount = partitions < 0 ? 0 : (int)Word(map + 0x84),
             TreeOffset = trees,
-            TreeCount = trees < 0 ? 0 : (int)Word(map + 0x8C)
+            TreeCount = trees < 0 ? 0 : (int)Word(map + 0x8C),
+            MapEntitiesPointer = entitiesPointer,
+            MapEntities = mapEntities
         };
         return true;
     }
@@ -146,9 +149,34 @@ internal ref partial struct WaWPs3AssetReader
     private bool CollisionBrushSide(uint pointer) => pointer < Insert ||
         (pointer == Inline && Array(1, 0x0C, out int side, out _) && PackedOrArray(side, 1, 0x14, 4));
 
-    private bool CollisionMapEntities(uint pointer) =>
-        pointer < Insert || (ReserveAlias(pointer) && Take(0x0C, out int entities) &&
-            XString(Word(entities)) && WorldArray(entities + 4, Word(entities + 8), 1, 1));
+    private bool MapEntitiesPointer(uint pointer, out WaWMapEntities? entities)
+    {
+        entities = null;
+        if (pointer < Insert)
+            return true;
+
+        int aliasBlockOffset = (_block + 3) & ~3;
+        if (!ReserveAlias(pointer) || !ReadMapEntities(out var body))
+            return false;
+        entities = pointer == Insert ? body with { AliasBlockOffset = aliasBlockOffset } : body;
+        return true;
+    }
+
+    private bool ReadMapEntities(out WaWMapEntities entities)
+    {
+        entities = default;
+        if (!Take(0x0C, out int header) || !XString(Word(header)))
+            return false;
+
+        bool hasText = Word(header + 4) != 0;
+        uint count = Word(header + 8);
+        int textOffset = _file;
+        if (hasText && !Array(count, 1, out _, out _, 1))
+            return false;
+
+        entities = new WaWMapEntities(header, hasText ? textOffset : -1, hasText ? (int)count : 0);
+        return true;
+    }
 
     private bool CollisionDynamicEntities(int pointerField, uint count)
     {

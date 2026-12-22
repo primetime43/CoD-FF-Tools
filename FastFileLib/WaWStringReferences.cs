@@ -8,6 +8,7 @@ namespace FastFileLib;
 public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int StartOffset, int EndOffset)
 {
     public WaWCollisionMap? CollisionMap { get; init; }
+    public WaWMapEntities? MapEntities { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -188,6 +189,7 @@ public sealed class WaWStringReferences
             string? assetName = null;
             WaWMenuList? menuList = null;
             WaWCollisionMap? collisionMap = null;
+            WaWMapEntities? mapEntities = null;
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
@@ -284,7 +286,7 @@ public sealed class WaWStringReferences
             }
             else if (!isXbox360 && WaWPs3AssetReader.TryRead(zone, (CoD5AssetTypePS3)type,
                 fileCursor, blockCursor, (int)blockSize, assetRanges != null,
-                out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap))
+                out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap, out mapEntities))
             {
                 foreach (var name in inlineNames)
                     AddTechSetString(name);
@@ -319,7 +321,7 @@ public sealed class WaWStringReferences
                     (packedNames ??= []).Add((assetRanges.Count, namePointer));
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
-                    Name = assetName, MenuList = menuList, CollisionMap = collisionMap,
+                    Name = assetName, MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }
@@ -338,13 +340,32 @@ public sealed class WaWStringReferences
             }
         }
         if (assetRanges != null)
+        {
             ResolveMenuSlots(assetRanges);
+            ResolveCollisionMapEntities(assetRanges);
+        }
         return strings;
 
         void AddTechSetString(WaWTechSetString? value)
         {
             if (value is { } text)
                 strings.Add(text.BlockOffset, (text.FileOffset, text.Length));
+        }
+    }
+
+    private static void ResolveCollisionMapEntities(List<WaWAssetRange> ranges)
+    {
+        var aliases = new Dictionary<int, WaWMapEntities>();
+        foreach (var range in ranges)
+            if (range.CollisionMap?.MapEntities is { AliasBlockOffset: int blockOffset } body)
+                aliases.Add(blockOffset, body);
+
+        for (int i = 0; i < ranges.Count; i++)
+        {
+            var range = ranges[i];
+            if (range.CollisionMap is { MapEntities: null, MapEntitiesPointer: uint pointer } map &&
+                TryGetBlock4Offset(pointer, out int blockOffset) && aliases.TryGetValue(blockOffset, out var body))
+                ranges[i] = range with { CollisionMap = map with { MapEntities = body } };
         }
     }
 
@@ -393,9 +414,8 @@ public sealed class WaWStringReferences
                 // Cache an empty result before following the next slot to stop cycles.
                 resolved.Add(slot.BlockOffset, null);
                 visited.Add(slot.BlockOffset);
-                uint pointer = slot.Pointer - 1;
-                if (pointer >> 29 != StringBlock ||
-                    !slots.TryGetValue((int)(pointer & BlockOffsetMask), out var target))
+                if (!TryGetBlock4Offset(slot.Pointer, out int blockOffset) ||
+                    !slots.TryGetValue(blockOffset, out var target))
                     break;
                 slot = target;
             }
@@ -409,9 +429,14 @@ public sealed class WaWStringReferences
         out (int Offset, int Length) location)
     {
         location = default;
+        return TryGetBlock4Offset(pointer, out int blockOffset) && strings.TryGetValue(blockOffset, out location);
+    }
+
+    private static bool TryGetBlock4Offset(uint pointer, out int blockOffset)
+    {
         uint packed = pointer - 1;
-        return pointer is not (0 or InlinePointer) && packed >> 29 == StringBlock &&
-            strings.TryGetValue((int)(packed & BlockOffsetMask), out location);
+        blockOffset = (int)(packed & BlockOffsetMask);
+        return packed >> 29 == StringBlock;
     }
 
     private static int ReadStringEnd(byte[] zone, int offset)

@@ -17,6 +17,7 @@ internal ref partial struct WaWPs3AssetReader
     private readonly bool _collectMenus;
     private WaWMenuList? _menuList;
     private WaWCollisionMap? _collisionMap;
+    private WaWMapEntities? _mapEntities;
 
     private WaWPs3AssetReader(ReadOnlySpan<byte> zone, int file, int block, int blockLimit, bool collectMenus)
     {
@@ -28,17 +29,19 @@ internal ref partial struct WaWPs3AssetReader
         _collectMenus = collectMenus;
         _menuList = null;
         _collisionMap = null;
+        _mapEntities = null;
     }
 
     public static bool TryRead(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
         bool collectMenus, out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
-        out WaWMenuList? menuList, out WaWCollisionMap? collisionMap)
+        out WaWMenuList? menuList, out WaWCollisionMap? collisionMap, out WaWMapEntities? mapEntities)
     {
         endFile = file;
         endBlock = block;
         strings = [];
         menuList = null;
         collisionMap = null;
+        mapEntities = null;
         var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus);
         bool success = type switch
         {
@@ -54,6 +57,7 @@ internal ref partial struct WaWPs3AssetReader
             CoD5AssetTypePS3.material => reader.Material(),
             CoD5AssetTypePS3.image => reader.Image(),
             CoD5AssetTypePS3.col_map_sp or CoD5AssetTypePS3.col_map_mp => reader.CollisionMap(),
+            CoD5AssetTypePS3.map_ents => reader.MapEntitiesPointer(Inline, out reader._mapEntities),
             CoD5AssetTypePS3.com_map => reader.CommonWorld(),
             CoD5AssetTypePS3.game_map_sp or CoD5AssetTypePS3.game_map_mp => reader.GameWorld(),
             CoD5AssetTypePS3.gfx_map => reader.GraphicsWorld(),
@@ -70,6 +74,7 @@ internal ref partial struct WaWPs3AssetReader
         strings = reader._strings;
         menuList = reader._menuList;
         collisionMap = reader._collisionMap;
+        mapEntities = reader._mapEntities;
         return true;
     }
 
