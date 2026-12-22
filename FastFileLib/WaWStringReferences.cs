@@ -12,6 +12,8 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWModel? Model { get; init; }
     public WaWGraphicsWorld? GraphicsWorld { get; init; }
     public WaWNavigationGraph? Navigation { get; init; }
+    public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
+    public WaWLightDefinition? LightDefinition { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -349,6 +351,9 @@ public sealed class WaWStringReferences
                     GraphicsWorld = type == (uint)CoD5AssetTypePS3.gfx_map ? models?.GraphicsWorld : null,
                     Navigation = type is (uint)CoD5AssetTypePS3.game_map_sp or (uint)CoD5AssetTypePS3.game_map_mp
                         ? models?.Navigation : null,
+                    PrimaryLights = type == (uint)CoD5AssetTypePS3.com_map && models?.PrimaryLights is { } lights
+                        ? Array.AsReadOnly(lights) : null,
+                    LightDefinition = type == (uint)CoD5AssetTypePS3.lightdef ? models?.LightDefinition : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }
@@ -372,6 +377,23 @@ public sealed class WaWStringReferences
         {
             ResolveMenuSlots(assetRanges);
             ResolveCollisionMapEntities(assetRanges);
+            for (int i = 0; i < assetRanges.Count; i++)
+            {
+                var range = assetRanges[i];
+                if (range.PrimaryLights is { } lights)
+                {
+                    var resolved = lights.Select(light => light.DefinitionName == null &&
+                        TryGetStringLocation(strings, light.DefinitionNamePointer, out var location)
+                        ? light with { DefinitionName = Encoding.Latin1.GetString(zone, location.Offset, location.Length) } : light);
+                    assetRanges[i] = range with { PrimaryLights = Array.AsReadOnly(resolved.ToArray()) };
+                }
+                else if (range.LightDefinition is { AttenuationImage: null } definition && models != null &&
+                    models.Images.TryGetValue(definition.AttenuationPointer, out var image))
+                    assetRanges[i] = range with
+                    {
+                        LightDefinition = definition with { AttenuationName = definition.AttenuationName ?? image.Name, AttenuationImage = image }
+                    };
+            }
         }
         return strings;
 

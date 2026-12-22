@@ -146,6 +146,8 @@ internal sealed class WaWModelReadContext
     public WaWModel? Model { get; set; }
     public WaWGraphicsWorld? GraphicsWorld { get; set; }
     public WaWNavigationGraph? Navigation { get; set; }
+    public WaWPrimaryLight[]? PrimaryLights { get; set; }
+    public WaWLightDefinition? LightDefinition { get; set; }
 
     public void Register(WaWModelBufferKind kind, int blockOffset, int fileOffset, int count)
     {

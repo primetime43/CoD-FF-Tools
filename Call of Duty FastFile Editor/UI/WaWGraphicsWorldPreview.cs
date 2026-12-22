@@ -25,7 +25,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private (MapEntity Entity, Vector3 Position)? _selectedEntity;
 
     public WaWGraphicsWorldPreview(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
-        IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, Action<MapEntity, Vector3>? moveEntity)
+        IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, IReadOnlyList<WaWPrimaryLight> primaryLights,
+        IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity)
     {
         _entities = entities;
         _moveEntity = moveEntity;
@@ -56,6 +57,32 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             Available = routes != null,
             ToolTipText = "Show AI path nodes and links"
         };
+        var lights = new WaWLightOverlay(primaryLights, lightDefinitions);
+        var showLights = new ToolStripCheckBox("Lights") { Available = lights.Count > 0 };
+        var lightPicker = new ToolStripComboBox
+        {
+            AccessibleName = "Primary light",
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            AutoSize = false,
+            Width = 190,
+            DropDownWidth = 230,
+            Available = false
+        };
+        lightPicker.Items.Add("Select a light");
+        for (int i = 0; i < lights.Count; i++)
+            lightPicker.Items.Add(lights.Label(i));
+        lightPicker.SelectedIndex = 0;
+        var lightDetails = new TextBox
+        {
+            AccessibleName = "Primary light details",
+            Dock = DockStyle.Bottom,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Height = 6 * Font.Height + 4,
+            Visible = false
+        };
+        host.Controls.Add(lightDetails);
         _entityClass.Items.Add("All entities");
         foreach (string name in _entities.Where(entity => entity.TryGetOrigin(out _)).Select(entity => entity.ClassName)
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
@@ -63,7 +90,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _entityClass.SelectedIndex = 0;
         _entityClass.Enabled = _entityOverlay.Enabled = _entityClass.Items.Count > 1;
         var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), display, textures, bakedLighting, props,
-            new ToolStripSeparator(), showNavigation, _entityOverlay, _entityClass, _clearMarker)
+            new ToolStripSeparator(), showNavigation, _entityOverlay, _entityClass, _clearMarker, showLights, lightPicker)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel();
@@ -103,6 +130,14 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview?.SetNavigationOverlay(showNavigation.Checked ? routes : null);
             UpdateControls();
         };
+        showLights.CheckedChanged += (_, _) =>
+        {
+            _preview?.SetLightOverlay(showLights.Checked ? lights : null);
+            lightPicker.Available = showLights.Checked;
+            RefreshLightDetails();
+        };
+        lightPicker.SelectedIndexChanged += (_, _) =>
+            _preview?.SelectLight(lightPicker.SelectedIndex > 0 ? lightPicker.SelectedIndex - 1 : null);
         _entityOverlay.CheckedChanged += (_, _) => RefreshEntities();
         _entityClass.SelectedIndexChanged += (_, _) =>
         {
@@ -121,11 +156,23 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
         void UpdateControls()
         {
-            counts.Text = showNavigation.Checked ? routes?.Status : geometryCounts;
-            controls.Text = showNavigation.Checked && routes?.SelectedIndex.HasValue == true
+            counts.Text = showNavigation.Checked && (routes?.SelectedIndex.HasValue == true || !showLights.Checked)
+                ? routes?.Status
+                : showLights.Checked ? $"{lights.Count} primary lights  •  Click a light or choose it from the list" : geometryCounts;
+            controls.Text = showLights.Checked && lights.SelectedIndex.HasValue
+                ? "Esc: clear light"
+                : showNavigation.Checked && routes?.SelectedIndex.HasValue == true
                 ? "Orange arrows: one-way  •  Esc: clear node"
                 : (_entityOverlay.Checked || _selectedEntity.HasValue ? "Drag marker: move entity  •  " : "") +
                     "Left drag: pan  •  Right drag: orbit  •  Wheel: zoom";
+        }
+
+        void RefreshLightDetails()
+        {
+            lightPicker.SelectedIndex = lights.SelectedIndex.GetValueOrDefault(-1) + 1;
+            lightDetails.Text = showLights.Checked ? lights.Details : "";
+            lightDetails.Visible = lightDetails.Text.Length > 0;
+            UpdateControls();
         }
 
         void ApplyDisplayMode()
@@ -181,9 +228,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
             _preview.SetNavigationOverlay(showNavigation.Checked ? routes : null);
             _preview.NavigationSelectionChanged += (_, _) => UpdateControls();
+            _preview.SetLightOverlay(showLights.Checked ? lights : null);
+            _preview.LightSelectionChanged += (_, _) => RefreshLightDetails();
             if (_moveEntity != null)
                 _preview.SelectEntityLocation = index => ShowEntity(_visibleEntities[index], center: false);
             host.Controls.Add(_preview);
+            _preview.BringToFront();
             if (_selectedEntity is { } selected)
                 ShowEntity(selected.Entity);
             RefreshEntities();

@@ -373,8 +373,23 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool LightDefinition() =>
-        Take(0x10, out int header) && XString(Word(header)) && ImagePointer(Word(header + 4));
+    private bool LightDefinition(bool collect = false)
+    {
+        if (!Take(0x10, out int header) || !XString(Word(header)))
+            return false;
+        int nameIndex = _strings.Count;
+        uint pointer = Word(header + 4);
+        if (!ImagePointer(pointer, out var image))
+            return false;
+        if (collect && _models != null)
+        {
+            // Reference-only images can have a name without any image payload.
+            string? name = image?.Name ?? (_strings.Count > nameIndex ? ReadModelString(nameIndex) : null);
+            _models.LightDefinition = new WaWLightDefinition(pointer, name, image,
+                _zone[header + 8], (int)Word(header + 0x0C));
+        }
+        return true;
+    }
 
     private bool Font() =>
         Take(0x18, out int header) && XString(Word(header)) &&

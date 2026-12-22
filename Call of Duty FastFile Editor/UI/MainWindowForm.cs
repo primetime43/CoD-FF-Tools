@@ -3608,11 +3608,16 @@ namespace Call_of_Duty_FastFile_Editor
                         Navigation: ranges.FirstOrDefault(range => range.Navigation != null &&
                             range.TypeId == (uint)(pair.Collision.TypeId == (uint)CoD5AssetTypePS3.col_map_mp
                                 ? CoD5AssetTypePS3.game_map_mp : CoD5AssetTypePS3.game_map_sp) &&
-                            string.Equals(range.Name, pair.Collision.Name, StringComparison.OrdinalIgnoreCase)).Navigation))
+                            string.Equals(range.Name, pair.Collision.Name, StringComparison.OrdinalIgnoreCase)).Navigation,
+                        Lights: ranges.FirstOrDefault(range => range.PrimaryLights != null &&
+                            string.Equals(range.Name, pair.Collision.Name, StringComparison.OrdinalIgnoreCase)).PrimaryLights))
                     .ToArray();
                 hasRenderedMap = renderedMaps.Length > 0;
+                var lightDefinitions = ranges.Where(range => range.LightDefinition.HasValue && range.Name != null)
+                    .GroupBy(range => range.Name!, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => group.First().LightDefinition.GetValueOrDefault(), StringComparer.OrdinalIgnoreCase);
                 Func<int, WaWGraphicsWorldPreview>? selectRenderedMap = null;
-                var renderedTab = hasRenderedMap ? AddRenderedMapTab(sections, renderedMaps, zone.Data, out selectRenderedMap) : null;
+                var renderedTab = hasRenderedMap ? AddRenderedMapTab(sections, renderedMaps, lightDefinitions, zone.Data, out selectRenderedMap) : null;
                 _getCollisionEntityMapAction = (entity, preferRendered) =>
                 {
                     if (_mapEntsData is not { } source || !entity.TryGetOrigin(out var origin))
@@ -3677,7 +3682,8 @@ namespace Call_of_Duty_FastFile_Editor
         }
 
         private TabPage AddRenderedMapTab(TabControl sections,
-            (WaWAssetRange World, WaWAssetRange Collision, MapEntsData? Entities, WaWNavigationGraph? Navigation)[] worlds, byte[] zone,
+            (WaWAssetRange World, WaWAssetRange Collision, MapEntsData? Entities, WaWNavigationGraph? Navigation,
+                IReadOnlyList<WaWPrimaryLight>? Lights)[] worlds, IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, byte[] zone,
             out Func<int, WaWGraphicsWorldPreview> selectMap)
         {
             var tab = new TabPage("Rendered Map");
@@ -3721,7 +3727,7 @@ namespace Call_of_Duty_FastFile_Editor
                 preview?.Dispose();
                 var pair = worlds[index];
                 preview = new WaWGraphicsWorldPreview(pair.World.GraphicsWorld!, pair.Collision.CollisionMap.GetValueOrDefault(),
-                    zone, pair.Entities?.Entities ?? [], pair.Navigation, pair.Entities is { } source
+                    zone, pair.Entities?.Entities ?? [], pair.Navigation, pair.Lights ?? [], lightDefinitions, pair.Entities is { } source
                         ? (entity, position) => StageCollisionEntityMove(source, entity, position)
                         : null) { Dock = DockStyle.Fill };
                 host.Controls.Add(preview);

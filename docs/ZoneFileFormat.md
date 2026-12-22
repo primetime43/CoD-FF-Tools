@@ -268,7 +268,11 @@ The reader reaches the declared block 4 size for the retail PS3 multiplayer patc
 
 The [shared-name rawfile samples](#waw-ps3-rawfile-with-a-shared-name) also verify through the final record and match the declared block 4 size. After a rawfile resize, the tool recalculates the block 4 size, including downstream alignment.
 
-In `com_map`, count/pointer pairs at `+0x08/+0x0C`, `+0x20/+0x24`, and `+0x38/+0x3C` describe four-byte-aligned arrays with strides `0x48`, `0x08`, and `0x0C`. Inline light names follow the light array in record order, using the pointer at light offset `+0x44`. Entries in the last array with a nonzero pointer at `+0x08` each load an aligned 32-byte payload.
+In `com_map`, count/pointer pairs at `+0x08/+0x0C`, `+0x20/+0x24`, and `+0x38/+0x3C` describe four-byte-aligned arrays with strides `0x48`, `0x08`, and `0x0C`. Inline light definition names follow the light array in record order, using the pointer at light offset `+0x44`. Entries in the last array with a nonzero pointer at `+0x08` each load an aligned 32-byte payload.
+
+A primary light stores its type byte at `+0x00` (0 unused, 1 directional, 2 spot, 3 point), linear RGB at `+0x08`, direction at `+0x14`, origin at `+0x20`, and radius at `+0x2C`. Spotlight outer and inner half-angle cosines are at `+0x30` and `+0x34`. The beam extends opposite the stored direction. The light name resolves to a `lightdef`. Its `0x10`-byte header stores the name pointer at `+0x00`, attenuation image pointer at `+0x04`, sampler byte at `+0x08`, and lightmap lookup start at `+0x0C`.
+
+**Rendered Map → Lights** shows local light positions and draws the selected light's cone or radius. The inspector shows attenuation image names, including reference-only images such as Der Riese's `falloff_linear`. Directional lights are available in the light list. The overlay leaves the baked preview lighting in place.
 
 In `gfx_map`, the world header loads in block 0. Names, cells, light-grid data, and most draw arrays use block 4. The primary vertex array aligns to 16 bytes in block 4. Its secondary buffer consumes the byte count at `+0x4C` from the file in block 6. Runtime visibility arrays in block 1 reserve memory without consuming file bytes.
 

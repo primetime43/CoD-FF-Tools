@@ -64,7 +64,7 @@ internal ref partial struct WaWPs3AssetReader
             CoD5AssetTypePS3.com_map => reader.CommonWorld(),
             CoD5AssetTypePS3.game_map_sp or CoD5AssetTypePS3.game_map_mp => reader.GameWorld(),
             CoD5AssetTypePS3.gfx_map => reader.GraphicsWorld(),
-            CoD5AssetTypePS3.lightdef => reader.LightDefinition(),
+            CoD5AssetTypePS3.lightdef => reader.LightDefinition(collect: true),
             CoD5AssetTypePS3.font => reader.Font(),
             CoD5AssetTypePS3.weapon => reader.Weapon(),
             CoD5AssetTypePS3.snddriverglobals => reader.SoundDriverGlobals(),
@@ -89,15 +89,37 @@ internal ref partial struct WaWPs3AssetReader
         if (!Take(0x40, out int world) || !XString(Word(world)))
             return false;
 
+        WaWPrimaryLight[]? records = null;
         if (Word(world + 0x0C) != 0)
         {
             const int lightSize = 0x48;
-            if (!Array(Word(world + 0x08), lightSize, out int lights, out int end))
+            uint count = Word(world + 0x08);
+            if (!Array(count, lightSize, out int lights, out int end))
                 return false;
+            if (_models != null)
+                records = new WaWPrimaryLight[count];
             for (int light = lights; light < end; light += lightSize)
-                if (!XString(Word(light + 0x44)))
+            {
+                uint namePointer = Word(light + 0x44);
+                int nameIndex = _strings.Count;
+                if (!XString(namePointer))
                     return false;
+                if (records != null)
+                {
+                    int index = (light - lights) / lightSize;
+                    records[index] = new WaWPrimaryLight(index, _zone[light],
+                        WaWGraphicsWorld.ReadVector(_zone[(light + 0x08)..]),
+                        WaWGraphicsWorld.ReadVector(_zone[(light + 0x14)..]),
+                        WaWGraphicsWorld.ReadVector(_zone[(light + 0x20)..]),
+                        BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x2C)..]),
+                        BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x30)..]),
+                        BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x34)..]),
+                        namePointer, _strings.Count > nameIndex ? ReadModelString(nameIndex) : null);
+                }
+            }
         }
+        if (_models != null)
+            _models.PrimaryLights = records;
 
         if (Word(world + 0x24) != 0 && !Array(Word(world + 0x20), 8, out _, out _))
             return false;
