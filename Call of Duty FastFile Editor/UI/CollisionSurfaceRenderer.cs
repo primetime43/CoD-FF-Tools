@@ -11,13 +11,14 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 {
     public static readonly Color Background = Color.FromArgb(25, 29, 35);
     private static readonly Vector3 Light = Vector3.Normalize(new Vector3(-0.45f, -0.65f, 0.75f));
+    private static readonly byte[] BakedColor = BuildBakedColorTable();
 
     private readonly Vector3[] _screenVertices;
     private Bitmap? _image;
     private int[] _pixels = [];
     private float[] _depth = [];
     private (Vector3[] Vertices, int[] Indices, Color[] Colors, Size Size, Vector2 Center, Vector2 Origin, float Scale,
-        ModelTextureMapping? Textures) _frame;
+        ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps) _frame;
 
     public CollisionSurfaceRenderer(int vertexCount)
     {
@@ -27,15 +28,15 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     public void InvalidateProjection() => _frame = default;
 
     public void Draw(Graphics graphics, Vector3[] vertices, int[] indices, Color[] colors,
-        Size size, Vector2 center, Vector2 origin, float scale, ModelTextureMapping? textures)
+        Size size, Vector2 center, Vector2 origin, float scale, ModelTextureMapping? textures, ModelTextureMapping? lightmaps)
     {
         if (size.Width <= 0 || size.Height <= 0)
             return;
 
-        var frame = (vertices, indices, colors, size, center, origin, scale, textures);
+        var frame = (vertices, indices, colors, size, center, origin, scale, textures, lightmaps);
         if (_image == null || _frame != frame)
         {
-            Render(vertices, indices, colors, size, center, origin, scale, textures);
+            Render(vertices, indices, colors, size, center, origin, scale, textures, lightmaps);
             _frame = frame;
         }
         if (_image != null)
@@ -43,7 +44,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     }
 
     private void Render(Vector3[] vertices, int[] indices, Color[] colors, Size size, Vector2 center, Vector2 origin, float scale,
-        ModelTextureMapping? textures)
+        ModelTextureMapping? textures, ModelTextureMapping? lightmaps)
     {
         if (_image?.Size != size)
         {
@@ -65,9 +66,12 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
         for (int i = 0; i < indices.Length; i += 3)
         {
             int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+            int triangle = i / 3;
             if (a < vertices.Length && b < vertices.Length && c < vertices.Length)
-                Rasterize(a, b, c, vertices, size, colors.Length == 0 ? Color.Empty : colors[i / 3],
-                    textures?.Triangles[i / 3], textures?.Coordinates);
+                Rasterize(a, b, c, vertices, size, colors.Length == 0 ? Color.Empty : colors[triangle],
+                    textures?.Triangles[triangle], textures?.Coordinates,
+                    lightmaps != null && triangle < lightmaps.Triangles.Length ? lightmaps.Triangles[triangle] : null,
+                    lightmaps?.Coordinates);
         }
 
         BitmapData data = _image.LockBits(new Rectangle(Point.Empty, size), ImageLockMode.WriteOnly, _image.PixelFormat);
@@ -82,7 +86,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     }
 
     private void Rasterize(int first, int second, int third, Vector3[] vertices, Size size, Color materialColor,
-        WaWModelTexture? texture, Vector2[]? coordinates)
+        WaWModelTexture? texture, Vector2[]? coordinates, WaWModelTexture? lightmap, Vector2[]? lightmapCoordinates)
     {
         Vector3 a = _screenVertices[first], b = _screenVertices[second], c = _screenVertices[third];
         Vector3 ab = b - a, ac = c - a;
@@ -118,6 +122,16 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             uv2 = coordinates[third] - uv0;
             mip = texture.ForFootprint((ac.Y * uv1 - ab.Y * uv2) / area, (ab.X * uv2 - ac.X * uv1) / area);
         }
+        Vector2 lightUv0 = default, lightUv1 = default, lightUv2 = default;
+        WaWModelTexture.Mip lightMip = default;
+        if (lightmap != null && lightmapCoordinates != null)
+        {
+            lightUv0 = lightmapCoordinates[first];
+            lightUv1 = lightmapCoordinates[second] - lightUv0;
+            lightUv2 = lightmapCoordinates[third] - lightUv0;
+            lightMip = lightmap.ForFootprint((ac.Y * lightUv1 - ab.Y * lightUv2) / area,
+                (ab.X * lightUv2 - ac.X * lightUv1) / area);
+        }
 
         // Interpolate depth with barycentric coordinates at each pixel center.
         float uStep = ac.Y / area, vStep = -ab.Y / area;
@@ -135,19 +149,47 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                 float z = a.Z + u * ab.Z + v * ac.Z;
                 if (z > _depth[pixel])
                 {
+                    int texel = materialColor.IsEmpty ? -1 : materialColor.ToArgb();
                     if (texture != null && coordinates != null)
                     {
-                        int texel = mip.Sample(uv0 + u * uv1 + v * uv2);
+                        texel = mip.Sample(uv0 + u * uv1 + v * uv2);
                         if ((uint)texel >> 24 < 128)
                             continue;
-                        color = unchecked((int)0xFF000000) | ((texel >> 16 & 255) * intensity / 200 << 16) |
-                            ((texel >> 8 & 255) * intensity / 200 << 8) | (texel & 255) * intensity / 200;
                     }
+                    int shaded = color;
+                    if (lightmap != null)
+                    {
+                        int light = lightMip.SampleClamped(lightUv0 + u * lightUv1 + v * lightUv2);
+                        shaded = unchecked((int)0xFF000000) |
+                            BakedColor[(texel >> 16 & 255) * 256 + (light >> 16 & 255)] << 16 |
+                            BakedColor[(texel >> 8 & 255) * 256 + (light >> 8 & 255)] << 8 |
+                            BakedColor[(texel & 255) * 256 + (light & 255)];
+                    }
+                    else if (texture != null)
+                        shaded = unchecked((int)0xFF000000) | ((texel >> 16 & 255) * intensity / 200 << 16) |
+                            ((texel >> 8 & 255) * intensity / 200 << 8) | (texel & 255) * intensity / 200;
                     _depth[pixel] = z;
-                    _pixels[pixel] = color;
+                    _pixels[pixel] = shaded;
                 }
             }
         }
+    }
+
+    private static byte[] BuildBakedColorTable()
+    {
+        var table = new byte[256 * 256];
+        for (int color = 0; color < 256; color++)
+        {
+            float srgb = color / 255f;
+            float linear = srgb <= 0.04045f ? srgb / 12.92f : MathF.Pow((srgb + 0.055f) / 1.055f, 2.4f);
+            for (int light = 0; light < 256; light++)
+            {
+                float shaded = linear * light / 255f;
+                float display = shaded <= 0.0031308f ? 12.92f * shaded : 1.055f * MathF.Pow(shaded, 1f / 2.4f) - 0.055f;
+                table[color * 256 + light] = (byte)MathF.Round(display * 255f);
+            }
+        }
+        return table;
     }
 
     public void Dispose() => _image?.Dispose();

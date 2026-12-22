@@ -22,7 +22,7 @@ internal ref partial struct WaWPs3AssetReader
             PackedOrArray(world + 0x11C, Word(world + 8), 0x14, 4) &&
             WorldArray(world + 0x120, Word(world + 0x0C), 2, 2) &&
             WorldCells(world + 0x12C, Word(world + 0x118), 0) &&
-            WorldImages(world + 0x134, Word(world + 0x130), 8, 0, 4) &&
+            WorldLightmaps(world, out var lightmaps) &&
             WorldLightGrid(world + 0x138) &&
             WorldArray(world + 0x17C, Word(world + 0x178), 0x38) &&
             WorldMaterials(world + 0x1A0, Word(world + 0x19C), 8, 0) &&
@@ -45,7 +45,8 @@ internal ref partial struct WaWPs3AssetReader
 
         if (_models != null)
             _models.GraphicsWorld = new WaWGraphicsWorld(positions, positions < 0 ? 0 : (int)Word(world + 0x3C),
-                layer, layer < 0 ? 0 : (int)Word(world + 0x4C), indices, indices < 0 ? 0 : (int)Word(world + 0x10), surfaces, models);
+                layer, layer < 0 ? 0 : (int)Word(world + 0x4C), indices, indices < 0 ? 0 : (int)Word(world + 0x10),
+                surfaces, models, lightmaps);
         return true;
     }
 
@@ -176,16 +177,35 @@ internal ref partial struct WaWPs3AssetReader
         return Word(pointerField) == 0 || Array(count, stride, out offset, out _, alignment);
     }
 
-    private bool WorldImages(int pointerField, uint count, int stride, int imageField, int secondImageField = -1)
+    private bool WorldImages(int pointerField, uint count, int stride, int imageField)
     {
         if (Word(pointerField) == 0)
             return true;
         if (!Array(count, stride, out int record, out int end))
             return false;
         for (; record < end; record += stride)
-            if (!ImagePointer(Word(record + imageField)) ||
-                (secondImageField >= 0 && !ImagePointer(Word(record + secondImageField))))
+            if (!ImagePointer(Word(record + imageField)))
                 return false;
+        return true;
+    }
+
+    private bool WorldLightmaps(int world, out WaWWorldLightmap[] lightmaps)
+    {
+        lightmaps = [];
+        if (Word(world + 0x134) == 0)
+            return true;
+        uint count = Word(world + 0x130);
+        if (!Array(count, 8, out int start, out int end))
+            return false;
+        if (_models != null)
+            lightmaps = new WaWWorldLightmap[count];
+        for (int record = start; record < end; record += 8)
+        {
+            if (!ImagePointer(Word(record), out var primary) || !ImagePointer(Word(record + 4), out var secondary))
+                return false;
+            if (_models != null)
+                lightmaps[(record - start) / 8] = new WaWWorldLightmap(primary, secondary);
+        }
         return true;
     }
 
@@ -212,7 +232,8 @@ internal ref partial struct WaWPs3AssetReader
             if (surfaces.Length != 0)
             {
                 surfaces[(record - start) / stride] = new WaWWorldSurface(Word(record), Word(record + 4), Word(record + 8),
-                    HalfWord(record + 0x0C), Word(record + 0x10), HalfWord(record + 0x0E), material with { Pointer = pointer });
+                    HalfWord(record + 0x0C), Word(record + 0x10), HalfWord(record + 0x0E),
+                    material with { Pointer = pointer }) { LightmapIndex = _zone[record + 0x1C] };
             }
         }
         return true;

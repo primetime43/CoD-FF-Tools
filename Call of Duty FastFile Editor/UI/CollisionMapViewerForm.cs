@@ -217,6 +217,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private readonly (Vector3 Min, Vector3 Max)? _focusBounds;
         private bool _showSkeleton;
         private ModelTextureMapping? _textures;
+        private ModelTextureMapping? _lightmaps;
         private Vector3[] _entityLocations = [];
 
         public event EventHandler? OrbitChanged;
@@ -242,6 +243,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
         public void ShowSkeleton(bool value) { _showSkeleton = value; Invalidate(); }
         public void SetTextures(ModelTextureMapping? textures) { _textures = textures; Invalidate(); }
+        public void SetLightmaps(ModelTextureMapping? lightmaps) { _lightmaps = lightmaps; Invalidate(); }
         public void SetEntityLocations(Vector3[] locations) { _entityLocations = locations; Invalidate(); }
         public Func<int, bool>? SelectEntityLocation { get; set; }
 
@@ -443,7 +445,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
             if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
                 _surface.Draw(e.Graphics, _projected, _indices, _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [],
-                    ClientSize, _center, origin, scale, _textures);
+                    ClientSize, _center, origin, scale, _textures, _lightmaps);
             else if (_surfaceMode == SurfaceMode.Wireframe)
             {
                 using var path = new GraphicsPath();

@@ -4,7 +4,34 @@ using System.Numerics;
 namespace FastFileLib;
 
 public readonly record struct WaWWorldSurface(uint LayerOffset, uint VertexBase, uint FirstVertex, int VertexCount,
-    uint FirstIndex, int TriangleCount, WaWModelMaterial Material);
+    uint FirstIndex, int TriangleCount, WaWModelMaterial Material)
+{
+    public int LightmapIndex { get; init; } = -1;
+}
+
+public readonly record struct WaWWorldLightmap(WaWModelImage? Primary, WaWModelImage? Secondary)
+{
+    /// <summary>Combines the two stored RGB planes for a static lighting preview.</summary>
+    public WaWModelTexture? DecodePreview(ReadOnlySpan<byte> zone)
+    {
+        if (Primary is not { Format: 0x81 } primary || Secondary is not { Format: 0x85 } secondary ||
+            primary.Width != 2 * secondary.Width || primary.Height != secondary.Height || secondary.Height % 2 != 0 ||
+            secondary.DecodeBaseMipPixels(zone) is not { } planes)
+            return null;
+
+        int width = secondary.Width;
+        int height = secondary.Height / 2;
+        var pixels = new int[width * height];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            int first = planes[i];
+            int second = planes[i + pixels.Length];
+            int Channel(int shift) => Math.Min(255, (first >> shift & 255) + (second >> shift & 255));
+            pixels[i] = unchecked((int)0xFF000000) | Channel(16) << 16 | Channel(8) << 8 | Channel(0);
+        }
+        return new WaWModelTexture(width, height, pixels);
+    }
+}
 
 public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
 {
@@ -45,7 +72,7 @@ public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
 public sealed class WaWGraphicsWorld
 {
     internal WaWGraphicsWorld(int positionOffset, int vertexCount, int layerOffset, int layerSize, int indexOffset,
-        int indexCount, WaWWorldSurface[] surfaces, WaWWorldModel[] models)
+        int indexCount, WaWWorldSurface[] surfaces, WaWWorldModel[] models, WaWWorldLightmap[] lightmaps)
     {
         PositionOffset = positionOffset;
         VertexCount = vertexCount;
@@ -55,6 +82,7 @@ public sealed class WaWGraphicsWorld
         IndexCount = indexCount;
         Surfaces = Array.AsReadOnly(surfaces);
         Models = Array.AsReadOnly(models);
+        Lightmaps = Array.AsReadOnly(lightmaps);
     }
 
     public int PositionOffset { get; }
@@ -65,6 +93,7 @@ public sealed class WaWGraphicsWorld
     public int IndexCount { get; }
     public IReadOnlyList<WaWWorldSurface> Surfaces { get; }
     public IReadOnlyList<WaWWorldModel> Models { get; }
+    public IReadOnlyList<WaWWorldLightmap> Lightmaps { get; }
 
     public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone)
     {
@@ -74,12 +103,14 @@ public sealed class WaWGraphicsWorld
 
         var positions = new Vector3[VertexCount];
         var coordinates = new Vector2[VertexCount];
+        Vector2[] lightmapCoordinates = Lightmaps.Count == 0 ? [] : new Vector2[VertexCount];
         for (int i = 0; i < VertexCount; i++)
             positions[i] = ReadVector(zone[(PositionOffset + i * 16)..]);
 
-        var layerGroups = ReadLayerGroups(zone, coordinates);
+        var layerGroups = ReadLayerGroups(zone, coordinates, lightmapCoordinates);
         var indices = new List<int>(IndexCount);
         var materials = new List<WaWModelImage?>(IndexCount / 3);
+        var lightmapIndices = new List<int>(Lightmaps.Count == 0 ? 0 : IndexCount / 3);
         int surfacesRead = 0, texturedSurfaces = 0;
         foreach (var surface in Surfaces)
         {
@@ -97,7 +128,20 @@ public sealed class WaWGraphicsWorld
                 surface.FirstIndex + 3UL * (uint)surface.TriangleCount > (uint)IndexCount)
                 continue;
 
-            var texture = layerGroups.Contains((surface.VertexBase, surface.LayerOffset)) ? surface.Material.ColorImage : null;
+            bool hasLayers = layerGroups.Contains((surface.VertexBase, surface.LayerOffset));
+            var texture = hasLayers ? surface.Material.ColorImage : null;
+            int lightmapIndex = -1;
+            if (hasLayers && surface.LightmapIndex != 0x1F && (uint)surface.LightmapIndex < Lightmaps.Count)
+            {
+                var surfaceUv = lightmapCoordinates.AsSpan((int)(surface.VertexBase + first), (int)count);
+                lightmapIndex = surface.LightmapIndex;
+                foreach (Vector2 uv in surfaceUv)
+                    if (!(uv.X is >= 0 and <= 1 && uv.Y is >= 0 and <= 1))
+                    {
+                        lightmapIndex = -1;
+                        break;
+                    }
+            }
             bool any = false;
             int offset = IndexOffset + (int)surface.FirstIndex * 2;
             for (int triangle = 0; triangle < surface.TriangleCount; triangle++, offset += 6)
@@ -112,6 +156,8 @@ public sealed class WaWGraphicsWorld
                 indices.Add(vertexBase + b);
                 indices.Add(vertexBase + c);
                 materials.Add(texture);
+                if (Lightmaps.Count > 0)
+                    lightmapIndices.Add(lightmapIndex);
                 any = true;
             }
             if (any)
@@ -124,6 +170,10 @@ public sealed class WaWGraphicsWorld
 
         return indices.Count > 0
             ? new WaWWorldMesh(positions, indices.ToArray(), coordinates, materials.ToArray(), surfacesRead, texturedSurfaces)
+            {
+                LightmapCoordinates = lightmapCoordinates,
+                LightmapIndices = lightmapIndices.ToArray()
+            }
             : null;
     }
 
@@ -197,7 +247,8 @@ public sealed class WaWGraphicsWorld
         return new WaWWorldMesh(positions.ToArray(), indices.ToArray(), coordinates.ToArray(), textures.ToArray(), count, texturedCount);
     }
 
-    private HashSet<(uint VertexBase, uint LayerOffset)> ReadLayerGroups(ReadOnlySpan<byte> zone, Span<Vector2> coordinates)
+    private HashSet<(uint VertexBase, uint LayerOffset)> ReadLayerGroups(ReadOnlySpan<byte> zone, Span<Vector2> coordinates,
+        Span<Vector2> lightmapCoordinates)
     {
         var decoded = new HashSet<(uint, uint)>();
         if (!WaWModel.Contains(zone, LayerOffset, LayerSize, 1))
@@ -232,7 +283,11 @@ public sealed class WaWGraphicsWorld
                     valid = false;
                     break;
                 }
-                coordinates[(int)(vertexStart + j)] = new Vector2(u, v);
+                int index = (int)(vertexStart + j);
+                coordinates[index] = new Vector2(u, v);
+                if (!lightmapCoordinates.IsEmpty)
+                    lightmapCoordinates[index] = new Vector2(BinaryPrimitives.ReadSingleBigEndian(data[8..]),
+                        BinaryPrimitives.ReadSingleBigEndian(data[12..]));
             }
             if (valid)
                 decoded.Add(group.Key);
@@ -245,4 +300,8 @@ public sealed class WaWGraphicsWorld
 }
 
 public sealed record WaWWorldMesh(Vector3[] Positions, int[] Indices, Vector2[] Coordinates,
-    WaWModelImage?[] Textures, int SurfaceCount, int TexturedSurfaceCount, int InstanceCount = 0);
+    WaWModelImage?[] Textures, int SurfaceCount, int TexturedSurfaceCount, int InstanceCount = 0)
+{
+    public Vector2[] LightmapCoordinates { get; init; } = [];
+    public int[] LightmapIndices { get; init; } = [];
+}

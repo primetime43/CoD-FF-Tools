@@ -47,6 +47,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         views.SelectedIndex = 3;
         var fit = new ToolStripButton("Fit");
         var textures = new ToolStripButton("Textures") { CheckOnClick = true, Checked = true };
+        var lightmaps = new ToolStripButton("Baked lighting") { CheckOnClick = true };
         var wire = new ToolStripButton("Wireframe") { CheckOnClick = true };
         var props = new ToolStripButton("Props") { CheckOnClick = true, Checked = world.Models.Count > 0, Enabled = world.Models.Count > 0 };
         _entityClass.Items.Add("All entities");
@@ -55,7 +56,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _entityClass.Items.Add(name);
         _entityClass.SelectedIndex = 0;
         _entityClass.Enabled = _entityOverlay.Enabled = _entityClass.Items.Count > 1;
-        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), textures, wire, props,
+        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), textures, lightmaps, wire, props,
             new ToolStripSeparator(), _entityOverlay, _entityClass, _clearMarker)
         { GripStyle = ToolStripGripStyle.Hidden };
         var status = new StatusStrip { SizingGrip = false };
@@ -68,6 +69,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         Controls.Add(status);
 
         ModelTextureMapping? mapping = null;
+        var lightmapTextures = world.Lightmaps.Select(atlas => atlas.DecodePreview(zone)).ToArray();
+        var triangleLightmaps = Array.ConvertAll(mesh.LightmapIndices, index => index >= 0 ? lightmapTextures[index] : null);
+        var lightmapMapping = triangleLightmaps.Any(texture => texture != null)
+            ? new ModelTextureMapping(mesh.LightmapCoordinates, triangleLightmaps) : null;
+        lightmaps.Enabled = lightmapMapping != null;
+        lightmaps.Checked = lightmaps.Enabled;
         WaWWorldMesh? propMesh = null;
         var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
         var focusBounds = collision.ReadDryMeshBounds(zone);
@@ -83,6 +90,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         fit.Click += (_, _) => { _preview?.Fit(); _preview?.Focus(); };
         wire.CheckedChanged += (_, _) => _preview?.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
         textures.CheckedChanged += (_, _) => _preview?.SetTextures(textures.Checked ? mapping : null);
+        lightmaps.CheckedChanged += (_, _) => _preview?.SetLightmaps(lightmaps.Checked ? lightmapMapping : null);
         _entityOverlay.CheckedChanged += (_, _) => RefreshEntities();
         _entityClass.SelectedIndexChanged += (_, _) =>
         {
@@ -137,6 +145,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview = new CollisionPreview(positions, indices, [], focusBounds: focusBounds) { Dock = DockStyle.Fill };
             _preview.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
             _preview.SetTextures(textures.Checked ? mapping : null);
+            _preview.SetLightmaps(lightmaps.Checked ? lightmapMapping : null);
             _preview.SetView(view);
             _preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
             if (_moveEntity != null)

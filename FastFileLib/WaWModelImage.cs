@@ -33,6 +33,12 @@ public sealed class WaWModelImage
 
     public WaWModelTexture? DecodeBaseMip(ReadOnlySpan<byte> zone)
     {
+        var pixels = DecodeBaseMipPixels(zone);
+        return pixels == null ? null : new WaWModelTexture(Width, Height, pixels);
+    }
+
+    internal int[]? DecodeBaseMipPixels(ReadOnlySpan<byte> zone)
+    {
         bool compressed = Format is 0x86 or 0x87 or 0x88;
         if (IsCubemap || Depth != 1 || Width <= 0 || Height <= 0 || Width > 4096 || Height > 4096 ||
             BaseMipSize <= 0 || !WaWModel.Contains(zone, FileOffset, BaseMipSize, 1))
@@ -49,7 +55,7 @@ public sealed class WaWModelImage
             DecodeBlocks(source, pixels);
         else
             DecodeTexels(source, pixels, bytesPerPixel);
-        return new WaWModelTexture(Width, Height, pixels);
+        return pixels;
     }
 
     private void DecodeTexels(ReadOnlySpan<byte> source, int[] pixels, int bytesPerPixel)
@@ -200,6 +206,13 @@ public sealed class WaWModelTexture
         {
             int x = Math.Min(width - 1, (int)((uv.X - MathF.Floor(uv.X)) * width));
             int y = Math.Min(height - 1, (int)((uv.Y - MathF.Floor(uv.Y)) * height));
+            return pixels[y * width + x];
+        }
+
+        public int SampleClamped(Vector2 uv)
+        {
+            int x = Math.Clamp((int)(uv.X * width), 0, width - 1);
+            int y = Math.Clamp((int)(uv.Y * height), 0, height - 1);
             return pixels[y * width + x];
         }
     }

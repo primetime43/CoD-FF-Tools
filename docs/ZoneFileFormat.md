@@ -312,9 +312,11 @@ Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjus
 | `mp_kneedeep.ff` | `0x2D2A823` | `0x2D2A82F` | 245,202 | 2,345 |
 | `nazi_zombie_factory.ff` | `0x5986C5A` | `0x5986C66` | 281,187 | 2,398 |
 
-**Collision Map → Rendered Map** uses the matching `gfx_map` for textured terrain and buildings. **Props** adds the placed XModels at their lowest stored LOD. **Geometry** shows the collision mesh. **Fit** frames the dry collision bounds. The rendered preview uses color maps with simple lighting and skips the sky, dynamic water, and shadow-caster passes.
+**Collision Map → Rendered Map** uses the matching `gfx_map` for textured terrain and buildings. **Baked lighting** uses the zone's lightmaps on supported world surfaces. **Props** adds placed XModels at their lowest stored LOD. Props and surfaces without a usable lightmap use simple shading. **Fit** frames the dry collision bounds. The preview skips sky, dynamic water, and shadow-caster passes.
 
-The `0x38`-byte draw surfaces use the layer byte offset at `+0x00`, position batch base at `+0x04`, first vertex and vertex count at `+0x08` and `+0x0C`, and triangle count and first index at `+0x0E` and `+0x10`. The 16-bit indices are relative to the position batch. Adjacent batches give the layer stride. The big-endian float UV pair starts at layer record `+0x04`. The material pointer is at surface `+0x18`.
+The `0x38`-byte draw surfaces use the layer byte offset at `+0x00`, position batch base at `+0x04`, first vertex and vertex count at `+0x08` and `+0x0C`, and triangle count and first index at `+0x0E` and `+0x10`. The 16-bit indices are relative to the position batch. The material pointer is at `+0x18`. The lightmap index byte is at `+0x1C`, with `0x1F` indicating no lightmap. Adjacent batches give the layer stride. Material UVs start at layer record `+0x04` and lightmap UVs at `+0x0C`. Both are big-endian float pairs.
+
+The world stores the lightmap count at `+0x130` and the pointer to 8-byte primary/secondary image pairs at `+0x134`. Makin Day, Knee Deep, and Der Riese use B8 primary images and A8R8G8B8 secondary images of half the primary's width. The secondary image stacks two RGB planes vertically. The editor combines those planes for a static lighting preview. The game's full lighting equation, including how it uses the primary image and alpha channels, remains unverified.
 
 The `0x3C`-byte prop draw record stores its origin at `+0x04`, three signed 11/11/10-bit axes at `+0x10`, scale at `+0x1C`, and XModel pointer at `+0x20`.
 
