@@ -41,13 +41,14 @@ internal sealed class WaWModelViewer : UserControl
         views.SelectedIndex = 3;
         var fit = new ToolStripButton("Fit");
         var wire = new ToolStripButton("Wireframe") { CheckOnClick = true };
+        var textures = new ToolStripButton("Textures") { CheckOnClick = true, Checked = true };
         var skeleton = new ToolStripButton("Bones")
         {
             CheckOnClick = true,
             Enabled = bones.Any(bone => bone.Position.HasValue),
             Checked = model.Surfaces.Count == 0 && bones.Any(bone => bone.Position.HasValue)
         };
-        var toolbar = new ToolStrip(lodPicker, surfacePicker, views, fit, wire, skeleton) { GripStyle = ToolStripGripStyle.Hidden };
+        var toolbar = new ToolStrip(lodPicker, surfacePicker, views, fit, textures, wire, skeleton) { GripStyle = ToolStripGripStyle.Hidden };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel();
         status.Items.Add(counts);
@@ -58,6 +59,8 @@ internal sealed class WaWModelViewer : UserControl
         previewTab.Controls.Add(status);
 
         CollisionPreview? preview = null;
+        ModelTextureMapping? mapping = null;
+        var decodedImages = new Dictionary<WaWModelImage, WaWModelTexture?>();
         UpdateSurfacePicker();
         lodPicker.ComboBox.SelectionChangeCommitted += (_, _) => UpdateSurfacePicker();
         surfacePicker.ComboBox.SelectionChangeCommitted += (_, _) => LoadPreview();
@@ -68,19 +71,21 @@ internal sealed class WaWModelViewer : UserControl
             preview?.Focus();
         };
         wire.CheckedChanged += (_, _) => preview?.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
+        textures.CheckedChanged += (_, _) => preview?.SetTextures(textures.Checked ? mapping : null);
         skeleton.CheckedChanged += (_, _) => preview?.ShowSkeleton(skeleton.Checked);
         fit.Click += (_, _) => { preview?.Fit(); preview?.Focus(); };
 
         var surfacesTab = new TabPage("Surfaces");
-        var surfaces = CreateList(("Surface", 70), ("LOD", 55), ("Material", 400),
-            ("Vertices", 85), ("Triangles", 85), ("Position offset", 105), ("Index offset", 105));
+        var surfaces = CreateList(("Surface", 65), ("LOD", 45), ("Material", 240), ("Color map", 215),
+            ("Vertices", 70), ("Triangles", 75), ("Position offset", 105), ("Index offset", 105));
         for (int i = 0; i < model.Surfaces.Count; i++)
         {
             var surface = model.Surfaces[i];
             string lod = string.Join(", ", lods.Where(l => i >= l.FirstSurface && i < l.FirstSurface + l.SurfaceCount).Select(l => l.Index));
-            string material = i < model.Materials.Count ? DisplayMaterial(model.Materials[i]) : "—";
+            var material = i < model.Materials.Count ? model.Materials[i] : default;
             surfaces.Items.Add(new ListViewItem([
-                i.ToString(), lod, material, surface.VertexCount.ToString("N0"), surface.TriangleCount.ToString("N0"),
+                i.ToString(), lod, DisplayMaterial(material), material.ColorImage?.Name ?? "—",
+                surface.VertexCount.ToString("N0"), surface.TriangleCount.ToString("N0"),
                 DisplayOffset(surface.PositionOffset), DisplayOffset(surface.IndexOffset)
             ]));
         }
@@ -135,15 +140,37 @@ internal sealed class WaWModelViewer : UserControl
             int count = surfacePicker.SelectedIndex > 0 ? 1 : lod.SurfaceCount;
             var positions = new List<Vector3>();
             var indices = new List<int>();
+            var coordinates = new List<Vector2>();
+            var triangleTextures = new List<WaWModelTexture?>();
             int visibleSurfaces = 0;
+            int texturedSurfaces = 0;
             for (int i = first; i < first + count; i++)
             {
-                if (!model.Surfaces[i].TryReadMesh(zone, out var vertices, out var triangles))
+                var surface = model.Surfaces[i];
+                if (!surface.TryReadMesh(zone, out var vertices, out var triangles))
                     continue;
                 int start = positions.Count;
                 positions.AddRange(vertices);
                 foreach (ushort index in triangles)
                     indices.Add(start + index);
+                WaWModelTexture? texture = null;
+                Vector2[] uv = [];
+                if (i < model.Materials.Count && model.Materials[i].ColorImage is { } image &&
+                    surface.TryReadTextureCoordinates(zone, out uv))
+                {
+                    if (!decodedImages.TryGetValue(image, out texture))
+                        decodedImages.Add(image, texture = image.DecodeBaseMip(zone));
+                }
+                if (texture != null)
+                {
+                    coordinates.AddRange(uv);
+                    texturedSurfaces++;
+                }
+                else
+                {
+                    coordinates.AddRange(Enumerable.Repeat(Vector2.Zero, vertices.Length));
+                }
+                triangleTextures.AddRange(Enumerable.Repeat(texture, triangles.Length / 3));
                 visibleSurfaces++;
             }
 
@@ -151,6 +178,9 @@ internal sealed class WaWModelViewer : UserControl
             preview?.Dispose();
             preview = new CollisionPreview(positions.ToArray(), indices.ToArray(), [], bones) { Dock = DockStyle.Fill };
             preview.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
+            mapping = texturedSurfaces > 0 ? new ModelTextureMapping(coordinates.ToArray(), triangleTextures.ToArray()) : null;
+            textures.Enabled = mapping != null;
+            preview.SetTextures(textures.Checked ? mapping : null);
             preview.ShowSkeleton(skeleton.Checked);
             preview.SetView(viewIndex);
             host.Controls.Add(preview);

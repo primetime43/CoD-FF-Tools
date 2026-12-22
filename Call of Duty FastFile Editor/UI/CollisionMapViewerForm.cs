@@ -215,6 +215,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private (Point Mouse, Vector3 Position)? _entityDragStart;
         private readonly WaWModelBone[] _bones;
         private bool _showSkeleton;
+        private ModelTextureMapping? _textures;
 
         public event EventHandler? OrbitChanged;
 
@@ -237,6 +238,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void SetSurfaceMode(SurfaceMode mode) { _surfaceMode = mode; Invalidate(); }
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
         public void ShowSkeleton(bool value) { _showSkeleton = value; Invalidate(); }
+        public void SetTextures(ModelTextureMapping? textures) { _textures = textures; Invalidate(); }
 
         public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity)
         {
@@ -419,7 +421,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
             if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
                 _surface.Draw(e.Graphics, _projected, _indices, _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [],
-                    ClientSize, _center, origin, scale);
+                    ClientSize, _center, origin, scale, _textures);
             else if (_surfaceMode == SurfaceMode.Wireframe)
             {
                 using var path = new GraphicsPath();

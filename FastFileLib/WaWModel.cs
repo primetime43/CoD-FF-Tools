@@ -41,9 +41,28 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
         indices = triangles;
         return true;
     }
+
+    public bool TryReadTextureCoordinates(ReadOnlySpan<byte> zone, out Vector2[] coordinates)
+    {
+        coordinates = [];
+        if (!WaWModel.Contains(zone, SecondaryVertexOffset, VertexCount, 16))
+            return false;
+        var result = new Vector2[VertexCount];
+        for (int i = 0; i < result.Length; i++)
+        {
+            var uv = zone[(SecondaryVertexOffset + 16 * i + 4)..];
+            var u = (float)BinaryPrimitives.ReadHalfBigEndian(uv);
+            var v = (float)BinaryPrimitives.ReadHalfBigEndian(uv[2..]);
+            if (!float.IsFinite(u) || !float.IsFinite(v))
+                return false;
+            result[i] = new Vector2(u, v);
+        }
+        coordinates = result;
+        return true;
+    }
 }
 
-public readonly record struct WaWModelMaterial(uint Pointer, string? Name);
+public readonly record struct WaWModelMaterial(uint Pointer, string? Name, WaWModelImage? ColorImage = null);
 public readonly record struct WaWModelLod(int Index, float Distance, int FirstSurface, int SurfaceCount);
 public readonly record struct WaWModelBone(int Index, int? Parent, ushort? ScriptStringId, string? Name, Vector3? Position);
 
@@ -117,7 +136,12 @@ internal enum WaWModelBufferKind { BoneNames, Parents, BonePose, Positions, Seco
 internal sealed class WaWModelReadContext
 {
     private readonly Dictionary<(WaWModelBufferKind Kind, uint Pointer), (int Offset, int Count)> _buffers = new();
-    public readonly Dictionary<uint, string> Materials = new();
+    public readonly Dictionary<uint, WaWModelMaterial> Materials = new();
+    public readonly Dictionary<uint, WaWModelImage> Images = new();
+    private readonly List<(int Stream, int Offset, WaWModelImage Image)> _streamedImages = new();
+    private readonly long[] _streamSizes = new long[2];
+    public WaWModelImage? Image { get; set; }
+    public WaWModelImage? MaterialColorImage { get; set; }
     public WaWModel? Model { get; set; }
 
     public void Register(WaWModelBufferKind kind, int blockOffset, int fileOffset, int count)
@@ -130,4 +154,22 @@ internal sealed class WaWModelReadContext
         _buffers.TryGetValue((kind, pointer), out var buffer) && count <= buffer.Count ? buffer.Offset : -1;
 
     public static uint Block4Pointer(int offset) => 0x80000001u + (uint)offset;
+
+    public void AddStreamedImage(int stream, long size, WaWModelImage image)
+    {
+        long offset = (_streamSizes[stream] + 127) & ~127L;
+        if (offset <= int.MaxValue)
+            _streamedImages.Add((stream, (int)offset, image));
+        _streamSizes[stream] = offset + size;
+    }
+
+    public void ResolveStreamedImages(int assetEnd, uint zoneSize, uint stream2Size, uint stream3Size, int fileLength)
+    {
+        long end = (long)assetEnd + stream2Size + stream3Size;
+        if (_streamSizes[0] != stream2Size || _streamSizes[1] != stream3Size ||
+            end != zoneSize + 0x24L || end > fileLength)
+            return;
+        foreach (var (stream, offset, image) in _streamedImages)
+            image.FileOffset = (int)(assetEnd + (stream == 0 ? 0L : stream2Size) + offset);
+    }
 }

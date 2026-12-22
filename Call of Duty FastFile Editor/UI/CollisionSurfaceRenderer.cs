@@ -1,8 +1,11 @@
 using System.Drawing.Imaging;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
+
+internal sealed record ModelTextureMapping(Vector2[] Coordinates, WaWModelTexture?[] Triangles);
 
 internal sealed class CollisionSurfaceRenderer : IDisposable
 {
@@ -13,7 +16,8 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     private Bitmap? _image;
     private int[] _pixels = [];
     private float[] _depth = [];
-    private (Vector3[] Vertices, int[] Indices, Color[] Colors, Size Size, Vector2 Center, Vector2 Origin, float Scale) _frame;
+    private (Vector3[] Vertices, int[] Indices, Color[] Colors, Size Size, Vector2 Center, Vector2 Origin, float Scale,
+        ModelTextureMapping? Textures) _frame;
 
     public CollisionSurfaceRenderer(int vertexCount)
     {
@@ -23,22 +27,23 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     public void InvalidateProjection() => _frame = default;
 
     public void Draw(Graphics graphics, Vector3[] vertices, int[] indices, Color[] colors,
-        Size size, Vector2 center, Vector2 origin, float scale)
+        Size size, Vector2 center, Vector2 origin, float scale, ModelTextureMapping? textures)
     {
         if (size.Width <= 0 || size.Height <= 0)
             return;
 
-        var frame = (vertices, indices, colors, size, center, origin, scale);
+        var frame = (vertices, indices, colors, size, center, origin, scale, textures);
         if (_image == null || _frame != frame)
         {
-            Render(vertices, indices, colors, size, center, origin, scale);
+            Render(vertices, indices, colors, size, center, origin, scale, textures);
             _frame = frame;
         }
         if (_image != null)
             graphics.DrawImageUnscaled(_image, Point.Empty);
     }
 
-    private void Render(Vector3[] vertices, int[] indices, Color[] colors, Size size, Vector2 center, Vector2 origin, float scale)
+    private void Render(Vector3[] vertices, int[] indices, Color[] colors, Size size, Vector2 center, Vector2 origin, float scale,
+        ModelTextureMapping? textures)
     {
         if (_image?.Size != size)
         {
@@ -61,7 +66,8 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
         {
             int a = indices[i], b = indices[i + 1], c = indices[i + 2];
             if (a < vertices.Length && b < vertices.Length && c < vertices.Length)
-                Rasterize(a, b, c, vertices, size, colors.Length == 0 ? Color.Empty : colors[i / 3]);
+                Rasterize(a, b, c, vertices, size, colors.Length == 0 ? Color.Empty : colors[i / 3],
+                    textures?.Triangles[i / 3], textures?.Coordinates);
         }
 
         BitmapData data = _image.LockBits(new Rectangle(Point.Empty, size), ImageLockMode.WriteOnly, _image.PixelFormat);
@@ -75,7 +81,8 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
         }
     }
 
-    private void Rasterize(int first, int second, int third, Vector3[] vertices, Size size, Color materialColor)
+    private void Rasterize(int first, int second, int third, Vector3[] vertices, Size size, Color materialColor,
+        WaWModelTexture? texture, Vector2[]? coordinates)
     {
         Vector3 a = _screenVertices[first], b = _screenVertices[second], c = _screenVertices[third];
         Vector3 ab = b - a, ac = c - a;
@@ -102,6 +109,13 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             ? unchecked((int)0xFF000000) | intensity * 0x010101
             : Color.FromArgb(materialColor.R * intensity / 200, materialColor.G * intensity / 200,
                 materialColor.B * intensity / 200).ToArgb();
+        Vector2 uv0 = default, uv1 = default, uv2 = default;
+        if (texture != null && coordinates != null)
+        {
+            uv0 = coordinates[first];
+            uv1 = coordinates[second] - uv0;
+            uv2 = coordinates[third] - uv0;
+        }
 
         // Interpolate depth with barycentric coordinates at each pixel center.
         float uStep = ac.Y / area, vStep = -ab.Y / area;
@@ -119,6 +133,14 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                 float z = a.Z + u * ab.Z + v * ac.Z;
                 if (z > _depth[pixel])
                 {
+                    if (texture != null)
+                    {
+                        int texel = texture.Sample(uv0 + u * uv1 + v * uv2);
+                        if ((uint)texel >> 24 < 128)
+                            continue;
+                        color = unchecked((int)0xFF000000) | ((texel >> 16 & 255) * intensity / 200 << 16) |
+                            ((texel >> 8 & 255) * intensity / 200 << 8) | (texel & 255) * intensity / 200;
+                    }
                     _depth[pixel] = z;
                     _pixels[pixel] = color;
                 }

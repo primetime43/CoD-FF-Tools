@@ -321,13 +321,20 @@ public sealed class WaWStringReferences
             {
                 if (namePointer is not (0 or InlinePointer))
                     (packedNames ??= []).Add((assetRanges.Count, namePointer));
-                if (models != null && type == (uint)CoD5AssetTypePS3.material)
+                if (models != null)
                 {
-                    string? materialName = assetName;
-                    if (materialName == null && TryGetStringLocation(strings, namePointer, out var name))
-                        materialName = Encoding.Latin1.GetString(zone, name.Offset, name.Length);
-                    if (materialName != null)
-                        models.Materials[WaWModelReadContext.Block4Pointer(Align4(assetTableStart - headerSize) + record - assetTableStart + 4)] = materialName;
+                    uint slot = WaWModelReadContext.Block4Pointer(Align4(assetTableStart - headerSize) + record - assetTableStart + 4);
+                    if (type == (uint)CoD5AssetTypePS3.material)
+                    {
+                        string? materialName = assetName;
+                        if (materialName == null && TryGetStringLocation(strings, namePointer, out var name))
+                            materialName = Encoding.Latin1.GetString(zone, name.Offset, name.Length);
+                        models.Materials[slot] = new WaWModelMaterial(slot, materialName, models.MaterialColorImage);
+                    }
+                    else if (type == (uint)CoD5AssetTypePS3.image && models.Image != null)
+                    {
+                        models.Images[slot] = models.Image;
+                    }
                 }
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
@@ -340,6 +347,8 @@ public sealed class WaWStringReferences
             verifiedEndOffset = fileCursor;
             verifiedEndBlockOffset = blockCursor;
         }
+        if (models != null && verifiedAssetCount * ZoneAssetPool.RecordSize == tableSize && blockCursor == blockSize)
+            models.ResolveStreamedImages(fileCursor, ReadWord(zone, 0), ReadWord(zone, 0x10), ReadWord(zone, 0x14), zone.Length);
         if (packedNames != null && assetRanges != null)
         {
             foreach (var (index, pointer) in packedNames)

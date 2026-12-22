@@ -47,12 +47,12 @@ internal ref partial struct WaWPs3AssetReader
             for (int material = list; material < end; material += 4)
             {
                 uint pointer = Word(material);
-                if (!MaterialPointer(pointer, out string? name))
+                if (!MaterialPointer(pointer, out var binding))
                     return false;
-                if (name != null)
-                    _models!.Materials[WaWModelReadContext.Block4Pointer(materialBlockStart + material - list)] = name;
+                if (_models != null && (binding.Name != null || binding.ColorImage != null))
+                    _models.Materials[WaWModelReadContext.Block4Pointer(materialBlockStart + material - list)] = binding;
                 if (collect)
-                    materialData[(material - list) / 4] = new WaWModelMaterial(pointer, name);
+                    materialData[(material - list) / 4] = binding with { Pointer = pointer };
             }
         }
 
@@ -228,32 +228,41 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool MaterialPointer(uint pointer) => MaterialPointer(pointer, out _);
 
-    private bool MaterialPointer(uint pointer, out string? name)
+    private bool MaterialPointer(uint pointer, out WaWModelMaterial binding)
     {
-        name = null;
+        binding = default;
         if (pointer < Insert)
         {
-            _models?.Materials.TryGetValue(pointer, out name);
+            _models?.Materials.TryGetValue(pointer, out binding);
             return true;
         }
 
         int aliasOffset = (_block + 3) & ~3;
         int start = _file;
         int firstString = _strings.Count;
-        if (!ReserveAlias(pointer) || !Material())
+        if (!ReserveAlias(pointer) || !Material(out var colorImage))
             return false;
-        if (_models != null && Word(start) == Inline && _strings.Count > firstString)
+        if (_models != null)
         {
-            var text = _strings[firstString];
-            name = System.Text.Encoding.Latin1.GetString(_zone.Slice(text.FileOffset, text.Length));
+            string? name = Word(start) == Inline && _strings.Count > firstString ? ReadModelString(firstString) : null;
+            binding = new WaWModelMaterial(pointer, name, colorImage);
             if (pointer == Insert)
-                _models.Materials[WaWModelReadContext.Block4Pointer(aliasOffset)] = name;
+                _models.Materials[WaWModelReadContext.Block4Pointer(aliasOffset)] = binding;
         }
         return true;
     }
 
     private bool Material()
     {
+        bool read = Material(out var colorImage);
+        if (_models != null)
+            _models.MaterialColorImage = colorImage;
+        return read;
+    }
+
+    private bool Material(out WaWModelImage? colorImage)
+    {
+        colorImage = null;
         if (!Take(0xD0, out int header) || !XString(Word(header)) ||
             !MaterialTechSet(Word(header + 0xBC)))
             return false;
@@ -263,13 +272,27 @@ internal ref partial struct WaWPs3AssetReader
         if (Word(header + 0xC0) == Inline)
         {
             const int textureSize = 0x10;
+            int blockStart = (_block + 3) & ~3;
             if (!Array(_zone[header + 0x4B], textureSize, out int textures, out int end))
                 return false;
             for (int texture = textures; texture < end; texture += textureSize)
             {
                 uint resource = Word(texture + 0x0C);
-                if (_zone[texture + 7] == 11 ? resource >= Insert : !ImagePointer(resource))
+                int semantic = _zone[texture + 7];
+                if (semantic == 11)
+                {
+                    if (resource >= Insert)
+                        return false;
+                    continue;
+                }
+                if (!ImagePointer(resource, out var image))
                     return false;
+                if (image != null && _models != null)
+                {
+                    _models.Images[WaWModelReadContext.Block4Pointer(blockStart + texture - textures + 0x0C)] = image;
+                    if (semantic == 2)
+                        colorImage ??= image;
+                }
             }
         }
         else if (Word(header + 0xC0) == Insert)
@@ -310,7 +333,24 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool ImagePointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Image());
+    private bool ImagePointer(uint pointer) => ImagePointer(pointer, out _);
+
+    private bool ImagePointer(uint pointer, out WaWModelImage? image)
+    {
+        image = null;
+        if (pointer < Insert)
+        {
+            _models?.Images.TryGetValue(pointer, out image);
+            return true;
+        }
+
+        int aliasOffset = (_block + 3) & ~3;
+        if (!ReserveAlias(pointer) || !Image(out image))
+            return false;
+        if (pointer == Insert && image != null)
+            _models!.Images[WaWModelReadContext.Block4Pointer(aliasOffset)] = image;
+        return true;
+    }
 
     private bool LightDefinition() =>
         Take(0x10, out int header) && XString(Word(header)) && ImagePointer(Word(header + 4));
@@ -322,11 +362,21 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Image()
     {
+        bool read = Image(out var image);
+        if (_models != null)
+            _models.Image = image;
+        return read;
+    }
+
+    private bool Image(out WaWModelImage? image)
+    {
+        image = null;
+        int firstString = _strings.Count;
         if (!Take(0x34, out int header) || !XString(Word(header + 0x30)))
             return false;
 
-        // Streaming blocks 2 and 3 reserve memory without reading packed bytes.
-        if (Word(header + 0x2C) == 0 || _zone[header + 0x2B] != 0)
+        bool streamed = _zone[header + 0x2B] != 0;
+        if (Word(header + 0x2C) == 0 || (streamed && _models == null))
             return true;
 
         int mipCount = _zone[header + 5];
@@ -338,7 +388,7 @@ internal ref partial struct WaWPs3AssetReader
         int height = HalfWord(header + 0x0E);
         int depth = HalfWord(header + 0x10);
         if (width == 0 || height == 0 || depth == 0)
-            return false;
+            return streamed;
 
         // The sizing routine combines the base format with the channel remap.
         uint remap = Word(header + 8) & 0x00FF_FFFF;
@@ -352,15 +402,20 @@ internal ref partial struct WaWPs3AssetReader
             _ => 0
         };
         if (bytesPerUnit == 0)
-            return false;
+            return streamed;
         bool compressed = format is >= 0x86 and <= 0x88;
 
+        int baseWidth = width, baseHeight = height, baseDepth = depth;
+        bool cubemap = _zone[header + 7] != 0;
         long faceSize = 0;
+        long baseMipSize = 0;
         for (int mip = 0; mip < mipCount; mip++)
         {
             int columns = compressed ? (width + 3) / 4 : width;
             int rows = compressed ? (height + 3) / 4 : height;
             faceSize += (long)columns * rows * depth * bytesPerUnit;
+            if (mip == 0)
+                baseMipSize = faceSize;
             width = Math.Max(1, width / 2);
             height = Math.Max(1, height / 2);
             depth = Math.Max(1, depth / 2);
@@ -368,7 +423,25 @@ internal ref partial struct WaWPs3AssetReader
 
         // Non-streaming blocks 5 and 6 read the packed payload. Alignment
         // applies to the size of a mip chain per face, with no block 4 allocation.
-        long size = ((faceSize + 127) & ~127L) * (_zone[header + 7] != 0 ? 6 : 1);
+        long size = ((faceSize + 127) & ~127L) * (cubemap ? 6 : 1);
+        if (_models != null && baseMipSize <= int.MaxValue)
+        {
+            string? name = Word(header + 0x30) == Inline && _strings.Count > firstString ? ReadModelString(firstString) : null;
+            image = new WaWModelImage(name, baseWidth, baseHeight, baseDepth, format, (int)baseMipSize,
+                Word(header + 0x14), cubemap, streamed);
+            if (streamed)
+                _models.AddStreamedImage(_zone[header + 0x12] == 1 ? 0 : 1, size, image);
+            else
+                image.FileOffset = _file;
+        }
+        if (streamed)
+            return true;
         return size <= _zone.Length - _file && Take((int)size, out _);
+    }
+
+    private string ReadModelString(int index)
+    {
+        var text = _strings[index];
+        return System.Text.Encoding.Latin1.GetString(_zone.Slice(text.FileOffset, text.Length));
     }
 }

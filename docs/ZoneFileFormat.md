@@ -260,7 +260,7 @@ Asset names come from inline strings and resolved packed references. The Asset P
 
 TechSets use the layout below. Most fixed headers load in temporary block 0. StringTable headers, names, and persistent arrays allocate in block 4. Sound buffers and some surface vertex buffers consume file bytes in block 6.
 
-Streaming images reserve their payload in block 2 or 3. Non-streaming images consume packed payload bytes in block 5 or 6. The reader sizes the mip chain using the embedded format, channel remap, dimensions, and mip count. It rounds up to 128 bytes per face and accounts for all six cubemap faces. Supported combinations cover B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45. Other combinations and inline water textures stop range verification.
+Non-streaming images consume packed payload bytes in block 5 or 6. Streamed images allocate in blocks 2 and 3 with 128-byte alignment and store their pixels after the last asset body. The reader resolves those offsets when the asset ranges, both stream sizes, and the declared zone end agree. Mip sizing uses the embedded format, channel remap, dimensions, and mip count, with each cubemap face rounded to 128 bytes. Supported formats include B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45.
 
 Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x134` precedes three optional materials at `+0x174`, `+0x178`, and `+0x17C`. The item expressions follow this payload.
 
@@ -310,15 +310,15 @@ Drag the marker in the current view plane. Use **Top (XY)** to preserve height o
 | `mp_kneedeep.ff` | `0x2D2A823` | `0x2D2A82F` | 245,202 | 2,345 |
 | `nazi_zombie_factory.ff` | `0x5986C5A` | `0x5986C66` | 281,187 | 2,398 |
 
-A textured view uses the `gfx_map` draw surfaces, vertex layer data, and material images. Makin Day’s graphics world contains 247 image headers that reference streamed textures and four with no payload. The FastFile stores no inline texture pixels for those images.
+A textured world view uses the `gfx_map` draw surfaces, vertex layer data, and material images. Makin Day’s graphics world contains 247 image headers with payload in the trailing stream and four with no payload.
 
 #### PS3 XModel
 
 The `0xD4`-byte header starts in block 0. Bytes `+0x04` through `+0x06` give the bone, root, and surface counts. The skeleton pointer at `+0x08` supplies big-endian 16-bit script-string slots. The parent array at `+0x0C` stores the backward index distance for each non-root bone. Each `0x20`-byte pose record at `+0x1C` has its model-space translation at `+0x10`.
 
-Four `0x18`-byte LOD records start at `+0x28`. Each has a big-endian float distance and 16-bit surface count and first surface index at `+0x04` and `+0x06`. The `0x50`-byte surface records use big-endian XYZ floats at the start of each 16-byte position record (`+0x18` pointer) and three big-endian 16-bit vertex indices per triangle (`+0x08` pointer). The `+0x24` secondary stream carries other vertex data. The model’s material pointer array has one slot per surface. Packed references can reuse an earlier slot.
+Four `0x18`-byte LOD records start at `+0x28`. Each has a big-endian float distance and 16-bit surface count and first surface index at `+0x04` and `+0x06`. The `0x50`-byte surface records use big-endian XYZ floats at the start of each 16-byte position record (`+0x18` pointer) and three big-endian 16-bit vertex indices per triangle (`+0x08` pointer). In the secondary stream (`+0x24` pointer), the UV pair at vertex offset `+0x04` uses big-endian half floats. The model has one material slot per surface. Packed references can reuse an earlier slot. A material texture entry with semantic `2` identifies its color map.
 
-Select a model in **XModels** for the shaded or wireframe preview, LOD selection, and bind-pose skeleton. **Surfaces** lists the stored material names and opens individual meshes in the preview. Double-clicking a verified model in **Asset Pool** opens the same viewer in a separate window.
+Select a model in **XModels** to preview its color maps, switch LODs, or inspect the bind-pose skeleton. **Textures** toggles the base-color preview. **Surfaces** lists the material and color-map names and opens individual meshes. Double-clicking a verified model in **Asset Pool** opens the same viewer in a separate window.
 
 Use the type dropdown in **Asset Pool** to narrow the inventory to one asset type. Search within that type by name or offset.
 
