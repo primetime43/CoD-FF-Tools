@@ -7,6 +7,7 @@ using FastFileLib;
 namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed record ModelTextureMapping(Vector2[] Coordinates, WaWModelTexture?[] Triangles);
+internal sealed record ModelBakedLighting(int FirstTriangle, int[] Colors);
 
 internal sealed class CollisionSurfaceRenderer : IDisposable
 {
@@ -19,7 +20,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     private int[] _pixels = [];
     private float[] _depth = [];
     private (Vector3[] Vertices, int[] Indices, Color[] Colors, Size Size, Vector2 Center, Vector2 Origin, float Scale,
-        ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps) _frame;
+        ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps, ModelBakedLighting? ModelLighting) _frame;
 
     public CollisionSurfaceRenderer(int vertexCount)
     {
@@ -30,7 +31,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 
     public void Draw(Graphics graphics, Vector3[] vertices, int[] indices, Color[] colors,
         Size size, Vector2 center, Vector2 origin, float scale, ModelTextureMapping? textures, ModelTextureMapping? lightmaps,
-        bool interactive)
+        ModelBakedLighting? modelLighting, bool interactive)
     {
         if (size.Width <= 0 || size.Height <= 0)
             return;
@@ -43,10 +44,10 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             origin *= motionScale;
             scale *= motionScale;
         }
-        var frame = (vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps);
+        var frame = (vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps, modelLighting);
         if (_image == null || _frame != frame)
         {
-            Render(vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps, interactive);
+            Render(vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps, modelLighting, interactive);
             _frame = frame;
         }
         if (_image == null)
@@ -63,7 +64,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     }
 
     private void Render(Vector3[] vertices, int[] indices, Color[] colors, Size size, Vector2 center, Vector2 origin, float scale,
-        ModelTextureMapping? textures, ModelTextureMapping? lightmaps, bool interactive)
+        ModelTextureMapping? textures, ModelTextureMapping? lightmaps, ModelBakedLighting? modelLighting, bool interactive)
     {
         if (_image?.Size != size)
         {
@@ -86,11 +87,14 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
         {
             int a = indices[i], b = indices[i + 1], c = indices[i + 2];
             int triangle = i / 3;
+            int bakedLight = 0;
+            if (modelLighting != null && (uint)(triangle - modelLighting.FirstTriangle) < modelLighting.Colors.Length)
+                bakedLight = modelLighting.Colors[triangle - modelLighting.FirstTriangle];
             if (a < vertices.Length && b < vertices.Length && c < vertices.Length)
                 Rasterize(a, b, c, vertices, size,
                     colors.Length == 0 ? Color.Empty : colors[triangle], textures?.Triangles[triangle], textures?.Coordinates,
                     lightmaps != null && triangle < lightmaps.Triangles.Length ? lightmaps.Triangles[triangle] : null,
-                    lightmaps?.Coordinates, interactive);
+                    lightmaps?.Coordinates, bakedLight, interactive);
         }
 
         BitmapData data = _image.LockBits(new Rectangle(Point.Empty, size), ImageLockMode.WriteOnly, _image.PixelFormat);
@@ -105,7 +109,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     }
 
     private void Rasterize(int first, int second, int third, Vector3[] vertices, Size size, Color materialColor,
-        WaWModelTexture? texture, Vector2[]? coordinates, WaWModelTexture? lightmap, Vector2[]? lightmapCoordinates,
+        WaWModelTexture? texture, Vector2[]? coordinates, WaWModelTexture? lightmap, Vector2[]? lightmapCoordinates, int bakedLight,
         bool interactive)
     {
         Vector3 a = _screenVertices[first], b = _screenVertices[second], c = _screenVertices[third];
@@ -128,7 +132,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 
         int baseTexel = materialColor.IsEmpty ? -1 : materialColor.ToArgb();
         int intensity = 0, color = 0;
-        if (lightmap == null || !interactive)
+        if ((lightmap == null && bakedLight == 0) || !interactive)
         {
             Vector3 normal = Vector3.Cross(vertices[second] - vertices[first], vertices[third] - vertices[first]);
             // Collision faces can have either winding. Light the side facing the viewer.
@@ -187,9 +191,9 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                             continue;
                     }
                     int shaded = color;
-                    if (lightmap != null)
+                    if (lightmap != null || bakedLight != 0)
                     {
-                        int light = lightMip.SampleClamped(lightUv0 + u * lightUv1 + v * lightUv2);
+                        int light = lightmap == null ? bakedLight : lightMip.SampleClamped(lightUv0 + u * lightUv1 + v * lightUv2);
                         shaded = unchecked((int)0xFF000000) |
                             BakedColor[(texel >> 16 & 255) * 256 + (light >> 16 & 255)] << 16 |
                             BakedColor[(texel >> 8 & 255) * 256 + (light >> 8 & 255)] << 8 |

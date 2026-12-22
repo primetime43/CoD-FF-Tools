@@ -23,7 +23,7 @@ internal ref partial struct WaWPs3AssetReader
             WorldArray(world + 0x120, Word(world + 0x0C), 2, 2) &&
             WorldCells(world + 0x12C, Word(world + 0x118), 0) &&
             WorldLightmaps(world, out var lightmaps) &&
-            WorldLightGrid(world + 0x138) &&
+            WorldLightGrid(world + 0x138, out var lightGrid) &&
             WorldArray(world + 0x17C, Word(world + 0x178), 0x38) &&
             WorldMaterials(world + 0x1A0, Word(world + 0x19C), 8, 0) &&
             WorldArray(world + 0x40, Word(world + 0x3C), 0x10, out int positions, 16)))
@@ -46,7 +46,7 @@ internal ref partial struct WaWPs3AssetReader
         if (_models != null)
             _models.GraphicsWorld = new WaWGraphicsWorld(positions, positions < 0 ? 0 : (int)Word(world + 0x3C),
                 layer, layer < 0 ? 0 : (int)Word(world + 0x4C), indices, indices < 0 ? 0 : (int)Word(world + 0x10),
-                surfaces, models, lightmaps);
+                surfaces, models, lightmaps, lightGrid);
         return true;
     }
 
@@ -87,21 +87,31 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool WorldLightGrid(int grid)
+    private bool WorldLightGrid(int grid, out WaWWorldLightGrid? lightGrid)
     {
+        lightGrid = null;
+        int rowOffset = -1, firstRow = 0, rows = 0;
+        uint rowAxis = Word(grid + 0x14);
         if (Word(grid + 0x1C) != 0)
         {
-            uint rowAxis = Word(grid + 0x14);
             if (rowAxis > 2)
                 return false;
             int axis = grid + (int)rowAxis * 2;
-            int rows = HalfWord(axis + 0x0E) - HalfWord(axis + 8) + 1;
-            if (rows < 0 || !Array((uint)rows, 2, out _, out _, 2))
+            firstRow = HalfWord(axis + 8);
+            rows = HalfWord(axis + 0x0E) - firstRow + 1;
+            if (rows < 0 || !Array((uint)rows, 2, out rowOffset, out _, 2))
                 return false;
         }
-        return WorldArray(grid + 0x24, Word(grid + 0x20), 1, 1) &&
-            WorldArray(grid + 0x2C, Word(grid + 0x28), 4) &&
-            WorldArray(grid + 0x34, Word(grid + 0x30), 0xA8);
+        uint runSize = Word(grid + 0x20), entryCount = Word(grid + 0x28), colorCount = Word(grid + 0x30);
+        if (!WorldArray(grid + 0x24, runSize, 1, out int runOffset, 1) ||
+            !WorldArray(grid + 0x2C, entryCount, 4, out int entryOffset) ||
+            !WorldArray(grid + 0x34, colorCount, 0xA8, out int colorOffset))
+            return false;
+
+        if (rowOffset >= 0 && runOffset >= 0 && entryOffset >= 0 && colorOffset >= 0)
+            lightGrid = new WaWWorldLightGrid((int)rowAxis, (int)Word(grid + 0x18), firstRow, rows,
+                rowOffset, runOffset, (int)runSize, entryOffset, (int)entryCount, colorOffset, (int)colorCount);
+        return true;
     }
 
     private bool WorldShadowGeometry(int world)

@@ -312,7 +312,7 @@ Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjus
 | `mp_kneedeep.ff` | `0x2D2A823` | `0x2D2A82F` | 245,202 | 2,345 |
 | `nazi_zombie_factory.ff` | `0x5986C5A` | `0x5986C66` | 281,187 | 2,398 |
 
-**Collision Map → Rendered Map** uses the matching `gfx_map` for terrain and buildings. Choose **Shaded** or **Wireframe** from the display dropdown. In **Shaded**, **Textures** shows material color maps and **Baked lighting** applies the zone's lightmaps. **Props** adds placed XModels at their lowest stored LOD. Props and surfaces without a usable lightmap use simple shading. **Fit** frames the dry collision bounds. The preview skips sky, dynamic water, and shadow-caster passes.
+**Collision Map → Rendered Map** uses the matching `gfx_map` for terrain and buildings. Choose **Shaded** or **Wireframe** from the display dropdown. In **Shaded**, **Textures** shows material color maps and **Baked lighting** applies the zone's lightmaps and prop light grid. **Props** adds placed XModels at their lowest stored LOD. Draws without a usable baked sample use simple shading. **Fit** frames the dry collision bounds. The preview skips sky, dynamic water, and shadow-caster passes.
 
 The shaded preview lowers its resolution during camera movement and redraws at full resolution when the camera stops.
 
@@ -321,6 +321,10 @@ The `0x38`-byte draw surfaces use the layer byte offset at `+0x00`, position bat
 The world stores the lightmap count at `+0x130` and the pointer to 8-byte primary/secondary image pairs at `+0x134`. Makin Day, Knee Deep, and Der Riese use B8 primary images and A8R8G8B8 secondary images of half the primary's width. The secondary image stacks two RGB planes vertically. The editor combines those planes for a static lighting preview. The game's full lighting equation, including how it uses the primary image and alpha channels, remains unverified.
 
 The `0x3C`-byte prop draw record stores its origin at `+0x04`, three signed 11/11/10-bit axes at `+0x10`, scale at `+0x1C`, and XModel pointer at `+0x20`.
+
+The light grid starts at world `+0x138`. Its axes are at grid `+0x14/+0x18`. The pointer fields for row offsets, compressed runs, 4-byte entries and `0xA8`-byte color records are at `+0x1C/+0x24/+0x2C/+0x34`. Row offsets are big-endian halfwords in four-byte units, with `0xFFFF` indicating a missing row. Each row has a 12-byte header with column start/count, Z start/count, and first entry index. Runs specify column count and height in bytes. A nonempty run includes a relative Z start, stored as a little-endian halfword when the row's Z count exceeds 255. The first halfword of each entry indexes its color record.
+
+Grid samples are spaced 32 units along X/Y and 64 along Z. The preview interpolates available samples around the prop origin, then uses six face averages from the stored 56 RGB directions to shade its triangles. This approximates the game's directional sampling and visibility checks.
 
 #### PS3 XModel
 

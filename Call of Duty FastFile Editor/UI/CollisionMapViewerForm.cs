@@ -222,6 +222,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private bool _showSkeleton;
         private ModelTextureMapping? _textures;
         private ModelTextureMapping? _lightmaps;
+        private ModelBakedLighting? _modelLighting;
         private Vector3[] _entityLocations = [];
 
         public event EventHandler? OrbitChanged;
@@ -256,7 +257,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
         public void ShowSkeleton(bool value) { _showSkeleton = value; Invalidate(); }
         public void SetTextures(ModelTextureMapping? textures) { _textures = textures; Invalidate(); }
-        public void SetLightmaps(ModelTextureMapping? lightmaps) { _lightmaps = lightmaps; Invalidate(); }
+        public void SetBakedLighting(ModelTextureMapping? lightmaps, ModelBakedLighting? modelLighting)
+        {
+            _lightmaps = lightmaps;
+            _modelLighting = modelLighting;
+            Invalidate();
+        }
         public void SetEntityLocations(Vector3[] locations) { _entityLocations = locations; Invalidate(); }
         public Func<int, bool>? SelectEntityLocation { get; set; }
 
@@ -476,7 +482,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             {
                 var renderer = interactive ? _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length) : _surface;
                 renderer.Draw(e.Graphics, _projected, _indices, _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [],
-                    ClientSize, _center, origin, scale, _textures, _lightmaps, interactive);
+                    ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, interactive);
             }
             else if (_surfaceMode == SurfaceMode.Wireframe)
             {

@@ -71,8 +71,10 @@ public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
 
 public sealed class WaWGraphicsWorld
 {
+    private readonly WaWWorldLightGrid? _lightGrid;
+
     internal WaWGraphicsWorld(int positionOffset, int vertexCount, int layerOffset, int layerSize, int indexOffset,
-        int indexCount, WaWWorldSurface[] surfaces, WaWWorldModel[] models, WaWWorldLightmap[] lightmaps)
+        int indexCount, WaWWorldSurface[] surfaces, WaWWorldModel[] models, WaWWorldLightmap[] lightmaps, WaWWorldLightGrid? lightGrid)
     {
         PositionOffset = positionOffset;
         VertexCount = vertexCount;
@@ -83,6 +85,7 @@ public sealed class WaWGraphicsWorld
         Surfaces = Array.AsReadOnly(surfaces);
         Models = Array.AsReadOnly(models);
         Lightmaps = Array.AsReadOnly(lightmaps);
+        _lightGrid = lightGrid;
     }
 
     public int PositionOffset { get; }
@@ -94,6 +97,7 @@ public sealed class WaWGraphicsWorld
     public IReadOnlyList<WaWWorldSurface> Surfaces { get; }
     public IReadOnlyList<WaWWorldModel> Models { get; }
     public IReadOnlyList<WaWWorldLightmap> Lightmaps { get; }
+    public bool HasLightGrid => _lightGrid.HasValue;
 
     public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone)
     {
@@ -184,6 +188,8 @@ public sealed class WaWGraphicsWorld
         var indices = new List<int>();
         var coordinates = new List<Vector2>();
         var textures = new List<WaWModelImage?>();
+        var sampler = _lightGrid is { } grid ? new WaWLightGridSampler(zone, grid) : default;
+        var triangleLights = new List<int>();
         int count = 0, surfaces = 0, texturedSurfaces = 0;
         foreach (var instance in Models)
         {
@@ -203,13 +209,32 @@ public sealed class WaWGraphicsWorld
                 positions.Add(Vector3.Transform(position, transform));
             foreach (int index in prototype.Indices)
                 indices.Add(start + index);
+            if (sampler.IsAvailable)
+            {
+                int triangleCount = prototype.Indices.Length / 3;
+                if (sampler.TrySample(transform.Translation, out var light))
+                {
+                    for (int i = 0; i < prototype.Indices.Length; i += 3)
+                    {
+                        Vector3 a = positions[start + prototype.Indices[i]];
+                        Vector3 b = positions[start + prototype.Indices[i + 1]];
+                        Vector3 c = positions[start + prototype.Indices[i + 2]];
+                        triangleLights.Add(light.Shade(Vector3.Cross(b - a, c - a)));
+                    }
+                }
+                else
+                    triangleLights.AddRange(Enumerable.Repeat(0, triangleCount));
+            }
             coordinates.AddRange(prototype.Coordinates);
             textures.AddRange(prototype.Textures);
             count++;
             surfaces += prototype.SurfaceCount;
             texturedSurfaces += prototype.TexturedSurfaceCount;
         }
-        return new WaWWorldMesh(positions.ToArray(), indices.ToArray(), coordinates.ToArray(), textures.ToArray(), surfaces, texturedSurfaces, count);
+        return new WaWWorldMesh(positions.ToArray(), indices.ToArray(), coordinates.ToArray(), textures.ToArray(), surfaces, texturedSurfaces, count)
+        {
+            BakedTriangleLighting = triangleLights.ToArray()
+        };
     }
 
     private static WaWWorldMesh ReadModelLod(ReadOnlySpan<byte> zone, WaWModel model)
@@ -304,4 +329,6 @@ public sealed record WaWWorldMesh(Vector3[] Positions, int[] Indices, Vector2[] 
 {
     public Vector2[] LightmapCoordinates { get; init; } = [];
     public int[] LightmapIndices { get; init; } = [];
+    /// <summary>Placed-model light-grid RGB in ARGB form. Zero indicates that a triangle has no sample.</summary>
+    public int[] BakedTriangleLighting { get; init; } = [];
 }

@@ -48,7 +48,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var fit = new ToolStripButton("Fit");
         var display = new PreviewSurfacePicker();
         var textures = new ToolStripCheckBox("Textures") { Checked = true };
-        var lightmaps = new ToolStripCheckBox("Baked lighting");
+        var bakedLighting = new ToolStripCheckBox("Baked lighting");
         var props = new ToolStripCheckBox("Props") { Checked = world.Models.Count > 0, Enabled = world.Models.Count > 0 };
         _entityClass.Items.Add("All entities");
         foreach (string name in _entities.Where(entity => entity.TryGetOrigin(out _)).Select(entity => entity.ClassName)
@@ -56,7 +56,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _entityClass.Items.Add(name);
         _entityClass.SelectedIndex = 0;
         _entityClass.Enabled = _entityOverlay.Enabled = _entityClass.Items.Count > 1;
-        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), display, textures, lightmaps, props,
+        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), display, textures, bakedLighting, props,
             new ToolStripSeparator(), _entityOverlay, _entityClass, _clearMarker)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
@@ -73,7 +73,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var triangleLightmaps = Array.ConvertAll(mesh.LightmapIndices, index => index >= 0 ? lightmapTextures[index] : null);
         var lightmapMapping = triangleLightmaps.Any(texture => texture != null)
             ? new ModelTextureMapping(mesh.LightmapCoordinates, triangleLightmaps) : null;
-        lightmaps.Checked = lightmapMapping != null;
+        bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
+        ModelBakedLighting? modelLighting = null;
         WaWWorldMesh? propMesh = null;
         var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
         var focusBounds = collision.ReadDryMeshBounds(zone);
@@ -89,7 +90,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         fit.Click += (_, _) => { _preview?.Fit(); _preview?.Focus(); };
         display.SelectedIndexChanged += (_, _) => ApplyDisplayMode();
         textures.CheckedChanged += (_, _) => _preview?.SetTextures(textures.Checked ? mapping : null);
-        lightmaps.CheckedChanged += (_, _) => _preview?.SetLightmaps(lightmaps.Checked ? lightmapMapping : null);
+        bakedLighting.CheckedChanged += (_, _) => ApplyLighting();
         _entityOverlay.CheckedChanged += (_, _) => RefreshEntities();
         _entityClass.SelectedIndexChanged += (_, _) =>
         {
@@ -114,9 +115,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         {
             bool shaded = display.Mode == SurfaceMode.Shaded;
             textures.Enabled = shaded && mapping != null;
-            lightmaps.Enabled = shaded && lightmapMapping != null;
+            bakedLighting.Enabled = shaded && (lightmapMapping != null || modelLighting != null);
             _preview?.SetSurfaceMode(display.Mode);
         }
+
+        void ApplyLighting() => _preview?.SetBakedLighting(bakedLighting.Checked ? lightmapMapping : null,
+            bakedLighting.Checked ? modelLighting : null);
 
         void LoadGeometry()
         {
@@ -125,6 +129,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             var coordinates = mesh.Coordinates;
             var images = mesh.Textures;
             int propCount = 0;
+            modelLighting = null;
             if (props.Checked)
             {
                 propMesh ??= world.ReadPlacedModels(zone);
@@ -133,6 +138,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 coordinates = [.. mesh.Coordinates, .. propMesh.Coordinates];
                 images = [.. mesh.Textures, .. propMesh.Textures];
                 propCount = propMesh.InstanceCount;
+                if (propMesh.BakedTriangleLighting.Any(color => color != 0))
+                    modelLighting = new ModelBakedLighting(mesh.Indices.Length / 3, propMesh.BakedTriangleLighting);
             }
 
             var triangleTextures = Array.ConvertAll(images, image =>
@@ -152,7 +159,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             { Dock = DockStyle.Fill };
             ApplyDisplayMode();
             _preview.SetTextures(textures.Checked ? mapping : null);
-            _preview.SetLightmaps(lightmaps.Checked ? lightmapMapping : null);
+            ApplyLighting();
             _preview.SetView(view);
             _preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
             if (_moveEntity != null)

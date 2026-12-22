@@ -95,6 +95,81 @@ public class WaWGraphicsWorldTests
         Assert.False(model.TryReadTransform(instance.AsSpan(0, 0x20), out _));
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void PlacedModelLightingInterpolatesRowsAndUsesTriangleDirection(int rowAxis, bool wideRun)
+    {
+        byte[] prefix = new byte[0x3C];
+        Word(prefix, 0x18, 0x1000);
+        Word(prefix, 0x2C, 1);
+        Word(prefix, 0x30, uint.MaxValue);
+        Word(prefix, 0x34, (uint)CoD5AssetTypePS3.gfx_map);
+        Word(prefix, 0x38, uint.MaxValue);
+        byte[] world = new byte[0x330];
+        const int grid = 0x138;
+        foreach (int field in new[] { grid + 0x1C, grid + 0x24, grid + 0x2C, grid + 0x34, 0x2C0 })
+            Word(world, field, uint.MaxValue);
+        Half(world, grid + 8 + rowAxis * 2, 4095);
+        Half(world, grid + 0x0E + rowAxis * 2, 4096);
+        Word(world, grid + 0x14, (uint)rowAxis);
+        Word(world, grid + 0x18, (uint)(1 - rowAxis));
+        Word(world, grid + 0x20, 32);
+        Word(world, grid + 0x28, 2);
+        Word(world, grid + 0x30, 2);
+        Word(world, 0x26C, 2);
+
+        byte[] runs = new byte[32];
+        for (int i = 0; i < 2; i++)
+        {
+            int row = i * 16;
+            Half(runs, row, 4096);
+            Half(runs, row + 2, 1);
+            Half(runs, row + 4, wideRun ? (ushort)1792 : (ushort)2048);
+            Half(runs, row + 6, wideRun ? (ushort)257 : (ushort)1);
+            Word(runs, row + 8, (uint)i);
+            runs[row + 12] = runs[row + 13] = 1;
+            runs[row + 15] = wideRun ? (byte)1 : (byte)0;
+        }
+        byte[] palette = new byte[2 * 0xA8];
+        foreach (int sample in new[] { 45, 46, 49, 50 })
+        {
+            palette[sample * 3] = 20;
+            palette[0xA8 + sample * 3] = 100;
+        }
+
+        byte[] instance = new byte[0x3C];
+        Float(instance, 4 + rowAxis * 4, -16);
+        Word(instance, 0x10, 1023);
+        Word(instance, 0x14, 1023 << 11);
+        Word(instance, 0x18, 511 << 22);
+        Float(instance, 0x1C, 1);
+        Word(instance, 0x20, uint.MaxValue);
+        byte[] outsideGrid = (byte[])instance.Clone();
+        Float(outsideGrid, 4 + rowAxis * 4, -1024);
+        byte[] model = new byte[0xD4];
+        model[6] = 1;
+        Word(model, 0x20, uint.MaxValue);
+        byte[] surface = new byte[0x50];
+        Word(surface, 0, 3);
+        Half(surface, 4, 2);
+        Word(surface, 8, uint.MaxValue);
+        Word(surface, 0x18, uint.MaxValue);
+        byte[] positions = new byte[0x30];
+        Float(positions, 0x10, 1);
+        Float(positions, 0x24, 1);
+        byte[] mesh = [.. model, .. surface, .. positions, 0, 0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 1];
+        byte[] zone = [.. prefix, .. world, 0, 0, 0, 4, .. runs, 0, 0, 0, 0, 0, 1, 0, 0,
+            .. palette, .. instance, .. outsideGrid, .. mesh, .. mesh];
+
+        var range = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges);
+        Assert.Equal(zone.Length, range.EndOffset);
+        var props = range.GraphicsWorld!.ReadPlacedModels(zone);
+        Assert.Equal(2, props.InstanceCount);
+        Assert.Equal(new[] { unchecked((int)0xFF3C0000), unchecked((int)0xFF000000), 0, 0 }, props.BakedTriangleLighting);
+    }
+
+    private static void Half(byte[] buffer, int offset, ushort value) => BinaryPrimitives.WriteUInt16BigEndian(buffer.AsSpan(offset), value);
     private static void Word(byte[] buffer, int offset, uint value) => BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(offset), value);
     private static void Float(byte[] buffer, int offset, float value) => BinaryPrimitives.WriteSingleBigEndian(buffer.AsSpan(offset), value);
 
