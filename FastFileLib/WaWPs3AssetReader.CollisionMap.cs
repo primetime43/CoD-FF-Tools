@@ -7,7 +7,7 @@ internal ref partial struct WaWPs3AssetReader
         if (!Take(0x14C, out int map) || !XString(Word(map)) ||
             !PackedOrArray(map + 0x0C, Word(map + 8), 0x14, 4) ||
             !CollisionStaticModels(map) ||
-            !WorldArray(map + 0x1C, Word(map + 0x18), 0x48) ||
+            !CollisionArray(map + 0x1C, Word(map + 0x18), 0x48, out int materials) ||
             !CollisionPlaneRecords(map + 0x24, Word(map + 0x20), 0x0C) ||
             !WorldArray(map + 0x2C, Word(map + 0x28), 1, 1) ||
             !CollisionPlaneRecords(map + 0x34, Word(map + 0x30), 8) ||
@@ -17,8 +17,8 @@ internal ref partial struct WaWPs3AssetReader
             !WorldArray(map + 0x54, Word(map + 0x50), 4) ||
             !CollisionMeshArrays(map, out int vertices, out int triangles) ||
             !WorldArray(map + 0x80, Word(map + 0x7C), 0x1C) ||
-            !CollisionPartitions(map) ||
-            !WorldArray(map + 0x90, Word(map + 0x8C), 0x20, 16) ||
+            !CollisionPartitions(map, out int partitions) ||
+            !CollisionArray(map + 0x90, Word(map + 0x8C), 0x20, out int trees, 16) ||
             !WorldArray(map + 0x98, Word(map + 0x94), 0x48) ||
             !CollisionBrushes(map, out int brushes))
             return false;
@@ -35,8 +35,22 @@ internal ref partial struct WaWPs3AssetReader
 
         _collisionMap = new WaWCollisionMap(vertices, vertices < 0 ? 0 : (int)Word(map + 0x58),
             triangles, triangles < 0 ? 0 : (int)Word(map + 0x70),
-            brushes, brushes < 0 ? 0 : HalfWord(map + 0x9C), Word(map + 0x10));
+            brushes, brushes < 0 ? 0 : HalfWord(map + 0x9C), Word(map + 0x10))
+        {
+            MaterialOffset = materials,
+            MaterialCount = materials < 0 ? 0 : (int)Word(map + 0x18),
+            PartitionOffset = partitions,
+            PartitionCount = partitions < 0 ? 0 : (int)Word(map + 0x84),
+            TreeOffset = trees,
+            TreeCount = trees < 0 ? 0 : (int)Word(map + 0x8C)
+        };
         return true;
+    }
+
+    private bool CollisionArray(int pointerField, uint count, int stride, out int start, int alignment = 4)
+    {
+        start = -1;
+        return Word(pointerField) == 0 || Array(count, stride, out start, out _, alignment);
     }
 
     private bool CollisionStaticModels(int map)
@@ -82,23 +96,25 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool CollisionMeshArrays(int map, out int vertices, out int triangles)
     {
-        vertices = triangles = -1;
+        triangles = -1;
         uint triangleCount = Word(map + 0x70);
         uint walkableBytes = (uint)(((3UL * triangleCount + 31) / 32) * 4);
-        return (Word(map + 0x5C) == 0 || Array(Word(map + 0x58), 0x0C, out vertices, out _)) &&
+        return CollisionArray(map + 0x5C, Word(map + 0x58), 0x0C, out vertices) &&
             WorldArray(map + 0x64, Word(map + 0x60), 0x0C) &&
             WorldArray(map + 0x6C, Word(map + 0x68), 2, 2) &&
-            (Word(map + 0x74) == 0 || Array(triangleCount, 6, out triangles, out _, 2)) &&
+            CollisionArray(map + 0x74, triangleCount, 6, out triangles, 2) &&
             WorldArray(map + 0x78, walkableBytes, 1, 1);
     }
 
-    private bool CollisionPartitions(int map)
+    private bool CollisionPartitions(int map, out int partitions)
     {
+        partitions = -1;
         if (Word(map + 0x88) == 0)
             return true;
         const int size = 0x14;
         if (!Array(Word(map + 0x84), size, out int partition, out int end))
             return false;
+        partitions = partition;
         for (; partition < end; partition += size)
             if (!PackedOrArray(partition + 0x10, 1, 0x1C, 4))
                 return false;

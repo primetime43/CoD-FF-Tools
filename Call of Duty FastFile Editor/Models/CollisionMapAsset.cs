@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
+using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.Models
 {
@@ -121,6 +122,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
     /// </summary>
     public class ClipMapMaterial
     {
+        internal bool IsVerified { get; init; }
+
         /// <summary>
         /// Material name (up to 64 characters)
         /// </summary>
@@ -149,12 +152,19 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <summary>
         /// Gets a human-readable description of the surface flags
         /// </summary>
-        public string SurfaceFlagsDescription => GetSurfaceFlagsDescription();
+        public string SurfaceFlagsDescription => IsVerified ? $"0x{SurfaceFlags:X8}" : GetSurfaceFlagsDescription();
 
         private string GetContentFlagsDescription()
         {
             var flags = new List<string>();
             if ((ContentFlags & 0x1) != 0) flags.Add("SOLID");
+            if (IsVerified)
+            {
+                if ((ContentFlags & 0x20) != 0) flags.Add("WATER");
+                uint otherFlags = ContentFlags & ~0x21U;
+                if (otherFlags != 0 || flags.Count == 0) flags.Add($"0x{otherFlags:X8}");
+                return string.Join(" | ", flags);
+            }
             if ((ContentFlags & 0x2) != 0) flags.Add("LAVA");
             if ((ContentFlags & 0x4) != 0) flags.Add("WATER");
             if ((ContentFlags & 0x10) != 0) flags.Add("PLAYERCLIP");
@@ -705,7 +715,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <summary>
         /// Parses a full ClipMapAsset from zone data, including map ents and materials.
         /// </summary>
-        public static ClipMapAsset ParseClipMap(ZoneFile zone, bool isPC = false)
+        public static ClipMapAsset ParseClipMap(ZoneFile zone, bool isPC = false,
+            IReadOnlyList<WaWCollisionMaterial>? verifiedMaterials = null)
         {
             if (zone?.Data == null)
                 return null;
@@ -716,7 +727,14 @@ namespace Call_of_Duty_FastFile_Editor.Models
             clipMap.MapEnts = ParseMapEnts(zone);
 
             // Parse materials
-            clipMap.Materials = ParseMaterials(zone.Data, isPC);
+            clipMap.Materials = verifiedMaterials?.Select(material => new ClipMapMaterial
+            {
+                Name = material.Name,
+                IsVerified = true,
+                SurfaceFlags = material.SurfaceFlags,
+                ContentFlags = material.ContentFlags,
+                Offset = material.Offset
+            }).ToList() ?? ParseMaterials(zone.Data, isPC);
             clipMap.MaterialCount = clipMap.Materials.Count;
 
             // Try to find the map name from the map ents (worldspawn entity)

@@ -1,12 +1,83 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Text;
 
 namespace FastFileLib;
+
+public readonly record struct WaWCollisionMaterial(string Name, uint SurfaceFlags, uint ContentFlags, int Offset)
+{
+    public bool IsWater => (ContentFlags & 0x20) != 0;
+}
 
 /// <summary>Ranges for the previewable geometry in a verified PS3 WaW collision map.</summary>
 public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount, int TriangleOffset,
     int TriangleCount, int BrushOffset, int BrushCount, uint StaticModelCount)
 {
+    internal int MaterialOffset { get; init; }
+    internal int MaterialCount { get; init; }
+    internal int PartitionOffset { get; init; }
+    internal int PartitionCount { get; init; }
+    internal int TreeOffset { get; init; }
+    internal int TreeCount { get; init; }
+
+    public WaWCollisionMaterial[] ReadMaterials(ReadOnlySpan<byte> zone)
+    {
+        const int stride = 0x48;
+        if (!InBounds(zone, MaterialOffset, MaterialCount, stride))
+            return [];
+
+        var materials = new WaWCollisionMaterial[MaterialCount];
+        for (int i = 0; i < materials.Length; i++)
+        {
+            int offset = MaterialOffset + i * stride;
+            ReadOnlySpan<byte> record = zone.Slice(offset, stride);
+            ReadOnlySpan<byte> name = record[..64];
+            int terminator = name.IndexOf((byte)0);
+            materials[i] = new WaWCollisionMaterial(Encoding.Latin1.GetString(terminator < 0 ? name : name[..terminator]),
+                BinaryPrimitives.ReadUInt32BigEndian(record[64..]), BinaryPrimitives.ReadUInt32BigEndian(record[68..]), offset);
+        }
+        return materials;
+    }
+
+    /// <summary>Returns each triangle's stored collision material index, or -1 when the assignment is unavailable.</summary>
+    public int[] ReadTriangleMaterialIndices(ReadOnlySpan<byte> zone)
+    {
+        const int leafStride = 0x20;
+        const int partitionStride = 0x14;
+        if (!InBounds(zone, TriangleOffset, TriangleCount, 6) ||
+            !InBounds(zone, TreeOffset, TreeCount, leafStride) || !InBounds(zone, PartitionOffset, PartitionCount, partitionStride))
+            return [];
+
+        var assignments = new int[TriangleCount];
+        Array.Fill(assignments, -1);
+        for (int i = 0; i < TreeCount; i++)
+        {
+            ReadOnlySpan<byte> tree = zone[(TreeOffset + i * leafStride)..];
+            if (BinaryPrimitives.ReadUInt16BigEndian(tree[0x0E..]) != 0)
+                continue; // Internal nodes hold a child range. Only leaves point to partitions.
+            int material = BinaryPrimitives.ReadUInt16BigEndian(tree[0x0C..]);
+            uint partition = BinaryPrimitives.ReadUInt32BigEndian(tree[0x1C..]);
+            if (material >= MaterialCount || partition >= (uint)PartitionCount)
+                continue;
+
+            ReadOnlySpan<byte> record = zone[(PartitionOffset + (int)partition * partitionStride)..];
+            uint first = BinaryPrimitives.ReadUInt32BigEndian(record[4..]);
+            int count = record[0];
+            if (first > (uint)assignments.Length || count > assignments.Length - (int)first)
+                continue;
+            int end = (int)first + count;
+            for (int triangle = (int)first; triangle < end; triangle++)
+            {
+                int existing = assignments[triangle];
+                assignments[triangle] = existing == -1 || existing == material ? material : -2;
+            }
+        }
+        for (int i = 0; i < assignments.Length; i++)
+            if (assignments[i] == -2)
+                assignments[i] = -1;
+        return assignments;
+    }
+
     public bool TryReadGeometry(ReadOnlySpan<byte> zone, out Vector3[] vertices, out ushort[] indices,
         out (Vector3 Minimum, Vector3 Maximum)[] brushes)
     {

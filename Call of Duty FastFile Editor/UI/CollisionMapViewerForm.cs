@@ -21,22 +21,52 @@ internal sealed class CollisionMapViewerForm : Form
 
 internal sealed class CollisionMapPreviewControl : UserControl
 {
+    private enum SurfaceMode { MaterialColors, Shaded, Wireframe, Hidden }
+
+    private static readonly Color[] MaterialPalette =
+    [
+        Color.FromArgb(219, 162, 99), Color.FromArgb(124, 182, 165), Color.FromArgb(166, 148, 207),
+        Color.FromArgb(207, 129, 116), Color.FromArgb(116, 165, 209), Color.FromArgb(174, 182, 115),
+        Color.FromArgb(208, 153, 185), Color.FromArgb(127, 181, 203), Color.FromArgb(179, 160, 132),
+        Color.FromArgb(222, 181, 124), Color.FromArgb(154, 182, 151), Color.FromArgb(173, 160, 196)
+    ];
+
     private readonly CollisionPreview _preview;
 
     public CollisionMapPreviewControl(WaWAssetRange asset, byte[] zone)
     {
         WaWCollisionMap map = asset.CollisionMap.GetValueOrDefault();
         bool hasGeometry = map.TryReadGeometry(zone, out var vertices, out var indices, out var brushes);
+        int[] assignments = map.ReadTriangleMaterialIndices(zone);
+        var materials = map.ReadMaterials(zone);
+        int[] choices = assignments.Where(index => index >= 0 && index < materials.Length).Distinct()
+            .OrderBy(index => materials[index].Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        bool hasMaterialColors = assignments.Length == indices.Length / 3 && choices.Length > 0;
         var preview = new CollisionPreview(vertices, indices, brushes) { Dock = DockStyle.Fill };
         _preview = preview;
         var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Viewing angle" };
-        views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric"]);
-        views.SelectedIndex = 0;
-        views.SelectedIndexChanged += (_, _) => preview.SetView(views.SelectedIndex);
+        views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric", "Free orbit"]);
+        views.SelectedIndex = 3;
+        views.SelectedIndexChanged += (_, _) =>
+        {
+            if (views.SelectedIndex is >= 0 and <= 3)
+                preview.SetView(views.SelectedIndex);
+            preview.Focus();
+        };
+        preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
         var fit = new ToolStripButton("Fit");
-        fit.Click += (_, _) => preview.Fit();
-        var mesh = new ToolStripButton("Mesh") { CheckOnClick = true, Checked = true, Enabled = indices.Length > 0 };
-        mesh.CheckedChanged += (_, _) => preview.ShowMesh(mesh.Checked);
+        fit.Click += (_, _) => { preview.Fit(); preview.Focus(); };
+        var surface = new ToolStripComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Collision surface view", Enabled = indices.Length > 0
+        };
+        if (hasMaterialColors)
+            surface.Items.Add("Material colors");
+        surface.Items.AddRange(["Shaded geometry", "Wireframe", "Hide triangles"]);
+        surface.SelectedIndex = indices.Length == 0 ? surface.Items.Count - 1 : 0;
+        SurfaceMode CurrentSurfaceMode() => (SurfaceMode)(surface.SelectedIndex + (hasMaterialColors ? 0 : 1));
+        preview.SetSurfaceMode(CurrentSurfaceMode());
+        surface.SelectedIndexChanged += (_, _) => { preview.SetSurfaceMode(CurrentSurfaceMode()); preview.Focus(); };
         var bounds = new ToolStripButton("Brush bounds")
         {
             CheckOnClick = true, Checked = indices.Length == 0, Enabled = brushes.Length > 0
@@ -44,12 +74,75 @@ internal sealed class CollisionMapPreviewControl : UserControl
         bounds.CheckedChanged += (_, _) => preview.ShowBrushes(bounds.Checked);
         preview.ShowBrushes(bounds.Checked);
         preview.Fit();
-        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), mesh, bounds) { GripStyle = ToolStripGripStyle.Hidden };
+        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), surface, bounds) { GripStyle = ToolStripGripStyle.Hidden };
         var status = new StatusStrip { SizingGrip = false };
-        status.Items.Add(new ToolStripStatusLabel(hasGeometry
+        var counts = new ToolStripStatusLabel(hasGeometry
             ? $"{map.TriangleCount:N0} triangles  •  {map.BrushCount:N0} brushes  •  {map.StaticModelCount:N0} static models"
-            : "Geometry could not be read from the zone."));
-        status.Items.Add(new ToolStripStatusLabel("Drag to pan  •  Scroll to zoom") { Spring = true, TextAlign = ContentAlignment.MiddleRight });
+            : "Geometry could not be read from the zone.");
+        status.Items.Add(counts);
+        status.Items.Add(new ToolStripStatusLabel("Left drag: pan  •  Right drag: orbit  •  Wheel: zoom  •  Arrows: X/Y")
+        { Spring = true, TextAlign = ContentAlignment.MiddleRight });
+
+        if (hasMaterialColors)
+        {
+            Color[] palette = materials.Select(material => ColorForMaterial(material.Name)).ToArray();
+            Color[] triangleColors = assignments.Select(index => index >= 0 && index < palette.Length ? palette[index] : Color.Empty).ToArray();
+            var picker = new ToolStripComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Collision material",
+                AutoSize = false, Width = 260, DropDownWidth = 400, MaxDropDownItems = 20
+            };
+            picker.Items.Add("All materials");
+            foreach (int index in choices)
+                picker.Items.Add($"{materials[index].Name} [{index}]");
+            picker.SelectedIndex = 0;
+            bool hasWater = choices.Any(index => materials[index].IsWater);
+            var water = new ToolStripButton("Water")
+            {
+                CheckOnClick = true,
+                ToolTipText = "Show water collision surfaces",
+                Visible = hasWater
+            };
+            toolbar.Items.Add(new ToolStripSeparator());
+            toolbar.Items.Add(new ToolStripLabel("Collision material"));
+            toolbar.Items.Add(picker);
+            toolbar.Items.Add(water);
+            string totals = counts.Text;
+            picker.SelectedIndexChanged += (_, _) => ApplyMaterialFilter();
+            water.CheckedChanged += (_, _) => ApplyMaterialFilter();
+            ApplyMaterialFilter();
+
+            void ApplyMaterialFilter()
+            {
+                int material = picker.SelectedIndex > 0 ? choices[picker.SelectedIndex - 1] : -1;
+                bool hideWater = hasWater && !water.Checked;
+                if (material < 0 && !hideWater)
+                {
+                    preview.SetTriangles(indices, triangleColors);
+                    counts.Text = totals;
+                    return;
+                }
+
+                bool Include(int index) => material >= 0 ? index == material :
+                    index < 0 || index >= materials.Length || !materials[index].IsWater;
+                var selectedColors = new Color[assignments.Count(Include)];
+                var selected = new ushort[selectedColors.Length * 3];
+                int next = 0;
+                for (int triangle = 0; triangle < assignments.Length; triangle++)
+                {
+                    if (!Include(assignments[triangle]))
+                        continue;
+                    indices.AsSpan(triangle * 3, 3).CopyTo(selected.AsSpan(next));
+                    selectedColors[next / 3] = triangleColors[triangle];
+                    next += 3;
+                }
+                if (CurrentSurfaceMode() == SurfaceMode.Hidden)
+                    surface.SelectedIndex = 0;
+                preview.SetTriangles(selected, selectedColors);
+                string filter = material >= 0 ? materials[material].Name : "Water hidden";
+                counts.Text = $"{selected.Length / 3:N0} of {map.TriangleCount:N0} triangles  •  {filter}";
+            }
+        }
 
         Controls.Add(preview);
         Controls.Add(toolbar);
@@ -58,13 +151,23 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
     public void FocusViewport() => _preview.Focus();
 
+    private static Color ColorForMaterial(string name)
+    {
+        uint value = 0;
+        foreach (char character in name)
+            value = unchecked(value * 31 + char.ToUpperInvariant(character));
+        return MaterialPalette[value % MaterialPalette.Length];
+    }
+
     private sealed class CollisionPreview : Control
     {
         private readonly Vector3[] _vertices;
-        private readonly ushort[] _indices;
+        private ushort[] _indices;
+        private Color[] _triangleColors = [];
         private readonly (Vector3 Minimum, Vector3 Maximum)[] _brushes;
-        private Vector2[] _projected = [];
-        private (Vector2 Minimum, Vector2 Maximum)[] _projectedBrushes = [];
+        private readonly CollisionSurfaceRenderer _surface;
+        private readonly Vector3[] _projected;
+        private readonly (Vector2 Minimum, Vector2 Maximum)[] _projectedBrushes;
         private (Vector2 Minimum, Vector2 Maximum) _meshBounds;
         private (Vector2 Minimum, Vector2 Maximum) _brushBounds;
         private Vector2 _center;
@@ -72,28 +175,50 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private float _zoom = 1;
         private Vector2 _pan;
         private Point _dragPoint;
-        private bool _showMesh = true;
+        private MouseButtons _dragButton;
+        private SurfaceMode _surfaceMode;
+        private float _yaw;
+        private float _pitch;
+        private Vector3 _right;
+        private Vector3 _down;
+        private Vector3 _depth;
+        private float _pivotDepth;
+        private float _meshDepth;
+        private float _brushDepth;
         private bool _showBrushes;
+
+        public event EventHandler? OrbitChanged;
 
         public CollisionPreview(Vector3[] vertices, ushort[] indices, (Vector3 Minimum, Vector3 Maximum)[] brushes)
         {
             _vertices = vertices;
             _indices = indices;
             _brushes = brushes;
+            _surface = new CollisionSurfaceRenderer(vertices.Length);
+            _projected = new Vector3[vertices.Length];
+            _projectedBrushes = new (Vector2, Vector2)[brushes.Length];
             DoubleBuffered = true;
             ResizeRedraw = true;
             TabStop = true;
-            SetView(0);
+            SetView(3);
         }
 
-        public void ShowMesh(bool value) { _showMesh = value; Invalidate(); }
+        public void SetSurfaceMode(SurfaceMode mode) { _surfaceMode = mode; Invalidate(); }
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
+        public void SetTriangles(ushort[] indices, Color[] colors)
+        {
+            _indices = indices;
+            _triangleColors = colors;
+            UpdateMeshBounds();
+            Fit();
+        }
 
         public void Fit()
         {
             Vector2 min = new(float.PositiveInfinity);
             Vector2 max = new(float.NegativeInfinity);
-            if (_showMesh && _indices.Length > 0)
+            bool hasMesh = _surfaceMode != SurfaceMode.Hidden && _indices.Length > 0;
+            if (hasMesh)
             {
                 min = _meshBounds.Minimum;
                 max = _meshBounds.Maximum;
@@ -108,6 +233,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             {
                 _center = min / 2 + max / 2;
                 _extent = Vector2.Max(size, Vector2.One);
+                _pivotDepth = hasMesh ? _meshDepth : _brushDepth;
             }
             _zoom = 1;
             _pan = Vector2.Zero;
@@ -116,21 +242,32 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void SetView(int view)
         {
+            (_yaw, _pitch) = view switch
+            {
+                0 => (-MathF.PI / 2, MathF.PI / 2),
+                1 => (-MathF.PI / 2, 0),
+                2 => (0, 0),
+                _ => (-MathF.PI / 4, MathF.Asin(1 / MathF.Sqrt(3)))
+            };
+            UpdateProjection();
+            Fit();
+        }
+
+        private void UpdateProjection()
+        {
+            var (sinYaw, cosYaw) = MathF.SinCos(_yaw);
+            var (sinPitch, cosPitch) = MathF.SinCos(_pitch);
+            _right = new Vector3(-sinYaw, cosYaw, 0);
+            _down = new Vector3(cosYaw * sinPitch, sinYaw * sinPitch, -cosPitch);
+            _depth = new Vector3(cosYaw * cosPitch, sinYaw * cosPitch, sinPitch);
+
             var min = new Vector2(float.PositiveInfinity);
             var max = new Vector2(float.NegativeInfinity);
-            _projected = new Vector2[_vertices.Length];
+            float near = float.NegativeInfinity, far = float.PositiveInfinity;
             for (int i = 0; i < _vertices.Length; i++)
-            {
-                _projected[i] = Project(_vertices[i], view);
-            }
-            foreach (ushort index in _indices)
-                if (index < _projected.Length)
-                    Include(_projected[index]);
-            _meshBounds = (min, max);
+                _projected[i] = Project(_vertices[i]);
+            UpdateMeshBounds();
 
-            min = new(float.PositiveInfinity);
-            max = new(float.NegativeInfinity);
-            _projectedBrushes = new (Vector2, Vector2)[_brushes.Length];
             for (int i = 0; i < _brushes.Length; i++)
             {
                 var (low, high) = _brushes[i];
@@ -140,10 +277,16 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 var boundsMax = new Vector2(float.NegativeInfinity);
                 for (int corner = 0; corner < 8; corner++)
                 {
-                    Vector2 point = Project(new Vector3((corner & 1) == 0 ? low.X : high.X,
-                        (corner & 2) == 0 ? low.Y : high.Y, (corner & 4) == 0 ? low.Z : high.Z), view);
+                    Vector3 projected = Project(new Vector3((corner & 1) == 0 ? low.X : high.X,
+                        (corner & 2) == 0 ? low.Y : high.Y, (corner & 4) == 0 ? low.Z : high.Z));
+                    Vector2 point = Plane(projected);
                     boundsMin = Vector2.Min(boundsMin, point);
                     boundsMax = Vector2.Max(boundsMax, point);
+                    if (float.IsFinite(projected.Z))
+                    {
+                        near = Math.Max(near, projected.Z);
+                        far = Math.Min(far, projected.Z);
+                    }
                 }
                 _projectedBrushes[i] = (boundsMin, boundsMax);
                 Include(boundsMin);
@@ -151,7 +294,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
 
             _brushBounds = (min, max);
-            Fit();
+            _brushDepth = near >= far ? near / 2 + far / 2 : 0;
+            _surface.InvalidateProjection();
 
             void Include(Vector2 point)
             {
@@ -162,7 +306,32 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e) => e.Graphics.Clear(Color.FromArgb(25, 29, 35));
+        private void UpdateMeshBounds()
+        {
+            Vector2 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+            float near = float.NegativeInfinity, far = float.PositiveInfinity;
+            foreach (ushort index in _indices)
+            {
+                if (index >= _projected.Length || !IsFinite(Plane(_projected[index])))
+                    continue;
+                Vector2 point = Plane(_projected[index]);
+                min = Vector2.Min(min, point);
+                max = Vector2.Max(max, point);
+                float z = _projected[index].Z;
+                if (float.IsFinite(z))
+                {
+                    near = Math.Max(near, z);
+                    far = Math.Min(far, z);
+                }
+            }
+            _meshBounds = (min, max);
+            _meshDepth = near >= far ? near / 2 + far / 2 : 0;
+        }
+
+        private float ViewScale => Math.Min(Math.Max(1, Width - 32) / _extent.X,
+            Math.Max(1, Height - 32) / _extent.Y) * _zoom;
+
+        protected override void OnPaintBackground(PaintEventArgs e) => e.Graphics.Clear(CollisionSurfaceRenderer.Background);
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -175,12 +344,14 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
 
             Vector2 origin = new Vector2(Width, Height) / 2 + _pan;
-            float scale = Math.Min(Math.Max(1, Width - 32) / _extent.X,
-                Math.Max(1, Height - 32) / _extent.Y) * _zoom;
+            float scale = ViewScale;
             Vector2 Screen(Vector2 point) => (point - _center) * scale + origin;
             bool Visible(Vector2 min, Vector2 max) => max.X >= 0 && min.X <= Width && max.Y >= 0 && min.Y <= Height;
 
-            if (_showMesh)
+            if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
+                _surface.Draw(e.Graphics, _projected, _indices, _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [],
+                    ClientSize, _center, origin, scale);
+            else if (_surfaceMode == SurfaceMode.Wireframe)
             {
                 using var path = new GraphicsPath();
                 using var pen = new Pen(Color.FromArgb(116, 151, 186));
@@ -189,7 +360,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     int a = _indices[i], b = _indices[i + 1], c = _indices[i + 2];
                     if (a >= _projected.Length || b >= _projected.Length || c >= _projected.Length)
                         continue;
-                    Vector2 pa = Screen(_projected[a]), pb = Screen(_projected[b]), pc = Screen(_projected[c]);
+                    Vector2 pa = Screen(Plane(_projected[a])), pb = Screen(Plane(_projected[b])), pc = Screen(Plane(_projected[c]));
                     if (!IsFinite(pa) || !IsFinite(pb) || !IsFinite(pc) ||
                         !Visible(Vector2.Min(pa, Vector2.Min(pb, pc)), Vector2.Max(pa, Vector2.Max(pb, pc))))
                         continue;
@@ -213,15 +384,41 @@ internal sealed class CollisionMapPreviewControl : UserControl
                         e.Graphics.DrawRectangle(pen, low.X, low.Y, size.X, size.Y);
                 }
             }
+
+            DrawAxes(e.Graphics);
+        }
+
+        private void DrawAxes(Graphics graphics)
+        {
+            Vector2 origin = new(44, Height - 44);
+            using var background = new SolidBrush(Color.FromArgb(180, CollisionSurfaceRenderer.Background));
+            graphics.FillEllipse(background, origin.X - 36, origin.Y - 36, 72, 72);
+            DrawAxis(Vector3.UnitX, "X", Color.LightCoral);
+            DrawAxis(Vector3.UnitY, "Y", Color.LightGreen);
+            DrawAxis(Vector3.UnitZ, "Z", Color.LightSkyBlue);
+
+            void DrawAxis(Vector3 axis, string name, Color color)
+            {
+                Vector2 direction = Plane(Project(axis));
+                if (direction.LengthSquared() < 0.04f)
+                    return;
+                Vector2 end = origin + direction * 24;
+                using var pen = new Pen(color, 2);
+                graphics.DrawLine(pen, origin.X, origin.Y, end.X, end.Y);
+                Vector2 label = end + Vector2.Normalize(direction) * 8;
+                TextRenderer.DrawText(graphics, name, Font, new Rectangle((int)label.X - 8, (int)label.Y - 8, 16, 16),
+                    color, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Left)
+            if (e.Button is MouseButtons.Left or MouseButtons.Right)
             {
                 Focus();
                 _dragPoint = e.Location;
+                _dragButton = e.Button;
                 Capture = true;
             }
         }
@@ -229,18 +426,72 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if (!Capture)
+            if (!Capture || _dragButton == MouseButtons.None)
                 return;
-            _pan += new Vector2(e.X - _dragPoint.X, e.Y - _dragPoint.Y);
+            Vector2 delta = new(e.X - _dragPoint.X, e.Y - _dragPoint.Y);
             _dragPoint = e.Location;
+            if (delta == Vector2.Zero)
+                return;
+            if (_dragButton == MouseButtons.Right)
+                Orbit(delta);
+            else
+                _pan += delta;
             Invalidate();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button == MouseButtons.Left)
+            if (e.Button == _dragButton)
+            {
+                _dragButton = MouseButtons.None;
                 Capture = false;
+            }
+        }
+
+        private void Orbit(Vector2 delta)
+        {
+            Vector2 current = _center - _pan / ViewScale;
+            Vector3 pivot = _right * current.X + _down * current.Y + _depth * _pivotDepth;
+            _yaw = MathF.IEEERemainder(_yaw + delta.X * 0.008f, 2 * MathF.PI);
+            _pitch = Math.Clamp(_pitch + delta.Y * 0.008f, -MathF.PI / 2, MathF.PI / 2);
+            UpdateProjection();
+            Vector3 projectedPivot = Project(pivot);
+            _center = Plane(projectedPivot);
+            _pivotDepth = projectedPivot.Z;
+            _pan = Vector2.Zero;
+            OrbitChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        protected override bool IsInputKey(Keys keyData) =>
+            (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home || base.IsInputKey(keyData);
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Home)
+            {
+                Fit();
+                e.Handled = true;
+                return;
+            }
+
+            Vector3 direction = e.KeyCode switch
+            {
+                Keys.Left or Keys.A => -Vector3.UnitX,
+                Keys.Right or Keys.D => Vector3.UnitX,
+                Keys.Down or Keys.S => -Vector3.UnitY,
+                Keys.Up or Keys.W => Vector3.UnitY,
+                _ => Vector3.Zero
+            };
+            if (direction == Vector3.Zero || e.Control || e.Alt)
+                return;
+            float step = e.Shift ? 108 : 36;
+            Vector3 projected = Project(direction);
+            _pan -= Plane(projected) * step;
+            _pivotDepth += projected.Z * step / ViewScale;
+            e.Handled = true;
+            Invalidate();
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -253,14 +504,16 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Invalidate();
         }
 
-        private static Vector2 Project(Vector3 point, int view) => view switch
+        protected override void Dispose(bool disposing)
         {
-            1 => new(point.X, -point.Z),
-            2 => new(point.Y, -point.Z),
-            3 => new((point.X - point.Y) * 0.866f, (point.X + point.Y) * 0.5f - point.Z),
-            _ => new(point.X, -point.Y)
-        };
+            if (disposing)
+                _surface.Dispose();
+            base.Dispose(disposing);
+        }
 
+        private Vector3 Project(Vector3 point) => new(Vector3.Dot(point, _right), Vector3.Dot(point, _down), Vector3.Dot(point, _depth));
+
+        private static Vector2 Plane(Vector3 point) => new(point.X, point.Y);
         private static bool IsFinite(Vector2 point) => float.IsFinite(point.X) && float.IsFinite(point.Y);
     }
 }

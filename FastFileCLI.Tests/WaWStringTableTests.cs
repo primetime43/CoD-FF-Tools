@@ -806,7 +806,7 @@ public class WaWStringTableTests
     [Theory]
     [InlineData(0x0Du)]
     [InlineData(0x0Eu)]
-    public void ReadCollisionMap_ExposesMeshAndBrushBoundsForBothTypes(uint type)
+    public void ReadCollisionMap_ExposesMeshBrushBoundsAndMaterialsForBothTypes(uint type)
     {
         var prefix = new byte[0x44];
         WriteWord(prefix, 0x18, 0x1000);
@@ -818,21 +818,34 @@ public class WaWStringTableTests
         WriteWord(prefix, 0x40, uint.MaxValue);
 
         var header = new byte[0x14C];
-        foreach (int pointer in new[] { 0, 0x5C, 0x74, 0x78, 0xA0, 0xB8 })
+        foreach (int pointer in new[] { 0, 0x1C, 0x5C, 0x74, 0x78, 0x88, 0x90, 0xA0, 0xB8 })
             WriteWord(header, pointer, uint.MaxValue);
+        WriteWord(header, 0x18, 2);
         WriteWord(header, 0x58, 3);
         WriteWord(header, 0x70, 1);
+        WriteWord(header, 0x84, 1);
+        WriteWord(header, 0x8C, 1);
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0x9C), 1);
+        var materials = new byte[2 * 0x48];
+        "concrete\0"u8.CopyTo(materials);
+        "wood\0"u8.CopyTo(materials.AsSpan(0x48));
+        WriteWord(materials, 0x48 + 64, 0x1234);
+        WriteWord(materials, 0x48 + 68, 1);
         var vertices = new byte[36];
         BinaryPrimitives.WriteSingleBigEndian(vertices.AsSpan(12), 10);
         BinaryPrimitives.WriteSingleBigEndian(vertices.AsSpan(28), 20);
         byte[] triangle = [0, 0, 0, 1, 0, 2];
+        var partition = new byte[0x14];
+        partition[0] = 1;
+        var tree = new byte[0x20];
+        BinaryPrimitives.WriteUInt16BigEndian(tree.AsSpan(0x0C), 1);
         var brush = new byte[0x50];
         BinaryPrimitives.WriteSingleBigEndian(brush.AsSpan(0x10), 10);
         BinaryPrimitives.WriteSingleBigEndian(brush.AsSpan(0x14), 20);
         BinaryPrimitives.WriteSingleBigEndian(brush.AsSpan(0x18), 30);
 
-        byte[] body = [.. header, .. "clip\0"u8, .. vertices, .. triangle, .. new byte[4], .. brush, .. new byte[0x50]];
+        byte[] body = [.. header, .. "clip\0"u8, .. materials, .. vertices, .. triangle, .. new byte[4],
+            .. partition, .. tree, .. brush, .. new byte[0x50]];
         byte[] zone = [.. prefix, .. body, .. BuildAliasTable([0x80000011], [])];
         int nextAsset = prefix.Length + body.Length;
         Assert.True(WaWStringTableReader.TryRead(zone, nextAsset, out var table));
@@ -842,13 +855,18 @@ public class WaWStringTableTests
         WaWAssetRange range = references.AssetRanges[0];
         Assert.Equal("clip", range.Name);
         Assert.Equal(nextAsset, range.EndOffset);
-        Assert.Equal(0xF0, range.BlockEndOffset);
+        Assert.Equal(0x1B0, range.BlockEndOffset);
         var map = Assert.IsType<WaWCollisionMap>(range.CollisionMap);
         Assert.True(map.TryReadGeometry(zone, out var points, out var indices, out var brushes));
         Assert.Equal(10f, points[1].X);
         Assert.Equal(20f, points[2].Y);
         Assert.Equal(new ushort[] { 0, 1, 2 }, indices);
         Assert.Equal(30f, Assert.Single(brushes).Maximum.Z);
+        Assert.Equal(1, Assert.Single(map.ReadTriangleMaterialIndices(zone)));
+        var wood = map.ReadMaterials(zone)[1];
+        Assert.Equal("wood", wood.Name);
+        Assert.Equal(0x1234U, wood.SurfaceFlags);
+        Assert.Equal(1U, wood.ContentFlags);
 
         Assert.Empty(WaWStringReferences.Create(zone[..(nextAsset - 1)], false, [], collectAssetRanges: true).AssetRanges);
     }

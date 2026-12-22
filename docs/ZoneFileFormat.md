@@ -265,6 +265,10 @@ Both collision-map types share the PS3 loader. The fixed header is in block 0. P
 | `mp_kneedeep.ff` | `0x2D6EA7C` | `0x1E940EC` |
 | `nazi_zombie_factory.ff` | `0x59D0E30` | `0x28990A4` |
 
+The PS3 **Materials** tab lists the collision map’s `0x48`-byte material records. The geometry filter and color view follow each collision tree leaf’s material index and partition reference. The preview uses diagnostic colors for those assignments. In the preview, left-drag pans, right-drag orbits, the wheel zooms, and the arrow keys move along the map’s X/Y axes.
+
+A textured view uses the `gfx_map` draw surfaces, vertex layer data, and material images. Makin Day’s graphics world contains 247 image headers that reference streamed textures and four with no payload. The FastFile stores no inline texture pixels for those images.
+
 ### WaW console TechSets
 
 | Platform | Fixed header size | Technique pointers |

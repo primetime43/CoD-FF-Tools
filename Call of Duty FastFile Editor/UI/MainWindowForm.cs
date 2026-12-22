@@ -3516,10 +3516,12 @@ namespace Call_of_Duty_FastFile_Editor
         {
             ClearCollisionMapView();
             var zone = _openedFastFile.OpenedFastFileZone;
-            _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC);
-            _mapEntsData = _clipMapAsset?.MapEnts;
             WaWAssetRange[] geometry = _processResult?.WaWAssetRanges.Where(range => range.CollisionMap.HasValue)
                 .ToArray() ?? [];
+            var verifiedMaterials = geometry.Length == 0 ? null : geometry
+                .SelectMany(range => range.CollisionMap.GetValueOrDefault().ReadMaterials(zone.Data)).ToArray();
+            _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, verifiedMaterials);
+            _mapEntsData = _clipMapAsset?.MapEnts;
             bool hasEntities = _mapEntsData?.Entities?.Count > 0;
             bool hasMaterials = _clipMapAsset?.Materials?.Count > 0;
 
@@ -3864,9 +3866,9 @@ namespace Call_of_Duty_FastFile_Editor
                 // Color code by content flags
                 if ((material.ContentFlags & 0x1) != 0) // SOLID
                     item.BackColor = Color.FromArgb(255, 240, 240);
-                else if ((material.ContentFlags & 0x4) != 0) // WATER
+                else if ((material.ContentFlags & (material.IsVerified ? 0x20U : 0x4U)) != 0)
                     item.BackColor = Color.FromArgb(230, 240, 255);
-                else if ((material.ContentFlags & 0x400) != 0) // LADDER
+                else if (!material.IsVerified && (material.ContentFlags & 0x400) != 0) // LADDER
                     item.BackColor = Color.FromArgb(255, 255, 220);
 
                 _collisionMaterialsListView.Items.Add(item);
