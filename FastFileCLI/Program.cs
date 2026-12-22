@@ -1073,10 +1073,8 @@ class Program
         var (zoneData, gv, isPC) = LoadZoneContext(zonePath);
         byte[] newContent = File.ReadAllBytes(contentPath);
 
-        bool wawPs3 = gv == GameVersion.WaW && FastFileSaveService.DetectFromZone(zoneData).platform == "PS3";
-        var rawFiles = wawPs3
-            ? RawFileScanner.ReadWaWPs3RawFiles(zoneData)
-            : RawFileScanner.FindRawFiles(zoneData, gv, isPC);
+        bool wawPs3 = TryReadWaWPs3ZoneRawFiles(zoneData, gv, out var verifiedRawFiles);
+        var rawFiles = wawPs3 ? verifiedRawFiles : RawFileScanner.FindRawFiles(zoneData, gv, isPC);
         var matches = rawFiles.Where(rf => rf.Name.Equals(rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (matches.Length == 0)
             matches = rawFiles.Where(rf => rf.Name.EndsWith("/" + rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -1268,10 +1266,28 @@ class Program
         {
             gv = FastFileInfo.DetectGameFromZoneData(zoneData);
             isPC = FastFileInfo.IsZoneDataPC(zoneData);
-            if (gv == GameVersion.WaW && FastFileSaveService.DetectFromZone(zoneData).platform == "PS3")
-                return RawFileScanner.ReadWaWPs3RawFiles(zoneData);
+            if (TryReadWaWPs3ZoneRawFiles(zoneData, gv, out var verifiedRawFiles))
+                return verifiedRawFiles;
         }
         return RawFileScanner.FindRawFiles(zoneData, gv, isPC);
+    }
+
+    static bool TryReadWaWPs3ZoneRawFiles(byte[] zone, GameVersion game, out IReadOnlyList<RawFileLocation> rawFiles)
+    {
+        rawFiles = [];
+        if (game is not (GameVersion.WaW or GameVersion.Unknown) ||
+            FastFileSaveService.DetectFromZone(zone).platform != "PS3")
+            return false;
+
+        var references = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        // Retail map zones can have per-zone allocation sizes instead of the usual game identifiers.
+        if (game == GameVersion.Unknown && (references.VerifiedEndOffset == 0 ||
+            references.VerifiedAssetCount != ReadU32BE(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false)) ||
+            references.VerifiedEndBlockOffset != ReadU32BE(zone, FastFileConstants.BlockSizeLargeOffset)))
+            return false;
+
+        rawFiles = RawFileScanner.ReadWaWPs3RawFiles(zone, references);
+        return game == GameVersion.WaW || rawFiles.Any(file => file.NameOffset < 0);
     }
 
     /// <summary>

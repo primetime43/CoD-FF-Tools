@@ -6,16 +6,22 @@ namespace FastFileLib;
 /// <summary>Edits existing PS3 WaW rawfiles without rebuilding the asset pool.</summary>
 public static class WaWPs3RawFileEditor
 {
-    public static byte[] Replace(byte[] zone, int headerOffset, byte[] content) =>
-        Apply(zone, new Dictionary<int, byte[]> { [headerOffset] = content });
+    public static byte[] Replace(byte[] zone, int headerOffset, byte[] content)
+    {
+        var before = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        return Apply(zone, new Dictionary<int, byte[]> { [headerOffset] = content }, before,
+            RawFileScanner.ReadWaWPs3RawFiles(zone, before));
+    }
 
     public static byte[] Transfer(byte[] zone, int donorOffset, int recipientOffset, int count)
     {
         if (count <= 0 || donorOffset == recipientOffset)
             throw new InvalidDataException("A transfer needs two different raw files and a positive size.");
 
-        var donor = RawFileScanner.TryParseAt(zone, donorOffset, GameVersion.WaW, false);
-        var recipient = RawFileScanner.TryParseAt(zone, recipientOffset, GameVersion.WaW, false);
+        var before = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        var rawFiles = RawFileScanner.ReadWaWPs3RawFiles(zone, before);
+        var donor = rawFiles.FirstOrDefault(file => file.HeaderOffset == donorOffset);
+        var recipient = rawFiles.FirstOrDefault(file => file.HeaderOffset == recipientOffset);
         if (donor == null || recipient == null || count > donor.DataSize ||
             count > RawFileScanner.MaxRawFileSize - recipient.DataSize)
             throw new InvalidDataException("The requested transfer is outside the raw file limits.");
@@ -28,14 +34,13 @@ public static class WaWPs3RawFileEditor
         {
             [donorOffset] = donor.Data[..(donor.DataSize - count)],
             [recipientOffset] = grown
-        });
+        }, before, rawFiles);
     }
 
-    private static byte[] Apply(byte[] zone, Dictionary<int, byte[]> replacements)
+    private static byte[] Apply(byte[] zone, Dictionary<int, byte[]> replacements,
+        WaWStringReferences before, IReadOnlyList<RawFileLocation> rawFiles)
     {
         const int blockSizeField = FastFileConstants.BlockSizeLargeOffset;
-        var before = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
-        var rawFiles = RawFileScanner.ReadWaWPs3RawFiles(zone, before);
         var edits = rawFiles.Where(file => replacements.ContainsKey(file.HeaderOffset)).ToArray();
         if (edits.Length != replacements.Count)
             throw new InvalidDataException("The raw file must have a verified asset-pool record.");

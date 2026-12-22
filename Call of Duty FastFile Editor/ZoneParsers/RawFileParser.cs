@@ -59,9 +59,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
 
         /// <summary>
         /// Adapts a lib <see cref="RawFileLocation"/> into an Editor
-        /// <see cref="RawFileNode"/>. PatternIndexPosition is set to the name
-        /// offset so it remains a stable per-entry identifier (the Editor uses
-        /// it to match tree-view nodes back to rawfile entries).
+        /// <see cref="RawFileNode"/>. The tree uses the inline name offset or
+        /// the header offset to identify the rawfile entry.
         /// </summary>
         internal static RawFileNode ToRawFileNode(RawFileLocation loc)
         {
@@ -72,7 +71,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
 
             return new RawFileNode
             {
-                PatternIndexPosition = loc.NameOffset,
+                PatternIndexPosition = loc.NameOffset >= 0 ? loc.NameOffset : loc.HeaderOffset,
                 StartOfFileHeader = loc.HeaderOffset,
                 CodeStartPosition = loc.DataOffset,
                 HeaderSize = loc.HeaderSize,

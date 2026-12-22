@@ -18,7 +18,7 @@ public sealed class RawFileLocation
     /// <summary>Offset of the uncompressed-length size field.</summary>
     public int SizeOffset { get; set; }
 
-    /// <summary>Offset of the first byte of the null-terminated name.</summary>
+    /// <summary>Offset of the inline name, or -1 when the name is shared.</summary>
     public int NameOffset { get; set; }
 
     /// <summary>Offset of the first byte of the (possibly compressed) payload.</summary>
@@ -68,10 +68,48 @@ public static class RawFileScanner
     public static IReadOnlyList<RawFileLocation> ReadWaWPs3RawFiles(byte[] zoneData, WaWStringReferences? references = null)
     {
         references ??= WaWStringReferences.Create(zoneData, false, [], collectAssetRanges: true);
-        return references.AssetRanges
-            .Where(range => range.TypeId == (uint)GameDefinitions.CoD5AssetTypePS3.rawfile)
-            .Select(range => TryParseAt(zoneData, range.StartOffset, GameVersion.WaW, isPC: false)!)
-            .ToArray();
+        var files = new List<RawFileLocation>();
+        foreach (var range in references.AssetRanges)
+        {
+            if (range.TypeId != (uint)GameDefinitions.CoD5AssetTypePS3.rawfile || range.Name is not { } name ||
+                !LooksLikeValidName(name) ||
+                !TryReadWaWRawFile(zoneData, range.StartOffset, out uint namePointer, out int dataOffset, out int length))
+                continue;
+            files.Add(new RawFileLocation
+            {
+                Name = name,
+                HeaderOffset = range.StartOffset,
+                SizeOffset = range.StartOffset + 4,
+                NameOffset = namePointer == uint.MaxValue ? range.StartOffset + 12 : -1,
+                DataOffset = dataOffset,
+                DataSize = length,
+                HeaderSize = 12,
+                Data = zoneData.AsSpan(dataOffset, length).ToArray()
+            });
+        }
+        return files;
+    }
+
+    internal static bool TryReadWaWRawFile(byte[] zone, int start, out uint namePointer, out int dataOffset, out int length)
+    {
+        namePointer = 0;
+        dataOffset = length = 0;
+        if (start < 0 || start > zone.Length - 12 || !IsFfMarker(zone, start + 8))
+            return false;
+        namePointer = unchecked((uint)ReadInt32BigEndian(zone, start));
+        length = ReadInt32BigEndian(zone, start + 4);
+        if (namePointer == 0 || namePointer == uint.MaxValue - 1 || length < 0 || length > MaxRawFileSize)
+            return false;
+
+        dataOffset = start + 12;
+        if (namePointer == uint.MaxValue)
+        {
+            int nameLength = zone.AsSpan(dataOffset, Math.Min(257, zone.Length - dataOffset)).IndexOf((byte)0);
+            if (nameLength <= 0 || !LooksLikeValidName(Encoding.ASCII.GetString(zone, dataOffset, nameLength)))
+                return false;
+            dataOffset += nameLength + 1;
+        }
+        return length < zone.Length - dataOffset && zone[dataOffset + length] == 0;
     }
 
     /// <summary>

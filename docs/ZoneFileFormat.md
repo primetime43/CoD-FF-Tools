@@ -156,15 +156,38 @@ AssetCount = RawFileCount + LocalizeCount + 1
 
 Rawfile entry layout depends on game + platform. `FastFileLib.RawFileScanner` is the canonical parser — call it instead of pattern-scanning by hand.
 
-### CoD4 / WaW (all platforms) — 12-byte header
+### CoD4 / WaW inline rawfile (12-byte header)
 ```
-[4 bytes]  Marker: 0xFF 0xFF 0xFF 0xFF
+[4 bytes]  Name pointer (0xFFFFFFFF for an inline name)
 [4 bytes]  Data size (little-endian on PC, big-endian on PS3/Xbox 360/Wii)
-[4 bytes]  Pointer marker: 0xFF 0xFF 0xFF 0xFF
+[4 bytes]  Data pointer (0xFFFFFFFF for an inline payload)
 [N bytes]  Filename (null-terminated ASCII string)
-[N bytes]  File data
+[size]     File data
 [1 byte]   Null terminator: 0x00
 ```
+
+### WaW PS3 rawfile with a shared name
+
+Asset type `0x22` loads a 12-byte big-endian header in block 0. The same header describes inline and shared names.
+
+| Header offset | Field | Meaning |
+|---|---|---|
+| `+0x00` | Name pointer | `0xFFFFFFFF` stores a NUL-terminated name immediately after the header. A packed pointer reuses a previously loaded string and consumes no name bytes. |
+| `+0x04` | Payload length | Number of file-data bytes before the trailing NUL. |
+| `+0x08` | Payload presence | The game loads a payload when this word is nonzero. The records below use `0xFFFFFFFF`, the value supported by the verified reader. |
+
+Subtract one from a packed pointer before decoding it. The high three bits select the stream block and the low 29 bits give the byte offset within that block. For example, `0x803568D1` resolves to block 4 at `0x3568D0`. Block offsets are separate from offsets in the decompressed zone.
+
+The inline name and its NUL occupy block 4 when present. A present payload also occupies block 4, with byte alignment and one trailing NUL. With a shared name, the payload starts at `header + 0x0C`. An empty present payload still stores one `00` byte, giving the record a packed size of `0x0D` and advancing block 4 by one byte.
+
+The asset stream in each retail sample ends with that empty shared-name record. Its pointer resolves to the first script string, which is the map name. Record ends are exclusive offsets in the decompressed zone. The zone file can extend beyond the last asset.
+
+| Resolved name | Asset index | Zone header offset | Packed name pointer | Zone payload offset | Record end | Block 4 end |
+|---|---:|---:|---:|---:|---:|---:|
+| `mp_makin_day` | 862 | `0x2E663DD` | `0x803568D1` | `0x2E663E9` | `0x2E663EA` | `0x1CE757D` |
+| `mp_kneedeep` | 1112 | `0x3B0E0B2` | `0x8045F385` | `0x3B0E0BE` | `0x3B0E0BF` | `0x27EA30D` |
+| `nazi_zombie_factory` | 5461 | `0x68B071A` | `0x81552F9F` | `0x68B0726` | `0x68B0727` | `0x34A2D14` |
+
 ### MW2 PS3 / Xbox 360 — subsequent files (16-byte header)
 ```
 [4 bytes]  Marker: 0xFF 0xFF 0xFF 0xFF
@@ -243,7 +266,7 @@ Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x
 
 The reader reaches the declared block 4 size for the retail PS3 multiplayer patch (381 records), `code_post_gfx.ff` (3,143), and `code_post_gfx_mp.ff` (3,614). The multiplayer patch ends at file offset `0x2685BE` after the empty `patch_mp` rawfile and its buffer NUL.
 
-On PS3, each rawfile's fixed header loads in block 0. Its name and length-plus-NUL payload occupy block 4, along with the asset table. After a resize, the tool recalculates the block 4 size, including downstream alignment. Freshly built rawfile/localize zones use the same allocation rules.
+The [shared-name rawfile samples](#waw-ps3-rawfile-with-a-shared-name) also verify through the final record and match the declared block 4 size. After a rawfile resize, the tool recalculates the block 4 size, including downstream alignment.
 
 In `com_map`, count/pointer pairs at `+0x08/+0x0C`, `+0x20/+0x24`, and `+0x38/+0x3C` describe four-byte-aligned arrays with strides `0x48`, `0x08`, and `0x0C`. Inline light names follow the light array in record order, using the pointer at light offset `+0x44`. Entries in the last array with a nonzero pointer at `+0x08` each load an aligned 32-byte payload.
 

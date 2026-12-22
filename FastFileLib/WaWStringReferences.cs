@@ -220,19 +220,22 @@ public sealed class WaWStringReferences
             }
             else if (type == rawfileId)
             {
-                // The header loads into block 0. The name and length + NUL payload use block 4.
-                var rawfile = RawFileScanner.TryParseAt(zone, fileCursor, GameVersion.WaW, isPC: false);
-                if (rawfile == null)
+                // The fixed header loads into block 0. Only an inline name and the payload occupy block 4.
+                if (!RawFileScanner.TryReadWaWRawFile(zone, start, out namePointer, out int dataOffset, out int length) ||
+                    (isXbox360 && namePointer != InlinePointer))
                     break;
-                int payloadEnd = rawfile.DataOffset + rawfile.DataSize;
-                if (payloadEnd >= zone.Length || zone[payloadEnd] != 0 ||
-                    payloadEnd - rawfile.NameOffset + 1 > blockSize - blockCursor)
+                int nameStart = start + 12;
+                int end = dataOffset + length + 1;
+                if (end - nameStart > blockSize - blockCursor)
                     break;
-                strings.Add(blockCursor, (rawfile.NameOffset, rawfile.DataOffset - rawfile.NameOffset - 1));
-                if (assetRanges != null)
-                    assetName = Encoding.Latin1.GetString(zone, rawfile.NameOffset, rawfile.DataOffset - rawfile.NameOffset - 1);
-                fileCursor = payloadEnd + 1;
-                blockCursor += fileCursor - rawfile.NameOffset;
+                if (namePointer == InlinePointer)
+                {
+                    strings.Add(blockCursor, (nameStart, dataOffset - nameStart - 1));
+                    if (assetRanges != null)
+                        assetName = Encoding.Latin1.GetString(zone, nameStart, dataOffset - nameStart - 1);
+                }
+                fileCursor = end;
+                blockCursor += end - nameStart;
             }
             else if (type == stringTableId)
             {

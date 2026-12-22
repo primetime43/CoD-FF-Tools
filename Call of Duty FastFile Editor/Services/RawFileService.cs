@@ -223,6 +223,13 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     var rawFileNode = rawFileNodes.FirstOrDefault(node => node.PatternIndexPosition == selectedFileNode.PatternIndexPosition);
                     if (rawFileNode != null)
                     {
+                        if (rawFileNode.CodeStartPosition == rawFileNode.StartOfFileHeader + rawFileNode.HeaderSize)
+                        {
+                            MessageBox.Show("This file uses a shared name. Rename is unavailable for this entry.",
+                                "Raw File Rename", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            return;
+                        }
+
                         // Prompt the user for a new file name.
                         string newFileName = PromptForNewFileName(rawFileNode.FileName);
                         if (string.IsNullOrWhiteSpace(newFileName))

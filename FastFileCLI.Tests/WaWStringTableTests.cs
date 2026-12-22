@@ -893,6 +893,50 @@ public class WaWStringTableTests
         Assert.Equal(0, refs.VerifiedAssetCount);
     }
 
+    [Fact]
+    public void SharedReferences_ReadAndResizeRawFileWithPackedName()
+    {
+        var prefix = new byte[0x44];
+        WriteWord(prefix, 0x18, 0x1E);
+        WriteWord(prefix, 0x2C, 2);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 0x19); // Localize provides the shared name at block 4 offset 0x10.
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        WriteWord(prefix, 0x3C, 0x22); // Rawfile.
+        WriteWord(prefix, 0x40, uint.MaxValue);
+        byte[] localize = [0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, .. "shared.txt\0"u8];
+        const uint namePointer = 0x80000011;
+        var raw = new byte[15];
+        WriteWord(raw, 0, namePointer);
+        WriteWord(raw, 4, 2);
+        WriteWord(raw, 8, uint.MaxValue);
+        raw[12] = (byte)'A';
+        int headerOffset = prefix.Length + localize.Length;
+        byte[] zone = [.. prefix, .. localize, .. raw];
+        WriteWord(zone, 0, (uint)(zone.Length - 36));
+
+        var references = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        Assert.Equal(2, references.VerifiedAssetCount);
+        Assert.Equal(zone.Length, references.VerifiedEndOffset);
+        Assert.Equal(0x1E, references.VerifiedEndBlockOffset);
+        Assert.Equal("shared.txt", references.AssetRanges[1].Name);
+        var entry = Assert.Single(RawFileScanner.ReadWaWPs3RawFiles(zone, references));
+        Assert.Equal(-1, entry.NameOffset);
+        Assert.Equal(headerOffset + 12, entry.DataOffset);
+        Assert.Equal(new byte[] { (byte)'A', 0 }, entry.Data);
+
+        byte[] updated = WaWPs3RawFileEditor.Replace(zone, headerOffset, "abc"u8.ToArray());
+        Assert.Equal(namePointer, BinaryPrimitives.ReadUInt32BigEndian(updated.AsSpan(headerOffset)));
+        Assert.Equal(0x1FU, BinaryPrimitives.ReadUInt32BigEndian(updated.AsSpan(0x18)));
+        var resized = Assert.Single(RawFileScanner.ReadWaWPs3RawFiles(updated));
+        Assert.Equal("shared.txt", resized.Name);
+        Assert.Equal("abc"u8.ToArray(), resized.Data);
+
+        var truncated = WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true);
+        Assert.Single(truncated.AssetRanges);
+        Assert.Equal(headerOffset, truncated.VerifiedEndOffset);
+    }
+
     private static byte[] BuildAliasTable(uint[] pointers, ReadOnlySpan<byte> text)
     {
         var body = new byte[0x1F + pointers.Length * 4 + text.Length];
