@@ -274,6 +274,10 @@ In `gfx_map`, the world header loads in block 0. Names, cells, light-grid data, 
 
 Both `game_map` variants store the header in block 0. Block 4 holds the inline name, `0x80`-byte path nodes followed by their `0x0C`-byte link arrays, two node-index arrays, visibility bytes, and `0x10`-byte tree nodes. Tree leaves have a negative split axis and can carry 16-bit node indices. Branches load inline children in order and reuse packed references. The dynamic node array at header offset `+0x0C` reserves space in block 1.
 
+Each path node stores its type at `+0x00`, its three position floats at `+0x14`, and its link count and pointer at `+0x3E/+0x40`. Each link stores its distance at `+0x00`, a 16-bit target node index at `+0x04`, and the negotiation flag byte at `+0x07`. Node indices are zero-based in table order. A stored link is one-way when its target has no link back to the source.
+
+**Rendered Map → Navigation** displays the stored graph for the matching map. Click a node to highlight its outgoing links. Orange arrows indicate one-way links, and **Esc** clears the selection. The overlay displays zone data before any runtime path changes.
+
 | Retail PS3 zone | `gfx_map` start | `game_map` start | `game_map` end (exclusive) | Block 4 after `game_map` | Next asset |
 | --- | --- | --- | --- | --- | --- |
 | `mp_makin_day.ff` | `0x7579B0` | `0x1BC503F` | `0x1BFB536` | `0xE60AAC` | `col_map_mp` |

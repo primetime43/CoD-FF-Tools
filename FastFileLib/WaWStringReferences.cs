@@ -11,6 +11,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWMapEntities? MapEntities { get; init; }
     public WaWModel? Model { get; init; }
     public WaWGraphicsWorld? GraphicsWorld { get; init; }
+    public WaWNavigationGraph? Navigation { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -346,6 +347,8 @@ public sealed class WaWStringReferences
                     Name = assetName, MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
                     Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,
                     GraphicsWorld = type == (uint)CoD5AssetTypePS3.gfx_map ? models?.GraphicsWorld : null,
+                    Navigation = type is (uint)CoD5AssetTypePS3.game_map_sp or (uint)CoD5AssetTypePS3.game_map_mp
+                        ? models?.Navigation : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }

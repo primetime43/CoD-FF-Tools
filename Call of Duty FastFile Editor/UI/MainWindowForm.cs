@@ -13,6 +13,7 @@ using System.IO;
 using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
+using CoD5AssetTypePS3 = FastFileLib.GameDefinitions.CoD5AssetTypePS3;
 using static Call_of_Duty_FastFile_Editor.Service.GitHubReleaseChecker;
 
 namespace Call_of_Duty_FastFile_Editor
@@ -3603,7 +3604,11 @@ namespace Call_of_Duty_FastFile_Editor
                             StringComparison.OrdinalIgnoreCase))))
                     .Where(pair => pair.Collision.CollisionMap.HasValue)
                     .Select(pair => (pair.World, pair.Collision, Entities: entitySources.FirstOrDefault(source =>
-                        source.Data.DataStartOffset == pair.Collision.CollisionMap?.MapEntities?.TextOffset).Data))
+                        source.Data.DataStartOffset == pair.Collision.CollisionMap?.MapEntities?.TextOffset).Data,
+                        Navigation: ranges.FirstOrDefault(range => range.Navigation != null &&
+                            range.TypeId == (uint)(pair.Collision.TypeId == (uint)CoD5AssetTypePS3.col_map_mp
+                                ? CoD5AssetTypePS3.game_map_mp : CoD5AssetTypePS3.game_map_sp) &&
+                            string.Equals(range.Name, pair.Collision.Name, StringComparison.OrdinalIgnoreCase)).Navigation))
                     .ToArray();
                 hasRenderedMap = renderedMaps.Length > 0;
                 Func<int, WaWGraphicsWorldPreview>? selectRenderedMap = null;
@@ -3672,7 +3677,7 @@ namespace Call_of_Duty_FastFile_Editor
         }
 
         private TabPage AddRenderedMapTab(TabControl sections,
-            (WaWAssetRange World, WaWAssetRange Collision, MapEntsData? Entities)[] worlds, byte[] zone,
+            (WaWAssetRange World, WaWAssetRange Collision, MapEntsData? Entities, WaWNavigationGraph? Navigation)[] worlds, byte[] zone,
             out Func<int, WaWGraphicsWorldPreview> selectMap)
         {
             var tab = new TabPage("Rendered Map");
@@ -3716,7 +3721,7 @@ namespace Call_of_Duty_FastFile_Editor
                 preview?.Dispose();
                 var pair = worlds[index];
                 preview = new WaWGraphicsWorldPreview(pair.World.GraphicsWorld!, pair.Collision.CollisionMap.GetValueOrDefault(),
-                    zone, pair.Entities?.Entities ?? [], pair.Entities is { } source
+                    zone, pair.Entities?.Entities ?? [], pair.Navigation, pair.Entities is { } source
                         ? (entity, position) => StageCollisionEntityMove(source, entity, position)
                         : null) { Dock = DockStyle.Fill };
                 host.Controls.Add(preview);

@@ -224,8 +224,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private ModelTextureMapping? _lightmaps;
         private ModelBakedLighting? _modelLighting;
         private Vector3[] _entityLocations = [];
+        private WaWNavigationOverlay? _navigation;
 
         public event EventHandler? OrbitChanged;
+        public event EventHandler? NavigationSelectionChanged;
 
         public CollisionPreview(Vector3[] vertices, int[] indices, (Vector3 Minimum, Vector3 Maximum)[] brushes,
             WaWModelBone[]? bones = null, (Vector3 Min, Vector3 Max)? focusBounds = null, bool interactiveRendering = false)
@@ -264,6 +266,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Invalidate();
         }
         public void SetEntityLocations(Vector3[] locations) { _entityLocations = locations; Invalidate(); }
+        public void SetNavigationOverlay(WaWNavigationOverlay? navigation) { _navigation = navigation; Invalidate(); }
         public Func<int, bool>? SelectEntityLocation { get; set; }
 
         public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity, bool center = true)
@@ -560,6 +563,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     e.Graphics.DrawPath(outline, dots);
                 }
             }
+            _navigation?.Draw(e.Graphics, ClientSize, position => Screen(Plane(Project(position))));
             if (_entityMarker is { } marker)
                 DrawEntityMarker(e.Graphics, Screen(Plane(Project(marker.Position))), marker.Name);
         }
@@ -627,16 +631,21 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
-                _dragPoint = e.Location;
-                _dragButton = e.Button;
                 if (e.Button == MouseButtons.Left)
                 {
                     bool hit = HitEntityMarker(e.Location);
+                    if (!hit && _navigation?.HitTest(e.Location, ProjectToScreen) is int node)
+                    {
+                        SelectNavigationNode(node);
+                        return;
+                    }
                     if (!hit && FindEntityLocation(e.Location) is int index)
                         hit = SelectEntityLocation?.Invoke(index) == true;
                     if (hit && _entityMarker is { } marker)
                         _entityDragStart = (e.Location, marker.Position);
                 }
+                _dragPoint = e.Location;
+                _dragButton = e.Button;
                 Capture = true;
             }
         }
@@ -646,8 +655,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
             base.OnMouseMove(e);
             if (!Capture || _dragButton == MouseButtons.None)
             {
-                Cursor = HitEntityMarker(e.Location) || FindEntityLocation(e.Location).HasValue
-                    ? Cursors.SizeAll : Cursors.Default;
+                Cursor = HitEntityMarker(e.Location) ? Cursors.SizeAll :
+                    _navigation?.HitTest(e.Location, ProjectToScreen) != null ? Cursors.Hand :
+                    FindEntityLocation(e.Location).HasValue ? Cursors.SizeAll : Cursors.Default;
                 return;
             }
             if (_entityDragStart != null)
@@ -710,6 +720,21 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         private Vector2 EntityScreenPosition(Vector3 projected, float scale) =>
             (Plane(projected) - _center) * scale + new Vector2(Width, Height) / 2 + _pan;
+
+        private Vector3 ProjectToScreen(Vector3 position)
+        {
+            Vector3 projected = Project(position);
+            return new Vector3(EntityScreenPosition(projected, ViewScale), projected.Z);
+        }
+
+        private void SelectNavigationNode(int? index)
+        {
+            if (_navigation == null || _navigation.SelectedIndex == index)
+                return;
+            _navigation.SelectedIndex = index;
+            NavigationSelectionChanged?.Invoke(this, EventArgs.Empty);
+            Invalidate();
+        }
 
         private int? FindEntityLocation(Point mouse)
         {
@@ -779,7 +804,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         protected override bool IsInputKey(Keys keyData) =>
             (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home ||
-            (_entityDragStart != null && (keyData & Keys.KeyCode) == Keys.Escape) || base.IsInputKey(keyData);
+            ((_entityDragStart != null || _navigation?.SelectedIndex != null) && (keyData & Keys.KeyCode) == Keys.Escape) ||
+            base.IsInputKey(keyData);
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -788,6 +814,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
             {
                 if (e.KeyCode == Keys.Escape)
                     FinishEntityDrag(commit: false);
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == Keys.Escape && _navigation?.SelectedIndex != null)
+            {
+                SelectNavigationNode(null);
                 e.Handled = true;
                 return;
             }

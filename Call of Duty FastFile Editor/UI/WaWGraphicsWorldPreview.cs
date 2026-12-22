@@ -25,7 +25,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private (MapEntity Entity, Vector3 Position)? _selectedEntity;
 
     public WaWGraphicsWorldPreview(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
-        IReadOnlyList<MapEntity> entities, Action<MapEntity, Vector3>? moveEntity)
+        IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, Action<MapEntity, Vector3>? moveEntity)
     {
         _entities = entities;
         _moveEntity = moveEntity;
@@ -50,6 +50,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var textures = new ToolStripCheckBox("Textures") { Checked = true };
         var bakedLighting = new ToolStripCheckBox("Baked lighting");
         var props = new ToolStripCheckBox("Props") { Checked = world.Models.Count > 0, Enabled = world.Models.Count > 0 };
+        var routes = navigation?.Nodes.Any(node => node.HasPosition) == true ? new WaWNavigationOverlay(navigation) : null;
+        var showNavigation = new ToolStripCheckBox("Navigation")
+        {
+            Available = routes != null,
+            ToolTipText = "Show AI path nodes and links"
+        };
         _entityClass.Items.Add("All entities");
         foreach (string name in _entities.Where(entity => entity.TryGetOrigin(out _)).Select(entity => entity.ClassName)
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
@@ -57,7 +63,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _entityClass.SelectedIndex = 0;
         _entityClass.Enabled = _entityOverlay.Enabled = _entityClass.Items.Count > 1;
         var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), display, textures, bakedLighting, props,
-            new ToolStripSeparator(), _entityOverlay, _entityClass, _clearMarker)
+            new ToolStripSeparator(), showNavigation, _entityOverlay, _entityClass, _clearMarker)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel();
@@ -76,6 +82,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
         ModelBakedLighting? modelLighting = null;
         WaWWorldMesh? propMesh = null;
+        string geometryCounts = "";
         var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
         var focusBounds = collision.ReadDryMeshBounds(zone);
         LoadGeometry();
@@ -91,6 +98,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         display.SelectedIndexChanged += (_, _) => ApplyDisplayMode();
         textures.CheckedChanged += (_, _) => _preview?.SetTextures(textures.Checked ? mapping : null);
         bakedLighting.CheckedChanged += (_, _) => ApplyLighting();
+        showNavigation.CheckedChanged += (_, _) =>
+        {
+            _preview?.SetNavigationOverlay(showNavigation.Checked ? routes : null);
+            UpdateControls();
+        };
         _entityOverlay.CheckedChanged += (_, _) => RefreshEntities();
         _entityClass.SelectedIndexChanged += (_, _) =>
         {
@@ -107,9 +119,14 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview?.Focus();
         };
 
-        void UpdateControls() => controls.Text = (_entityOverlay.Checked || _selectedEntity.HasValue
-            ? "Drag marker: move entity  •  "
-            : "") + "Left drag: pan  •  Right drag: orbit  •  Wheel: zoom";
+        void UpdateControls()
+        {
+            counts.Text = showNavigation.Checked ? routes?.Status : geometryCounts;
+            controls.Text = showNavigation.Checked && routes?.SelectedIndex.HasValue == true
+                ? "Orange arrows: one-way  •  Esc: clear node"
+                : (_entityOverlay.Checked || _selectedEntity.HasValue ? "Drag marker: move entity  •  " : "") +
+                    "Left drag: pan  •  Right drag: orbit  •  Wheel: zoom";
+        }
 
         void ApplyDisplayMode()
         {
@@ -162,13 +179,16 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             ApplyLighting();
             _preview.SetView(view);
             _preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
+            _preview.SetNavigationOverlay(showNavigation.Checked ? routes : null);
+            _preview.NavigationSelectionChanged += (_, _) => UpdateControls();
             if (_moveEntity != null)
                 _preview.SelectEntityLocation = index => ShowEntity(_visibleEntities[index], center: false);
             host.Controls.Add(_preview);
             if (_selectedEntity is { } selected)
                 ShowEntity(selected.Entity);
             RefreshEntities();
-            counts.Text = $"{mesh.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {indices.Length / 3:N0} triangles";
+            geometryCounts = $"{mesh.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {indices.Length / 3:N0} triangles";
+            UpdateControls();
         }
 
         _entityOverlay.CheckedChanged += (_, _) => UpdateControls();

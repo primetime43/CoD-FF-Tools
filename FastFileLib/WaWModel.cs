@@ -145,6 +145,7 @@ internal sealed class WaWModelReadContext
     public WaWModelImage? MaterialColorImage { get; set; }
     public WaWModel? Model { get; set; }
     public WaWGraphicsWorld? GraphicsWorld { get; set; }
+    public WaWNavigationGraph? Navigation { get; set; }
 
     public void Register(WaWModelBufferKind kind, int blockOffset, int fileOffset, int count)
     {
