@@ -419,17 +419,49 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private static void ApplyToolStripRenderer()
         {
-            ToolStripManager.Renderer = IsDark
-                ? new ThemedToolStripRenderer(new DarkColorTable())
-                : new ToolStripProfessionalRenderer();
+            bool dark = IsDark && !SystemInformation.HighContrast;
+            ToolStripManager.Renderer = new ThemedToolStripRenderer(
+                dark ? new DarkColorTable() : new ProfessionalColorTable(), dark);
         }
 
-        private sealed class ThemedToolStripRenderer : ToolStripProfessionalRenderer
+        private sealed class ThemedToolStripRenderer(ProfessionalColorTable table, bool dark) : ToolStripProfessionalRenderer(table)
         {
-            public ThemedToolStripRenderer(ProfessionalColorTable table) : base(table) { }
+            private static readonly Color CheckedFill = Color.FromArgb(20, 90, 148);
+            private static readonly Color CheckedHover = Color.FromArgb(26, 103, 165);
+            private static readonly Color CheckedPressed = Color.FromArgb(15, 68, 113);
+
+            protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
+            {
+                if (e.Item is not ToolStripButton { CheckState: not CheckState.Unchecked } button)
+                {
+                    base.OnRenderButtonBackground(e);
+                    return;
+                }
+
+                bool highContrast = SystemInformation.HighContrast;
+                Color fill = !button.Enabled ? (dark ? DarkControl : SystemColors.Control) :
+                    highContrast ? SystemColors.Highlight :
+                    button.Pressed ? CheckedPressed : button.Selected ? CheckedHover : CheckedFill;
+                Color edge = !button.Enabled ? (dark ? DarkTextDim : SystemColors.GrayText) :
+                    highContrast ? SystemColors.HighlightText : CheckedPressed;
+
+                Rectangle bounds = new(Point.Empty, button.Size);
+                using var brush = new SolidBrush(fill);
+                using var pen = new Pen(edge) { DashStyle = button.CheckState == CheckState.Indeterminate
+                    ? System.Drawing.Drawing2D.DashStyle.Dash : System.Drawing.Drawing2D.DashStyle.Solid };
+                e.Graphics.FillRectangle(brush, bounds);
+                e.Graphics.DrawRectangle(pen, 0, 0, bounds.Width - 1, bounds.Height - 1);
+            }
 
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
             {
+                if (e.Item is ToolStripButton { Enabled: true, CheckState: not CheckState.Unchecked })
+                {
+                    e.TextColor = SystemInformation.HighContrast ? SystemColors.HighlightText : Color.White;
+                    base.OnRenderItemText(e);
+                    return;
+                }
+
                 // Respect an explicitly-assigned color (e.g. the red "over max size"
                 // status label); otherwise use the theme's text color.
                 Color fore = e.Item.ForeColor;
@@ -437,7 +469,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     && fore != SystemColors.ControlText
                     && fore != DarkText;
 
-                if (!explicitColor)
+                if (dark && !explicitColor)
                     e.TextColor = e.Item.Enabled ? DarkText : DarkTextDim;
 
                 base.OnRenderItemText(e);
@@ -445,7 +477,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
             protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
             {
-                e.ArrowColor = DarkText;
+                if (dark)
+                    e.ArrowColor = DarkText;
                 base.OnRenderArrow(e);
             }
         }

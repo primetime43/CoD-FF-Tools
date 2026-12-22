@@ -74,14 +74,15 @@ internal sealed class CollisionMapPreviewControl : UserControl
         SurfaceMode CurrentSurfaceMode() => (SurfaceMode)(surface.SelectedIndex + (hasMaterialColors ? 0 : 1));
         preview.SetSurfaceMode(CurrentSurfaceMode());
         surface.SelectedIndexChanged += (_, _) => { preview.SetSurfaceMode(CurrentSurfaceMode()); preview.Focus(); };
-        var bounds = new ToolStripButton("Brush bounds")
+        var bounds = new ToolStripCheckBox("Brush bounds")
         {
-            CheckOnClick = true, Checked = indices.Length == 0, Enabled = brushes.Length > 0
+            Checked = indices.Length == 0, Enabled = brushes.Length > 0
         };
         bounds.CheckedChanged += (_, _) => preview.ShowBrushes(bounds.Checked);
         preview.ShowBrushes(bounds.Checked);
         preview.Fit();
-        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), surface, bounds) { GripStyle = ToolStripGripStyle.Hidden };
+        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), surface, bounds)
+        { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel(hasGeometry
             ? $"{map.TriangleCount:N0} triangles  •  {map.BrushCount:N0} brushes  •  {map.StaticModelCount:N0} static models"
@@ -104,9 +105,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 picker.Items.Add($"{materials[index].Name} [{index}]");
             picker.SelectedIndex = 0;
             bool hasWater = choices.Any(index => materials[index].IsWater);
-            var water = new ToolStripButton("Water")
+            var water = new ToolStripCheckBox("Water")
             {
-                CheckOnClick = true,
                 ToolTipText = "Show water collision surfaces",
                 Visible = hasWater
             };

@@ -40,15 +40,15 @@ internal sealed class WaWModelViewer : UserControl
         views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric", "Free orbit"]);
         views.SelectedIndex = 3;
         var fit = new ToolStripButton("Fit");
-        var wire = new ToolStripButton("Wireframe") { CheckOnClick = true };
-        var textures = new ToolStripButton("Textures") { CheckOnClick = true, Checked = true };
-        var skeleton = new ToolStripButton("Bones")
+        var display = new PreviewSurfacePicker();
+        var textures = new ToolStripCheckBox("Textures") { Checked = true };
+        var skeleton = new ToolStripCheckBox("Bones")
         {
-            CheckOnClick = true,
             Enabled = bones.Any(bone => bone.Position.HasValue),
             Checked = model.Surfaces.Count == 0 && bones.Any(bone => bone.Position.HasValue)
         };
-        var toolbar = new ToolStrip(lodPicker, surfacePicker, views, fit, textures, wire, skeleton) { GripStyle = ToolStripGripStyle.Hidden };
+        var toolbar = new ToolStrip(lodPicker, surfacePicker, views, fit, display, textures, skeleton)
+        { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel();
         status.Items.Add(counts);
@@ -70,7 +70,7 @@ internal sealed class WaWModelViewer : UserControl
                 preview?.SetView(views.SelectedIndex);
             preview?.Focus();
         };
-        wire.CheckedChanged += (_, _) => preview?.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
+        display.SelectedIndexChanged += (_, _) => ApplyDisplayMode();
         textures.CheckedChanged += (_, _) => preview?.SetTextures(textures.Checked ? mapping : null);
         skeleton.CheckedChanged += (_, _) => preview?.ShowSkeleton(skeleton.Checked);
         fit.Click += (_, _) => { preview?.Fit(); preview?.Focus(); };
@@ -120,6 +120,12 @@ internal sealed class WaWModelViewer : UserControl
         Controls.Add(tabs);
 
         WaWModelLod SelectedLod() => lods.Length > 0 ? lods[lodPicker.SelectedIndex] : new WaWModelLod(0, 0, 0, model.Surfaces.Count);
+
+        void ApplyDisplayMode()
+        {
+            textures.Enabled = display.Mode == SurfaceMode.Shaded && mapping != null;
+            preview?.SetSurfaceMode(display.Mode);
+        }
 
         void UpdateSurfacePicker(int? selected = null)
         {
@@ -177,9 +183,8 @@ internal sealed class WaWModelViewer : UserControl
             int viewIndex = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             preview?.Dispose();
             preview = new CollisionPreview(positions.ToArray(), indices.ToArray(), [], bones) { Dock = DockStyle.Fill };
-            preview.SetSurfaceMode(wire.Checked ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
             mapping = texturedSurfaces > 0 ? new ModelTextureMapping(coordinates.ToArray(), triangleTextures.ToArray()) : null;
-            textures.Enabled = mapping != null;
+            ApplyDisplayMode();
             preview.SetTextures(textures.Checked ? mapping : null);
             preview.ShowSkeleton(skeleton.Checked);
             preview.SetView(viewIndex);

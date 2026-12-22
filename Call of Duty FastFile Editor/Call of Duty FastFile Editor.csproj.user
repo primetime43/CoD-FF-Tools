@@ -31,6 +31,9 @@
     <Compile Update="UI\MenuPreviewControl.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Update="UI\PreviewToolbarControls.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Update="UI\RawFileImageViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
