@@ -1,10 +1,12 @@
 using FastFileLib;
+using Call_of_Duty_FastFile_Editor.Services;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWEffectViewerForm : Form
 {
     private readonly Dictionary<string, WaWAssetRange> _definitions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, WaWAssetRange> _sounds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Stack<(WaWAssetRange Asset, int Element)> _history = new();
     private readonly Label _summary = new() { Dock = DockStyle.Fill, AutoSize = true };
     private readonly Label _referenceSummary = new() { Dock = DockStyle.Fill, AutoSize = true };
@@ -16,12 +18,27 @@ internal sealed class WaWEffectViewerForm : Form
     private readonly DataGridView _references = CreateGrid("Emitter references", ("Slot", 170), ("Asset type", 100),
         ("Name", 0), ("Pointer", 110), ("Zone offset", 90));
     private WaWAssetRange _current;
+    private readonly WaWSoundPreviewSource _preview;
 
-    public WaWEffectViewerForm(WaWAssetRange asset, IEnumerable<WaWAssetRange> effects)
+    public WaWEffectViewerForm(WaWAssetRange asset, IEnumerable<WaWAssetRange> assets, WaWSoundPreviewSource preview)
     {
-        foreach (var effect in effects)
-            if (effect.Name is { Length: > 0 } name && name[0] != ',')
-                _definitions.TryAdd(name, effect);
+        _preview = preview;
+        var sounds = new List<WaWAssetRange>();
+        foreach (var entry in assets)
+        {
+            if (entry.Effect != null && entry.Name is { Length: > 0 } effectName && effectName[0] != ',')
+                _definitions.TryAdd(effectName, entry);
+            else if (entry.Sound is { Aliases.Count: > 0 } && entry.Name?.StartsWith(',') != true)
+            {
+                sounds.Add(entry);
+                if (!string.IsNullOrEmpty(entry.Name))
+                    _sounds.TryAdd(entry.Name, entry);
+            }
+        }
+        foreach (var entry in sounds)
+            foreach (var alias in entry.Sound!.Aliases)
+                if (!string.IsNullOrEmpty(alias.Name))
+                    _sounds.TryAdd(alias.Name, entry);
 
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1050, 680);
@@ -35,7 +52,7 @@ internal sealed class WaWEffectViewerForm : Form
         Controls.Add(WithHeader(_summary, _back, split));
 
         _emitters.CurrentCellChanged += (_, _) => DisplayReferences();
-        _references.CurrentCellChanged += (_, _) => _open.Enabled = SelectedTarget().HasValue;
+        _references.CurrentCellChanged += (_, _) => UpdateOpenButton();
         _references.CellDoubleClick += (_, e) =>
         {
             if (e.RowIndex >= 0)
@@ -113,22 +130,40 @@ internal sealed class WaWEffectViewerForm : Form
             string kind = reference.Kind == WaWEffectReferenceKind.SoundAlias ? "Sound alias" : reference.Kind.ToString();
             int row = _references.Rows.Add(reference.Slot, kind, name, $"0x{reference.Pointer:X8}", $"0x{reference.Offset:X}");
             _references.Rows[row].Tag = reference;
+            if (reference.Kind == WaWEffectReferenceKind.SoundAlias && reference.Name is { } alias && !_sounds.ContainsKey(alias))
+                _references.Rows[row].Cells[2].ToolTipText = "No matching sound alias in this zone.";
         }
-        _open.Enabled = SelectedTarget().HasValue;
+        UpdateOpenButton();
+    }
+
+    private void UpdateOpenButton()
+    {
+        var target = SelectedTarget();
+        bool sound = _references.CurrentRow?.Tag is WaWEffectReference { Kind: WaWEffectReferenceKind.SoundAlias };
+        _open.Text = sound ? "Open Sound" : "Open Effect";
+        _open.Enabled = target.HasValue;
     }
 
     private WaWAssetRange? SelectedTarget()
     {
-        if (_references.CurrentRow?.Tag is WaWEffectReference { Kind: WaWEffectReferenceKind.Effect, Name: { Length: > 0 } name } &&
-            _definitions.TryGetValue(name.TrimStart(','), out var target) && target.PoolOffset != _current.PoolOffset)
-            return target;
-        return null;
+        if (_references.CurrentRow?.Tag is not WaWEffectReference { Name: { Length: > 0 } name } reference)
+            return null;
+        if (reference.Kind == WaWEffectReferenceKind.SoundAlias)
+            return _sounds.TryGetValue(name, out var sound) ? sound : null;
+        return reference.Kind == WaWEffectReferenceKind.Effect &&
+            _definitions.TryGetValue(name.TrimStart(','), out var target) && target.PoolOffset != _current.PoolOffset ? target : null;
     }
 
     private void OpenTarget()
     {
         if (SelectedTarget() is not { } target)
             return;
+        if (target.Sound != null && _references.CurrentRow?.Tag is WaWEffectReference sound)
+        {
+            using var viewer = new WaWSoundViewerForm(target, _preview, sound.Name);
+            viewer.ShowDialog(this);
+            return;
+        }
         _history.Push((_current, _emitters.CurrentRow?.Index ?? 0));
         DisplayEffect(target);
     }

@@ -373,6 +373,16 @@ Packed model and material references can target a scalar visual slot or an array
 
 Open an effect from the Effects tab or Asset Pool to inspect emitters and references. Named references use a leading comma and open a local definition by full asset name when available. The inspector shows the stored pointer when a reference name cannot be resolved.
 
+### WaW PS3 sounds
+
+A sound alias list (`0x0B`) has a `0x0C`-byte header containing the name pointer, alias array pointer, and variant count. Each `0xB8`-byte alias has a name at `+0x00`, a SoundFile pointer at `+0x14`, volume min/max at `+0x1C/+0x20`, pitch min/max at `+0x24/+0x28`, and flags at `+0x84`. Volume and pitch are big-endian floats.
+
+The `0x14`-byte SoundFile starts with a type byte. Type 1 points to a LoadedSound at `+0x04`. The streamed layout uses directory and filename XStrings at `+0x08/+0x0C` and an optional blob pointer at `+0x10`. Shared pointers can resolve to SoundFile records or to LoadedSound pointer slots in block 4. Inline audio payloads consume zone bytes outside the block 4 metadata.
+
+Open a sound from the Sounds tab or Asset Pool to preview its MP3. The Effects inspector can open a sound alias in the current zone. Loaded sounds play from the zone. Streamed sounds use a nearby or manually selected sound pack. Primed sounds use the full pack entry when available and can preview their embedded portion.
+
+PS3 sound packs begin with `0KAP`. The header gives the count, sector size, and data start at `+0x08/+0x0C/+0x10`. The sorted index begins at `0x14`, with 12-byte entries containing the path ID, sector relative to the data start, and byte size. The ID starts at 5381 and folds each lowercase, slash-normalized byte of the `.mp3` path as `id * 65599 + byte` modulo 2³². A zero result becomes one.
+
 ### WaW console TechSets
 
 | Platform | Fixed header size | Technique pointers |

@@ -1,4 +1,5 @@
 using Call_of_Duty_FastFile_Editor.UI;
+using Call_of_Duty_FastFile_Editor.Services;
 using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor;
@@ -6,6 +7,7 @@ namespace Call_of_Duty_FastFile_Editor;
 public partial class MainWindowForm
 {
     private readonly Dictionary<TabPage, Action?> _assetTabs = new();
+    private WaWSoundPreviewSource? _soundPreviewSource;
     private readonly ComboBox _assetPoolTypeFilter = new()
     {
         DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, DropDownWidth = 210, AccessibleName = "Asset type"
@@ -128,8 +130,8 @@ public partial class MainWindowForm
             else
             {
                 var page = new TabPage(AssetTypeFilterLabel(group.Key));
-                Register(page, type, () => PopulateAssetListTab(page, rows, type == "fx"));
-                mainTabControl.TabPages.Add(page);
+                Register(page, type, () => PopulateAssetListTab(page, rows, type));
+                AddAssetTab(page);
             }
         }
         if (selectedType != null && mainTabControl.TabPages.ContainsKey(selectedType))
@@ -142,6 +144,9 @@ public partial class MainWindowForm
             _assetTabs.Add(page, activate);
         }
     }
+
+    private void AddAssetTab(TabPage page) =>
+        mainTabControl.TabPages.Insert(mainTabControl.TabPages.IndexOf(assetPoolTabPage), page);
 
     private TabPage? GetDedicatedAssetTab(string type, bool hasMenuFiles) => type switch
     {
@@ -168,11 +173,13 @@ public partial class MainWindowForm
             page.Dispose();
     }
 
-    private void PopulateAssetListTab(TabPage page, ListViewItem[] rows, bool effects)
+    private void PopulateAssetListTab(TabPage page, ListViewItem[] rows, string type)
     {
         var list = CreateAssetList(("Name", 300));
-        if (effects)
+        if (type == "fx")
             list.Columns.Add("Emitters", 75);
+        else if (type == "sound")
+            list.Columns.Add("Aliases", 75);
         list.Columns.Add("Index", 65);
         list.Columns.Add("Pool offset", 90);
         list.Columns.Add("Data start", 90);
@@ -189,9 +196,11 @@ public partial class MainWindowForm
         page.Controls.Add(CreateAssetBrowser(rows, list, source =>
         {
             var item = new ListViewItem(source.SubItems[6].Text) { Tag = source, ToolTipText = source.ToolTipText };
-            if (effects)
+            if (type == "fx")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Effect: { } effect } range && range.Name?.StartsWith(',') != true
                     ? effect.Elements.Count.ToString("N0") : "—");
+            else if (type == "sound")
+                item.SubItems.Add(source.Tag is WaWAssetRange { Sound: { } sound } ? sound.DeclaredCount.ToString("N0") : "—");
             foreach (int index in new[] { 0, 2, 3, 4, 5, 7 })
                 item.SubItems.Add(source.SubItems[index].Text);
             return item;

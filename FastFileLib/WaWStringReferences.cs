@@ -15,6 +15,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
     public WaWLightDefinition? LightDefinition { get; init; }
     public WaWEffect? Effect { get; init; }
+    public WaWSoundAliasList? Sound { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -356,6 +357,7 @@ public sealed class WaWStringReferences
                         ? Array.AsReadOnly(lights) : null,
                     LightDefinition = type == (uint)CoD5AssetTypePS3.lightdef ? models?.LightDefinition : null,
                     Effect = type == (uint)CoD5AssetTypePS3.fx ? models?.Effect : null,
+                    Sound = type == (uint)CoD5AssetTypePS3.sound ? models?.Sound : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }
@@ -404,6 +406,17 @@ public sealed class WaWStringReferences
                     });
                     assetRanges[i] = range with { Effect = effect with { Elements = Array.AsReadOnly(elements.ToArray()) } };
                 }
+                else if (range.Sound is { DeclaredCount: > 0 } sound && models != null)
+                {
+                    var aliases = sound.Aliases;
+                    if (aliases.Count == 0 && models.SoundAliasArrays.TryGetValue(sound.AliasArrayPointer, out var shared) &&
+                        sound.DeclaredCount <= shared.Count)
+                        aliases = shared.Take((int)sound.DeclaredCount).ToArray();
+                    assetRanges[i] = range with
+                    {
+                        Sound = sound with { Aliases = Array.AsReadOnly(aliases.Select(alias => ResolveSoundAlias(alias, models)).ToArray()) }
+                    };
+                }
             }
         }
         return strings;
@@ -424,11 +437,11 @@ public sealed class WaWStringReferences
                 string? name = reference.Kind switch
                 {
                     WaWEffectReferenceKind.Material => context.Materials.GetValueOrDefault(reference.Pointer).Name
-                        ?? ReadEffectString(reference.NamePointer),
+                        ?? ReadMappedString(reference.NamePointer),
                     WaWEffectReferenceKind.Model => context.ModelAliases.TryGetValue(reference.Pointer, out var model)
-                        ? model.AssetName ?? ReadEffectString(model.AssetNamePointer)
-                        : ReadEffectString(reference.NamePointer),
-                    _ => ReadEffectString(reference.Pointer)
+                        ? model.AssetName ?? ReadMappedString(model.AssetNamePointer)
+                        : ReadMappedString(reference.NamePointer),
+                    _ => ReadMappedString(reference.Pointer)
                 };
                 if (name != null)
                     return name;
@@ -439,7 +452,39 @@ public sealed class WaWStringReferences
             }
         }
 
-        string? ReadEffectString(uint pointer) => TryGetStringLocation(strings, pointer, out var name)
+        WaWSoundAlias ResolveSoundAlias(WaWSoundAlias alias, WaWModelReadContext context)
+        {
+            var file = alias.File ?? context.SoundFiles.GetValueOrDefault(alias.FilePointer);
+            if (file != null)
+            {
+                var loaded = ResolveLoadedSound(file.LoadedSoundPointer, context);
+                file = file with
+                {
+                    Directory = file.Directory ?? ReadMappedString(file.DirectoryPointer),
+                    Name = file.Name ?? ReadMappedString(file.NamePointer) ?? loaded?.Name
+                        ?? ReadMappedString(loaded?.NamePointer ?? 0),
+                    EmbeddedBytes = file.EmbeddedBytes ?? loaded?.EmbeddedBytes,
+                    EmbeddedOffset = file.EmbeddedOffset ?? loaded?.EmbeddedOffset
+                };
+            }
+            return alias with { Name = alias.Name ?? ReadMappedString(alias.NamePointer), File = file };
+        }
+
+        static WaWLoadedSound? ResolveLoadedSound(uint pointer, WaWModelReadContext context)
+        {
+            HashSet<uint>? visited = null;
+            while (pointer != 0)
+            {
+                if (context.LoadedSounds.TryGetValue(pointer, out var sound))
+                    return sound;
+                if (!context.LoadedSoundSlots.TryGetValue(pointer, out uint next) || !(visited ??= []).Add(pointer))
+                    break;
+                pointer = next;
+            }
+            return null;
+        }
+
+        string? ReadMappedString(uint pointer) => TryGetStringLocation(strings, pointer, out var name)
             ? Encoding.Latin1.GetString(zone, name.Offset, name.Length) : null;
     }
 

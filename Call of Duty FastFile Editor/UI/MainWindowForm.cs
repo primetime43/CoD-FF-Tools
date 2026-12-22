@@ -871,7 +871,7 @@ namespace Call_of_Duty_FastFile_Editor
                 // Ensure tags tab is visible
                 if (!mainTabControl.TabPages.Contains(tagsTabPage))
                 {
-                    mainTabControl.TabPages.Insert(2, tagsTabPage); // Insert after Asset Pool and Raw Files
+                    mainTabControl.TabPages.Insert(Math.Min(2, mainTabControl.TabPages.IndexOf(assetPoolTabPage)), tagsTabPage);
                 }
             }
             else
@@ -2216,7 +2216,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Re-add the tab page if it was previously removed
             if (!mainTabControl.TabPages.Contains(localizeTabPage))
-                mainTabControl.TabPages.Add(localizeTabPage);
+                AddAssetTab(localizeTabPage);
 
             // Clear any existing items and columns.
             localizeListView.Items.Clear();
@@ -2287,7 +2287,7 @@ namespace Call_of_Duty_FastFile_Editor
             // Ensure the tab is shown
             if (!mainTabControl.TabPages.Contains(menuFilesTabPage))
             {
-                mainTabControl.TabPages.Add(menuFilesTabPage);
+                AddAssetTab(menuFilesTabPage);
             }
 
             // Build the visual preview + properties UI (once), then (re)wire the tree.
@@ -2786,7 +2786,7 @@ namespace Call_of_Duty_FastFile_Editor
             // Ensure the tab is shown
             if (!mainTabControl.TabPages.Contains(techSetsTabPage))
             {
-                mainTabControl.TabPages.Add(techSetsTabPage);
+                AddAssetTab(techSetsTabPage);
             }
 
             // Clear any existing items and columns.
@@ -2854,7 +2854,7 @@ namespace Call_of_Duty_FastFile_Editor
             // Ensure the tab is shown
             if (!mainTabControl.TabPages.Contains(xAnimsTabPage))
             {
-                mainTabControl.TabPages.Add(xAnimsTabPage);
+                AddAssetTab(xAnimsTabPage);
             }
 
             // Clear any existing items and columns.
@@ -2921,7 +2921,7 @@ namespace Call_of_Duty_FastFile_Editor
             // Ensure the tab is shown
             if (!mainTabControl.TabPages.Contains(weaponsTabPage))
             {
-                mainTabControl.TabPages.Add(weaponsTabPage);
+                AddAssetTab(weaponsTabPage);
             }
 
             // Clear any existing items and columns.
@@ -3010,7 +3010,7 @@ namespace Call_of_Duty_FastFile_Editor
             // Ensure the tab is shown
             if (!mainTabControl.TabPages.Contains(imagesTabPage))
             {
-                mainTabControl.TabPages.Add(imagesTabPage);
+                AddAssetTab(imagesTabPage);
             }
 
             // Clear any existing items and columns.
@@ -3357,7 +3357,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             if (!mainTabControl.TabPages.Contains(stringTablesTabPage))
-                mainTabControl.TabPages.Add(stringTablesTabPage);
+                AddAssetTab(stringTablesTabPage);
 
             stringTablesListView.Columns.Add("Table", 210);
             stringTablesListView.Columns.Add("Rows × cols", 75);
@@ -3458,7 +3458,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             if (!mainTabControl.TabPages.Contains(_structDataTabPage))
-                mainTabControl.TabPages.Add(_structDataTabPage);
+                AddAssetTab(_structDataTabPage);
 
             _structDataListView!.Items.Clear();
             foreach (var def in _structuredDataDefs)
@@ -3525,7 +3525,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             if (!mainTabControl.TabPages.Contains(_materialsTabPage))
-                mainTabControl.TabPages.Add(_materialsTabPage);
+                AddAssetTab(_materialsTabPage);
 
             _materialsListView!.Items.Clear();
             foreach (var mat in _materials)
@@ -5501,6 +5501,11 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.Tag = range;
                             lvi.ToolTipText = $"{lvi.ToolTipText}\nDouble-click or press Enter to inspect the effect.".TrimStart();
                         }
+                        else if (range.Sound != null)
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = $"{lvi.ToolTipText}\nDouble-click or press Enter to inspect sound aliases.".TrimStart();
+                        }
                     }
                 }
                 else if (hasWaWRangeVerification && i == verifiedRanges.Count)
@@ -5558,11 +5563,19 @@ namespace Call_of_Duty_FastFile_Editor
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone) :
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
                 range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Tag)
-                    .OfType<WaWAssetRange>().Where(asset => asset.Effect != null)) : null;
+                    .OfType<WaWAssetRange>(), GetSoundPreviewSource(zone)) :
+                range.Sound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) : null;
             if (viewer == null)
                 return false;
             viewer.ShowDialog(this);
             return true;
+        }
+
+        private WaWSoundPreviewSource GetSoundPreviewSource(byte[] zone)
+        {
+            if (_soundPreviewSource?.Zone != zone)
+                _soundPreviewSource = new WaWSoundPreviewSource(zone, _openedFastFile?.FfFilePath);
+            return _soundPreviewSource;
         }
 
         private void AssetPoolFilterChanged(object? sender, EventArgs e)
@@ -5721,6 +5734,7 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.Columns.Clear();
             _allAssetPoolItems.Clear();
             ClearAssetTabs();
+            _soundPreviewSource = null;
             ResetAssetPoolFilters();
             tagsListView.Items.Clear();
             tagsListView.Columns.Clear();

@@ -55,7 +55,7 @@ internal ref partial struct WaWPs3AssetReader
             CoD5AssetTypePS3.fx => reader.Effect(collect: models != null),
             CoD5AssetTypePS3.impactfx => reader.ImpactEffects(),
             CoD5AssetTypePS3.xanim => reader.Animation(),
-            CoD5AssetTypePS3.sound => reader.Sound(),
+            CoD5AssetTypePS3.sound => reader.Sound(collect: models != null),
             CoD5AssetTypePS3.xmodel => reader.Model(collect: models != null),
             CoD5AssetTypePS3.material => reader.Material(),
             CoD5AssetTypePS3.image => reader.Image(),
@@ -436,51 +436,146 @@ internal ref partial struct WaWPs3AssetReader
         return ReserveAlias(pointer) && Sound();
     }
 
-    private bool Sound()
+    private bool Sound(bool collect = false)
     {
+        const int aliasSize = 0xB8;
         if (!Take(0x0C, out int sound) || !XString(Word(sound)))
             return false;
-        if (Word(sound + 4) != Inline)
-            return Word(sound + 4) != Insert;
-        if (!Array(Word(sound + 8), 0xB8, out int aliases, out int end))
-            return false;
-        for (int entry = aliases; entry < end; entry += 0xB8)
+        uint pointer = Word(sound + 4);
+        uint count = Word(sound + 8);
+        if (pointer != Inline)
         {
-            if (!Strings(entry, [0, 8, 12, 16]))
+            if (collect)
+                _models!.Sound = new WaWSoundAliasList(count, pointer, []);
+            return pointer != Insert;
+        }
+        int blockStart = (_block + 3) & ~3;
+        if (!Array(count, aliasSize, out int aliases, out int end))
+            return false;
+        List<WaWSoundAlias>? records = _models != null ? new((int)count) : null;
+        for (int entry = aliases; entry < end; entry += aliasSize)
+        {
+            uint namePointer = Word(entry);
+            if (!SoundString(namePointer, out string? name) || !Strings(entry, [8, 12, 16]))
                 return false;
-            uint file = Word(entry + 20);
-            if (file == Inline && !SoundFile() || file == Insert)
+            uint filePointer = Word(entry + 0x14);
+            WaWSoundFile? file = null;
+            if (filePointer == Inline && !SoundFile(out file) || filePointer == Insert)
                 return false;
+            records?.Add(new WaWSoundAlias(entry, name,
+                BitConverter.UInt32BitsToSingle(Word(entry + 0x1C)), BitConverter.UInt32BitsToSingle(Word(entry + 0x20)),
+                BitConverter.UInt32BitsToSingle(Word(entry + 0x24)), BitConverter.UInt32BitsToSingle(Word(entry + 0x28)),
+                Word(entry + 0x84), filePointer, file) { NamePointer = namePointer });
+        }
+        if (records != null)
+        {
+            var shared = records.AsReadOnly();
+            _models!.SoundAliasArrays[WaWModelReadContext.Block4Pointer(blockStart)] = shared;
+            if (collect)
+                _models.Sound = new WaWSoundAliasList(count, pointer, shared);
         }
         return true;
     }
 
-    private bool SoundFile()
+    private bool SoundFile(out WaWSoundFile? result)
     {
+        result = null;
+        int blockStart = (_block + 3) & ~3;
         if (!Align(4) || !TakeBlock(0x14, out int file))
             return false;
-        if (_zone[file] == 1)
-            return LoadedSound(Word(file + 4));
-        if (!Strings(file, [8, 12]))
-            return false;
-        uint raw = Word(file + 16);
-        if (raw != Inline)
-            return raw != Insert;
-        // Streamed sound blobs use block 6 for their payload. Their header and
-        // filename still contribute to block 4.
-        return Align(4) && TakeBlock(0x0C, out int header) && XString(Word(header)) &&
-            (Word(header + 4) == 0 || TakeBytes(Word(header + 8)));
+        byte type = _zone[file];
+        if (type == 1)
+        {
+            uint pointer = Word(file + 4);
+            if (!LoadedSound(pointer, out var sound))
+                return false;
+            if (_models != null)
+            {
+                result = new WaWSoundFile(type, null, sound?.Name, sound?.EmbeddedBytes)
+                {
+                    LoadedSoundPointer = pointer, NamePointer = sound?.NamePointer ?? 0, EmbeddedOffset = sound?.EmbeddedOffset
+                };
+                uint slot = WaWModelReadContext.Block4Pointer(blockStart + 4);
+                if (sound != null)
+                    _models.LoadedSounds[slot] = sound;
+                else if (pointer != 0)
+                    _models.LoadedSoundSlots[slot] = pointer;
+            }
+        }
+        else
+        {
+            uint directoryPointer = Word(file + 8);
+            uint namePointer = Word(file + 0x0C);
+            if (!SoundString(directoryPointer, out string? directory) || !SoundString(namePointer, out string? name))
+                return false;
+            uint raw = Word(file + 0x10);
+            uint? embeddedBytes = null;
+            int? embeddedOffset = null;
+            if (raw == Inline)
+            {
+                // The header and filename allocate in block 4. The payload uses block 6.
+                if (!Align(4) || !TakeBlock(0x0C, out int header) || !SoundString(Word(header), out string? blobName))
+                    return false;
+                if (Word(header + 4) != 0)
+                {
+                    embeddedBytes = Word(header + 8);
+                    embeddedOffset = _file;
+                    if (!TakeBytes(embeddedBytes.Value))
+                        return false;
+                }
+                if (namePointer == 0)
+                {
+                    name = blobName;
+                    namePointer = Word(header);
+                }
+            }
+            else if (raw == Insert)
+            {
+                return false;
+            }
+            if (_models != null)
+                result = new WaWSoundFile(type, directory, name, embeddedBytes)
+                {
+                    DirectoryPointer = directoryPointer, NamePointer = namePointer, EmbeddedOffset = embeddedOffset
+                };
+        }
+        if (result != null)
+            _models!.SoundFiles[WaWModelReadContext.Block4Pointer(blockStart)] = result;
+        return true;
     }
 
-    private bool LoadedSound(uint pointer)
+    private bool LoadedSound(uint pointer, out WaWLoadedSound? result)
     {
+        result = null;
         if (pointer < Insert)
             return true;
-        if (!ReserveAlias(pointer) || !Take(0x28, out int header) || !XString(Word(header)))
+        int blockStart = (_block + 3) & ~3;
+        if (!ReserveAlias(pointer) || !Take(0x28, out int header) || !SoundString(Word(header), out string? name))
             return false;
         int data = header + 4;
-        return (Word(data + 0x20) == 0 || TakeBytes(Word(data))) &&
-            (Word(data + 0x1C) == 0 || Array(Word(data + 0x18), 4, out _, out _));
+        uint? embeddedBytes = Word(data + 0x20) != 0 ? Word(data) : null;
+        int? embeddedOffset = embeddedBytes.HasValue ? _file : null;
+        if (embeddedBytes is uint bytes && !TakeBytes(bytes) ||
+            Word(data + 0x1C) != 0 && !Array(Word(data + 0x18), 4, out _, out _))
+            return false;
+        if (_models != null)
+        {
+            result = new WaWLoadedSound(name, Word(header), embeddedBytes, embeddedOffset);
+            if (pointer == Insert)
+                _models.LoadedSounds[WaWModelReadContext.Block4Pointer(blockStart)] = result;
+        }
+        return true;
+    }
+
+    private bool SoundString(uint pointer, out string? name)
+    {
+        name = null;
+        int index = _strings.Count;
+        if (!XString(pointer))
+            return false;
+        if (_models != null && _strings.Count > index)
+            name = ReadModelString(index);
+        return true;
     }
 
     private bool Animation()
