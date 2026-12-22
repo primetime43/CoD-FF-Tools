@@ -23,8 +23,6 @@ internal sealed class SoundPreviewPlayer : IDisposable
     public void Play(ReadOnlySpan<byte> data)
     {
         Stop();
-        if (!LooksLikeMp3(data))
-            throw new InvalidDataException("This audio payload is not a recognized MP3 stream.");
 
         string path = Path.Combine(Path.GetTempPath(), _alias + ".mp3");
         try
@@ -57,10 +55,6 @@ internal sealed class SoundPreviewPlayer : IDisposable
     }
 
     public void Dispose() => Stop();
-
-    private static bool LooksLikeMp3(ReadOnlySpan<byte> data) => data.Length >= 4 &&
-        (data.StartsWith("ID3"u8) || data[0] == 0xFF && (data[1] & 0xE6) == 0xE2 &&
-            (data[1] & 0x18) != 0x08 && (data[2] & 0x0C) != 0x0C);
 
     private static void Send(string command)
     {

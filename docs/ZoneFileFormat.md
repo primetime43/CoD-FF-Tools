@@ -379,7 +379,7 @@ A sound alias list (`0x0B`) has a `0x0C`-byte header containing the name pointer
 
 The `0x14`-byte SoundFile starts with a type byte. Type 1 points to a LoadedSound at `+0x04`. The streamed layout uses directory and filename XStrings at `+0x08/+0x0C` and an optional blob pointer at `+0x10`. Shared pointers can resolve to SoundFile records or to LoadedSound pointer slots in block 4. Inline audio payloads consume zone bytes outside the block 4 metadata.
 
-Open a sound from the Sounds tab or Asset Pool to preview its MP3. The Effects inspector can open a sound alias in the current zone. Loaded sounds play from the zone. Streamed sounds use a nearby or manually selected sound pack. Primed sounds use the full pack entry when available and can preview their embedded portion.
+From the Sounds tab or Asset Pool, open a sound and select a variant to play or export its MP3. The Effects inspector can open a sound alias in the current zone. Loaded sounds use the zone data, while streamed sounds use a nearby or manually selected sound pack. Primed sounds use the full pack entry when available. Exports of the embedded portion default to a `-preview.mp3` filename.
 
 PS3 sound packs begin with `0KAP`. The header gives the count, sector size, and data start at `+0x08/+0x0C/+0x10`. The sorted index begins at `0x14`, with 12-byte entries containing the path ID, sector relative to the data start, and byte size. The ID starts at 5381 and folds each lowercase, slash-normalized byte of the `.mp3` path as `id * 65599 + byte` modulo 2³². A zero result becomes one.
 

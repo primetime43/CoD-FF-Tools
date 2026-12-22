@@ -7,7 +7,7 @@ internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath)
     public byte[] Zone { get; } = zone;
     public string? SoundPackPath { get; set; }
 
-    public ReadOnlyMemory<byte> ReadAudio(WaWSoundFile file, string? audioPath, out string source)
+    public (ReadOnlyMemory<byte> Data, string Source, bool IsPartial) ReadAudio(WaWSoundFile file, string? audioPath)
     {
         if (audioPath != null && file.Type is 2 or 3)
         {
@@ -17,10 +17,7 @@ internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath)
                 {
                     using var pack = File.OpenRead(path);
                     if (WaWSoundPack.ReadMp3(pack, audioPath) is { } data)
-                    {
-                        source = Path.GetFileName(path);
-                        return data;
-                    }
+                        return (RequireMp3(data), Path.GetFileName(path), false);
                 }
                 catch (IOException) when (path != SoundPackPath) { }
                 catch (UnauthorizedAccessException) when (path != SoundPackPath) { }
@@ -29,14 +26,24 @@ internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath)
         if (file.EmbeddedOffset is int offset && file.EmbeddedBytes is > 0 and var bytes &&
             offset >= 0 && offset <= Zone.Length && bytes <= Zone.Length - offset)
         {
-            source = file.Type == 3 ? "Embedded preview (primed portion)" : "Embedded audio";
-            return Zone.AsMemory(offset, (int)bytes);
+            bool partial = file.Type == 3;
+            return (RequireMp3(Zone.AsMemory(offset, (int)bytes)),
+                partial ? "Embedded preview (primed portion)" : "Embedded audio", partial);
         }
 
-        source = file.Type is 2 or 3
+        string message = file.Type is 2 or 3
             ? "Audio wasn't found in a sound pack. Choose the matching .pak file."
             : "This sound has no audio payload in the loaded zone.";
-        return default;
+        return (default, message, false);
+    }
+
+    private static ReadOnlyMemory<byte> RequireMp3(ReadOnlyMemory<byte> audio)
+    {
+        var data = audio.Span;
+        if (data.Length >= 4 && (data.StartsWith("ID3"u8) || data[0] == 0xFF && (data[1] & 0xE6) == 0xE2 &&
+            (data[1] & 0x18) != 0x08 && (data[2] & 0x0C) != 0x0C))
+            return audio;
+        throw new InvalidDataException("This audio payload is not a recognized MP3 stream.");
     }
 
     private IEnumerable<string> FindSoundPacks()

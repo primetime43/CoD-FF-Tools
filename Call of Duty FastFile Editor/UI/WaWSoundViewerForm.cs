@@ -59,10 +59,11 @@ internal sealed class WaWSoundViewerForm : Form
         var player = new SoundPreviewPlayer();
         var play = new Button { Text = "Play", AutoSize = true, Enabled = false };
         var stop = new Button { Text = "Stop", AutoSize = true, Enabled = false };
+        var export = new Button { Text = "Export MP3…", AutoSize = true, Enabled = false };
         var browse = new Button { Text = "Choose Sound Pack…", AutoSize = true, Enabled = false };
         var status = new Label { AutoSize = true, Margin = new Padding(6, 3, 6, 6) };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        buttons.Controls.AddRange([play, stop, browse]);
+        buttons.Controls.AddRange([play, stop, export, browse]);
         var playback = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 1, RowCount = 2 };
         playback.Controls.Add(buttons, 0, 0);
         playback.Controls.Add(status, 0, 1);
@@ -84,11 +85,12 @@ internal sealed class WaWSoundViewerForm : Form
             var selection = SelectedAudio();
             var file = selection.File;
             browse.Enabled = file?.Type is 2 or 3;
-            play.Enabled = file?.EmbeddedBytes > 0 || browse.Enabled && selection.Path != null;
-            status.Text = play.Enabled ? "" : "No playable audio for this variant in the loaded zone.";
+            export.Enabled = play.Enabled = file?.EmbeddedBytes > 0 || browse.Enabled && selection.Path != null;
+            status.Text = play.Enabled ? "" : "No audio available for this variant in the loaded zone.";
         };
         play.Click += (_, _) => PlaySelected();
         stop.Click += (_, _) => StopPlayback();
+        export.Click += (_, _) => ExportSelected();
         aliases.DoubleClick += (_, _) => PlaySelected();
         aliases.KeyDown += (_, e) =>
         {
@@ -131,7 +133,7 @@ internal sealed class WaWSoundViewerForm : Form
             StopPlayback();
             try
             {
-                var audio = preview.ReadAudio(file, audioPath, out string source);
+                var (audio, source, _) = preview.ReadAudio(file, audioPath);
                 status.Text = source;
                 if (audio.IsEmpty)
                     return;
@@ -140,6 +142,37 @@ internal sealed class WaWSoundViewerForm : Form
                 timer.Start();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+            {
+                status.Text = ex.Message;
+            }
+        }
+
+        void ExportSelected()
+        {
+            var (file, audioPath) = SelectedAudio();
+            if (!export.Enabled || file == null)
+                return;
+            StopPlayback();
+            try
+            {
+                var (audio, source, partial) = preview.ReadAudio(file, audioPath);
+                status.Text = source;
+                if (audio.IsEmpty)
+                    return;
+
+                string? aliasName = sound.Aliases[aliases.SelectedIndices[0]].Name ?? asset.Name;
+                using var dialog = new SaveFileDialog
+                {
+                    Title = partial ? "Export Embedded MP3 Preview" : "Export Sound",
+                    Filter = "MP3 audio (*.mp3)|*.mp3", DefaultExt = "mp3",
+                    FileName = ExportFileName(audioPath ?? aliasName, partial)
+                };
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    return;
+                WriteMp3(dialog.FileName, audio.Span);
+                status.Text = partial ? "Exported the embedded preview." : "Exported MP3.";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 status.Text = ex.Message;
             }
@@ -162,4 +195,42 @@ internal sealed class WaWSoundViewerForm : Form
     }
 
     private static string FormatRange(float min, float max) => min == max ? $"{min:G5}" : $"{min:G5}–{max:G5}";
+
+    private static string ExportFileName(string? audioPath, bool partial)
+    {
+        string name = audioPath == null ? "sound" : audioPath[(audioPath.LastIndexOfAny(['/', '\\']) + 1)..];
+        if (name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+            name = name[..^4];
+        foreach (char character in Path.GetInvalidFileNameChars())
+            name = name.Replace(character, '_');
+        name = name.Trim(',', ' ', '.');
+        if (name.Length == 0)
+            name = "sound";
+        return partial ? $"{name}-preview.mp3" : $"{name}.mp3";
+    }
+
+    private static void WriteMp3(string path, ReadOnlySpan<byte> audio)
+    {
+        string temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        bool ownsTemp = false;
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemp = true;
+                output.Write(audio);
+            }
+            File.Move(temp, path, overwrite: true);
+            ownsTemp = false;
+        }
+        finally
+        {
+            if (ownsTemp)
+            {
+                try { File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
 }
