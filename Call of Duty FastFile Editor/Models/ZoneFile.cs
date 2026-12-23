@@ -137,9 +137,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
             if (!success)
             {
-                Debug.WriteLine("Structure-based parsing failed, trying pattern-based fallback.");
-                // Fallback is handled internally by StructureBasedZoneParser
-                // If we still fail, show error
+                Debug.WriteLine("Unable to read the asset pool.");
                 if (ZoneFileAssets.ZoneAssetRecords == null || ZoneFileAssets.ZoneAssetRecords.Count == 0)
                 {
                     Debug.WriteLine("Asset pool parse failed: No assets found.");

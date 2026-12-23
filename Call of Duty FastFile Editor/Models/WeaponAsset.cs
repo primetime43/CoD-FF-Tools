@@ -135,6 +135,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public int HeaderSize { get; set; }
 
+        public bool HasVerifiedOffset { get; set; }
+
         /// <summary>
         /// Additional parsing information.
         /// </summary>

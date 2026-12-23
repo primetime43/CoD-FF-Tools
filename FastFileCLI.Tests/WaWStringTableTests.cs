@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using FastFileLib;
+using FastFileLib.GameDefinitions;
 using Xunit;
 
 namespace FastFileCLI.Tests;
@@ -229,103 +230,26 @@ public class WaWStringTableTests
     }
 
     [Fact]
-    public void TechSets_RecoverConsecutiveBodiesBeforeFxWithoutCountingAnEmptyModel()
+    public void TechSets_ResolveOnlyVerifiedBlockAddresses()
     {
-        var prefix = new byte[0x5C];
-        WriteWord(prefix, 0x18, 0x1000);
-        WriteWord(prefix, 0x2C, 5);
-        WriteWord(prefix, 0x30, uint.MaxValue);
-        uint[] types = [5, 9, 9, 0x1C, 0x1C];
-        for (int i = 0; i < types.Length; i++)
-        {
-            WriteWord(prefix, 0x34 + i * 8, types[i]);
-            WriteWord(prefix, 0x38 + i * 8, uint.MaxValue);
-        }
-        var emptyAsset = new byte[0xD4];
-        WriteWord(emptyAsset, 0, uint.MaxValue);
-        var emptyFx = new byte[0x24];
-        WriteWord(emptyFx, 0, uint.MaxValue);
-        byte[] zone = [.. prefix, .. emptyAsset, .. ",model\0"u8, .. emptyAsset, .. ",first\0"u8,
-            .. emptyAsset, .. ",second\0"u8, .. emptyFx, .. ",fx/first\0"u8, .. emptyFx, .. ",fx/second\0"u8];
+        var inline = new WaWTechnique(uint.MaxValue, null, 0, [], 0x80, 0x88, 0x40);
+        var set = new WaWTechSet(null, 0, [inline], [], 0, 0x88, 0x48);
+        var references = WaWTechniqueReferences.Create([set]);
 
-        var recovered = WaWTechSetDiscovery.RecoverPs3(zone, new Dictionary<int, WaWTechSet>());
-
-        Assert.Equal(new[] { 1, 2 }, recovered.Keys);
-        Assert.Equal(prefix.Length + 0xD4 + ",model\0"u8.Length, recovered[1].StartOffset);
-        Assert.Equal(recovered[1].EndOffset, recovered[2].StartOffset);
-        Assert.Equal(zone.Length - 2 * 0x24 - ",fx/first\0,fx/second\0"u8.Length, recovered[2].EndOffset);
-
-        // Dropping the second FX body removes the independent asset-pool match.
-        byte[] incomplete = zone[..(zone.Length - ",fx/second\0"u8.Length)];
-        Assert.Empty(WaWTechSetDiscovery.RecoverPs3(incomplete, new Dictionary<int, WaWTechSet>()));
+        Assert.True(references.TryResolve(0x80000041, out var source));
+        Assert.Equal(0x80, source.StartOffset);
+        Assert.False(references.TryResolve(0x80000042, out _));
+        Assert.False(references.TryResolve(0x80000141, out _));
     }
 
     [Fact]
-    public void TechSets_MatchSharedSlotsOnlyWhenTheLayoutSupportsThem()
-    {
-        static WaWTechnique Inline(int offset) => new(uint.MaxValue, null, 0, [], offset, offset + 8, offset);
-        static WaWTechnique Shared(uint pointer) => new(pointer, null, 0, [], -1, -1, -1);
-        static WaWTechSet Set(int start, int end, int blockEnd, params WaWTechnique[] slots) =>
-            new(new WaWTechSetString(start, 0, 3), 0, slots, [], start, end, blockEnd);
-
-        var exact = Set(0, 100, 100, Inline(0x40));
-        var adjacent = Set(100, 200, 0x20, Inline(0x08), Shared(0x800000ED), Shared(0x800000ED));
-        var anchored = Set(200, 300, 0x60, Inline(0x08), Inline(0x18), Inline(0x2C),
-            Shared(0x80000109), Shared(0x80000119), Shared(0x8000012D));
-        var unanchored = Set(400, 500, 0x20, Inline(0x08), Shared(0x80000209), Shared(0x80000209));
-        var refs = WaWTechniqueReferences.Create([exact], [adjacent, anchored, unanchored]);
-
-        Assert.True(refs.TryResolve(0x80000041, out var source, out bool matchedByLayout));
-        Assert.Equal(0x40, source.StartOffset);
-        Assert.False(matchedByLayout);
-        Assert.True(refs.TryResolve(0x80000119, out source, out matchedByLayout));
-        Assert.Equal(0x18, source.StartOffset);
-        Assert.True(matchedByLayout);
-        Assert.True(refs.TryResolve(0x800000ED, out source, out matchedByLayout));
-        Assert.Equal(0x08, source.StartOffset);
-        Assert.True(matchedByLayout);
-        Assert.False(refs.TryResolve(0x80000209, out _, out _));
-        Assert.False(refs.TryResolve(0x8000011A, out _, out _));
-    }
-
-    [Fact]
-    public void TechSets_MatchOneSharedAddressUsingAReusedShaderName()
-    {
-        var header = new byte[0xD4];
-        WriteWord(header, 0, uint.MaxValue);
-        WriteWord(header, 8, uint.MaxValue);
-        WriteWord(header, 12, 0x80000105);
-        var technique = new byte[8 + 0x18];
-        WriteWord(technique, 0, uint.MaxValue);
-        technique[7] = 1;
-        WriteWord(technique, 0x0C, uint.MaxValue);
-        WriteWord(technique, 0x10, uint.MaxValue);
-        var vertex = new byte[0x0C];
-        WriteWord(vertex, 0, uint.MaxValue);
-        var pixel = new byte[0x14];
-        WriteWord(pixel, 0, 0x80000125);
-        byte[] body = [.. header, .. "set\0"u8, .. technique, .. vertex, .. "shared.hlsl\0"u8, .. pixel, .. "draw\0"u8];
-
-        Assert.True(WaWTechSetReader.TryReadPs3(body, 0, 0, out var set));
-        var refs = WaWTechniqueReferences.Create([], [set]);
-        Assert.True(refs.TryResolve(0x80000105, out var source, out bool layoutMatch));
-        Assert.Equal(set.Techniques[0].StartOffset, source.StartOffset);
-        Assert.True(layoutMatch);
-
-        // A reference to the middle of the earlier name supplies no anchor.
-        WriteWord(body, header.Length + 4 + technique.Length + vertex.Length + "shared.hlsl\0"u8.Length, 0x80000126);
-        Assert.True(WaWTechSetReader.TryReadPs3(body, 0, 0, out set));
-        Assert.False(WaWTechniqueReferences.Create([], [set]).TryResolve(0x80000105, out _, out _));
-    }
-
-    [Fact]
-    public void TechSets_MatchOneSharedAddressUsingTheAdjacentEffectName()
+    public void ReadAssetRanges_StopsAtUnsupportedRecordBeforeValidLookingTechSet()
     {
         var prefix = new byte[0x4C];
         WriteWord(prefix, 0x18, 0x1000);
         WriteWord(prefix, 0x2C, 3);
         WriteWord(prefix, 0x30, uint.MaxValue);
-        uint[] types = [9, 0x1C, 0x1C];
+        uint[] types = [(uint)CoD5AssetTypePS3.techset, (uint)CoD5AssetTypePS3.packindex, (uint)CoD5AssetTypePS3.techset];
         for (int i = 0; i < types.Length; i++)
         {
             WriteWord(prefix, 0x34 + i * 8, types[i]);
@@ -334,33 +258,13 @@ public class WaWStringTableTests
 
         var header = new byte[0xD4];
         WriteWord(header, 0, uint.MaxValue);
-        WriteWord(header, 8, uint.MaxValue);
-        WriteWord(header, 12, 0x80000105);
-        var technique = new byte[8];
-        WriteWord(technique, 0, uint.MaxValue);
-        var effect = new byte[0x24];
-        WriteWord(effect, 0, uint.MaxValue);
-        WriteWord(effect, 0x14, 1);
-        WriteWord(effect, 0x20, uint.MaxValue);
-        var secondElement = new byte[0x100];
-        WriteWord(secondElement, 0xDC, 0x80000112);
-        byte[] zone = [.. prefix, .. header, .. "set\0"u8, .. technique, .. "slot\0"u8,
-            .. effect, .. "fx/first\0"u8, .. new byte[0x100], .. effect, .. "fx/second\0"u8, .. secondElement];
+        byte[] zone = [.. prefix, .. header, .. "first\0"u8, 0, .. header, .. "later\0"u8];
+        var references = WaWStringReferences.Create(zone, false, [], collectTechSets: true, collectAssetRanges: true);
 
-        var exact = new Dictionary<int, WaWTechSet>();
-        var recovered = WaWTechSetDiscovery.RecoverPs3(zone, exact, out var pointers);
-        Assert.Single(recovered);
-        Assert.False(WaWTechniqueReferences.Create([], recovered.Values).TryResolve(0x80000105, out _, out _));
-        var refs = WaWTechniqueReferences.Create([], recovered.Values, pointers);
-        Assert.True(refs.TryResolve(0x80000105, out var source, out bool layoutMatch));
-        Assert.Equal(recovered[0].Techniques[0].StartOffset, source.StartOffset);
-        Assert.True(layoutMatch);
-
-        WriteWord(zone, zone.Length - secondElement.Length + 0xDC, 0);
-        recovered = WaWTechSetDiscovery.RecoverPs3(zone, exact, out pointers);
-        Assert.Single(recovered);
-        Assert.False(WaWTechniqueReferences.Create([], recovered.Values, pointers)
-            .TryResolve(0x80000105, out _, out _));
+        var range = Assert.Single(references.AssetRanges);
+        Assert.Equal("first", range.Name);
+        Assert.Equal(prefix.Length + header.Length + "first\0"u8.Length, references.VerifiedEndOffset);
+        Assert.Single(references.TechSets);
     }
 
     [Theory]

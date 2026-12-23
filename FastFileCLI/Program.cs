@@ -718,7 +718,7 @@ class Program
             int poolStart = hdrSize;
             bool isWaWConsole = gv == GameVersion.WaW && !isPC && !isWii;
             bool poolLocated = true;
-            if (isWaWConsole && scriptCount > 0)
+            if (isWaWConsole && (!isXbox360 || scriptCount > 0))
             {
                 poolLocated = WaWZoneAssetList.TryLocate(zone, isXbox360, out _, out poolStart);
                 if (!poolLocated)
@@ -787,7 +787,9 @@ class Program
 
         Console.WriteLine($"  {references.VerifiedAssetCount} of {assetCount} asset ranges verified");
         Console.WriteLine($"  Verified data end: 0x{references.VerifiedEndOffset:X}");
-        string blockStatus = references.VerifiedEndBlockOffset == blockLarge ? " [matches header]" : "";
+        string blockStatus = references.VerifiedEndBlockOffset == blockLarge
+            ? " [matches header]"
+            : references.VerifiedAssetCount == assetCount ? " [differs from header]" : "";
         Console.WriteLine($"  Block 4 cursor:    0x{references.VerifiedEndBlockOffset:X} / 0x{blockLarge:X}{blockStatus}");
         Console.WriteLine($"  TechSets read:     {references.TechSets.Count}");
         if (references.VerifiedAssetCount < assetCount)

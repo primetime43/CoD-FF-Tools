@@ -41,7 +41,7 @@ internal sealed class TechSetViewerForm : Form
                 ? technique.PackedPointer == null
                     ? "Inline"
                     : hasBody
-                        ? technique.MatchedByLayout ? "Shared (layout match)" : "Shared"
+                        ? "Shared"
                         : "Shared (unresolved)"
                 : "Empty";
             int row = slots.Rows.Add(slot, hasBody ? technique.Name : "", storage,

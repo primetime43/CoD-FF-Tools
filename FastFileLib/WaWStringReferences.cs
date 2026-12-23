@@ -11,6 +11,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWMapEntities? MapEntities { get; init; }
     public WaWModel? Model { get; init; }
     public WaWModelMaterial? Material { get; init; }
+    public WaWModelImage? Image { get; init; }
     public WaWGraphicsWorld? GraphicsWorld { get; init; }
     public WaWNavigationGraph? Navigation { get; init; }
     public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
@@ -18,6 +19,8 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWEffect? Effect { get; init; }
     public WaWXAnim? Animation { get; init; }
     public WaWWeaponPreview? WeaponPreview { get; init; }
+    public string? WeaponDisplayName { get; init; }
+    public WaWStringTable? StringTable { get; init; }
     internal WaWWeaponPreviewReferences? WeaponPreviewReferences { get; init; }
     public WaWSoundAliasList? Sound { get; init; }
     public string? Name { get; init; }
@@ -214,6 +217,7 @@ public sealed class WaWStringReferences
             uint namePointer = 0;
             string? assetName = null;
             WaWMenuList? menuList = null;
+            WaWStringTable? stringTable = null;
             WaWCollisionMap? collisionMap = null;
             WaWMapEntities? mapEntities = null;
             if (type == localizeId)
@@ -287,6 +291,7 @@ public sealed class WaWStringReferences
                 }
                 fileCursor = table.EndOffset;
                 blockCursor = endBlockOffset;
+                stringTable = table;
             }
             else if (!isXbox360 && type == (uint)CoD5AssetTypePS3.techset)
             {
@@ -368,7 +373,9 @@ public sealed class WaWStringReferences
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
                     Name = assetName, MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
+                    StringTable = stringTable,
                     Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,
+                    Image = type == (uint)CoD5AssetTypePS3.image ? models?.Image : null,
                     Material = type == (uint)CoD5AssetTypePS3.material && models != null
                         ? new WaWModelMaterial(namePointer, assetName, models.MaterialColorImage)
                             { PreviewImage = models.MaterialPreviewImage } : null,
@@ -453,6 +460,9 @@ public sealed class WaWStringReferences
                     assetRanges[i] = range with
                     {
                         WeaponPreviewReferences = null,
+                        WeaponDisplayName = weapon.DisplayName is { InlineOffset: >= 0 } text
+                            ? Encoding.Latin1.GetString(zone, text.InlineOffset, text.InlineLength)
+                            : ReadMappedString(weapon.DisplayName.Pointer),
                         WeaponPreview = new WaWWeaponPreview(
                             Names(weapon.Animations.Select(reference => reference.Name ?? ReadMappedString(reference.Pointer))),
                             ModelName(weapon.ViewAndHandModels[^1], models),

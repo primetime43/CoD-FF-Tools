@@ -68,7 +68,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
     ///   };                           // end 0x138
     ///
     /// The PS3 asset reader supplies exact menu and item boundaries. The legacy scan uses
-    /// the same fixed fields for other platforms and for records beyond the verified PS3 ranges.
+    /// the same fixed fields for other platforms.
     /// </summary>
     public class Cod5MenuDeserializer
     {

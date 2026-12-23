@@ -4,7 +4,8 @@ internal ref partial struct WaWPs3AssetReader
 {
     private bool Weapon()
     {
-        if (!Take(0x9AC, out int header) || !Strings(header, [0, 4, 8]))
+        if (!Take(0x9AC, out int header) || !XString(Word(header)) ||
+            !MenuText(Word(header + 4), out var displayName) || !XString(Word(header + 8)))
             return false;
 
         // Gun models, the hand model, then animation and mode names. The
@@ -25,7 +26,7 @@ internal ref partial struct WaWPs3AssetReader
             return false;
 
         if (_models != null)
-            _models.WeaponPreview = new WaWWeaponPreviewReferences(animations!, view!, world!);
+            _models.WeaponPreview = new WaWWeaponPreviewReferences(displayName, animations!, view!, world!);
 
         // Each of the two accuracy graphs has a name and up to two arrays of
         // float pairs. The arrays share a count within each graph.

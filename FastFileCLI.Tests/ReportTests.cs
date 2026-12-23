@@ -14,11 +14,16 @@ public class ReportTests
         Assert.Equal(1, r.ExitCode);
     }
 
-    [Fact]
-    public void Report_WaWPs3_PrintsAllExpectedSections()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Report_WaWPs3_RequiresInlineAssetTable(bool inlineTable)
     {
         using var dir = new TempDir();
-        string ff = dir.Write("test.ff", FfBuilder.BuildWaWPs3(FfBuilder.BuildMinimalWaWZone()));
+        var zone = FfBuilder.BuildMinimalWaWZone();
+        if (inlineTable)
+            BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x30), uint.MaxValue);
+        string ff = dir.Write("test.ff", FfBuilder.BuildWaWPs3(zone));
 
         var r = CliRunner.Run("report", ff);
         Assert.Equal(0, r.ExitCode);
@@ -44,9 +49,16 @@ public class ReportTests
         Assert.Contains("BlockSizeTemp", r.Stdout);
         Assert.Contains("AssetCount", r.Stdout);
 
-        // Asset pool parsed
-        Assert.Contains("== Asset Pool ==", r.Stdout);
-        Assert.Contains("Layout:", r.Stdout);
+        if (inlineTable)
+        {
+            Assert.Contains("== Asset Pool ==", r.Stdout);
+            Assert.Contains("Layout:   [type][ptr]", r.Stdout);
+        }
+        else
+        {
+            Assert.DoesNotContain("== Asset Pool ==", r.Stdout);
+            Assert.Contains("Could not locate the WaW asset table", r.Stdout);
+        }
         Assert.DoesNotContain("End (excl.)", r.Stdout);
     }
 

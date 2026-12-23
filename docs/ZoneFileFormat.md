@@ -83,7 +83,9 @@ Both platforms use the 52-byte header above. Counts, pointer words and asset typ
 | Asset table | Immediately after the inline string data | Read `AssetCount` records with no alignment padding. Within each record, `+0x00` is the type ID and `+0x04` is `0xFFFFFFFF`. |
 | First byte after the table | `AssetTableStart + 8 × AssetCount` | This is the start of the serialized asset data. |
 
-The [inline reader](../FastFileLib/WaWZoneAssetList.cs) reserves room for the full asset table before reading strings. It accepts up to 16,384 string slots, 4,096 bytes per inline string including the terminator, and 100,000 asset records. Unsupported pointer values, missing terminators, truncated tables and out-of-range type IDs fail the scan. For zones with script strings, `ffcli report` flags scan failures and omits the type counts. The editor tries its legacy parser after a failed inline scan.
+The [inline reader](../FastFileLib/WaWZoneAssetList.cs) reserves room for the full asset table before reading strings. It accepts up to 16,384 string slots, 4,096 bytes per inline string including the terminator, and 100,000 asset records. Unsupported pointer values, missing terminators, truncated tables and out-of-range type IDs fail validation.
+
+The WaW PS3 editor and `ffcli report --asset-ranges` walk asset bodies from the end of that table in declared order. The editor populates asset viewers from verified ranges. At an unsupported or malformed body, the Asset Pool shows where verification stopped and lists subsequent records by their declared types. A full walk also reports when the resulting block 4 cursor differs from the header. Other formats can still use their existing recovery paths.
 
 The editor's Tags view shows the zero-based slot index for each validated WaW script string. A null slot has no string offset. An empty inline string shows its terminator's offset.
 
@@ -428,9 +430,7 @@ A leading comma marks a named asset reference. The retail PS3 multiplayer patch'
 
 Each PS3 pass can contain a `0x22`-byte inline vertex declaration, vertex and pixel shader headers with optional microcode, and an array of eight-byte shader arguments. The array precedes any inline vector literals.
 
-Beyond the last verified range, PS3 TechSet discovery checks the remaining bodies against asset-pool order and neighboring FX, model, and weapon headers. An empty XModel can have the same header as an empty TechSet, so a name and header alone are insufficient. Recovered file offsets do not extend the block 4 string map. Xbox 360 uses a separate layout.
-
-Double-click a PS3 TechSet or choose **View slots…** to inspect all 51 slots and the rendering passes for a selected technique. Shared slots show their packed pointer. A repeated address can identify an inline technique when an independent XString or an adjacent TechSet confirms the block position. The viewer labels these layout matches and keeps ambiguous pointers unresolved. A comma reference can show its slots when the target definition is present in the zone. The viewer is read-only.
+Double-click a PS3 TechSet or choose **View slots…** to inspect all 51 slots and the rendering passes for a selected technique. Shared slots show their packed pointer and resolve through the recorded block 4 offset. A comma reference can show its slots when the target definition is present in the zone. The viewer is read-only.
 
 Select a table in **String Tables** to preview it in the tab. Double-click or choose **Open in window** for a separate view. The grid and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.
 

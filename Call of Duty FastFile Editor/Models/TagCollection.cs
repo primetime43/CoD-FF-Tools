@@ -39,7 +39,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
                 return null;
 
             byte[] zoneBytes = zone.Data;
-            if (zone.ParentFastFile is { IsCod5File: true, IsPC: false, IsWii: false } fastFile &&
+            var fastFile = zone.ParentFastFile;
+            if (fastFile is { IsCod5File: true, IsPC: false, IsWii: false } &&
                 zone.ScriptStringCount > 0 && WaWZoneAssetList.TryReadScriptStrings(zoneBytes, fastFile.IsXbox360,
                     out int stringsStart, out int tableStart, out var slots))
             {
@@ -62,6 +63,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
                 }
                 return indexedTags;
             }
+            if (fastFile is { IsCod5File: true, IsPC: false, IsWii: false, IsXbox360: false })
+                return null;
 
             // Use pre-parsed tag section offsets if available (set by StructureBasedZoneParser)
             int tagSectionStart = zone.TagSectionStartOffset > 0

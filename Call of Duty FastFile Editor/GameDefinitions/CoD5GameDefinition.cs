@@ -116,14 +116,12 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
             {
                 var source = set.Techniques[slot];
                 uint pointer = source.Pointer;
-                bool matchedByLayout = false;
-                if (sharedTechniques != null && sharedTechniques.TryResolve(pointer, out var target, out matchedByLayout))
+                if (sharedTechniques != null && sharedTechniques.TryResolve(pointer, out var target))
                     source = target;
                 techniques[slot] = new TechniqueInfo
                 {
                     IsPresent = pointer != 0,
                     PackedPointer = pointer is 0 or uint.MaxValue ? null : pointer,
-                    MatchedByLayout = matchedByLayout,
                     Name = source.Name is { } text
                         ? ReadName(text)
                         : $"Slot {slot}",

@@ -70,7 +70,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 Debug.WriteLine($"[StructureParser] Expected tags: {expectedTagCount}, Expected assets: {expectedAssetCount}");
                 Debug.WriteLine($"[StructureParser] IsXbox360={_isXbox360}, IsPC={_isPC}, IsBigEndian={_isBigEndian}");
 
-                if (_isCod5 && !_isPC && !_isWii && expectedTagCount > 0 &&
+                bool isWaWPs3 = _isCod5 && !_isPC && !_isWii && !_isXbox360;
+                if (_isCod5 && !_isPC && !_isWii && (isWaWPs3 || expectedTagCount > 0) &&
                     WaWZoneAssetList.TryLocate(_data, _isXbox360, out int stringsStart, out int tableStart))
                 {
                     var (inlineRecords, bodyStart) = ReadAssetRecords(tableStart, expectedAssetCount, skipEndMarker: false);
@@ -79,8 +80,10 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                     _zone.AssetPoolStartOffset = tableStart;
                     _zone.AssetPoolEndOffset = bodyStart;
                     _zone.ZoneFileAssets.ZoneAssetRecords = inlineRecords;
-                    return inlineRecords.Count > 0;
+                    return inlineRecords.Count == expectedAssetCount;
                 }
+                if (isWaWPs3)
+                    return false;
 
                 // Step 1: Handle tags
                 if (expectedTagCount == 0)

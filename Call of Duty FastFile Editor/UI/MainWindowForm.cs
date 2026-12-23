@@ -688,7 +688,6 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            // Process asset records - uses structure-based parsing first, then pattern matching fallback
             _processResult = AssetRecordProcessor.ProcessAssetRecords(_openedFastFile, _zoneAssetRecords, forcePatternMatching);
 
             // Keep parsed data available regardless of which tabs are shown.
@@ -707,7 +706,7 @@ namespace Call_of_Duty_FastFile_Editor
             _weapons = _processResult.Weapons ?? new List<WeaponAsset>();
             _images = _processResult.Images ?? new List<ImageAsset>();
             _stringTables = _processResult.StringTables ?? new List<StringTable>();
-            _materials = _processResult.Materials ?? new List<MaterialAsset>(); // names from the pattern scan
+            _materials = _processResult.Materials ?? new List<MaterialAsset>();
             _structuredDataDefs = new List<StructuredDataDefAsset>(); // only the IW4 walk (MW2 PS3) produces these
 
             // MW2 PS3: prefer the IW4 pointer-following reader over pattern matching for every asset
@@ -774,6 +773,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void LoadZoneDataToUI()
         {
+            reloadRawFilesPatternMatchingToolStripMenuItem.Available = !IsWaWPs3Open;
             // Load the asset pool into the ListView
             // The data LoadAssetRecordsData gets
             LoadAssetPoolIntoListView();
@@ -3192,7 +3192,10 @@ namespace Call_of_Duty_FastFile_Editor
                 if (editorForm.ShowDialog(this) == DialogResult.OK && editorForm.ChangesSaved)
                 {
                     // Update the ListView item with new values (re-read from zone data)
-                    var updatedWeapon = gameDefinition.ParseWeapon(zoneData, weapon.StartOffset);
+                    var updatedWeapon = weapon.HasVerifiedOffset
+                        ? AssetRecordProcessor.ReadWaWWeapon(zoneData,
+                            _processResult!.WaWAssetRanges.First(range => range.StartOffset == weapon.StartOffset))
+                        : gameDefinition.ParseWeapon(zoneData, weapon.StartOffset);
                     if (updatedWeapon != null)
                     {
                         // Update the weapon object with new values
@@ -3561,7 +3564,7 @@ namespace Call_of_Duty_FastFile_Editor
             var zone = _openedFastFile.OpenedFastFileZone;
             var ranges = _processResult?.WaWAssetRanges ?? [];
             WaWAssetRange[] geometry = ranges.Where(range => range.CollisionMap.HasValue).ToArray();
-            var verifiedMaterials = geometry.Length == 0 ? null : geometry
+            var verifiedMaterials = !IsWaWPs3Open ? null : geometry
                 .SelectMany(range => range.CollisionMap.GetValueOrDefault().ReadMaterials(zone.Data)).ToArray();
             var entitySources = ranges.Select(range => (range.Name, Body: range.CollisionMap?.MapEntities ?? range.MapEntities))
                 .Where(source => source.Body is { TextLength: > 0 })
@@ -3576,7 +3579,7 @@ namespace Call_of_Duty_FastFile_Editor
                         if (pending.Positions.TryGetValue(entity.SourceOffset - data.DataStartOffset, out var position))
                             entity.Properties["origin"] = position;
             }
-            _mapEntsData = _openedFastFile.IsCod5File && _openedFastFile.Platform == "PS3"
+            _mapEntsData = IsWaWPs3Open
                 ? entitySources.FirstOrDefault().Data
                 : ClipMapParser.ParseMapEnts(zone);
             _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, verifiedMaterials, _mapEntsData);
@@ -5191,17 +5194,14 @@ namespace Call_of_Duty_FastFile_Editor
             int totalAssets = _zoneAssetRecords.Count;
             var verifiedRanges = _processResult?.WaWAssetRanges ?? [];
             int verifiedEnd = _processResult?.WaWVerifiedEndOffset ?? 0;
-            bool hasWaWRangeVerification = totalAssets > 0 && verifiedEnd > 0 && (verifiedRanges.Count == 0
-                ? verifiedEnd == _assetPoolEndOffset
-                : verifiedRanges[0].PoolOffset == _zoneAssetRecords[0].AssetPoolRecordOffset);
+            bool hasWaWRangeVerification = IsWaWPs3Open;
 
             // Columns for the list view
             assetPoolListView.Columns.Add($"Index", 60);
             assetPoolListView.Columns.Add("Asset Type", 120);
             assetPoolListView.Columns.Add("Pool Offset", 90);
             assetPoolListView.Columns.Add("Data Start", 90);
-            bool allRangesVerified = hasWaWRangeVerification && verifiedRanges.Count == totalAssets;
-            assetPoolListView.Columns.Add(allRangesVerified ? "End Offset (Exclusive)" : "Data End", 90);
+            assetPoolListView.Columns.Add(hasWaWRangeVerification ? "End Offset (Exclusive)" : "Data End", 90);
             assetPoolListView.Columns.Add("Size", 70);
             assetPoolListView.Columns.Add("Name", 250);
             assetPoolListView.Columns.Add("Status", 200);
@@ -5213,11 +5213,20 @@ namespace Call_of_Duty_FastFile_Editor
             pool.SubItems.Add($"0x{_assetPoolEndOffset:X}");
             pool.SubItems.Add("");
             pool.SubItems.Add($"0x{(_assetPoolEndOffset - _assetPoolStartOffset):X}");
-            _assetPoolSummary = hasWaWRangeVerification
-                ? $"{verifiedRanges.Count:N0} of {totalAssets:N0} asset ranges verified"
-                : $"Total: {totalAssets} assets, {totalParsed} parsed";
+            uint declaredAssets = _openedFastFile.OpenedFastFileZone.AssetCount;
+            _assetPoolSummary = !hasWaWRangeVerification
+                ? $"Total: {totalAssets} assets, {totalParsed} parsed"
+                : declaredAssets != totalAssets
+                    ? $"Could not verify the asset table ({declaredAssets:N0} declared)"
+                    : $"{verifiedRanges.Count:N0} of {totalAssets:N0} asset ranges verified";
             pool.SubItems.Add(_assetPoolSummary);
-            pool.SubItems.Add("");
+            uint declaredBlockSize = _openedFastFile.OpenedFastFileZone.BlockSizeLarge;
+            int blockCursor = _processResult?.WaWVerifiedEndBlockOffset ?? 0;
+            bool blockSizeDiffers = hasWaWRangeVerification && verifiedRanges.Count == declaredAssets &&
+                verifiedEnd > 0 && blockCursor != declaredBlockSize;
+            pool.SubItems.Add(blockSizeDiffers ? "Block 4 size differs from header" : "");
+            if (blockSizeDiffers)
+                pool.ToolTipText = $"Block 4 cursor: 0x{blockCursor:X}. Header size: 0x{declaredBlockSize:X}.";
             pool.Font = new System.Drawing.Font(assetPoolListView.Font, System.Drawing.FontStyle.Bold);
             assetPoolListView.Items.Add(pool);
 
@@ -5290,7 +5299,14 @@ namespace Call_of_Duty_FastFile_Editor
                     status = "Not parsed (unsupported type)";
                 }
 
-                if (isRawFile && _rawFileNodes != null && rawFileIndex < _rawFileNodes.Count)
+                if (hasWaWRangeVerification)
+                {
+                    name = "Name not read";
+                    status = i == verifiedRanges.Count ? "Range verification stopped here" : "Range unverified";
+                    if (i == verifiedRanges.Count && verifiedEnd > 0)
+                        dataStart = $"0x{verifiedEnd:X}";
+                }
+                else if (isRawFile && _rawFileNodes != null && rawFileIndex < _rawFileNodes.Count)
                 {
                     var node = _rawFileNodes[rawFileIndex];
                     isParsed = true;
@@ -5419,7 +5435,7 @@ namespace Call_of_Duty_FastFile_Editor
                 // land here), surface them directly from the ZoneAssetRecord. The
                 // walker sets AdditionalData to a descriptive string ("GfxImage
                 // 256×256 (color / 2D)" etc.) — use it verbatim as the status.
-                if (!isParsed && !string.IsNullOrEmpty(record.Name) && record.HeaderStartOffset > 0)
+                if (!hasWaWRangeVerification && !isParsed && !string.IsNullOrEmpty(record.Name) && record.HeaderStartOffset > 0)
                 {
                     isParsed = true;
                     name = record.Name;
@@ -5493,20 +5509,6 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.ToolTipText = "Double-click or press Enter to inspect this animation.";
                         }
                     }
-                }
-                else if (hasWaWRangeVerification && i == verifiedRanges.Count)
-                {
-                    name = "Name not read";
-                    dataStart = $"0x{verifiedEnd:X}";
-                    dataEnd = size = "-";
-                    status = "Range verification stopped here";
-                    isParsed = false;
-                }
-                else if (hasWaWRangeVerification)
-                {
-                    status = isParsed ? $"Range unverified ({status})" : "Range unverified";
-                    if (string.IsNullOrEmpty(name) || name == "-")
-                        name = "Name not read";
                 }
 
                 lvi.SubItems.Add(dataStart);
@@ -6376,6 +6378,9 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void reloadRawFilesPatternMatchingToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            if (IsWaWPs3Open)
+                return;
+
             ResetAllViews();
             LoadAssetRecordsData(forcePatternMatching: true);
             LoadZoneDataToUI();

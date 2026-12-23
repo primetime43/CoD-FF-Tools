@@ -98,8 +98,6 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <summary>The serialized address of a shared technique, when present.</summary>
         public uint? PackedPointer { get; set; }
 
-        public bool MatchedByLayout { get; set; }
-
         public IReadOnlyList<TechniquePassInfo> Passes { get; set; } = [];
 
         /// <summary>

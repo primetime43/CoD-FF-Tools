@@ -33,7 +33,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             _weapon = weapon;
             _zoneData = zoneData;
-            _alignmentAdjust = DetectAlignmentAdjust();
+            _alignmentAdjust = weapon.HasVerifiedOffset ? 0 : DetectAlignmentAdjust();
 
             InitializeComponent();
             LoadWeaponData();

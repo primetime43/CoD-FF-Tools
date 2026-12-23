@@ -9,17 +9,17 @@ using System.Linq;
 
 namespace Call_of_Duty_FastFile_Editor.Services
 {
-    public static class AssetRecordProcessor
+    public static partial class AssetRecordProcessor
     {
         /// <summary>
         /// Processes the given zone asset records, extracting various asset types
         /// and returns them in a ZoneAssetRecords object.
-        /// Uses the game-specific parser from IGameDefinition for structure-based parsing,
-        /// then falls back to pattern matching for rawfiles that appear after unsupported asset types.
+        /// WaW PS3 uses verified asset ranges. Other formats use their game-specific parsers
+        /// and can recover assets by scanning past unsupported types.
         /// </summary>
         /// <param name="openedFastFile">The FastFile object containing the zone data.</param>
         /// <param name="zoneAssetRecords">The list of asset records extracted from the zone.</param>
-        /// <param name="forcePatternMatching">If true, skip structure-based parsing and use pattern matching only.</param>
+        /// <param name="forcePatternMatching">For formats with scanning support, skip the initial structural pass.</param>
         /// <returns>A ZoneAssetRecords object containing updated asset lists and records.</returns>
         public static AssetRecordCollection ProcessAssetRecords(
             FastFile openedFastFile,
@@ -27,6 +27,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
             bool forcePatternMatching = false
         )
         {
+            if (openedFastFile is { IsCod5File: true, IsXbox360: false, IsPC: false, IsWii: false })
+                return ReadWaWPs3Assets(openedFastFile.OpenedFastFileZone.Data, zoneAssetRecords);
+
             // Get the appropriate game definition for this FastFile
             IGameDefinition gameDefinition = GameDefinitionFactory.GetDefinition(openedFastFile);
             Debug.WriteLine($"[AssetRecordProcessor] Using {gameDefinition.ShortName} ({gameDefinition.Platform}), {zoneAssetRecords.Count} asset records");
@@ -52,11 +55,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
             // Zone file data
             byte[] zoneData = openedFastFile.OpenedFastFileZone.Data;
-            var ps3References = openedFastFile.IsCod5File && !openedFastFile.IsXbox360 && !openedFastFile.IsPC && !openedFastFile.IsWii
-                ? FastFileLib.WaWStringReferences.Create(zoneData, isXbox360: false, [],
-                    collectTechSets: CountExpectedAssetType(openedFastFile, zoneAssetRecords, 0, gameDefinition.IsTechSetType) > 0,
-                    collectAssetRanges: true)
-                : null;
 
             // Log the starting offset for debugging
             int assetPoolEndOffset = openedFastFile.OpenedFastFileZone.AssetPoolEndOffset;
@@ -116,21 +114,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     // Use game-specific parser based on asset type
                     if (gameDefinition.IsRawFileType(assetTypeValue))
                     {
-                        if (ps3References != null && i < ps3References.AssetRanges.Count)
-                        {
-                            var range = ps3References.AssetRanges[i];
-                            if (range.PoolOffset == zoneAssetRecords[i].AssetPoolRecordOffset)
-                            {
-                                var record = zoneAssetRecords[i];
-                                record.AssetRecordEndOffset = range.EndOffset;
-                                zoneAssetRecords[i] = record;
-                                indexOfLastAssetRecordParsed = i;
-                            }
-                            continue;
-                        }
-                        if (ps3References != null)
-                            continue;
-
                         // Parse rawfile using game-specific parser
                         RawFileNode? node = gameDefinition.ParseRawFile(zoneData, startingOffset);
 
@@ -184,17 +167,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     else if (gameDefinition.IsMenuFileType(assetTypeValue))
                     {
                         // Parse menufile using game-specific parser
-                        if (ps3References != null && i < ps3References.AssetRanges.Count &&
-                            ps3References.AssetRanges[i] is { MenuList: not null } range &&
-                            range.PoolOffset == zoneAssetRecords[i].AssetPoolRecordOffset)
-                        {
-                            var assetRecord = zoneAssetRecords[i];
-                            assetRecord.AssetRecordEndOffset = range.EndOffset;
-                            zoneAssetRecords[i] = assetRecord;
-                            indexOfLastAssetRecordParsed = i;
-                            continue;
-                        }
-
                         MenuList? menuList = gameDefinition.ParseMenuFile(zoneData, startingOffset);
                         if (menuList != null)
                         {
@@ -415,7 +387,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 // NOT subtract result.RawFileNodes.Count again - doing so caused a negative value
                 // (e.g., patch.ff: 11 remaining - 12 already parsed = -1) which made the while loop
                 // never execute.
-                int remainingRawFiles = ps3References != null ? 0 : CountExpectedAssetType(openedFastFile, zoneAssetRecords,
+                int remainingRawFiles = CountExpectedAssetType(openedFastFile, zoneAssetRecords,
                     structureParsingStoppedAtIndex, gameDefinition.RawFileAssetType);
 
                 Debug.WriteLine($"[AssetRecordProcessor] Remaining rawfiles to find via pattern matching: {remainingRawFiles}");
@@ -568,12 +540,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     0, gameDefinition.MenuFileAssetType);
                 int alreadyParsedMenuFiles = result.MenuLists.Count;
                 int remainingMenuFiles = expectedMenuFileCount - alreadyParsedMenuFiles;
-                if (ps3References != null)
-                {
-                    int verifiedFiles = ps3References.AssetRanges.Count(range => range.TypeId == (uint)CoD5AssetTypePS3.menufile);
-                    remainingMenuFiles = expectedMenuFileCount - verifiedFiles - result.MenuLists.Count(list =>
-                        list.StartOfFileHeader >= ps3References.VerifiedEndOffset);
-                }
 
                 Debug.WriteLine($"[AssetRecordProcessor] Expected {expectedMenuFileCount} menufiles, already parsed {alreadyParsedMenuFiles}, remaining {remainingMenuFiles}");
 
@@ -581,7 +547,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 {
                     // Use pattern matching to find menufiles
                     // Start from asset pool end since menu files can appear anywhere after the pool
-                    int menuFileSearchOffset = Math.Max(assetPoolEndOffset, ps3References?.VerifiedEndOffset ?? 0);
+                    int menuFileSearchOffset = assetPoolEndOffset;
                     int menuFilesParsed = 0;
 
                     while (menuFilesParsed < remainingMenuFiles && menuFileSearchOffset < zoneData.Length)
@@ -949,7 +915,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 if (result.StringTables.Count < expected)
                     FindWaWStringTables(zoneData, assetPoolEndOffset, expected, result.StringTables);
 
-                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords, ps3References);
+                ResolveWaWSharedText(zoneData, openedFastFile.IsXbox360, result, zoneAssetRecords);
             }
 
             // Save the updated asset records into the result container.
@@ -958,47 +924,15 @@ namespace Call_of_Duty_FastFile_Editor.Services
         }
 
         private static void ResolveWaWSharedText(byte[] zoneData, bool isXbox360, AssetRecordCollection result,
-            List<ZoneAssetRecord> records, FastFileLib.WaWStringReferences? ps3References)
+            List<ZoneAssetRecord> records, FastFileLib.WaWStringReferences? references = null)
         {
             var tables = result.StringTables.Select(table => table.WaWTable!).ToArray();
             bool hasSharedLocalize = result.LocalizedEntries.Any(entry => entry.SharedTextPointer.HasValue);
-            if (ps3References == null && !hasSharedLocalize && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
+            if (!hasSharedLocalize && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
                 return;
 
             int lastLocalizeOffset = hasSharedLocalize ? result.LocalizedEntries.Max(entry => entry.StartOfFileHeader) : -1;
-            var resolver = ps3References ?? FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset);
-            result.WaWAssetRanges = resolver.AssetRanges;
-            if (ps3References != null)
-            {
-                result.WaWVerifiedEndOffset = resolver.VerifiedEndOffset;
-                ApplyVerifiedWaWRawFiles(zoneData, resolver, result, records);
-                ApplyVerifiedWaWLocalize(zoneData, resolver, result, records);
-                ApplyVerifiedWaWMenus(zoneData, resolver, result, records);
-            }
-            if (ps3References != null && records.Any(record => record.AssetType_COD5 == CoD5AssetTypePS3.techset))
-            {
-                var recovered = FastFileLib.WaWTechSetDiscovery.RecoverPs3(zoneData, resolver.TechSets,
-                    out var followingFxNames);
-                var sharedTechniques = FastFileLib.WaWTechniqueReferences.Create(resolver.TechSets.Values,
-                    recovered.Values, followingFxNames);
-                foreach (var (index, set) in resolver.TechSets.Concat(recovered).OrderBy(entry => entry.Key))
-                {
-                    var techSet = CoD5GameDefinition.CreateTechSetAsset(zoneData, set, sharedTechniques);
-                    techSet.AdditionalData = resolver.TechSets.ContainsKey(index)
-                        ? "Structure-based (COD5)"
-                        : "Matched to asset pool (COD5)";
-                    int existing = result.TechSets.FindIndex(asset => asset.StartOffset == set.StartOffset);
-                    if (existing < 0)
-                        result.TechSets.Add(techSet);
-                    else
-                        result.TechSets[existing] = techSet;
-
-                    var record = records[index];
-                    techSet.UpdateAssetRecord(ref record);
-                    record.AdditionalData = techSet.AdditionalData;
-                    records[index] = record;
-                }
-            }
+            var resolver = references ?? FastFileLib.WaWStringReferences.Create(zoneData, isXbox360, tables, lastLocalizeOffset);
             var sharedOffsets = new HashSet<int>();
             var resolvedEntries = new Dictionary<int, LocalizedEntry>();
             foreach (var entry in result.LocalizedEntries)
@@ -1083,16 +1017,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 records[i] = record;
             }
 
-            if (resolver.VerifiedAssetCount < records.Count)
-            {
-                foreach (var list in result.MenuLists.Where(list => list.StartOfFileHeader >= resolver.VerifiedEndOffset))
-                {
-                    // Signature scanning beyond the verified ranges can locate candidate headers for viewing.
-                    foreach (var menu in list.Menus)
-                        menu.EditableValues.Clear();
-                    menus.Add(list);
-                }
-            }
             result.MenuLists = menus;
         }
 
@@ -1154,9 +1078,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 records[i] = record;
             }
 
-            // A partial result can still contain localization entries beyond the last verified range.
-            if (resolver.VerifiedAssetCount < records.Count)
-                entries.AddRange(result.LocalizedEntries.Where(entry => entry.StartOfFileHeader >= resolver.VerifiedEndOffset));
             result.LocalizedEntries = entries;
         }
 

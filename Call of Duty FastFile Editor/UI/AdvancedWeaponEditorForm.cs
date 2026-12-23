@@ -57,7 +57,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _zoneData = zoneData ?? throw new ArgumentNullException(nameof(zoneData));
             _gameDefinition = gameDefinition ?? throw new ArgumentNullException(nameof(gameDefinition));
             _dataService = new WeaponDataService(zoneData, gameDefinition);
-            _alignmentAdjust = _dataService.DetectAlignmentAdjust(weapon.StartOffset);
+            _alignmentAdjust = weapon.HasVerifiedOffset ? 0 : _dataService.DetectAlignmentAdjust(weapon.StartOffset);
             _toolTip = new ToolTip { AutoPopDelay = 10000, InitialDelay = 500, ReshowDelay = 200 };
 
             InitializeComponent();
