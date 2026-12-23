@@ -615,7 +615,8 @@ internal ref partial struct WaWPs3AssetReader
                 _zone[header + 0x10] != 0, _zone[header + 0x11] != 0,
                 boneCount, notifyCount, System.Array.AsReadOnly(boneInfo), System.Array.AsReadOnly(notifyInfo))
             {
-                Streams = new WaWXAnimStreams(header, bytes, shorts, ints, randomShorts, randomBytes, randomInts, indices, translation, rotation)
+                Streams = new WaWXAnimStreams(header, bytes, shorts, ints, randomShorts, randomBytes, randomInts, indices, translation, rotation),
+                UsesBindTranslationOffsets = _zone[header + 0x1F] == 2
             };
         }
         return true;

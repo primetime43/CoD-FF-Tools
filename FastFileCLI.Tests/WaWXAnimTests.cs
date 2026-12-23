@@ -75,6 +75,7 @@ public class WaWXAnimTests
         header[0x1B] = 1;
         header[0x1C] = 2;
         header[0x1D] = 3;
+        header[0x1F] = 2;
         WriteWord(header, 0x24, 6);
         WriteWord(header, 0x2C, BitConverter.SingleToUInt32Bits(30));
         foreach (int field in new[] { 0x34, 0x38, 0x3C, 0x40, 0x44, 0x4C })
@@ -105,6 +106,20 @@ public class WaWXAnimTests
             new(1, 0, 0, "child", new Vector3(0, 0, 4)) { BindRotation = Quaternion.Identity }
         ]));
         Assert.Equal(new Vector3(1, 2, 7), rig.Sample(pose, 0, false)[1]);
+
+        var attached = rig.Attach(clip,
+        [
+            new(0, null, 0, "root", new Vector3(0, 0, -2)) { BindRotation = Quaternion.Identity },
+            new(1, 0, 0, "child", new Vector3(0, 0, 2)) { BindRotation = Quaternion.Identity },
+            new(2, 1, 0, "detail", new Vector3(0, 1, 2)) { BindRotation = Quaternion.Identity }
+        ], "root", mergeSharedBones: true);
+        Assert.NotNull(attached);
+        var (assembly, bind) = attached.Value;
+        Assert.Equal(new Vector3(0, 0, 2), bind.Translation);
+        Assert.Equal(2, assembly.MatchedTrackCount);
+        var assembledPose = assembly.Sample(pose, 0, false);
+        Assert.Equal(assembledPose[1], assembledPose[3]);
+        Assert.Equal(new Vector3(1, 3, 7), assembledPose[4]);
     }
 
     [Fact]

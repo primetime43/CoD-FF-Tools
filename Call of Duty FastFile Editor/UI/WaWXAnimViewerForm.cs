@@ -4,7 +4,7 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWXAnimViewerForm : Form
 {
-    public WaWXAnimViewerForm(WaWAssetRange asset, WaWXAnimModelSource current, WaWXAnimModelSource? previous,
+    public WaWXAnimViewerForm(WaWAssetRange asset, WaWXAnimModelSource current, IReadOnlyList<WaWXAnimModelSource> previous,
         IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource)
     {
         var animation = asset.Animation!;

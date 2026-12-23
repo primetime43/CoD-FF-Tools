@@ -8,11 +8,13 @@ public sealed class WaWXAnimRig
     private readonly Vector3[] localPositions;
     private readonly Quaternion[] localRotations;
     private readonly int attachmentTrack;
+    private readonly int[] poseSources;
+    private readonly bool usesBindTranslationOffsets;
     public IReadOnlyList<WaWModelBone> Bones { get; }
     public int MatchedTrackCount { get; }
 
     private WaWXAnimRig(WaWModelBone[] bones, int[] tracks, Vector3[] localPositions, Quaternion[] localRotations,
-        int matchedTrackCount, int attachmentTrack)
+        int matchedTrackCount, int attachmentTrack, bool usesBindTranslationOffsets, int[]? poseSources = null)
     {
         Bones = Array.AsReadOnly(bones);
         this.tracks = tracks;
@@ -20,6 +22,8 @@ public sealed class WaWXAnimRig
         this.localRotations = localRotations;
         MatchedTrackCount = matchedTrackCount;
         this.attachmentTrack = attachmentTrack;
+        this.poseSources = poseSources ?? Enumerable.Repeat(-1, bones.Length).ToArray();
+        this.usesBindTranslationOffsets = usesBindTranslationOffsets;
     }
 
     public static WaWXAnimRig? Match(WaWXAnim clip, WaWModelBone[] bones)
@@ -79,7 +83,71 @@ public sealed class WaWXAnimRig
                 translations[i] = position;
             }
         }
-        return new WaWXAnimRig(bones, map, translations, rotations, matched, attachment);
+        return new WaWXAnimRig(bones, map, translations, rotations, matched, attachment, clip.UsesBindTranslationOffsets);
+    }
+
+    public (WaWXAnimRig Rig, Matrix4x4 BindTransform)? Attach(WaWXAnim clip, WaWModelBone[] model, string tag,
+        bool mergeSharedBones)
+    {
+        int anchor = -1;
+        for (int i = 0; i < Bones.Count; i++)
+        {
+            if (string.Equals(Bones[i].Name, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                anchor = i;
+                break;
+            }
+        }
+        if (anchor < 0 || model.Length == 0 || model[0].Parent.HasValue)
+            return null;
+        for (int i = 0; i < model.Length; i++)
+        {
+            if (model[i].Position == null || model[i].BindRotation == null ||
+                i > 0 && (model[i].Parent is not int parent || parent < 0 || parent >= i))
+                return null;
+        }
+
+        Quaternion align = Bones[anchor].BindRotation!.Value * Quaternion.Conjugate(model[0].BindRotation!.Value);
+        var transform = Matrix4x4.CreateFromQuaternion(align);
+        transform.Translation = Bones[anchor].Position!.Value - Vector3.Transform(model[0].Position!.Value, align);
+        int start = Bones.Count;
+        WaWModelBone[] bones = [.. Bones, .. model];
+        int[] map = [.. tracks, .. Enumerable.Repeat(-1, model.Length)];
+        Vector3[] positions = [.. localPositions, .. new Vector3[model.Length]];
+        Quaternion[] rotations = [.. localRotations, .. new Quaternion[model.Length]];
+        int[] shared = [.. poseSources, .. Enumerable.Repeat(-1, model.Length)];
+        var primaryNames = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < start; i++)
+            if (Bones[i].Name is { } name)
+                primaryNames.TryAdd(name, i);
+        var trackNames = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < clip.Bones.Count; i++)
+            if (clip.Bones[i].Name is { } name)
+                trackNames.TryAdd(name, i);
+
+        for (int i = 0; i < model.Length; i++)
+        {
+            var bone = model[i];
+            int index = start + i;
+            int parent = bone.Parent is int localParent ? start + localParent : anchor;
+            bones[index] = bone with
+            {
+                Index = index, Parent = parent,
+                Position = Vector3.Transform(bone.Position!.Value, transform),
+                BindRotation = Quaternion.Normalize(align * bone.BindRotation!.Value)
+            };
+            Quaternion inverse = Quaternion.Conjugate(bones[parent].BindRotation!.Value);
+            rotations[index] = inverse * bones[index].BindRotation!.Value;
+            positions[index] = Vector3.Transform(bones[index].Position!.Value - bones[parent].Position!.Value, inverse);
+            if (i == 0 || bone.Name is not { } name)
+                continue;
+            if (mergeSharedBones && primaryNames.TryGetValue(name, out int source))
+                shared[index] = source;
+            else if (trackNames.TryGetValue(name, out int track))
+                map[index] = track;
+        }
+        return (new WaWXAnimRig(bones, map, positions, rotations,
+            map.Where(track => track >= 0).Distinct().Count(), attachmentTrack, usesBindTranslationOffsets, shared), transform);
     }
 
     public Vector3[] Sample(WaWXAnimPose pose, float frame, bool rootMotion)
@@ -102,11 +170,17 @@ public sealed class WaWXAnimRig
         }
         for (int i = 0; i < Bones.Count; i++)
         {
+            if (poseSources[i] is >= 0 and var source)
+            {
+                positions[i] = positions[source];
+                rotations[i] = rotations[source];
+                continue;
+            }
             WaWXAnimTransform transform = tracks[i] >= 0 ? pose.SampleBone(tracks[i], frame) : default;
             int? parent = Bones[i].Parent;
-            Vector3 localPosition = parent.HasValue
-                ? localPositions[i] + (transform.Translation ?? Vector3.Zero)
-                : transform.Translation ?? localPositions[i];
+            Vector3 localPosition = transform.Translation ?? localPositions[i];
+            if (usesBindTranslationOffsets && parent.HasValue && transform.Translation.HasValue)
+                localPosition += localPositions[i];
             Quaternion localRotation = transform.Rotation ?? localRotations[i];
             Quaternion parentRotation = parent is int index ? rotations[index] : rootRotation;
             Vector3 parentPosition = parent is int parentIndex ? positions[parentIndex] : rootPosition;

@@ -9,17 +9,23 @@ internal ref partial struct WaWPs3AssetReader
 
         // Gun models, the hand model, then animation and mode names. The
         // script-string handle arrays are already in the fixed header.
-        if (!WeaponModels(header + 12, 17) || !WeaponStrings(header + 80, 36) ||
+        (uint Pointer, WaWModel? Model)[]? view = _models == null ? null : new (uint, WaWModel?)[17];
+        (uint Pointer, WaWModel? Model)[]? world = _models == null ? null : new (uint, WaWModel?)[16];
+        (uint Pointer, string? Name)[]? animations = _models == null ? null : new (uint, string?)[36];
+        if (!WeaponModels(header + 12, 17, view) || !WeaponStrings(header + 80, 36, animations) ||
             !WeaponEffects(header, [380, 384]) || !WeaponSounds(header + 388, 59) ||
             !WeaponSoundArray(Word(header + 624)) || !Strings(header, [628, 632, 636]) ||
             !WeaponEffects(header, [652, 656, 660, 664]) ||
-            !WeaponMaterials(header, [668, 672]) || !WeaponModels(header + 900, 21) ||
+            !WeaponMaterials(header, [668, 672]) || !WeaponModels(header + 900, 21, world) ||
             !WeaponMaterials(header, [984, 992]) || !Strings(header, [1008, 1016, 1040]) ||
             !WeaponMaterials(header, [1308, 1312, 1552, 1564]) || !XString(Word(header + 1592)) ||
             !ModelPointer(Word(header + 1664)) || !WeaponEffects(header, [1672, 1680]) ||
             !WeaponSounds(header + 1684, 4) || !WeaponEffects(header, [1980, 2008]) ||
             !WeaponSound(Word(header + 2012)))
             return false;
+
+        if (_models != null)
+            _models.WeaponPreview = new WaWWeaponPreviewReferences(animations!, view!, world!);
 
         // Each of the two accuracy graphs has a name and up to two arrays of
         // float pairs. The arrays share a count within each graph.
@@ -34,19 +40,30 @@ internal ref partial struct WaWPs3AssetReader
             WeaponEffects(header, [2468, 2472]);
     }
 
-    private bool WeaponModels(int start, int count)
+    private bool WeaponModels(int start, int count, (uint Pointer, WaWModel? Model)[]? references)
     {
         for (int i = 0; i < count; i++)
-            if (!ModelPointer(Word(start + i * 4)))
+        {
+            uint pointer = Word(start + i * 4);
+            if (!ModelPointer(pointer, out var model))
                 return false;
+            if (references != null && i < references.Length)
+                references[i] = (pointer, model);
+        }
         return true;
     }
 
-    private bool WeaponStrings(int start, int count)
+    private bool WeaponStrings(int start, int count, (uint Pointer, string? Name)[]? references)
     {
         for (int i = 0; i < count; i++)
-            if (!XString(Word(start + i * 4)))
+        {
+            uint pointer = Word(start + i * 4);
+            int index = _strings.Count;
+            if (!XString(pointer))
                 return false;
+            if (references != null)
+                references[i] = (pointer, pointer == Inline ? ReadModelString(index) : null);
+        }
         return true;
     }
 

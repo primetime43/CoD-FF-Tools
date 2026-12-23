@@ -26,7 +26,7 @@ namespace Call_of_Duty_FastFile_Editor
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             ApplicationConstants.ProgramName, "recent-files.txt"));
         private readonly ToolStripMenuItem _recentFilesMenu = new("Recent Files");
-        private WaWXAnimModelSource? _animationModelSource;
+        private readonly List<WaWXAnimModelSource> _animationModelSources = [];
 
         /// <summary>
         /// List of raw file nodes extracted from the zone file.
@@ -5585,12 +5585,21 @@ namespace Call_of_Duty_FastFile_Editor
                 range.Sound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) :
                 range.Animation != null ? new WaWXAnimViewerForm(range,
                     new WaWXAnimModelSource(_openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath,
-                        zone, _processResult?.WaWAssetRanges ?? []), _animationModelSource, _recentFiles.Paths.ToArray(),
-                    source => _animationModelSource = source) : null;
+                        zone, _processResult?.WaWAssetRanges ?? []), _animationModelSources.ToArray(), _recentFiles.Paths.ToArray(),
+                    RememberAnimationModelSource) : null;
             if (viewer == null)
                 return false;
             viewer.ShowDialog(this);
             return true;
+        }
+
+        private void RememberAnimationModelSource(WaWXAnimModelSource source)
+        {
+            _animationModelSources.RemoveAll(existing => string.Equals(existing.Path, source.Path, StringComparison.OrdinalIgnoreCase));
+            _animationModelSources.Insert(0, source);
+            // Keep enough zones for separate player, weapon, and viewmodel sources.
+            if (_animationModelSources.Count > 3)
+                _animationModelSources.RemoveAt(3);
         }
 
         private WaWSoundPreviewSource GetSoundPreviewSource(byte[] zone)

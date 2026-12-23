@@ -16,6 +16,8 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWLightDefinition? LightDefinition { get; init; }
     public WaWEffect? Effect { get; init; }
     public WaWXAnim? Animation { get; init; }
+    public WaWWeaponPreview? WeaponPreview { get; init; }
+    internal WaWWeaponPreviewReferences? WeaponPreviewReferences { get; init; }
     public WaWSoundAliasList? Sound { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
@@ -359,6 +361,7 @@ public sealed class WaWStringReferences
                     LightDefinition = type == (uint)CoD5AssetTypePS3.lightdef ? models?.LightDefinition : null,
                     Effect = type == (uint)CoD5AssetTypePS3.fx ? models?.Effect : null,
                     Animation = type == (uint)CoD5AssetTypePS3.xanim ? models?.Animation : null,
+                    WeaponPreviewReferences = type == (uint)CoD5AssetTypePS3.weapon ? models?.WeaponPreview : null,
                     Sound = type == (uint)CoD5AssetTypePS3.sound ? models?.Sound : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
@@ -419,6 +422,24 @@ public sealed class WaWStringReferences
                         Sound = sound with { Aliases = Array.AsReadOnly(aliases.Select(alias => ResolveSoundAlias(alias, models)).ToArray()) }
                     };
                 }
+                else if (range.WeaponPreviewReferences is { } weapon && models != null)
+                {
+                    assetRanges[i] = range with
+                    {
+                        WeaponPreviewReferences = null,
+                        WeaponPreview = new WaWWeaponPreview(
+                            Names(weapon.Animations.Select(reference => reference.Name ?? ReadMappedString(reference.Pointer))),
+                            ModelName(weapon.ViewAndHandModels[^1], models),
+                            Names(weapon.ViewAndHandModels.Take(16).Select(reference => ModelName(reference, models))),
+                            Names(weapon.WorldModels.Select(reference => ModelName(reference, models))))
+                        {
+                            EmbeddedModels = Array.AsReadOnly(weapon.ViewAndHandModels.Concat(weapon.WorldModels)
+                                .Select(reference => (Name: ModelName(reference, models), Model: ResolveModel(reference, models)))
+                                .Where(binding => binding.Name != null && binding.Model is { Surfaces.Count: > 0 })
+                                .Select(binding => (binding.Name!, binding.Model!)).Distinct().ToArray())
+                        }
+                    };
+                }
                 else if (range.Animation is { } animation)
                 {
                     assetRanges[i] = range with
@@ -435,6 +456,19 @@ public sealed class WaWStringReferences
             }
         }
         return strings;
+
+        static IReadOnlyList<string> Names(IEnumerable<string?> values) => Array.AsReadOnly(values.OfType<string>()
+            .Select(name => name.TrimStart(',')).Where(name => name.Length != 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+
+        string? ModelName((uint Pointer, WaWModel? Model) reference, WaWModelReadContext context)
+        {
+            var model = ResolveModel(reference, context);
+            return (model?.AssetName ?? ReadMappedString(model?.AssetNamePointer ?? 0))?.TrimStart(',');
+        }
+
+        static WaWModel? ResolveModel((uint Pointer, WaWModel? Model) reference, WaWModelReadContext context) =>
+            reference.Model ?? context.ModelAliases.GetValueOrDefault(reference.Pointer);
 
         string? ReadScriptString(ushort id) => id < scriptStrings.Length &&
             scriptStrings[id] is { Offset: int start } value

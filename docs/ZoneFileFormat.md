@@ -387,11 +387,15 @@ The PS3 rotation groups at `+0x12`–`+0x18` specify identity, keyed two-byte, k
 | 32-bit | 9, 10, 10 bits | 255, 511, 511 | Rotate the four components left by bits 29–30 | 31 |
 | 48-bit | 15, 15, 15 bits | 16383 each | Rotate the four components left by bits 45–46 | 47 |
 
-The four translation groups at `+0x19`–`+0x1C` specify byte keys, halfword keys, constants, and bind translations. Keyed translations store per-axis minima and steps, and nonroot translations are applied as offsets from the model's local bind position. Root-motion tracks are stored separately under the pointer at `+0x58`.
+The four translation groups at `+0x19`–`+0x1C` specify byte keys, halfword keys, constants, and bind translations. Keyed translations store per-axis minima and steps. Asset type `2` at `+0x1F` applies nonroot keys as offsets from the local bind position. First-person clips of type `1` supply the local position directly. Root-motion tracks are stored separately under the pointer at `+0x58`.
 
 The XAnim preview matches decoded poses to XModel bones by name and animates the highest-detail mesh with its available textures. PS3 rigid vertex groups bind each run of vertices to one bone. The blend stream stores up to four bone offsets per vertex with 16-bit secondary weights. Both layouts store bone offsets in 64-byte units. Use **Bones** to show the skeleton over the mesh.
 
-Track coverage shows how many clip bones the selected model supplies. The picker suggests player bodies for third-person player clips and first-person meshes for viewmodel clips. **Other bone matches** shows alternate rigs for manual testing. The preview checks the current zone, the last model source, and recent or neighboring FastFiles. Choose **Add Model File** to include another WaW PS3 FastFile or zone. For example, `patch_mp.ff` contains the bayonet and dog animations, while `mp_makin_day.ff` supplies matching character and dog models. A separate viewmodel with a `j_gun` root can follow the clip's `tag_weapon` attachment track. Root motion can be previewed independently of a model.
+Track coverage shows how many clip bones the assembled model supplies. The picker suggests player bodies for third-person clips and first-person meshes for viewmodel clips. **Other bone matches** shows alternate rigs. **Add Model File** makes models from another WaW PS3 FastFile or zone available.
+
+Player bodies pair with the matching `_player_head` variant. The head's root joins the same named body bone, and shared head joints use the body's pose. For first-person clips, direct animation names in the weapon definition select the viewmodel and its hands when available. The viewmodel root mounts on the hands' `tag_weapon`. Third-person clips can use **Held weapon** to mount an available world model on `tag_weapon_right`. Shared clips such as the prone bayonet animations can be used with multiple weapons, so the weapon choice is explicit.
+
+The PS3 weapon definition stores 16 viewmodel pointers at `+0x0C`, the hands pointer at `+0x4C`, animation name slots beginning at `+0x50`, and 16 world model pointers beginning at `+0x384`. Preview attachments resolve these references by name across loaded zones.
 
 ### WaW PS3 sounds
 

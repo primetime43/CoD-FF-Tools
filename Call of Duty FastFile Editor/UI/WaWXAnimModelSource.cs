@@ -10,15 +10,19 @@ internal sealed class WaWXAnimModelSource
     public string Path { get; }
     public byte[] Zone { get; }
     public Model[] Models { get; }
+    public WaWWeaponPreview[] Weapons { get; }
 
     public WaWXAnimModelSource(string path, byte[] zone, IReadOnlyList<WaWAssetRange> ranges)
     {
         Path = path;
         Zone = zone;
+        Weapons = ranges.Select(asset => asset.WeaponPreview).OfType<WaWWeaponPreview>().ToArray();
         Models = WaWZoneAssetList.TryReadScriptStrings(zone, false, out _, out _, out var strings)
             ? ranges.Where(asset => asset.Model != null)
-                .Select(asset => new Model(asset.Name ?? $"XModel at 0x{asset.StartOffset:X}",
-                    asset.Model!, asset.Model!.ReadBones(zone, strings))).ToArray()
+                .Select(asset => (Name: asset.Name ?? $"XModel at 0x{asset.StartOffset:X}", Model: asset.Model!))
+                .Concat(Weapons.SelectMany(weapon => weapon.EmbeddedModels))
+                .DistinctBy(binding => binding.Model)
+                .Select(binding => new Model(binding.Name, binding.Model, binding.Model.ReadBones(zone, strings))).ToArray()
             : [];
     }
 

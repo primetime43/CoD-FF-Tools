@@ -12,7 +12,7 @@ internal sealed class WaWXAnimPlayback : UserControl
             $"{Model.Name} ({Rig.MatchedTrackCount}/{TrackCount} tracks)";
     }
 
-    public WaWXAnimPlayback(string clipName, WaWXAnim animation, WaWXAnimModelSource current, WaWXAnimModelSource? previous,
+    public WaWXAnimPlayback(string clipName, WaWXAnim animation, WaWXAnimModelSource current, IReadOnlyList<WaWXAnimModelSource> previous,
         IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource, TrackBar slider)
     {
         var pose = animation.DecodePose(current.Zone, out string? error);
@@ -40,8 +40,15 @@ internal sealed class WaWXAnimPlayback : UserControl
         var bones = new CheckBox { Text = "Bones", AutoSize = true, Enabled = false, Anchor = AnchorStyles.Left };
         var otherModels = new CheckBox { Text = "Other bone matches", AutoSize = true, Anchor = AnchorStyles.Left, Visible = false };
         var choices = new List<ModelChoice>();
+        var sources = new List<WaWXAnimModelSource>();
+        var assembly = new WaWXAnimAssembly(clipName, animation, sources);
+        var held = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, DropDownWidth = 330,
+            AccessibleName = "Held weapon", Visible = false
+        };
         var status = new Label { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6) };
-        toolbar.Controls.AddRange([play, models, browse, direction, root, follow, bones, otherModels]);
+        toolbar.Controls.AddRange([play, models, browse, direction, root, follow, bones, held, otherModels]);
         Controls.Add(view);
         Controls.Add(toolbar);
         Controls.Add(status);
@@ -89,19 +96,16 @@ internal sealed class WaWXAnimPlayback : UserControl
             view.SetPlaying(true);
             timer.Start();
         };
+        bool updatingChoices = false;
         models.SelectedIndexChanged += (_, _) =>
         {
-            var choice = models.SelectedItem as ModelChoice;
-            var mesh = choice == null ? null : WaWXAnimMesh.Create(choice.Model.Asset, choice.Source.Zone);
-            view.SetRig(choice?.Rig, mesh);
-            bones.Enabled = mesh != null;
-            UpdatePlaybackAvailability();
-            status.Text = choice != null
-                ? $"{(mesh == null ? "Animated skeleton" : $"{mesh.SurfaceCount}/{mesh.TotalSurfaces} surfaces • {mesh.TriangleCount:N0} triangles")}" +
-                    $" • {choice.Rig.MatchedTrackCount} of {animation.BoneCount} bone tracks" +
-                    $" • {Path.GetFileName(choice.Source.Path)}" :
-                pose.HasRootMotion ? "Root motion preview. Add a map or other FastFile with a matching XModel." :
-                "Add a map or other FastFile with a matching XModel.";
+            if (!updatingChoices)
+                UpdatePreview(updateWeapons: true);
+        };
+        held.SelectedIndexChanged += (_, _) =>
+        {
+            if (!updatingChoices)
+                UpdatePreview(updateWeapons: false);
         };
         direction.SelectedIndexChanged += (_, _) => view.SetView(direction.SelectedIndex);
         root.CheckedChanged += (_, _) =>
@@ -117,7 +121,7 @@ internal sealed class WaWXAnimPlayback : UserControl
             using var dialog = new OpenFileDialog
             {
                 Title = "Add WaW PS3 Models", Filter = "WaW FastFiles and zones (*.ff;*.zone)|*.ff;*.zone",
-                InitialDirectory = Path.GetDirectoryName(previous?.Path ?? current.Path)
+                InitialDirectory = Path.GetDirectoryName(sources.LastOrDefault()?.Path ?? current.Path)
             };
             if (dialog.ShowDialog(this) != DialogResult.OK)
                 return;
@@ -130,7 +134,9 @@ internal sealed class WaWXAnimPlayback : UserControl
                 var source = await Task.Run(() => WaWXAnimModelSource.Read(path));
                 if (IsDisposed)
                     return;
-                if (AddSource(source, select: true))
+                if (AddSource(source, select: models.SelectedItem is not ModelChoice))
+                    rememberSource(source);
+                else if (source.Models.Length != 0 && models.SelectedItem is ModelChoice)
                     rememberSource(source);
                 else if (choices.Any(choice => choice.Source == source))
                     status.Text = $"Only alternate rigs in {Path.GetFileName(path)}. Use Other bone matches to see them.";
@@ -157,15 +163,15 @@ internal sealed class WaWXAnimPlayback : UserControl
             models.Items.Add(pose.HasRootMotion ? "Root motion" : "Select a compatible XModel");
             models.SelectedIndex = 0;
             AddSource(current, select: true);
-            if (previous != null)
-                AddSource(previous, select: models.SelectedIndex == 0);
-            if (models.SelectedIndex > 0)
+            foreach (var source in previous)
+                if (!string.Equals(source.Path, current.Path, StringComparison.OrdinalIgnoreCase))
+                    AddSource(source, select: models.SelectedIndex == 0);
+            if (models.SelectedItem is ModelChoice chosen && !assembly.NeedsHands(new(chosen.Source, chosen.Model)))
                 return;
             browse.Enabled = false;
             status.Text = "Looking for models in recent and nearby FastFiles…";
             var candidates = recentPaths.Concat(NearbyFiles(current.Path))
-                .Where(path => !string.Equals(path, current.Path, StringComparison.OrdinalIgnoreCase) &&
-                               !string.Equals(path, previous?.Path, StringComparison.OrdinalIgnoreCase))
+                .Where(path => !sources.Any(source => string.Equals(path, source.Path, StringComparison.OrdinalIgnoreCase)))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists);
             try
             {
@@ -184,15 +190,19 @@ internal sealed class WaWXAnimPlayback : UserControl
                     }
                     if (IsDisposed)
                         return;
-                    if (AddSource(source, select: true, keepAlternates: false))
+                    if (AddSource(source, select: models.SelectedItem is not ModelChoice, keepAlternates: false) &&
+                        models.SelectedItem is ModelChoice result && !assembly.NeedsHands(new(result.Source, result.Model)))
                     {
                         rememberSource(source);
                         return;
                     }
                 }
-                status.Text = otherModels.Visible
-                    ? "No suggested XModel found. Add a matching FastFile or check Other bone matches."
-                    : "No matching XModel found. Add a map or other WaW PS3 FastFile.";
+                if (models.SelectedItem is not ModelChoice)
+                    status.Text = otherModels.Visible
+                        ? "No suggested XModel found. Add a matching FastFile or check Other bone matches."
+                        : "No matching XModel found. Add a map or other WaW PS3 FastFile.";
+                else
+                    UpdatePreview(updateWeapons: true);
             }
             finally
             {
@@ -228,8 +238,10 @@ internal sealed class WaWXAnimPlayback : UserControl
                 }).OfType<ModelChoice>().OrderByDescending(choice => choice.Rig.MatchedTrackCount)
                 .ThenBy(choice => choice.Rig.Bones.Count).ThenBy(choice => choice.Model.Name).ToArray();
             var best = matches.FirstOrDefault(choice => choice.Suggested);
-            if (matches.Length == 0 || best == null && !keepAlternates)
+            if (best == null && !keepAlternates)
                 return false;
+            sources.RemoveAll(existing => string.Equals(existing.Path, source.Path, StringComparison.OrdinalIgnoreCase));
+            sources.Add(source);
             choices.RemoveAll(choice => string.Equals(choice.Source.Path, source.Path, StringComparison.OrdinalIgnoreCase));
             choices.AddRange(matches);
             otherModels.Visible = choices.Any(choice => !choice.Suggested);
@@ -241,6 +253,7 @@ internal sealed class WaWXAnimPlayback : UserControl
         {
             // Preserve the current model when a source adds choices or the filter changes.
             var visible = choices.Where(choice => choice.Suggested || otherModels.Checked).ToArray();
+            updatingChoices = true;
             models.BeginUpdate();
             try
             {
@@ -256,7 +269,46 @@ internal sealed class WaWXAnimPlayback : UserControl
             finally
             {
                 models.EndUpdate();
+                updatingChoices = false;
             }
+            UpdatePreview(updateWeapons: true);
+        }
+
+        void UpdatePreview(bool updateWeapons)
+        {
+            var choice = models.SelectedItem as ModelChoice;
+            var primary = choice == null ? null : new WaWXAnimAssembly.Model(choice.Source, choice.Model);
+            if (updateWeapons)
+            {
+                var selected = held.SelectedItem as WaWXAnimAssembly.Model;
+                var weapons = primary == null ? [] : assembly.HeldWeapons(primary);
+                held.Visible = weapons.Length != 0;
+                updatingChoices = true;
+                held.Items.Clear();
+                held.Items.Add("No held weapon");
+                held.Items.AddRange(weapons);
+                int index = selected == null ? -1 : Array.FindIndex(weapons, weapon => weapon.Item.Name == selected.Item.Name);
+                held.SelectedIndex = index + 1;
+                updatingChoices = false;
+            }
+
+            var result = choice == null || primary == null
+                ? (Rig: (WaWXAnimRig?)null, Mesh: (WaWXAnimMesh?)null)
+                : assembly.Build(primary, choice.Rig, held.SelectedItem as WaWXAnimAssembly.Model);
+            view.SetRig(result.Rig, result.Mesh);
+            bones.Enabled = result.Mesh != null;
+            UpdatePlaybackAvailability();
+            if (choice == null || result.Rig == null)
+            {
+                status.Text = pose.HasRootMotion ? "Root motion preview. Add a map or other FastFile with a matching XModel." :
+                    "Add a map or other FastFile with a matching XModel.";
+                return;
+            }
+            var mesh = result.Mesh;
+            status.Text = $"{(mesh == null ? "Animated skeleton" : $"{mesh.SurfaceCount}/{mesh.TotalSurfaces} surfaces • {mesh.TriangleCount:N0} triangles")}" +
+                $" • {result.Rig.MatchedTrackCount} of {animation.BoneCount} bone tracks • {Path.GetFileName(choice.Source.Path)}";
+            if (mesh is { PartNames.Count: > 1 })
+                status.Text += $" • {string.Join(" + ", mesh.PartNames)}";
         }
     }
 
