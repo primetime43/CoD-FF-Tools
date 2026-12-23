@@ -10,7 +10,7 @@ Comma-prefixed menu names are references. Select one to preview its definition f
 
 Shader-backed windows multiply the decoded image by the window's stored foreground color and opacity. The PS3 `G8B8` remap (`0x01AAFE`) uses G for opacity and B for grayscale, including menu bars and highlight gradients.
 
-The PS3 preview uses player one's stored visibility bit (`0x4` at item offset `+0x50`). It reads integer literals and supported variable comparisons in `visibleExp` (`+0x198`), and localizes literal strings from `textExp` (`+0x1A0`). Options uses the registered PS3 multiplayer controller defaults. Hover applies the item's preview-only variable assignments and paired `show` and `hide` commands from its focus handlers (`+0x158` and `+0x15C`). Conditions outside the supported subset use stored visibility.
+The PS3 preview uses player one's stored visibility bit (`0x4` at item offset `+0x50`). It reads literals, Boolean settings, and supported variable comparisons in `visibleExp` (`+0x198`), and localizes literal strings from `textExp` (`+0x1A0`). Controller diagrams start at the preset that matches the registered default. Hover previews variable assignments and paired `show` and `hide` commands from the item's focus handlers (`+0x158` and `+0x15C`). Unsupported conditions use stored visibility.
 
 The menu properties grid exposes supported fixed fields, including rectangles and colors, for in-place edits. Counts, item fields, and menu references are read-only. PS3 menu candidates found beyond the verified asset ranges are view-only. Xbox 360 and PC WaW use the existing layout-specific scanner. MW2 uses its own menu reader.
 

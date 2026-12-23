@@ -2473,6 +2473,7 @@ namespace Call_of_Duty_FastFile_Editor
                         ? definition : external.Menu;
                     _menuDefinitionSource = external.Source;
                 }
+                _menuPreview.WaWMultiplayer = GetWaWMenuMode();
                 _menuPreview.ShowMenu(definition, definition == null ? $"Missing menu definition: {menu.ReferenceTarget}" : null);
                 PopulateMenuItemSelector(definition);
                 PopulateMenuProps(menu);

@@ -343,6 +343,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                         if (command.Length == 3 && (IsCommand(command[0], "setLocalVarInt") ||
                             IsCommand(command[0], "setLocalVarString")))
                             focusVariables[command[1]] = command[2];
+                    var preset = targets.Length == 0 ? null : ReadCommands(resolver.ReadMenuText(item.Action))
+                        .FirstOrDefault(command => command.Length >= 3 && IsCommand(command[0], "setDvar"));
                     menu.Items.Add(new ItemDef
                     {
                         SlotIndex = item.Slot,
@@ -351,6 +353,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                         WaWGroup = resolver.ReadMenuText(item.Group),
                         WaWFocusTargets = targets.Length == 0 ? null : targets,
                         WaWFocusVariables = focusVariables.Count == 0 ? null : focusVariables,
+                        WaWPreset = preset == null ? null : (preset[1], preset[2]),
                         WaWCanShowOnFocus = item.CanShowOnFocus,
                         WaWVisibilityConditions = ReadVisibilityConditions(item, resolver),
                         Type = ReadI32(item.Offset + 0x108),

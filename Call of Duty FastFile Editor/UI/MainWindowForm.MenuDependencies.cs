@@ -178,6 +178,20 @@ public partial class MainWindowForm
         return name.StartsWith("patch_", StringComparison.Ordinal) ? name[6..] : name;
     }
 
+    private bool? GetWaWMenuMode()
+    {
+        if (!IsWaWPs3MenuPreview)
+            return null;
+        var file = _openedFastFile!;
+        string archive = MenuArchiveName(_menuDefinitionSource?.Path ??
+            (file.IsFromZoneFile ? file.ZoneFilePath : file.FfFilePath));
+        if (archive == "mp" || archive.EndsWith("_mp", StringComparison.Ordinal) ||
+            archive.StartsWith("mp_", StringComparison.Ordinal) ||
+            _selectedMenuList?.Name?.StartsWith("ui_mp/", StringComparison.OrdinalIgnoreCase) == true)
+            return true;
+        return archive == "ui" ? false : null;
+    }
+
     private void AddMenuMaterialProperty(WindowDef? window)
     {
         if (_menuDependencies == null || window is not { WaWBackground.Pointer: not 0 })

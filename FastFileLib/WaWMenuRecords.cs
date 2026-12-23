@@ -11,6 +11,7 @@ public enum WaWMenuVisibility
 
 public enum WaWMenuVariable
 {
+    DvarBool = 0x1D,
     DvarFloat = 0x1E,
     DvarString = 0x1F,
     LocalInt = 0x3A,
@@ -26,6 +27,7 @@ public sealed record WaWMenuItem(int Slot, int Offset, WaWMenuText Name, WaWMenu
     public WaWMenuVisibility Visibility { get; init; }
     public WaWMenuText TextExpression { get; init; }
     public WaWMenuText Group { get; init; }
+    public WaWMenuText Action { get; init; }
     public WaWMenuText OnFocus { get; init; }
     public WaWMenuText LeaveFocus { get; init; }
     public bool CanShowOnFocus { get; init; }

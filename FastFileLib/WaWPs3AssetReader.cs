@@ -213,7 +213,8 @@ internal ref partial struct WaWPs3AssetReader
         int blockStart = (_block + 3) & ~3;
         if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header, out var name, out var group, out var background) ||
             !MenuText(Word(header + 0x134), out var text) ||
-            !Strings(header, [0x140, 0x144, 0x148, 0x14C, 0x150, 0x154]) ||
+            !Strings(header, [0x140, 0x144, 0x148, 0x14C]) ||
+            !MenuText(Word(header + 0x150), out var action) || !XString(Word(header + 0x154)) ||
             !MenuText(Word(header + 0x158), out var onFocus) ||
             !MenuText(Word(header + 0x15C), out var leaveFocus) ||
             !Strings(header, [0x160, 0x164, 0x168]) ||
@@ -223,7 +224,7 @@ internal ref partial struct WaWPs3AssetReader
             return false;
         // The first item statement is visibleExp. The visible bit is in each client's dynamicFlags.
         uint conditionCount = Word(header + 0x198);
-        StatementToken[]? conditions = items != null && conditionCount is >= 6 and <= 64
+        StatementToken[]? conditions = items != null && conditionCount is >= 4 and <= 64
             ? new StatementToken[conditionCount] : null;
         if (!Statement(header + 0x198, out bool? constantVisibility, out _, conditions) ||
             !Statement(header + 0x1A0, out _, out var textExpression))
@@ -245,7 +246,7 @@ internal ref partial struct WaWPs3AssetReader
             items.Add(new WaWMenuItem(slot, header, name, text)
             {
                 Background = background, Visibility = visibility, TextExpression = textExpression,
-                Group = group, OnFocus = onFocus, LeaveFocus = leaveFocus,
+                Group = group, Action = action, OnFocus = onFocus, LeaveFocus = leaveFocus,
                 CanShowOnFocus = constantVisibility != false,
                 VisibilityConditions = ReadComparisons(conditions)
             });
@@ -367,9 +368,12 @@ internal ref partial struct WaWPs3AssetReader
             // Each term is a variable read compared with a literal, or a literal truth operand.
             if (tokens[index] is { Kind: 1, Type: 0, Value: not 0 })
                 index++;
+            else if (TryReadBoolean(tokens, ref index, out var boolean))
+                comparisons.Add(boolean);
             else
             {
                 if (tokens.Length - index < 5 || tokens[index].Kind != 0 ||
+                    tokens[index].Type == (uint)WaWMenuVariable.DvarBool ||
                     !Enum.IsDefined((WaWMenuVariable)tokens[index].Type) || !tokens[index + 1].IsString ||
                     !tokens[index + 2].IsOperator(1) || tokens[index + 3] is not { Kind: 0, Type: 0x0C or 0x0D })
                     return null;
@@ -390,6 +394,20 @@ internal ref partial struct WaWPs3AssetReader
                 return null;
         }
         return comparisons.Count == 0 ? null : comparisons.AsReadOnly();
+    }
+
+    private static bool TryReadBoolean(StatementToken[] tokens, ref int index, out WaWMenuComparison comparison)
+    {
+        comparison = default;
+        bool inverted = tokens[index].IsOperator(7);
+        int read = index + (inverted ? 1 : 0);
+        if (tokens.Length - read < 3 || !tokens[read].IsOperator((uint)WaWMenuVariable.DvarBool) ||
+            !tokens[read + 1].IsString || !tokens[read + 2].IsOperator(1))
+            return false;
+
+        comparison = new WaWMenuComparison(WaWMenuVariable.DvarBool, tokens[read + 1].Text, !inverted, 1, default);
+        index = read + 3;
+        return true;
     }
 
     private bool Effect(bool collect = false)

@@ -33,12 +33,15 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private MenuDef? _menu;
         private ItemDef? _focusedItem;
+        private ItemDef? _defaultFocusItem;
+        private ItemDef? PreviewFocus => _focusedItem ?? _defaultFocusItem;
         private string? _emptyMessage;
         private bool _showLayoutGuides = true;
         private readonly List<(ItemDef Item, RectangleF Bounds)> _hitBoxes = new();
         internal Func<string, string?>? Localize { get; set; }
         internal Func<FastFileLib.WaWModelMaterial, Bitmap?>? ResolveTexture { get; set; }
         internal Func<char, Bitmap?>? ResolveButtonGlyph { get; set; }
+        internal bool? WaWMultiplayer { get; set; }
 
         internal bool ShowLayoutGuides
         {
@@ -94,6 +97,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             _menu = menu;
             _focusedItem = null;
+            _defaultFocusItem = menu?.Items?.FirstOrDefault(item => item.WaWPreset is { } preset &&
+                string.Equals(PreviewDvars.GetValueOrDefault(preset.Name), preset.Value, StringComparison.OrdinalIgnoreCase));
             _emptyMessage = emptyMessage;
             SelectedItem = null;
             Invalidate();
@@ -263,7 +268,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             foreach (var (item, vr, isBackground) in resolved)
             {
                 bool selected = ReferenceEquals(item, SelectedItem);
-                bool shownOnFocus = item.WaWCanShowOnFocus && _focusedItem?.WaWFocusTargets is { } targets &&
+                bool shownOnFocus = item.WaWCanShowOnFocus && PreviewFocus?.WaWFocusTargets is { } targets &&
                     (targets.Contains(item.WaWGroup ?? "", StringComparer.OrdinalIgnoreCase) ||
                      targets.Contains(item.Window?.Name ?? "", StringComparer.OrdinalIgnoreCase));
                 bool hidden = (item.WaWVisibility == WaWMenuVisibility.Hidden && !shownOnFocus) ||
@@ -490,8 +495,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 string? value = condition.Variable switch
                 {
-                    WaWMenuVariable.LocalInt => _focusedItem?.WaWFocusVariables?.GetValueOrDefault(condition.Name) ?? "0",
-                    WaWMenuVariable.LocalString => _focusedItem?.WaWFocusVariables?.GetValueOrDefault(condition.Name) ?? "",
+                    WaWMenuVariable.LocalInt => PreviewFocus?.WaWFocusVariables?.GetValueOrDefault(condition.Name) ?? "0",
+                    WaWMenuVariable.LocalString => PreviewFocus?.WaWFocusVariables?.GetValueOrDefault(condition.Name) ?? "",
+                    WaWMenuVariable.DvarBool when condition.Name.Equals("ui_multiplayer", StringComparison.OrdinalIgnoreCase) =>
+                        WaWMultiplayer is bool multiplayer ? (multiplayer ? "1" : "0") : null,
                     _ => PreviewDvars.GetValueOrDefault(condition.Name)
                 };
                 if (value == null)
@@ -500,7 +507,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     continue;
                 }
                 bool equal = condition.Number is float expected
-                    ? float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float actual) && actual == expected
+                    ? float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float actual) &&
+                      (condition.Variable == WaWMenuVariable.DvarBool ? actual != 0 : actual == expected)
                     : string.Equals(value, condition.Text, StringComparison.OrdinalIgnoreCase);
                 if (equal != condition.Equal)
                     return false;
