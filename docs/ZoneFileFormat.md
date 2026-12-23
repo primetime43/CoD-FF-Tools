@@ -89,6 +89,8 @@ The WaW PS3 editor and `ffcli report --asset-ranges` walk asset bodies from the 
 
 The editor's Tags view shows the zero-based slot index for each validated WaW script string. A null slot has no string offset. An empty inline string shows its terminator's offset.
 
+The WaW PS3 **Graph** tab lists named dependencies from verified asset records, including comma-prefixed asset references and supported nested references. It checks for a definition of the same asset type in the open FastFile first. Use **Add FastFiles** or **Scan Folder** to find providers for the remaining names. A reference can have multiple matching providers. Unresolved entries have no matching definition in the ranges read so far. Double-click a reference in the detail list to locate its source record in the Asset Pool.
+
 For unsigned PS3-to-Xbox 360 and Xbox 360-to-PS3 conversion, the converter validates the full inline table before remapping IDs and preserves the script-string bytes. It reports the record index and offset when an asset requires a target-platform body, including PS3 vertex shaders and the platform-specific material, pixel shader, techset, image, loaded sound and graphics map layouts.
 
 #### Worked example

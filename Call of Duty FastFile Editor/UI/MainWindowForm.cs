@@ -815,6 +815,7 @@ namespace Call_of_Duty_FastFile_Editor
                 }
             }
             PopulateAssetTabs();
+            PopulateDependencyGraph();
         }
 
         /// <summary>
@@ -5735,6 +5736,7 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.Columns.Clear();
             _allAssetPoolItems.Clear();
             ClearAssetTabs();
+            ClearDependencyGraph();
             _soundPreviewSource = null;
             ResetAssetPoolFilters();
             tagsListView.Items.Clear();

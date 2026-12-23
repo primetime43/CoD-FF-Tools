@@ -26,6 +26,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
+    internal IReadOnlyList<WaWNamedAsset>? NamedAssets { get; init; }
     public int BlockStartOffset { get; init; }
     public int BlockEndOffset { get; init; }
 }
@@ -65,12 +66,13 @@ public sealed class WaWStringReferences
     internal bool HasLegacyRawAllocation { get; private init; }
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
-        int lastLocalizeOffset = -1, bool collectTechSets = false, bool collectAssetRanges = false)
+        int lastLocalizeOffset = -1, bool collectTechSets = false, bool collectAssetRanges = false,
+        bool collectNamedAssets = false)
     {
         var techSets = new Dictionary<int, WaWTechSet>();
         List<WaWAssetRange>? assetRanges = collectAssetRanges ? [] : null;
         var strings = MapStrings(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets ? techSets : null,
-            assetRanges, out int count, out int end, out int endBlock);
+            assetRanges, out int count, out int end, out int endBlock, collectNamedAssets: collectNamedAssets);
         if (!isXbox360 && assetRanges != null && zone.Length >= FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, false) &&
             (count != ReadWord(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false)) ||
                 endBlock != ReadWord(zone, FastFileConstants.BlockSizeLargeOffset)) &&
@@ -170,7 +172,7 @@ public sealed class WaWStringReferences
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
         IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets,
         List<WaWAssetRange>? assetRanges, out int verifiedAssetCount, out int verifiedEndOffset, out int verifiedEndBlockOffset,
-        bool useFullBlockLimit = false)
+        bool useFullBlockLimit = false, bool collectNamedAssets = false)
     {
         verifiedAssetCount = verifiedEndOffset = verifiedEndBlockOffset = 0;
         var strings = new Dictionary<int, (int Offset, int Length)>();
@@ -220,6 +222,7 @@ public sealed class WaWStringReferences
             WaWStringTable? stringTable = null;
             WaWCollisionMap? collisionMap = null;
             WaWMapEntities? mapEntities = null;
+            IReadOnlyList<WaWNamedAsset>? namedAssets = null;
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
@@ -316,8 +319,9 @@ public sealed class WaWStringReferences
                 blockCursor = techSet.EndBlockOffset;
             }
             else if (!isXbox360 && WaWPs3AssetReader.TryRead(zone, (CoD5AssetTypePS3)type,
-                fileCursor, blockCursor, (int)blockSize, assetRanges != null, models,
-                out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap, out mapEntities))
+                fileCursor, blockCursor, (int)blockSize, assetRanges != null, collectNamedAssets && assetRanges != null, models,
+                out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap, out mapEntities,
+                out namedAssets))
             {
                 foreach (var name in inlineNames)
                     AddTechSetString(name);
@@ -374,6 +378,7 @@ public sealed class WaWStringReferences
                 {
                     Name = assetName, MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
                     StringTable = stringTable,
+                    NamedAssets = namedAssets,
                     Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,
                     Image = type == (uint)CoD5AssetTypePS3.image ? models?.Image : null,
                     Material = type == (uint)CoD5AssetTypePS3.material && models != null

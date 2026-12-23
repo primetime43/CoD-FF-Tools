@@ -1,3 +1,5 @@
+using FastFileLib.GameDefinitions;
+
 namespace FastFileLib;
 
 internal ref partial struct WaWPs3AssetReader
@@ -28,7 +30,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool Model(bool collect = false)
     {
         int nameIndex = _strings.Count;
-        if (!Take(0xD4, out int model) || !XString(Word(model)))
+        if (!Take(0xD4, out int model) || !AssetName(CoD5AssetTypePS3.xmodel, Word(model)))
             return false;
 
         uint bones = _zone[model + 4];
@@ -195,7 +197,8 @@ internal ref partial struct WaWPs3AssetReader
     private bool PhysicsPresetPointer(uint pointer) =>
         pointer < Insert || (ReserveAlias(pointer) && PhysicsPreset());
 
-    private bool PhysicsPreset() => Take(0x30, out int preset) && Strings(preset, [0, 0x1C]);
+    private bool PhysicsPreset() => Take(0x30, out int preset) &&
+        AssetName(CoD5AssetTypePS3.physpreset, Word(preset)) && XString(Word(preset + 0x1C));
 
     private bool PhysicsConstraintsPointer(uint pointer) =>
         pointer < Insert || (ReserveAlias(pointer) && PhysicsConstraints());
@@ -204,7 +207,8 @@ internal ref partial struct WaWPs3AssetReader
     {
         const int constraintSize = 0x98;
         const int constraintSlots = 16;
-        if (!Take(8 + constraintSize * constraintSlots, out int header) || !XString(Word(header)))
+        if (!Take(8 + constraintSize * constraintSlots, out int header) ||
+            !AssetName(CoD5AssetTypePS3.physconstraints, Word(header)))
             return false;
 
         int row = header + 8;
@@ -306,7 +310,7 @@ internal ref partial struct WaWPs3AssetReader
     {
         colorImage = null;
         previewImage = null;
-        if (!Take(0xD0, out int header) || !XString(Word(header)) ||
+        if (!Take(0xD0, out int header) || !AssetName(CoD5AssetTypePS3.material, Word(header)) ||
             !MaterialTechSet(Word(header + 0xBC)))
             return false;
 
@@ -371,6 +375,11 @@ internal ref partial struct WaWPs3AssetReader
         _block = set.EndBlockOffset;
         if (set.Name is { } name)
             _strings.Add(name);
+        if (_namedAssets != null)
+        {
+            var text = new WaWMenuText(Word(set.StartOffset), set.Name?.FileOffset ?? -1, set.Name?.Length ?? 0);
+            _namedAssets.Add(new WaWNamedAsset(CoD5AssetTypePS3.techset, text, Lookup: false));
+        }
         foreach (var technique in set.Techniques)
             if (technique.Name is { } techniqueName)
                 _strings.Add(techniqueName);
@@ -399,7 +408,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool LightDefinition(bool collect = false)
     {
-        if (!Take(0x10, out int header) || !XString(Word(header)))
+        if (!Take(0x10, out int header) || !AssetName(CoD5AssetTypePS3.lightdef, Word(header)))
             return false;
         int nameIndex = _strings.Count;
         uint pointer = Word(header + 4);
@@ -432,7 +441,7 @@ internal ref partial struct WaWPs3AssetReader
     {
         image = null;
         int firstString = _strings.Count;
-        if (!Take(0x34, out int header) || !XString(Word(header + 0x30)))
+        if (!Take(0x34, out int header) || !AssetName(CoD5AssetTypePS3.image, Word(header + 0x30)))
             return false;
 
         bool streamed = _zone[header + 0x2B] != 0;

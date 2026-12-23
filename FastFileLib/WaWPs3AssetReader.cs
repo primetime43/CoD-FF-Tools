@@ -19,9 +19,10 @@ internal ref partial struct WaWPs3AssetReader
     private WaWCollisionMap? _collisionMap;
     private WaWMapEntities? _mapEntities;
     private readonly WaWModelReadContext? _models;
+    private readonly List<WaWNamedAsset>? _namedAssets;
 
     private WaWPs3AssetReader(ReadOnlySpan<byte> zone, int file, int block, int blockLimit, bool collectMenus,
-        WaWModelReadContext? models)
+        WaWModelReadContext? models, bool collectNamedAssets)
     {
         _zone = zone;
         _file = file;
@@ -33,11 +34,14 @@ internal ref partial struct WaWPs3AssetReader
         _collisionMap = null;
         _mapEntities = null;
         _models = models;
+        _namedAssets = collectNamedAssets ? [] : null;
     }
 
     public static bool TryRead(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
-        bool collectMenus, WaWModelReadContext? models, out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
-        out WaWMenuList? menuList, out WaWCollisionMap? collisionMap, out WaWMapEntities? mapEntities)
+        bool collectMenus, bool collectNamedAssets, WaWModelReadContext? models,
+        out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
+        out WaWMenuList? menuList, out WaWCollisionMap? collisionMap, out WaWMapEntities? mapEntities,
+        out IReadOnlyList<WaWNamedAsset> namedAssets)
     {
         endFile = file;
         endBlock = block;
@@ -45,7 +49,8 @@ internal ref partial struct WaWPs3AssetReader
         menuList = null;
         collisionMap = null;
         mapEntities = null;
-        var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus, models);
+        namedAssets = [];
+        var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus, models, collectNamedAssets);
         bool success = type switch
         {
             CoD5AssetTypePS3.physpreset => reader.PhysicsPreset(),
@@ -78,6 +83,8 @@ internal ref partial struct WaWPs3AssetReader
         menuList = reader._menuList;
         collisionMap = reader._collisionMap;
         mapEntities = reader._mapEntities;
+        if (reader._namedAssets is { Count: > 0 } names)
+            namedAssets = names;
         return true;
     }
 
@@ -427,7 +434,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Effect(bool collect = false)
     {
-        if (!Take(0x24, out int header) || !XString(Word(header)))
+        if (!Take(0x24, out int header) || !AssetName(CoD5AssetTypePS3.fx, Word(header)))
             return false;
 
         uint looping = Word(header + 0x10);
@@ -554,7 +561,8 @@ internal ref partial struct WaWPs3AssetReader
     {
         uint pointer = Word(field);
         int nameIndex = _strings.Count;
-        if (!XString(pointer))
+        var type = kind == WaWEffectReferenceKind.SoundAlias ? CoD5AssetTypePS3.sound : CoD5AssetTypePS3.fx;
+        if (!AssetName(type, pointer, lookup: true))
             return false;
         if (references != null && (includeEmpty || pointer != 0))
             references.Add(new WaWEffectReference(slot, field, kind, pointer,
@@ -580,7 +588,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool Sound(bool collect = false)
     {
         const int aliasSize = 0xB8;
-        if (!Take(0x0C, out int sound) || !XString(Word(sound)))
+        if (!Take(0x0C, out int sound) || !AssetName(CoD5AssetTypePS3.sound, Word(sound)))
             return false;
         uint pointer = Word(sound + 4);
         uint count = Word(sound + 8);
@@ -834,6 +842,16 @@ internal ref partial struct WaWPs3AssetReader
         foreach (int field in fields)
             if (!XString(Word(header + field)))
                 return false;
+        return true;
+    }
+
+    private bool AssetName(CoD5AssetTypePS3 type, uint pointer, bool lookup = false)
+    {
+        if (_namedAssets == null || pointer == 0)
+            return XString(pointer);
+        if (!MenuText(pointer, out var name))
+            return false;
+        _namedAssets.Add(new WaWNamedAsset(type, name, lookup));
         return true;
     }
 

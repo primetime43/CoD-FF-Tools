@@ -1,3 +1,5 @@
+using FastFileLib.GameDefinitions;
+
 namespace FastFileLib;
 
 internal ref partial struct WaWPs3AssetReader
@@ -60,7 +62,7 @@ internal ref partial struct WaWPs3AssetReader
         {
             uint pointer = Word(start + i * 4);
             int index = _strings.Count;
-            if (!XString(pointer))
+            if (!AssetName(CoD5AssetTypePS3.xanim, pointer, lookup: true))
                 return false;
             if (references != null)
                 references[i] = (pointer, pointer == Inline ? ReadModelString(index) : null);
@@ -100,7 +102,7 @@ internal ref partial struct WaWPs3AssetReader
         // This is a pointer to a name wrapper. The engine finds the sound alias
         // by that name without reading a nested sound-list asset here.
         return pointer == Inline
-            ? Align(4) && TakeBlock(4, out int wrapper) && XString(Word(wrapper))
+            ? Align(4) && TakeBlock(4, out int wrapper) && AssetName(CoD5AssetTypePS3.sound, Word(wrapper), lookup: true)
             : pointer != Insert;
     }
 

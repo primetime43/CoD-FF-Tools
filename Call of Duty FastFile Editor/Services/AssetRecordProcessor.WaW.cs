@@ -10,11 +10,13 @@ public static partial class AssetRecordProcessor
 {
     private static AssetRecordCollection ReadWaWPs3Assets(byte[] zone, List<ZoneAssetRecord> records)
     {
-        var references = WaWStringReferences.Create(zone, false, [], collectTechSets: true, collectAssetRanges: true);
+        var references = WaWStringReferences.Create(zone, false, [], collectTechSets: true, collectAssetRanges: true,
+            collectNamedAssets: true);
         var result = new AssetRecordCollection
         {
             UpdatedRecords = records,
             WaWAssetRanges = references.AssetRanges,
+            WaWExternalReferences = WaWAssetDependencies.Read(references).ExternalReferences,
             WaWVerifiedEndOffset = references.VerifiedEndOffset,
             WaWVerifiedEndBlockOffset = references.VerifiedEndBlockOffset
         };
