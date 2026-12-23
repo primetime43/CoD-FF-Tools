@@ -47,6 +47,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         internal Func<FastFileLib.WaWModelMaterial, Bitmap?>? ResolveTexture { get; set; }
         internal Func<string, Bitmap?>? ResolveNamedTexture { get; set; }
         internal Func<char, Bitmap?>? ResolveButtonGlyph { get; set; }
+        internal Func<WaWFontAtlas?>? ResolvePreviewFont { get; set; }
         internal bool? WaWMultiplayer { get; set; }
         internal Action<ItemDef>? Navigate { get; set; }
         internal Action? GoBack { get; set; }
@@ -337,7 +338,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 LineAlignment = StringAlignment.Center
             };
 
-            var labels = new List<(string Text, RectangleF Bounds, bool Selected)>();
+            var previewFont = ResolvePreviewFont?.Invoke();
+            var labels = new List<(string Text, RectangleF Bounds, bool Selected, WaWFontAtlas? Font)>();
             foreach (var (item, vr, isBackground) in resolved)
             {
                 bool selected = ReferenceEquals(item, SelectedItem);
@@ -399,8 +401,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 {
                     const float lineHeight = 12f;
                     float width = label.Any(IsGlyphCode)
-                        ? MeasureGlyphLabel(label, lineHeight)
-                        : g.MeasureString(label, labelFont).Width;
+                        ? MeasureGlyphLabel(label, lineHeight, previewFont)
+                        : previewFont?.Covers(label) == true ? previewFont.Measure(label, lineHeight).Width
+                            : g.MeasureString(label, labelFont).Width;
                     float height = lineHeight * (1 + label.Count(c => c == '\n'));
                     var rect = item.Window?.RectClient;
                     float anchorWidth = rect is { W: 0 } ? 0 : box.Width;
@@ -420,14 +423,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         _ => (anchorHeight - height) / 2
                     };
                     var textRect = new RectangleF(x, y, width, height);
-                    labels.Add((label, textRect, selected));
+                    labels.Add((label, textRect, selected, previewFont));
                     if (navigable)
                         _navigationHitBoxes.Add((item, RectangleF.Intersect(textRect, window)));
                 }
                 else if (box.Height > 10 && (box.Width > 26 || label.Any(IsGlyphCode)))
                 {
                     var textRect = new RectangleF(box.X + 2, box.Y + (box.Height - 11) / 2, box.Width - 4, 11);
-                    labels.Add((label, textRect, selected));
+                    labels.Add((label, textRect, selected, null));
                 }
             }
 
@@ -445,11 +448,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
             if (!ShowLayoutGuides)
                 g.SetClip(window, CombineMode.Intersect);
             var paintedLabels = new List<RectangleF>();
-            foreach (var (text, textBounds, _) in labels.AsEnumerable().Reverse().OrderByDescending(label => label.Selected))
+            foreach (var (text, textBounds, _, gameFont) in labels.AsEnumerable().Reverse().OrderByDescending(label => label.Selected))
             {
                 if (paintedLabels.Any(rect => rect.IntersectsWith(textBounds)))
                     continue;
-                DrawLabel(text, textBounds);
+                DrawLabel(text, textBounds, gameFont);
                 paintedLabels.Add(textBounds);
             }
             g.Restore(labelState);
@@ -525,7 +528,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 g.Restore(state);
             }
 
-            float MeasureGlyphLabel(string text, float lineHeight)
+            float MeasureGlyphLabel(string text, float lineHeight, WaWFontAtlas? gameFont)
             {
                 float width = 2;
                 int start = 0;
@@ -543,15 +546,20 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 void MeasureRun(string run)
                 {
                     if (run.Length != 0)
-                        width += g.MeasureString(EscapeControls(run), labelFont, PointF.Empty, glyphTextFormat).Width;
+                        width += gameFont?.Covers(run) == true ? gameFont.Measure(run, lineHeight).Width
+                            : g.MeasureString(EscapeControls(run), labelFont, PointF.Empty, glyphTextFormat).Width;
                 }
             }
 
-            void DrawLabel(string text, RectangleF bounds)
+            void DrawLabel(string text, RectangleF bounds, WaWFontAtlas? gameFont)
             {
+                const float gameLineHeight = 12f;
                 if (ResolveButtonGlyph == null || !text.Any(IsGlyphCode))
                 {
-                    g.DrawString(EscapeControls(text), labelFont, labelBrush, bounds, labelFormat);
+                    if (gameFont?.Covers(text) == true)
+                        gameFont.Draw(g, text, bounds.Location, gameLineHeight);
+                    else
+                        g.DrawString(EscapeControls(text), labelFont, labelBrush, bounds, labelFormat);
                     return;
                 }
 
@@ -576,6 +584,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 {
                     if (run.Length == 0 || x >= bounds.Right)
                         return;
+                    if (gameFont?.Covers(run) == true)
+                    {
+                        gameFont.Draw(g, run, new PointF(x, bounds.Y), gameLineHeight);
+                        x += gameFont.Measure(run, gameLineHeight).Width;
+                        return;
+                    }
                     string escaped = EscapeControls(run);
                     g.DrawString(escaped, labelFont, labelBrush,
                         new RectangleF(x, bounds.Y, bounds.Right - x, bounds.Height), glyphTextFormat);

@@ -169,6 +169,7 @@ internal sealed class WaWModelReadContext
     public readonly Dictionary<uint, WaWModel> ModelAliases = new();
     public readonly Dictionary<uint, WaWEffectReference> EffectVisualSlots = new();
     public readonly Dictionary<uint, WaWEffectIdentity> EffectAliases = new();
+    public readonly Dictionary<uint, IReadOnlyList<WaWFontGlyph>> FontGlyphs = new();
     private readonly List<(int Stream, int Offset, WaWModelImage Image)> _streamedImages = new();
     private readonly long[] _streamSizes = new long[2];
     public WaWModelImage? Image { get; set; }
@@ -182,6 +183,7 @@ internal sealed class WaWModelReadContext
     public WaWDestructibleDefinition? Destructible { get; set; }
     public WaWEffect? Effect { get; set; }
     public WaWImpactEffects? ImpactEffects { get; set; }
+    public WaWFont? Font { get; set; }
     public WaWXAnim? Animation { get; set; }
     public WaWWeaponPreviewReferences? WeaponPreview { get; set; }
     public WaWSoundAliasList? Sound { get; set; }

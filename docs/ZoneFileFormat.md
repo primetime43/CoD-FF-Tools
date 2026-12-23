@@ -428,6 +428,14 @@ The **Impact Effects** inspector uses the engine's ordered surface names and sho
 
 The PS3 multiplayer `code_post_gfx_mp.ff` sample contains 519 populated slots and all 519 resolve to named FX in the same FastFile. The single-player `code_post_gfx.ff` sample stores a full table with null pointers.
 
+### WaW PS3 fonts
+
+`font` (type `0x16`) has a big-endian `0x18`-byte temporary header. After the name XString, the header stores the signed pixel height at `+0x04`, glyph count at `+0x08`, main and glow material pointers at `+0x0C` and `+0x10`, and the glyph array pointer at `+0x14`. The material bodies are visited before reading an inline glyph array. The array aligns to four bytes in block 4. A packed glyph pointer can reuse a verified array with enough glyph records.
+
+Each glyph is `0x18` bytes. The first two bytes are the character code. The signed X and Y bearings are at `+0x02` and `+0x03`. Horizontal advance, width, and height are unsigned bytes at `+0x04` through `+0x06`. Four normalized float32 texture coordinates `s0, t0, s1, t1` start at `+0x08`.
+
+Open a row in **Fonts** to inspect its metrics and switch between the main and glow atlases. Select a glyph to mark its atlas rectangle. Enter sample text to render it from the selected atlas and list missing glyphs. In **Menus**, the preview font selector offers fonts with verified glyphs and atlas references from the FastFiles found by the menu dependency search. Choosing a font uses its glyph advances and bearings at the preview's existing text height. Labels containing characters outside the selected font continue to use the system preview font for those text runs. Runtime font selection and glow rendering remain outside the static menu preview.
+
 ### WaW PS3 animations
 
 The `xanim` asset (`0x04`) stores the frame count as a big-endian halfword at `+0x0E`, loop and delta flags at `+0x10/+0x11`, and the frame rate as a float at `+0x2C`. Duration is frame count divided by frame rate.

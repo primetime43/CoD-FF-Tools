@@ -148,6 +148,7 @@ All assets in the zone pool are automatically detected and displayed. The tables
 | image | `0x0A` | `0x09` | `0x08` | View on PS3 / Xbox 360 |
 | col_map_sp | `0x0D` | `0x0C` | `0x0B` | View on PS3 / Xbox 360 |
 | col_map_mp | `0x0E` | `0x0D` | `0x0C` | View on PS3 / Xbox 360 |
+| font | `0x16` | `0x15` | `0x14` | View glyph metrics and atlases on PS3 |
 | menufile | `0x17` | `0x16` | `0x15` | Edit supported fields on PS3 / Xbox 360 / PC |
 | localize | `0x19` | `0x18` | `0x17` | Edit on all four platforms |
 | weapon | `0x1A` | `0x19` | `0x18` | Edit on PS3 / Xbox 360 |

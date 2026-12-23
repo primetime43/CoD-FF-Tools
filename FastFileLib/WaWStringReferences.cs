@@ -31,6 +31,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     }
     public WaWEffect? Effect { get; init; }
     public WaWImpactEffects? ImpactEffects { get; init; }
+    public WaWFont? Font { get; init; }
     public WaWXAnim? Animation { get; init; }
     public WaWWeaponPreview? WeaponPreview { get; init; }
     public string? WeaponDisplayName { get; init; }
@@ -418,6 +419,7 @@ public sealed class WaWStringReferences
                     PhysicsAssets = physicsAssets is { Count: > 0 } ? physicsAssets : null,
                     Effect = type == (uint)CoD5AssetTypePS3.fx ? models?.Effect : null,
                     ImpactEffects = type == (uint)CoD5AssetTypePS3.impactfx ? models?.ImpactEffects : null,
+                    Font = type == (uint)CoD5AssetTypePS3.font ? models?.Font : null,
                     Animation = type == (uint)CoD5AssetTypePS3.xanim ? models?.Animation : null,
                     WeaponPreviewReferences = type == (uint)CoD5AssetTypePS3.weapon ? models?.WeaponPreview : null,
                     Sound = type == (uint)CoD5AssetTypePS3.sound ? models?.Sound : null,
@@ -488,6 +490,19 @@ public sealed class WaWStringReferences
                         Slots = Array.AsReadOnly(row.Slots.Select(slot => ResolveImpactEffect(slot, models)).ToArray())
                     });
                     assetRanges[i] = range with { ImpactEffects = new WaWImpactEffects(Array.AsReadOnly(rows.ToArray())) };
+                }
+                else if (range.Font is { } font && models != null)
+                {
+                    var glyphs = font.Glyphs;
+                    if (glyphs.Count == 0 && models.FontGlyphs.TryGetValue(font.GlyphPointer, out var shared) &&
+                        font.GlyphCount <= shared.Count)
+                        glyphs = Array.AsReadOnly(shared.Take((int)font.GlyphCount).ToArray());
+                    assetRanges[i] = range with { Font = font with
+                    {
+                        Glyphs = glyphs,
+                        Material = ResolveMaterial(font.Material, models),
+                        GlowMaterial = ResolveMaterial(font.GlowMaterial, models)
+                    } };
                 }
                 else if (range.Sound is { DeclaredCount: > 0 } sound && models != null)
                 {

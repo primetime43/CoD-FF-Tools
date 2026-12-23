@@ -5504,6 +5504,11 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.Tag = range;
                             lvi.ToolTipText = "Double-click or press Enter to inspect impact effects.";
                         }
+                        else if (range.Font != null)
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = "Double-click or press Enter to inspect the font.";
+                        }
                         else if (range.Sound != null)
                         {
                             lvi.Tag = range;
@@ -5570,6 +5575,7 @@ namespace Call_of_Duty_FastFile_Editor
                     .OfType<WaWAssetRange>(), GetSoundPreviewSource(zone)) :
                 range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
                     _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone)) :
+                range.Font is { } font ? new WaWFontViewerForm(range, font, zone) :
                 range.Sound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) :
                 range.Destructible is { } destructible ? new WaWDestructibleViewerForm(range, destructible, zone) :
                 range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone) :

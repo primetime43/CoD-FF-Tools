@@ -209,10 +209,10 @@ internal ref partial struct WaWPs3AssetReader
 
         if (_models != null)
             (_physicsAssets ??= []).Add(new WaWPhysicsPreset(preset, PhysicsText(namePointer, nameIndex),
-                unchecked((int)Word(preset + 4)), PhysicsFloat(preset + 8), PhysicsFloat(preset + 0x0C),
-                PhysicsFloat(preset + 0x10), PhysicsFloat(preset + 0x14), PhysicsFloat(preset + 0x18),
-                sound, PhysicsFloat(preset + 0x20), PhysicsFloat(preset + 0x24),
-                Word(preset + 0x28), PhysicsFloat(preset + 0x2C)));
+                unchecked((int)Word(preset + 4)), Single(preset + 8), Single(preset + 0x0C),
+                Single(preset + 0x10), Single(preset + 0x14), Single(preset + 0x18),
+                sound, Single(preset + 0x20), Single(preset + 0x24),
+                Word(preset + 0x28), Single(preset + 0x2C)));
         return true;
     }
 
@@ -271,7 +271,7 @@ internal ref partial struct WaWPs3AssetReader
     private WaWPhysicsText PhysicsText(uint pointer, int index) =>
         new(pointer, pointer == Inline ? ReadModelString(index) : null);
 
-    private float PhysicsFloat(int offset) => BitConverter.UInt32BitsToSingle(Word(offset));
+    private float Single(int offset) => BitConverter.UInt32BitsToSingle(Word(offset));
 
     private bool PackedOrGeometry(int field)
     {
@@ -476,10 +476,43 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool Font() =>
-        Take(0x18, out int header) && XString(Word(header)) &&
-        MaterialPointer(Word(header + 0x0C)) && MaterialPointer(Word(header + 0x10)) &&
-        PackedOrArray(header + 0x14, Word(header + 8), 0x18, 4);
+    private bool Font()
+    {
+        if (!Take(0x18, out int header) || !AssetName(CoD5AssetTypePS3.font, Word(header)) ||
+            !MaterialPointer(Word(header + 0x0C), out var material) ||
+            !MaterialPointer(Word(header + 0x10), out var glowMaterial))
+            return false;
+
+        const int glyphSize = 0x18;
+        uint pointer = Word(header + 0x14);
+        uint count = Word(header + 8);
+        if (pointer == Insert)
+            return false;
+        IReadOnlyList<WaWFontGlyph> glyphs = [];
+        if (pointer == Inline)
+        {
+            int blockStart = (_block + 3) & ~3;
+            if (!Array(count, glyphSize, out int start, out int end))
+                return false;
+
+            if (_models != null)
+            {
+                var entries = new WaWFontGlyph[(int)count];
+                for (int offset = start; offset < end; offset += glyphSize)
+                    entries[(offset - start) / glyphSize] = new WaWFontGlyph(HalfWord(offset),
+                        unchecked((sbyte)_zone[offset + 2]), unchecked((sbyte)_zone[offset + 3]), _zone[offset + 4],
+                        _zone[offset + 5], _zone[offset + 6], Single(offset + 8), Single(offset + 0x0C),
+                        Single(offset + 0x10), Single(offset + 0x14));
+                glyphs = System.Array.AsReadOnly(entries);
+                _models.FontGlyphs[WaWModelReadContext.Block4Pointer(blockStart)] = glyphs;
+            }
+        }
+        if (_models != null)
+            _models.Font = new WaWFont(unchecked((int)Word(header + 4)), count,
+                material with { Pointer = Word(header + 0x0C) }, glowMaterial with { Pointer = Word(header + 0x10) },
+                pointer, glyphs);
+        return true;
+    }
 
     private bool Image()
     {

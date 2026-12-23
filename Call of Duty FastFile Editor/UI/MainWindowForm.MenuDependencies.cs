@@ -15,6 +15,7 @@ public partial class MainWindowForm
     private Button? _menuPreviewBack;
     private Button? _menuPreviewReset;
     private CheckBox? _menuLayoutGuides;
+    private ComboBox? _menuPreviewFont;
     private bool _menuDependenciesSearched;
     private readonly Stack<TreeNode> _menuPreviewHistory = new();
     private TreeNode? _menuPreviewTreeNode;
@@ -32,13 +33,22 @@ public partial class MainWindowForm
         _menuPreviewReset = new Button { Text = "Reset preview", AutoSize = true, Enabled = false };
         _menuPreviewReset.Click += (_, _) => ResetMenuPreviewSettings();
         _menuLayoutGuides = new CheckBox { Text = "Layout guides", AutoSize = true, Anchor = AnchorStyles.Left };
+        _menuPreviewFont = new ComboBox
+        {
+            AccessibleName = "Menu preview font", DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, Visible = false
+        };
+        _menuPreviewFont.SelectedIndexChanged += (_, _) => _menuPreview?.Invalidate();
         _menuDependencyStatus = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
-        _menuDependencyToolbar.Controls.AddRange([_menuPreviewBack, _menuDependencyBrowse, _menuLayoutGuides, _menuPreviewReset, _menuDependencyStatus]);
+        _menuDependencyToolbar.Controls.AddRange([_menuPreviewBack, _menuDependencyBrowse, _menuLayoutGuides,
+            _menuPreviewFont, _menuPreviewReset, _menuDependencyStatus]);
         container.Controls.Add(_menuDependencyToolbar);
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
         _menuPreview.ResolveNamedTexture = name => _menuDependencies?.FindNamedTexture(name);
         _menuPreview.ResolveButtonGlyph = code => _menuDependencies?.FindButtonGlyph(code);
+        _menuPreview.ResolvePreviewFont = () => _menuPreviewFont.SelectedIndex > 0 && _menuPreviewFont.SelectedItem is string name
+            ? _menuDependencies?.FindFont(name)
+            : null;
         _menuPreview.Navigate = ActivatePreviewMenuItem;
         _menuPreview.PreviewSettingsChanged += (_, _) => _menuPreviewReset.Enabled = _menuPreview.HasPreviewOverrides;
         _menuLayoutGuides.CheckedChanged += (_, _) => UpdateMenuDependencyVisibility();
@@ -77,6 +87,7 @@ public partial class MainWindowForm
         _menuDependencySearch = null;
         _menuDependencies?.Dispose();
         _menuDependencies = null;
+        RefreshMenuFontChoices();
         _menuDefinitionSource = null;
         _menuDependenciesSearched = false;
         _menuPreviewTreeNode = null;
@@ -244,6 +255,7 @@ public partial class MainWindowForm
             {
                 _menuDependencySearch = null;
                 _menuDependencyBrowse.Enabled = true;
+                RefreshMenuFontChoices();
                 ItemDef? selected = _menuPreview?.SelectedItem;
                 if (menuFilesTreeView.SelectedNode is { } node)
                     MenuFilesTreeView_AfterSelect(menuFilesTreeView, new TreeViewEventArgs(node));
@@ -252,6 +264,22 @@ public partial class MainWindowForm
                 UpdateMenuDependencyStatus();
             }
         }
+    }
+
+    private void RefreshMenuFontChoices()
+    {
+        if (_menuPreviewFont is not { } fonts)
+            return;
+        string? current = fonts.SelectedItem as string;
+        fonts.BeginUpdate();
+        fonts.Items.Clear();
+        fonts.Items.Add("System preview font");
+        if (_menuDependencies != null)
+            fonts.Items.AddRange(_menuDependencies.FontNames.ToArray());
+        int selected = current == null ? 0 : fonts.Items.IndexOf(current);
+        fonts.SelectedIndex = Math.Max(0, selected);
+        fonts.Visible = fonts.Items.Count > 1;
+        fonts.EndUpdate();
     }
 
     private static bool IsMatchingUiFile(string active, string candidate)

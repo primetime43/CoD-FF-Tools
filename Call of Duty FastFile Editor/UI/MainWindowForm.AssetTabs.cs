@@ -82,6 +82,7 @@ public partial class MainWindowForm
         "com_map" => "Common World",
         "destructibledef" => "Destructibles",
         "fx" => "Effects",
+        "font" => "Fonts",
         "game_map_mp" => "Game World (MP)",
         "game_map_sp" => "Game World (SP)",
         "gfx_map" => "Graphics World",
@@ -272,6 +273,11 @@ public partial class MainWindowForm
             list.Columns.Add("Emitters", 75);
         else if (type == "impactfx")
             list.Columns.Add("Used slots", 85);
+        else if (type == "font")
+        {
+            list.Columns.Add("Pixel height", 85);
+            list.Columns.Add("Glyphs", 75);
+        }
         else if (type == "sound")
             list.Columns.Add("Aliases", 75);
         else if (type == "destructibledef")
@@ -298,6 +304,12 @@ public partial class MainWindowForm
             else if (type == "impactfx")
                 item.SubItems.Add(source.Tag is WaWAssetRange { ImpactEffects: { } table }
                     ? table.Rows.Sum(row => row.Slots.Count(slot => slot.Pointer != 0)).ToString("N0") : "—");
+            else if (type == "font")
+            {
+                var font = source.Tag is WaWAssetRange range ? range.Font : null;
+                item.SubItems.Add(font?.PixelHeight.ToString() ?? "—");
+                item.SubItems.Add(font?.GlyphCount.ToString("N0") ?? "—");
+            }
             else if (type == "sound")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Sound: { } sound } ? sound.DeclaredCount.ToString("N0") : "—");
             else if (type == "destructibledef")

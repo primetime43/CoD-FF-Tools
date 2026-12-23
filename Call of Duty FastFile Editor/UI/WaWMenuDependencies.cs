@@ -16,6 +16,7 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
         public Dictionary<string, MenuDef> Menus { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Text { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, WaWModelMaterial> Materials { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, WaWFont> Fonts { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public Source(string path, byte[] zone, IReadOnlyList<LocalizedEntry>? edits = null)
         {
@@ -32,6 +33,8 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
                         Text.TryAdd(name, text);
                     if (asset.Material is { } material && Image(material) != null)
                         Materials.TryAdd(name.TrimStart(','), material);
+                    if (name[0] != ',' && asset.Font is { Glyphs.Count: > 0 } font && Image(font.Material) != null)
+                        Fonts.TryAdd(name, font);
                 }
                 if (asset.MenuList is not { } menuList)
                     continue;
@@ -60,14 +63,33 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
 
     private readonly List<Source> sources = [];
     private readonly Dictionary<(Source, WaWModelImage), Bitmap?> textures = [];
+    private readonly Dictionary<(Source, WaWFont), WaWFontAtlas?> fontAtlases = [];
     private bool disposed;
     public byte[] ActiveZone { get; } = activeZone;
     public HashSet<string> CheckedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void Add(Source source)
     {
-        if (!disposed && (source.Menus.Count != 0 || source.Text.Count != 0 || source.Materials.Count != 0))
+        if (!disposed && (source.Menus.Count != 0 || source.Text.Count != 0 || source.Materials.Count != 0 || source.Fonts.Count != 0))
             sources.Add(source);
+    }
+
+    public IEnumerable<string> FontNames => sources.SelectMany(source => source.Fonts.Keys)
+        .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase);
+
+    public WaWFontAtlas? FindFont(string name)
+    {
+        foreach (var source in OrderedSources())
+        {
+            if (!source.Fonts.TryGetValue(name, out var font))
+                continue;
+            var key = (source, font);
+            if (!fontAtlases.TryGetValue(key, out var atlas))
+                fontAtlases[key] = atlas = WaWFontAtlas.Load(font, font.Material, source.Zone);
+            if (atlas != null)
+                return atlas;
+        }
+        return null;
     }
 
     public (MenuDef Menu, Source Source)? FindMenu(string name)
@@ -118,7 +140,10 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
         disposed = true;
         foreach (var bitmap in textures.Values)
             bitmap?.Dispose();
+        foreach (var atlas in fontAtlases.Values)
+            atlas?.Dispose();
         textures.Clear();
+        fontAtlases.Clear();
         sources.Clear();
     }
 
