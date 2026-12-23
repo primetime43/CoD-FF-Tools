@@ -23,7 +23,7 @@ public static partial class AssetRecordProcessor
 
         var techniques = WaWTechniqueReferences.Create(references.TechSets.Values.Concat(references.AssetRanges
             .SelectMany(range => range.MaterialDetails ?? []).Select(material => material.TechniqueSet)
-            .OfType<WaWTechSet>()).DistinctBy(set => set.StartOffset));
+            .OfType<WaWTechSet>()).DistinctBy(set => set.StartOffset), references);
         result.WaWTechniques = techniques;
         for (int i = 0; i < references.AssetRanges.Count && i < records.Count; i++)
         {

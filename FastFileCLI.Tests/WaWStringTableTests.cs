@@ -226,7 +226,49 @@ public class WaWStringTableTests
         Assert.Equal(new[] { 44, 52 }, set.ShaderNames.Select(name => name.BlockOffset));
         Assert.Equal(0x5C, set.Techniques[0].Name!.Value.BlockOffset);
         Assert.Equal(0x61, set.EndBlockOffset);
+        var pass = Assert.Single(set.Techniques[0].Passes);
+        var vertexProgram = Assert.IsType<WaWShaderProgram>(pass.VertexProgram);
+        var pixelProgram = Assert.IsType<WaWShaderProgram>(pass.PixelProgram);
+        int vertexStart = header.Length + "set\0"u8.Length + technique.Length;
+        Assert.Equal(vertexStart, vertexProgram.HeaderOffset);
+        Assert.Equal(vertexStart + vertex.Length + "vs\0"u8.Length, vertexProgram.ProgramOffset);
+        Assert.Equal(3u, vertexProgram.ProgramSize);
+        Assert.Equal(5u, pixelProgram.ProgramSize);
+        Assert.Equal(2, pass.Arguments.Count);
+        Assert.Equal(1, pass.Arguments[0].Type);
+        Assert.Equal(System.Numerics.Vector4.Zero, pass.Arguments[0].Literal);
+        Assert.Equal(data.Length - "draw\0"u8.Length - 16, pass.Arguments[0].LiteralOffset);
         Assert.False(WaWTechSetReader.TryReadPs3(data.AsSpan(0, data.Length - 1), 0, 1, out _));
+    }
+
+    [Fact]
+    public void TechSets_ResolveSharedShadersByTypedPassFieldsAndProgramAliases()
+    {
+        var program = new WaWShaderProgram(0x120, 0, null, uint.MaxValue - 1, 4, 0x12C,
+            0x80000011, 0x80000021, null, null);
+        var source = new WaWTechSetPass(0x100, 0, uint.MaxValue - 1, null, 0, null, 0)
+        {
+            BlockOffset = 0x30,
+            VertexProgram = program
+        };
+        var shared = new WaWTechSetPass(0x160, 0, 0x80000035, null, 0, null, 0)
+        {
+            BlockOffset = 0x48
+        };
+        var technique = new WaWTechnique(uint.MaxValue, null, 0, [source, shared], 0, 0x180, 0x28);
+        var set = new WaWTechSet(null, 0, [technique], [], 0, 0x180, 0x60);
+        var references = WaWTechniqueReferences.Create([set]);
+
+        Assert.Equal(program, references.ResolveShader(WaWShaderStage.Vertex, 0x80000011, null));
+        Assert.Equal(program, references.ResolveShader(WaWShaderStage.Vertex, 0x80000035, null));
+        Assert.Equal(program, references.ResolveShader(WaWShaderStage.Vertex, 0x8000004D, null));
+        Assert.Null(references.ResolveShader(WaWShaderStage.Pixel, 0x80000035, null));
+        Assert.Null(references.ResolveShader(WaWShaderStage.Vertex, 0x80000036, null));
+
+        var reference = program with { ProgramPointer = 0x80000021, ProgramOffset = null };
+        Assert.Equal(0x12C, references.ResolveShader(WaWShaderStage.Vertex, uint.MaxValue, reference)?.ProgramOffset);
+        Assert.Null(references.ResolveShader(WaWShaderStage.Vertex, uint.MaxValue,
+            reference with { ProgramSize = 5 })?.ProgramOffset);
     }
 
     [Fact]

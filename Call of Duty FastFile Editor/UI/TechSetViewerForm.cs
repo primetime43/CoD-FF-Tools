@@ -61,6 +61,17 @@ internal sealed class TechSetViewerForm : Form
         passes.Columns[3].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         passes.Columns[4].Width = 80;
         passes.Columns[5].Width = 100;
+        var passTools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        var inspect = new Button { Text = "Inspect Pass…", AutoSize = true, Enabled = false };
+        passTools.Controls.AddRange([inspect, passTitle]);
+        passes.CurrentCellChanged += (_, _) =>
+            inspect.Enabled = passes.CurrentRow?.Tag is TechniquePassInfo { WaWPass: not null };
+        inspect.Click += (_, _) => InspectPass(passes.CurrentCell?.ColumnIndex ?? 0);
+        passes.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0)
+                InspectPass(e.ColumnIndex);
+        };
 
         var split = new SplitContainer
         {
@@ -70,7 +81,7 @@ internal sealed class TechSetViewerForm : Form
             SplitterDistance = 365
         };
         split.Panel1.Controls.Add(slots);
-        split.Panel2.Controls.Add(BuildLayout(passTitle, passes));
+        split.Panel2.Controls.Add(BuildLayout(passTools, passes));
         Controls.Add(BuildLayout(summary, split));
         slots.CurrentCellChanged += (_, _) => DisplayPasses();
         var firstPopulated = slots.Rows.Cast<DataGridViewRow>()
@@ -92,8 +103,23 @@ internal sealed class TechSetViewerForm : Form
             };
             int number = 0;
             foreach (var pass in technique.Passes)
-                passes.Rows.Add(number++, pass.VertexDeclaration, pass.VertexShader, pass.PixelShader,
+            {
+                int passRow = passes.Rows.Add(number++, pass.VertexDeclaration, pass.VertexShader, pass.PixelShader,
                     pass.ArgumentCount, $"0x{pass.Offset:X}");
+                passes.Rows[passRow].Tag = pass;
+            }
+            inspect.Enabled = passes.CurrentRow?.Tag is TechniquePassInfo { WaWPass: not null };
+        }
+
+        void InspectPass(int column)
+        {
+            if (passes.CurrentRow is not { Tag: TechniquePassInfo { WaWPass: { } pass } info } row ||
+                slots.CurrentRow?.Tag is not TechniqueInfo technique)
+                return;
+
+            int initialTab = column switch { 3 => 1, 4 => 2, _ => 0 };
+            using var viewer = new WaWShaderPassViewerForm(technique.Name, row.Index, info, pass, initialTab);
+            viewer.ShowDialog(this);
         }
     }
 

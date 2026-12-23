@@ -111,6 +111,26 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
                     _ => $"0x{pointer:X8}"
                 };
 
+            string DescribeShader(uint pointer, FastFileLib.WaWShaderProgram? program) =>
+                program?.Name is { } name ? ReadName(name) :
+                program is { } resolved && sharedTechniques?.ResolveShaderName(resolved.NamePointer) is { } text
+                    ? text : DescribePointer(pointer);
+
+            TechniquePassInfo CreatePass(FastFileLib.WaWTechSetPass pass)
+            {
+                var vertex = sharedTechniques?.ResolveShader(FastFileLib.WaWShaderStage.Vertex,
+                    pass.VertexShaderPointer, pass.VertexProgram) ?? pass.VertexProgram;
+                var pixel = sharedTechniques?.ResolveShader(FastFileLib.WaWShaderStage.Pixel,
+                    pass.PixelShaderPointer, pass.PixelProgram) ?? pass.PixelProgram;
+                return new TechniquePassInfo(pass.FileOffset, DescribePointer(pass.DeclarationPointer),
+                    DescribeShader(pass.VertexShaderPointer, vertex), DescribeShader(pass.PixelShaderPointer, pixel), pass.ArgumentCount)
+                {
+                    WaWPass = pass,
+                    VertexProgram = vertex,
+                    PixelProgram = pixel
+                };
+            }
+
             var techniques = new TechniqueInfo[set.Techniques.Count];
             for (int slot = 0; slot < techniques.Length; slot++)
             {
@@ -129,10 +149,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
                     PassCount = source.PassCount,
                     StartOffset = source.StartOffset,
                     EndOffset = source.EndOffset,
-                    Passes = source.Passes.Select(pass => new TechniquePassInfo(pass.FileOffset,
-                        DescribePointer(pass.DeclarationPointer),
-                        DescribePointer(pass.VertexShaderPointer, pass.VertexShaderName),
-                        DescribePointer(pass.PixelShaderPointer, pass.PixelShaderName), pass.ArgumentCount)).ToArray()
+                    Passes = source.Passes.Select(CreatePass).ToArray()
                 };
             }
 

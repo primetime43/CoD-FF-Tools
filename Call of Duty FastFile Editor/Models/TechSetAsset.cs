@@ -127,5 +127,10 @@ namespace Call_of_Duty_FastFile_Editor.Models
     }
 
     public sealed record TechniquePassInfo(int Offset, string VertexDeclaration, string VertexShader,
-        string PixelShader, int ArgumentCount);
+        string PixelShader, int ArgumentCount)
+    {
+        public FastFileLib.WaWTechSetPass? WaWPass { get; init; }
+        public FastFileLib.WaWShaderProgram? VertexProgram { get; init; }
+        public FastFileLib.WaWShaderProgram? PixelProgram { get; init; }
+    }
 }

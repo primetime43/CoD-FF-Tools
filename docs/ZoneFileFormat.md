@@ -501,6 +501,12 @@ A leading comma marks a named asset reference. The retail PS3 multiplayer patch'
 
 Each PS3 pass can contain a `0x22`-byte inline vertex declaration, vertex and pixel shader headers with optional microcode, and an array of eight-byte shader arguments. The array precedes any inline vector literals.
 
+The vertex shader header is `0x0C` bytes and the pixel shader header is `0x14` bytes. Both start with the name pointer, program pointer, and bytecode size. The pixel header's remaining words are displayed as raw values. The loader reads the shader name before any inline program bytes. An insertion pointer reserves an aligned alias word in block 4. The shader header and inline program bytes themselves advance the packed file cursor in temporary block 0.
+
+Packed shader pointers resolve against verified same-stage pass fields and insertion aliases. A packed program pointer resolves to recorded inline bytecode when its declared size matches. Each argument record stores a big-endian 16-bit type, 16-bit destination, and 32-bit value. For types 1 and 7 an inline value pointer consumes four float32 values after the argument array.
+
+In **TechSets**, select a rendering pass and click **Inspect Pass…** to see both shader bindings and the argument records. Double-click a shader column to open that shader's page directly. The inspector shows bytecode offsets and sizes for verified payloads, plus unresolved packed pointers where applicable. This covers shaders reached through WaW PS3 TechSets.
+
 Double-click a PS3 TechSet or choose **View slots…** to inspect all 51 slots and the rendering passes for a selected technique. Shared slots show their packed pointer and resolve through the recorded block 4 offset. A comma reference can show its slots when the target definition is present in the zone. The viewer is read-only.
 
 Select a table in **String Tables** to preview it in the tab. Double-click or choose **Open in window** for a separate view. The grid and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.

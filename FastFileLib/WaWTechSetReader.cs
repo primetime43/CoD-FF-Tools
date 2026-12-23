@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 
 namespace FastFileLib;
 
@@ -9,7 +10,17 @@ public readonly record struct WaWTechSetStringReference(uint Pointer, int FileOf
 
 public readonly record struct WaWTechSetPass(int FileOffset, uint DeclarationPointer,
     uint VertexShaderPointer, WaWTechSetString? VertexShaderName,
-    uint PixelShaderPointer, WaWTechSetString? PixelShaderName, int ArgumentCount);
+    uint PixelShaderPointer, WaWTechSetString? PixelShaderName, int ArgumentCount)
+{
+    public WaWShaderProgram? VertexProgram { get; init; }
+    public WaWShaderProgram? PixelProgram { get; init; }
+    public int BlockOffset { get; init; }
+    public uint ArgumentPointer { get; init; }
+    public byte PerPrimitiveCount { get; init; }
+    public byte PerObjectCount { get; init; }
+    public byte StableCount { get; init; }
+    public IReadOnlyList<WaWShaderArgument> Arguments { get; init; } = [];
+}
 
 public readonly record struct WaWTechnique(uint Pointer, WaWTechSetString? Name, ushort Flags,
     IReadOnlyList<WaWTechSetPass> Passes, int StartOffset, int EndOffset, int BlockOffset)
@@ -94,41 +105,66 @@ public static class WaWTechSetReader
                 uint vertexShader = ReadWord(zone, pass + 4);
                 uint pixelShader = ReadWord(zone, pass + 8);
                 if (!TryReadShader(zone, vertexShader, 0x0C, ref cursor, ref blockCursor,
-                        ref shaderNames, ref packedShaderNames, out var vertexName) ||
+                        ref shaderNames, ref packedShaderNames, out var vertexProgram) ||
                     !TryReadShader(zone, pixelShader, 0x14, ref cursor, ref blockCursor,
-                        ref shaderNames, ref packedShaderNames, out var pixelName))
+                        ref shaderNames, ref packedShaderNames, out var pixelProgram))
                     return false;
 
-                int argumentCount = 0;
-                if (ReadWord(zone, pass + 0x14) != 0)
+                uint argumentPointer = ReadWord(zone, pass + 0x14);
+                byte primitiveCount = zone[pass + 0x0C];
+                byte objectCount = zone[pass + 0x0D];
+                byte stableCount = zone[pass + 0x0E];
+                WaWShaderArgument[] arguments = [];
+                if (argumentPointer != 0)
                 {
-                    argumentCount = zone[pass + 0x0C] + zone[pass + 0x0D] + zone[pass + 0x0E];
+                    int argumentCount = primitiveCount + objectCount + stableCount;
                     int argumentStart = cursor;
                     int argumentBytes = argumentCount * 8;
                     if (argumentBytes > zone.Length - cursor)
                         return false;
                     cursor += argumentBytes;
                     blockCursor = Align4(blockCursor) + argumentBytes;
+                    arguments = new WaWShaderArgument[argumentCount];
 
                     for (int arg = argumentStart; arg < argumentStart + argumentBytes; arg += 8)
                     {
                         ushort type = BinaryPrimitives.ReadUInt16BigEndian(zone[arg..]);
-                        if (type is not (1 or 7))
-                            continue;
-                        uint literal = ReadWord(zone, arg + 4);
-                        if (literal == InlineAssetWithAlias)
-                            return false;
-                        if (literal != Inline)
-                            continue;
-                        const int literalSize = 4 * sizeof(float);
-                        if (literalSize > zone.Length - cursor)
-                            return false;
-                        cursor += literalSize;
-                        blockCursor = Align4(blockCursor) + literalSize;
+                        ushort destination = BinaryPrimitives.ReadUInt16BigEndian(zone[(arg + 2)..]);
+                        uint value = ReadWord(zone, arg + 4);
+                        int? literalOffset = null;
+                        Vector4? literal = null;
+                        if (type is 1 or 7)
+                        {
+                            if (value == InlineAssetWithAlias)
+                                return false;
+                            if (value == Inline)
+                            {
+                                const int literalSize = 4 * sizeof(float);
+                                if (literalSize > zone.Length - cursor)
+                                    return false;
+                                literalOffset = cursor;
+                                literal = new Vector4(ReadFloat(zone, cursor), ReadFloat(zone, cursor + 4),
+                                    ReadFloat(zone, cursor + 8), ReadFloat(zone, cursor + 12));
+                                cursor += literalSize;
+                                blockCursor = Align4(blockCursor) + literalSize;
+                            }
+                        }
+                        arguments[(arg - argumentStart) / 8] = new WaWShaderArgument(arg, type, destination, value,
+                            literalOffset, literal);
                     }
                 }
                 passes[(pass - passStart) / PassSize] = new WaWTechSetPass(pass, declaration,
-                    vertexShader, vertexName, pixelShader, pixelName, argumentCount);
+                    vertexShader, vertexProgram?.Name, pixelShader, pixelProgram?.Name, arguments.Length)
+                {
+                    VertexProgram = vertexProgram,
+                    PixelProgram = pixelProgram,
+                    BlockOffset = techniqueBlockOffset + pass - start,
+                    ArgumentPointer = argumentPointer,
+                    PerPrimitiveCount = primitiveCount,
+                    PerObjectCount = objectCount,
+                    StableCount = stableCount,
+                    Arguments = Array.AsReadOnly(arguments)
+                };
             }
 
             if (!TryReadString(zone, ReadWord(zone, start), ref cursor, ref blockCursor, out var techniqueName))
@@ -149,35 +185,49 @@ public static class WaWTechSetReader
     // Names and the insertion slots for -2 pointers are stored in block 4.
     private static bool TryReadShader(ReadOnlySpan<byte> zone, uint pointer, int headerSize, ref int cursor,
         ref int blockCursor, ref List<WaWTechSetString>? shaderNames,
-        ref List<WaWTechSetStringReference>? packedShaderNames, out WaWTechSetString? text)
+        ref List<WaWTechSetStringReference>? packedShaderNames, out WaWShaderProgram? shader)
     {
-        text = null;
+        shader = null;
         if (pointer < InlineAssetWithAlias)
             return true;
         if (headerSize > zone.Length - cursor)
             return false;
-        if (pointer == InlineAssetWithAlias)
-            blockCursor = Align4(blockCursor) + sizeof(uint);
+        uint? shaderAlias = ReserveAlias(pointer, ref blockCursor);
 
         int nameField = cursor;
         uint name = ReadWord(zone, nameField);
         uint program = ReadWord(zone, cursor + 4);
         uint programSize = ReadWord(zone, cursor + 8);
+        uint? word0C = headerSize == 0x14 ? ReadWord(zone, cursor + 0x0C) : null;
+        uint? word10 = headerSize == 0x14 ? ReadWord(zone, cursor + 0x10) : null;
         cursor += headerSize;
-        if (!TryReadString(zone, name, ref cursor, ref blockCursor, out text))
+        if (!TryReadString(zone, name, ref cursor, ref blockCursor, out var text))
             return false;
         if (text is { } inlineName)
             (shaderNames ??= []).Add(inlineName);
         else if (name != 0)
             (packedShaderNames ??= []).Add(new WaWTechSetStringReference(name, nameField));
-        if (program < InlineAssetWithAlias)
-            return true;
-        if (program == InlineAssetWithAlias)
-            blockCursor = Align4(blockCursor) + sizeof(uint);
-        if (programSize > zone.Length - cursor)
-            return false;
-        cursor += (int)programSize;
+        uint? programAlias = ReserveAlias(program, ref blockCursor);
+        int? programOffset = null;
+        if (program >= InlineAssetWithAlias)
+        {
+            if (programSize > zone.Length - cursor)
+                return false;
+            programOffset = cursor;
+            cursor += (int)programSize;
+        }
+        shader = new WaWShaderProgram(nameField, name, text, program, programSize, programOffset, shaderAlias,
+            programAlias, word0C, word10);
         return true;
+    }
+
+    private static uint? ReserveAlias(uint pointer, ref int blockCursor)
+    {
+        if (pointer != InlineAssetWithAlias)
+            return null;
+        int offset = Align4(blockCursor);
+        blockCursor = offset + sizeof(uint);
+        return WaWModelReadContext.Block4Pointer(offset);
     }
 
     private static bool TryReadString(ReadOnlySpan<byte> zone, uint pointer, ref int cursor, ref int blockCursor,
@@ -199,4 +249,7 @@ public static class WaWTechSetReader
 
     private static uint ReadWord(ReadOnlySpan<byte> zone, int offset) =>
         BinaryPrimitives.ReadUInt32BigEndian(zone[offset..]);
+
+    private static float ReadFloat(ReadOnlySpan<byte> zone, int offset) =>
+        BinaryPrimitives.ReadSingleBigEndian(zone[offset..]);
 }
