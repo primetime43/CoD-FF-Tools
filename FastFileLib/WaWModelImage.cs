@@ -159,6 +159,9 @@ public sealed class WaWModelTexture
 {
     private readonly Mip[] _mips;
     private readonly Vector2 _size;
+    public int Width => _mips[0].Width;
+    public int Height => _mips[0].Height;
+    public ReadOnlyMemory<int> Pixels => _mips[0].Pixels;
 
     internal WaWModelTexture(int width, int height, int[] pixels)
     {
@@ -202,6 +205,10 @@ public sealed class WaWModelTexture
 
     public readonly struct Mip(int width, int height, int[] pixels)
     {
+        internal int Width => width;
+        internal int Height => height;
+        internal ReadOnlyMemory<int> Pixels => pixels;
+
         public int Sample(Vector2 uv)
         {
             int x = Math.Min(width - 1, (int)((uv.X - MathF.Floor(uv.X)) * width));

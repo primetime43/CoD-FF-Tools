@@ -30,6 +30,13 @@ internal sealed class WaWXAnimPlayback : UserControl
             DropDownStyle = ComboBoxStyle.DropDownList, Width = 218, AccessibleName = "Compatible XModel"
         };
         var browse = new Button { Text = "Add Model File…", AutoSize = true };
+        var export = new Button { Text = "Export GLB…", AutoSize = true, Enabled = false };
+        var exportTip = new ToolTip();
+        exportTip.SetToolTip(export, "Export the assembled model and animation. Root motion follows the preview setting.");
+        Disposed += (_, _) => exportTip.Dispose();
+        WaWXAnimRig? exportRig = null;
+        WaWXAnimMesh? exportMesh = null;
+        bool exporting = false;
         var direction = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 104, AccessibleName = "Preview view" };
         direction.Items.AddRange(["Isometric", "Front (XZ)", "Side (YZ)", "Top (XY)"]);
         direction.SelectedIndex = 0;
@@ -48,7 +55,7 @@ internal sealed class WaWXAnimPlayback : UserControl
             AccessibleName = "Held weapon", Visible = false
         };
         var status = new Label { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6) };
-        toolbar.Controls.AddRange([play, models, browse, direction, root, follow, bones, held, otherModels]);
+        toolbar.Controls.AddRange([play, models, browse, export, direction, root, follow, bones, held, otherModels]);
         Controls.Add(view);
         Controls.Add(toolbar);
         Controls.Add(status);
@@ -106,6 +113,42 @@ internal sealed class WaWXAnimPlayback : UserControl
         {
             if (!updatingChoices)
                 UpdatePreview(updateWeapons: false);
+        };
+        export.Click += async (_, _) =>
+        {
+            if (exportMesh is not { } mesh || exportRig is not { } rig || exporting)
+                return;
+            using var dialog = new SaveFileDialog
+            {
+                Title = "Export Animated glTF", Filter = "Binary glTF (*.glb)|*.glb", DefaultExt = "glb",
+                FileName = $"{string.Concat(clipName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c))}.glb"
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            StopPlayback();
+            bool bakeRootMotion = root.Checked;
+            string path = dialog.FileName;
+            exporting = true;
+            UpdatePlaybackAvailability();
+            try
+            {
+                await Task.Run(() => mesh.ExportGlb(path, clipName, animation, pose, rig, bakeRootMotion));
+                if (!IsDisposed)
+                    status.Text = $"Exported {Path.GetFileName(path)}";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+                InvalidOperationException or System.Runtime.InteropServices.ExternalException)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show(this, ex.Message, "GLB export failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                exporting = false;
+                if (!IsDisposed)
+                    UpdatePlaybackAvailability();
+            }
         };
         direction.SelectedIndexChanged += (_, _) => view.SetView(direction.SelectedIndex);
         root.CheckedChanged += (_, _) =>
@@ -224,6 +267,7 @@ internal sealed class WaWXAnimPlayback : UserControl
             bool hasModel = models.SelectedItem is ModelChoice;
             follow.Enabled = hasModel && root.Checked;
             play.Enabled = slider.Enabled && animation.Duration > 0 && (hasModel || root.Checked);
+            export.Enabled = !exporting && exportMesh != null && animation.Duration.HasValue;
             if (!play.Enabled)
                 StopPlayback();
         }
@@ -296,6 +340,8 @@ internal sealed class WaWXAnimPlayback : UserControl
                 ? (Rig: (WaWXAnimRig?)null, Mesh: (WaWXAnimMesh?)null)
                 : assembly.Build(primary, choice.Rig, held.SelectedItem as WaWXAnimAssembly.Model);
             view.SetRig(result.Rig, result.Mesh);
+            exportRig = result.Rig;
+            exportMesh = result.Mesh;
             bones.Enabled = result.Mesh != null;
             UpdatePlaybackAvailability();
             if (choice == null || result.Rig == null)
