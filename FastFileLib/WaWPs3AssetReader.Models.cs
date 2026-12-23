@@ -279,12 +279,12 @@ internal ref partial struct WaWPs3AssetReader
         int aliasOffset = (_block + 3) & ~3;
         int start = _file;
         int firstString = _strings.Count;
-        if (!ReserveAlias(pointer) || !Material(out var colorImage))
+        if (!ReserveAlias(pointer) || !Material(out var colorImage, out var previewImage))
             return false;
         if (_models != null)
         {
             string? name = Word(start) == Inline && _strings.Count > firstString ? ReadModelString(firstString) : null;
-            binding = new WaWModelMaterial(pointer, name, colorImage);
+            binding = new WaWModelMaterial(pointer, name, colorImage) { NamePointer = Word(start), PreviewImage = previewImage };
             if (pointer == Insert)
                 _models.Materials[WaWModelReadContext.Block4Pointer(aliasOffset)] = binding;
         }
@@ -293,15 +293,19 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Material()
     {
-        bool read = Material(out var colorImage);
+        bool read = Material(out var colorImage, out var previewImage);
         if (_models != null)
+        {
             _models.MaterialColorImage = colorImage;
+            _models.MaterialPreviewImage = previewImage;
+        }
         return read;
     }
 
-    private bool Material(out WaWModelImage? colorImage)
+    private bool Material(out WaWModelImage? colorImage, out WaWModelImage? previewImage)
     {
         colorImage = null;
+        previewImage = null;
         if (!Take(0xD0, out int header) || !XString(Word(header)) ||
             !MaterialTechSet(Word(header + 0xBC)))
             return false;
@@ -331,6 +335,8 @@ internal ref partial struct WaWPs3AssetReader
                     _models.Images[WaWModelReadContext.Block4Pointer(blockStart + texture - textures + 0x0C)] = image;
                     if (semantic == 2)
                         colorImage ??= image;
+                    if (end - textures == textureSize)
+                        previewImage = image;
                 }
             }
         }

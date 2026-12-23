@@ -30,28 +30,9 @@ internal sealed class WaWXAnimModelSource
     {
         try
         {
-            byte[] zone;
-            if (System.IO.Path.GetExtension(path).Equals(".zone", StringComparison.OrdinalIgnoreCase))
-            {
-                zone = File.ReadAllBytes(path);
-            }
-            else
-            {
-                var file = FastFileInfo.FromFile(path);
-                if (file.GameVersion != GameVersion.WaW || file.Platform != "PS3")
-                    return (null, "Choose a World at War PS3 FastFile.");
-                string temporary = System.IO.Path.GetTempFileName();
-                try
-                {
-                    if (!FastFileProcessor.TryDecompress(path, temporary, out _, out string? error))
-                        return (null, error ?? "Could not decompress the FastFile.");
-                    zone = File.ReadAllBytes(temporary);
-                }
-                finally
-                {
-                    File.Delete(temporary);
-                }
-            }
+            var (zone, error) = WaWDependencyFiles.TryReadPs3Zone(path);
+            if (zone == null)
+                return (null, error);
             var ranges = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges;
             return (new WaWXAnimModelSource(path, zone, ranges), null);
         }

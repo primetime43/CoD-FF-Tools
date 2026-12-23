@@ -232,6 +232,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public float[] OutlineColor { get; set; }   // vec4_t
         public float[] DisableColor { get; set; }   // vec4_t
         public string BackgroundMaterial { get; set; } // pointer to Material
+        internal FastFileLib.WaWModelMaterial WaWBackground { get; set; }
 
         // Size varies between PC (0xA4) and console versions
         public const int PCSize = 0xA4;

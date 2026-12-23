@@ -130,7 +130,7 @@ public class WaWStringTableTests
         byte[] reference = [0x80, 0, 0, 0x11, 0xFF, 0xFF, 0xFF, 0xFF, .. "SECOND_KEY\0"u8];
         byte[] zone = [.. prefix, .. owner, .. reference];
 
-        var map = WaWStringReferences.Create(zone, isXbox360, [], prefix.Length + owner.Length);
+        var map = WaWStringReferences.Create(zone, isXbox360, [], prefix.Length + owner.Length, collectAssetRanges: true);
 
         Assert.True(map.TryResolve(0x80000011, out int offset, out var bytes));
         Assert.Equal(0x4C, offset);
@@ -138,6 +138,8 @@ public class WaWStringTableTests
         Assert.False(map.TryResolve(0x80000012, out _, out _));
         Assert.False(map.TryResolve(0, out _, out _));
         Assert.False(map.TryResolve(uint.MaxValue, out _, out _));
+        if (!isXbox360)
+            Assert.All(map.AssetRanges, asset => Assert.Equal("shared text", map.ReadPs3LocalizedText(asset)));
     }
 
     [Fact]
@@ -379,13 +381,20 @@ public class WaWStringTableTests
         WriteWord(slots, 4, 0x80000011);
         var menu = new byte[0x138];
         WriteWord(menu, 0, uint.MaxValue);
-        WriteWord(menu, 0xB0, 1);
+        WriteWord(menu, 0xB0, 2);
         WriteWord(menu, 0x134, uint.MaxValue);
-        byte[] itemPointer = [0xFF, 0xFF, 0xFF, 0xFF];
+        var itemPointers = new byte[8];
+        WriteWord(itemPointers, 0, uint.MaxValue);
+        WriteWord(itemPointers, 4, uint.MaxValue);
         var item = new byte[0x1D8];
+        WriteWord(item, 0xA4, uint.MaxValue);
         WriteWord(item, 0x134, uint.MaxValue);
+        var material = new byte[0xD0];
+        WriteWord(material, 0, uint.MaxValue);
+        var secondItem = new byte[0x1D8];
+        WriteWord(secondItem, 0xA4, 0x800000D1); // Block 4 item start + background field + packed pointer bias.
         byte[] zone = [.. prefix, .. menuList, .. "list\0"u8, .. slots, .. menu, .. "menu\0"u8,
-            .. itemPointer, .. item, .. "Button text\0"u8];
+            .. itemPointers, .. item, .. material, .. "menu_background\0"u8, .. "Button text\0"u8, .. secondItem];
 
         var references = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
         var parsed = Assert.Single(references.AssetRanges).MenuList!;
@@ -394,9 +403,11 @@ public class WaWStringTableTests
         Assert.Same(first, parsed.Slots[1].Menu);
         Assert.Null(parsed.Slots[2].Menu);
         Assert.Equal("menu", references.ReadMenuText(first.Name));
-        var parsedItem = Assert.Single(first.Items);
-        Assert.Equal(prefix.Length + menuList.Length + 5 + slots.Length + menu.Length + 5 + itemPointer.Length, parsedItem.Offset);
+        Assert.Equal(2, first.Items.Count);
+        var parsedItem = first.Items[0];
+        Assert.Equal(prefix.Length + menuList.Length + 5 + slots.Length + menu.Length + 5 + itemPointers.Length, parsedItem.Offset);
         Assert.Equal("Button text", references.ReadMenuText(parsedItem.Text));
+        Assert.All(first.Items, item => Assert.Equal("menu_background", item.Background.Name));
         Assert.Equal(zone.Length, first.EndOffset);
         Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
     }

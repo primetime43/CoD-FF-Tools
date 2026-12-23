@@ -69,7 +69,11 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
     }
 }
 
-public readonly record struct WaWModelMaterial(uint Pointer, string? Name, WaWModelImage? ColorImage = null);
+public readonly record struct WaWModelMaterial(uint Pointer, string? Name, WaWModelImage? ColorImage = null)
+{
+    internal uint NamePointer { get; init; }
+    public WaWModelImage? PreviewImage { get; init; }
+}
 public readonly record struct WaWModelLod(int Index, float Distance, int FirstSurface, int SurfaceCount);
 public readonly record struct WaWModelBone(int Index, int? Parent, ushort? ScriptStringId, string? Name, Vector3? Position)
 {
@@ -168,6 +172,7 @@ internal sealed class WaWModelReadContext
     private readonly long[] _streamSizes = new long[2];
     public WaWModelImage? Image { get; set; }
     public WaWModelImage? MaterialColorImage { get; set; }
+    public WaWModelImage? MaterialPreviewImage { get; set; }
     public WaWModel? Model { get; set; }
     public WaWGraphicsWorld? GraphicsWorld { get; set; }
     public WaWNavigationGraph? Navigation { get; set; }

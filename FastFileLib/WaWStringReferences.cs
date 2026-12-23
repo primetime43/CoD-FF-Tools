@@ -10,6 +10,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWCollisionMap? CollisionMap { get; init; }
     public WaWMapEntities? MapEntities { get; init; }
     public WaWModel? Model { get; init; }
+    public WaWModelMaterial? Material { get; init; }
     public WaWGraphicsWorld? GraphicsWorld { get; init; }
     public WaWNavigationGraph? Navigation { get; init; }
     public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
@@ -121,6 +122,20 @@ public sealed class WaWStringReferences
             text.InlineOffset <= _zone.Length - text.InlineLength)
             return Encoding.Latin1.GetString(_zone, text.InlineOffset, text.InlineLength);
         return TryResolve(text.Pointer, out _, out var bytes) ? Encoding.Latin1.GetString(bytes.Span) : null;
+    }
+
+    public string? ReadPs3LocalizedText(WaWAssetRange asset)
+    {
+        if (asset.TypeId != (uint)CoD5AssetTypePS3.localize || asset.StartOffset < 0 ||
+            asset.EndOffset > _zone.Length || asset.EndOffset - asset.StartOffset < 8)
+            return null;
+        uint pointer = ReadWord(_zone, asset.StartOffset);
+        if (pointer != InlinePointer)
+            return TryResolve(pointer, out _, out var data) ? Encoding.Latin1.GetString(data.Span) : null;
+        int textStart = asset.StartOffset + 8;
+        int end = ReadStringEnd(_zone, textStart);
+        return end > textStart && end <= asset.EndOffset
+            ? Encoding.Latin1.GetString(_zone, textStart, end - textStart - 1) : null;
     }
 
     public static IReadOnlyList<WaWStringTable> Resolve(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables)
@@ -338,7 +353,8 @@ public sealed class WaWStringReferences
                         string? materialName = assetName;
                         if (materialName == null && TryGetStringLocation(strings, namePointer, out var name))
                             materialName = Encoding.Latin1.GetString(zone, name.Offset, name.Length);
-                        models.Materials[slot] = new WaWModelMaterial(slot, materialName, models.MaterialColorImage);
+                        models.Materials[slot] = new WaWModelMaterial(slot, materialName, models.MaterialColorImage)
+                            { PreviewImage = models.MaterialPreviewImage };
                     }
                     else if (type == (uint)CoD5AssetTypePS3.image && models.Image != null)
                     {
@@ -353,6 +369,9 @@ public sealed class WaWStringReferences
                 {
                     Name = assetName, MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
                     Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,
+                    Material = type == (uint)CoD5AssetTypePS3.material && models != null
+                        ? new WaWModelMaterial(namePointer, assetName, models.MaterialColorImage)
+                            { PreviewImage = models.MaterialPreviewImage } : null,
                     GraphicsWorld = type == (uint)CoD5AssetTypePS3.gfx_map ? models?.GraphicsWorld : null,
                     Navigation = type is (uint)CoD5AssetTypePS3.game_map_sp or (uint)CoD5AssetTypePS3.game_map_mp
                         ? models?.Navigation : null,
@@ -384,12 +403,19 @@ public sealed class WaWStringReferences
         }
         if (assetRanges != null)
         {
-            ResolveMenuSlots(assetRanges);
             ResolveCollisionMapEntities(assetRanges);
             for (int i = 0; i < assetRanges.Count; i++)
             {
                 var range = assetRanges[i];
-                if (range.PrimaryLights is { } lights)
+                if (range.MenuList is { } menuList && models != null)
+                {
+                    assetRanges[i] = range with
+                    {
+                        MenuList = menuList with { Slots = Array.AsReadOnly(menuList.Slots.Select(slot =>
+                            slot.Menu is { } menu ? slot with { Menu = ResolveMenuMaterials(menu, models) } : slot).ToArray()) }
+                    };
+                }
+                else if (range.PrimaryLights is { } lights)
                 {
                     var resolved = lights.Select(light => light.DefinitionName == null &&
                         TryGetStringLocation(strings, light.DefinitionNamePointer, out var location)
@@ -454,8 +480,26 @@ public sealed class WaWStringReferences
                     };
                 }
             }
+            ResolveMenuSlots(assetRanges);
         }
         return strings;
+
+        WaWMenu ResolveMenuMaterials(WaWMenu menu, WaWModelReadContext context) => menu with
+        {
+            Background = ResolveMaterial(menu.Background, context),
+            Items = Array.AsReadOnly(menu.Items.Select(item => item with
+            {
+                Background = ResolveMaterial(item.Background, context)
+            }).ToArray())
+        };
+
+        WaWModelMaterial ResolveMaterial(WaWModelMaterial binding, WaWModelReadContext context)
+        {
+            if (binding.Pointer == 0)
+                return binding;
+            var resolved = context.Materials.GetValueOrDefault(binding.Pointer, binding);
+            return resolved with { Pointer = binding.Pointer, Name = resolved.Name ?? ReadMappedString(resolved.NamePointer) };
+        }
 
         static IReadOnlyList<string> Names(IEnumerable<string?> values) => Array.AsReadOnly(values.OfType<string>()
             .Select(name => name.TrimStart(',')).Where(name => name.Length != 0)

@@ -2285,6 +2285,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void PopulateMenuFiles()
         {
+            ResetMenuDependencies();
             // Check if we have any parsed MenuList assets
             bool hasMenuLists = _menuLists != null && _menuLists.Count > 0;
 
@@ -2365,6 +2366,8 @@ namespace Call_of_Duty_FastFile_Editor
                 if (_selectedMenuDef == null && _selectedMenuList == null)
                     MenuFilesTreeView_AfterSelect(menuFilesTreeView, new TreeViewEventArgs(selected));
             }
+            if (mainTabControl.SelectedTab == menuFilesTabPage)
+                _ = SearchMenuDependencies();
         }
 
         /// <summary>
@@ -2389,6 +2392,7 @@ namespace Call_of_Duty_FastFile_Editor
             _menuPreview = new UI.MenuPreviewControl { Dock = DockStyle.Fill };
             _menuPreview.SelectionChanged += MenuPreview_SelectionChanged;
             rightSplit.Panel1.Controls.Add(_menuPreview);
+            BuildMenuDependencyControls(rightSplit.Panel1);
 
             _menuPropsGrid = new DataGridView
             {
@@ -2444,6 +2448,7 @@ namespace Call_of_Duty_FastFile_Editor
             rightSplit.SizeChanged += SetSplit;
 
             _menuPreviewUiBuilt = true;
+            UpdateMenuDependencyVisibility();
         }
 
         private void MenuFilesTreeView_AfterSelect(object? sender, TreeViewEventArgs e)
@@ -2461,7 +2466,14 @@ namespace Call_of_Duty_FastFile_Editor
                         .FirstOrDefault(candidate => candidate.ReferenceTarget == null &&
                             string.Equals(candidate.Name, target, StringComparison.OrdinalIgnoreCase))
                     : menu;
-                _menuPreview.ShowMenu(definition, definition == null ? "The referenced menu definition is outside this FastFile." : null);
+                _menuDefinitionSource = _menuDependencies?.ActiveSource;
+                if (menu.ReferenceTarget is { } name && _menuDependencies?.FindMenu(name) is { } external)
+                {
+                    definition = ReferenceEquals(external.Source.Zone, _menuDependencies.ActiveZone) && definition != null
+                        ? definition : external.Menu;
+                    _menuDefinitionSource = external.Source;
+                }
+                _menuPreview.ShowMenu(definition, definition == null ? $"Missing menu definition: {menu.ReferenceTarget}" : null);
                 PopulateMenuItemSelector(definition);
                 PopulateMenuProps(menu);
 
@@ -2469,12 +2481,15 @@ namespace Call_of_Duty_FastFile_Editor
                 selectedItemStatusLabel.Visible = true;
                 selectedFileMaxSizeStatusLabel.Text = definition == null ? "" : $"Items: {definition.ItemCount}";
                 selectedFileMaxSizeStatusLabel.Visible = definition != null;
+                UpdateMenuDependencyStatus();
             }
             else if (e.Node?.Tag is MenuList menuList)
             {
                 _selectedMenuList = menuList;
                 _selectedMenuDef = null;
                 _menuPreview.Menu = null;
+                _menuDefinitionSource = null;
+                UpdateMenuDependencyStatus();
                 PopulateMenuItemSelector(null);
 
                 _menuPropsGrid!.Rows.Clear();
@@ -2501,6 +2516,8 @@ namespace Call_of_Duty_FastFile_Editor
                 _selectedMenuList = null;
                 _selectedMenuDef = null;
                 _menuPreview.Menu = null;
+                _menuDefinitionSource = null;
+                UpdateMenuDependencyStatus();
                 PopulateMenuItemSelector(null);
                 _menuPropsGrid?.Rows.Clear();
             }
@@ -2533,7 +2550,7 @@ namespace Call_of_Duty_FastFile_Editor
             {
                 var item = menu.Items[i];
                 string name = !string.IsNullOrEmpty(item.Window?.Name) ? item.Window.Name
-                    : !string.IsNullOrEmpty(item.Text) ? item.Text : ((ItemType)item.Type).ToString();
+                    : !string.IsNullOrEmpty(item.Text) ? _menuPreview?.DisplayText(item.Text) ?? item.Text : ((ItemType)item.Type).ToString();
                 _menuItemSelector.Items.Add($"{(item.SlotIndex ?? i) + 1}. {name}");
             }
             _menuItemSelector.SelectedIndex = 0;
@@ -2559,7 +2576,9 @@ namespace Call_of_Duty_FastFile_Editor
             {
                 AddPropRow("Name", target);
                 AddPropRow("Entry", "Named menu reference");
-                AddPropRow("Definition", _menuPreview?.Menu == null ? "Outside this FastFile" : $"Zone offset 0x{_menuPreview.Menu.StartOffset:X}");
+                AddPropRow("Definition", _menuPreview?.Menu == null ? $"Missing {target}" : $"Zone offset 0x{_menuPreview.Menu.StartOffset:X}");
+                if (_menuDefinitionSource is { } source)
+                    AddPropRow("Source FastFile", Path.GetFileName(source.Path));
                 AddPropRow("Reference offset", $"0x{menu.StartOffset:X}");
                 return;
             }
@@ -2568,6 +2587,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (menu.ItemCount != menu.Items.Count)
                 AddPropRow("Items available", menu.Items.Count.ToString());
             AddPropRow("Zone offset", $"0x{menu.StartOffset:X}");
+            AddMenuMaterialProperty(menu.Window);
             if (_selectedMenuList?.HasVerifiedRanges == true)
                 AddPropRow("Zone end", $"0x{menu.EndOffset:X} (exclusive)");
 
@@ -2642,7 +2662,16 @@ namespace Call_of_Duty_FastFile_Editor
             AddPropRow("Item type", typeName);
             if (item.StartOffset is int offset) AddPropRow("Zone offset", $"0x{offset:X}");
             if (!string.IsNullOrEmpty(item.Window?.Name)) AddPropRow("name", item.Window!.Name);
-            if (!string.IsNullOrEmpty(item.Text)) AddPropRow("text", item.Text);
+            if (!string.IsNullOrEmpty(item.Text))
+            {
+                string display = _menuPreview?.DisplayText(item.Text) ?? item.Text;
+                AddPropRow("text", display);
+                if (!string.Equals(display, item.Text, StringComparison.Ordinal))
+                    AddPropRow("Localization key", item.Text);
+                else if (_menuDependencies != null && item.Text.StartsWith('@'))
+                    AddPropRow("Localization", $"Missing {item.Text}");
+            }
+            AddMenuMaterialProperty(item.Window);
             if (!string.IsNullOrEmpty(item.Dvar)) AddPropRow("dvar", item.Dvar);
             if (!string.IsNullOrEmpty(item.DvarTest)) AddPropRow("dvarTest", item.DvarTest);
             if (!string.IsNullOrEmpty(item.EnableDvar)) AddPropRow("enableDvar", item.EnableDvar);

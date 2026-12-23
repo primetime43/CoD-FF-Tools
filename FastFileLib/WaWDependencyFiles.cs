@@ -21,6 +21,33 @@ public static class WaWDependencyFiles
         return name is "patch" or "patch_mp" || name == FastFileName(active) + "_patch";
     }
 
+    public static (byte[]? Zone, string? Error) TryReadPs3Zone(string path)
+    {
+        try
+        {
+            if (Path.GetExtension(path).Equals(".zone", StringComparison.OrdinalIgnoreCase))
+                return (File.ReadAllBytes(path), null);
+            var format = FastFileInfo.FromFile(path);
+            if (format.GameVersion != GameVersion.WaW || format.Platform != "PS3")
+                return (null, "Choose a World at War PS3 FastFile.");
+            string temporary = Path.GetTempFileName();
+            try
+            {
+                return FastFileProcessor.TryDecompress(path, temporary, out _, out string? error)
+                    ? (File.ReadAllBytes(temporary), null)
+                    : (null, error ?? "Could not decompress the FastFile.");
+            }
+            finally
+            {
+                File.Delete(temporary);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            return (null, ex.Message);
+        }
+    }
+
     public static string[] Find(string active, IReadOnlyList<string> recent, IReadOnlyList<string> folders,
         CancellationToken cancellationToken = default, bool includeNearby = true)
     {

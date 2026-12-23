@@ -175,7 +175,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool Menu(out WaWMenu? menu)
     {
         menu = null;
-        if (!Take(0x138, out int header) || !Window(header, out var name) ||
+        if (!Take(0x138, out int header) || !Window(header, out var name, out var background) ||
             !Strings(header, [0xA8, 0xDC, 0xE0, 0xE4, 0xE8]) ||
             !KeyHandlers(Word(header + 0xEC)) || !Statement(header + 0xF0) ||
             !Strings(header, [0xF8, 0xFC]) ||
@@ -192,17 +192,25 @@ internal ref partial struct WaWPs3AssetReader
                     return false;
         }
         if (items != null)
-            menu = new WaWMenu(header, _file, name, items.AsReadOnly());
+            menu = new WaWMenu(header, _file, name, items.AsReadOnly()) { Background = background };
         return true;
     }
 
-    private bool Window(int header, out WaWMenuText name) =>
-        MenuText(Word(header), out name) && XString(Word(header + 0x34)) &&
-        MaterialPointer(Word(header + 0xA4));
+    private bool Window(int header, out WaWMenuText name, out WaWModelMaterial background)
+    {
+        background = default;
+        uint pointer = Word(header + 0xA4);
+        if (!MenuText(Word(header), out name) || !XString(Word(header + 0x34)) ||
+            !MaterialPointer(pointer, out background))
+            return false;
+        background = background with { Pointer = pointer };
+        return true;
+    }
 
     private bool MenuItem(int slot, List<WaWMenuItem>? items)
     {
-        if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header, out var name) ||
+        int blockStart = (_block + 3) & ~3;
+        if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header, out var name, out var background) ||
             !MenuText(Word(header + 0x134), out var text) ||
             !Strings(header, [0x140, 0x144, 0x148, 0x14C, 0x150, 0x154, 0x158,
                 0x15C, 0x160, 0x164, 0x168]) ||
@@ -213,7 +221,10 @@ internal ref partial struct WaWPs3AssetReader
         for (int field = 0x198; field <= 0x1D0; field += 8)
             if (!Statement(header + field))
                 return false;
-        items?.Add(new WaWMenuItem(slot, header, name, text));
+        if (_models != null && background.Pointer != 0 && (background.Name != null || background.NamePointer != 0 ||
+            background.ColorImage != null || background.PreviewImage != null))
+            _models.Materials[WaWModelReadContext.Block4Pointer(blockStart + 0xA4)] = background;
+        items?.Add(new WaWMenuItem(slot, header, name, text) { Background = background });
         return true;
     }
 

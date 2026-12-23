@@ -287,6 +287,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             if (source != null && resolver != null)
             {
                 menu.Window.Name = resolver.ReadMenuText(source.Name) ?? string.Empty;
+                menu.Window.WaWBackground = source.Background;
                 if (menu.Window.Name.Length > 1 && menu.Window.Name[0] == ',')
                     menu.ReferenceTarget = menu.Window.Name[1..];
                 foreach (var item in source.Items)
@@ -303,7 +304,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                             Rect = ReadRect(item.Offset + 0x04),
                             RectClient = ReadRect(item.Offset + 0x1C),
                             Border = ReadI32(item.Offset + 0x3C),
-                            BorderSize = ReadF32(item.Offset + 0x48)
+                            BorderSize = ReadF32(item.Offset + 0x48),
+                            WaWBackground = item.Background
                         }
                     });
                 }

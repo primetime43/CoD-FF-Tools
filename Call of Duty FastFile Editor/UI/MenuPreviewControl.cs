@@ -23,6 +23,16 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private MenuDef? _menu;
         private string? _emptyMessage;
         private readonly List<(ItemDef Item, RectangleF Bounds)> _hitBoxes = new();
+        internal Func<string, string?>? Localize { get; set; }
+        internal Func<FastFileLib.WaWModelMaterial, Bitmap?>? ResolveTexture { get; set; }
+
+        internal string DisplayText(string text)
+        {
+            string value = text.Length > 1 && text[0] == '@' ? Localize?.Invoke(text[1..]) ?? text : text;
+            return value.Any(char.IsControl)
+                ? string.Concat(value.Select(c => char.IsControl(c) && c is not ('\t' or '\r' or '\n') ? $"\\x{(int)c:X2}" : c.ToString()))
+                : value;
+        }
 
         /// <summary>Raised when the selected item changes (null = the menu itself / empty area).</summary>
         public event EventHandler? SelectionChanged;
@@ -198,6 +208,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var window = Map(gameWindow);
             using (var bg = new SolidBrush(Color.FromArgb(20, 20, 24)))
                 g.FillRectangle(bg, window);
+            if (_menu.Window is { Rect: { } menuRect } menuWindow &&
+                ResolveTexture?.Invoke(menuWindow.WaWBackground) is { } background)
+            {
+                var rect = ResolveRect(menuRect);
+                var destination = _menu.Fullscreen != 0 || rect.Width <= 0 || rect.Height <= 0 ? window : Map(rect);
+                DrawTexture(background, destination);
+            }
             using (var pen = new Pen(Color.FromArgb(120, 120, 132)))
                 g.DrawRectangle(pen, window.X, window.Y, window.Width, window.Height);
             TextRenderer.DrawText(g, "Static layout · 16:9", Font,
@@ -225,21 +242,33 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 bool selected = ReferenceEquals(item, SelectedItem);
                 _hitBoxes.Add((item, box));
 
-                if (isBackground && !selected)
+                var bitmap = item.Window is { } itemWindow ? ResolveTexture?.Invoke(itemWindow.WaWBackground) : null;
+                if (bitmap != null)
+                    DrawTexture(bitmap, box);
+
+                if (isBackground && !selected && bitmap == null)
                 {
                     using var pen = new Pen(Color.FromArgb(70, color)) { DashStyle = DashStyle.Dot };
                     g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
                     continue; // outline only — keeps the canvas readable
                 }
 
-                using (var fill = new SolidBrush(Color.FromArgb(selected ? 165 : 110, color)))
+                if (bitmap == null)
+                {
+                    using var fill = new SolidBrush(Color.FromArgb(selected ? 165 : 110, color));
                     g.FillRectangle(fill, box);
-                using (var pen = new Pen(selected ? Color.White : Color.FromArgb(215, color), selected ? 2f : 1f))
+                }
+                if (bitmap == null || selected)
+                {
+                    using var pen = new Pen(selected ? Color.White : Color.FromArgb(215, color), selected ? 2f : 1f);
                     g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
+                }
 
-                string? label = !string.IsNullOrEmpty(item.Text) ? item.Text
-                    : !string.IsNullOrEmpty(item.Window?.Name) ? item.Window!.Name
-                    : !item.StartOffset.HasValue || selected ? ((ItemType)item.Type).ToString() : null;
+                string? label = !string.IsNullOrEmpty(item.Text) ? DisplayText(item.Text)
+                    : bitmap == null || selected
+                        ? !string.IsNullOrEmpty(item.Window?.Name) ? item.Window!.Name
+                            : !item.StartOffset.HasValue || selected ? ((ItemType)item.Type).ToString() : null
+                        : null;
                 if (label != null && box.Width > 26 && box.Height > 10)
                 {
                     var textRect = new RectangleF(box.X + 2, box.Y + (box.Height - 11) / 2, box.Width - 4, 11);
@@ -260,6 +289,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 TextRenderer.DrawText(g, _menu.ItemCount == 0 ? "No items" : "No item layout available", Font, Rectangle.Round(screen),
                     Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+
+            void DrawTexture(Bitmap bitmap, RectangleF destination)
+            {
+                var state = g.Save();
+                g.SetClip(window, CombineMode.Intersect);
+                g.DrawImage(bitmap, destination);
+                g.Restore(state);
             }
         }
 
