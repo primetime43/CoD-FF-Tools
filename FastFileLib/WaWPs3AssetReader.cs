@@ -222,7 +222,10 @@ internal ref partial struct WaWPs3AssetReader
             !ItemType(Word(header + 0x108), Word(header + 0x190)))
             return false;
         // The first item statement is visibleExp. The visible bit is in each client's dynamicFlags.
-        if (!Statement(header + 0x198, out bool? constantVisibility, out _) ||
+        uint conditionCount = Word(header + 0x198);
+        StatementToken[]? conditions = items != null && conditionCount is >= 6 and <= 64
+            ? new StatementToken[conditionCount] : null;
+        if (!Statement(header + 0x198, out bool? constantVisibility, out _, conditions) ||
             !Statement(header + 0x1A0, out _, out var textExpression))
             return false;
         for (int field = 0x1A8; field <= 0x1D0; field += 8)
@@ -243,7 +246,8 @@ internal ref partial struct WaWPs3AssetReader
             {
                 Background = background, Visibility = visibility, TextExpression = textExpression,
                 Group = group, OnFocus = onFocus, LeaveFocus = leaveFocus,
-                CanShowOnFocus = constantVisibility != false
+                CanShowOnFocus = constantVisibility != false,
+                VisibilityConditions = ReadComparisons(conditions)
             });
         }
         return true;
@@ -299,7 +303,14 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Statement(int header) => Statement(header, out _, out _);
 
-    private bool Statement(int header, out bool? constantBoolean, out WaWMenuText constantText)
+    private readonly record struct StatementToken(uint Kind, uint Type, uint Value, WaWMenuText Text)
+    {
+        public bool IsOperator(uint type) => Kind == 0 && Type == type;
+        public bool IsString => Kind == 1 && Type == 2 && Text.Pointer != 0;
+    }
+
+    private bool Statement(int header, out bool? constantBoolean, out WaWMenuText constantText,
+        StatementToken[]? tokens = null)
     {
         constantBoolean = null;
         constantText = default;
@@ -327,6 +338,8 @@ internal ref partial struct WaWPs3AssetReader
             WaWMenuText operand = default;
             if (kind != 0 && type == 2 && !MenuText(Word(token + 8), out operand))
                 return false;
+            if (tokens != null)
+                tokens[index] = new StatementToken(kind, type, Word(token + 8), operand);
             if (index == literalIndex && kind == 1)
             {
                 if (type == 0)
@@ -339,6 +352,44 @@ internal ref partial struct WaWPs3AssetReader
                 (constantBoolean, constantText) = (boolean, text);
         }
         return true;
+    }
+
+    private static IReadOnlyList<WaWMenuComparison>? ReadComparisons(StatementToken[]? tokens)
+    {
+        if (tokens == null || !tokens[0].IsOperator(0x10))
+            return null;
+        var comparisons = new List<WaWMenuComparison>();
+        int index = 1;
+        while (index < tokens.Length)
+        {
+            if (tokens.Length - index == 1 && tokens[index].IsOperator(1))
+                break;
+            // Each term is a variable read compared with a literal, or a literal truth operand.
+            if (tokens[index] is { Kind: 1, Type: 0, Value: not 0 })
+                index++;
+            else
+            {
+                if (tokens.Length - index < 5 || tokens[index].Kind != 0 ||
+                    !Enum.IsDefined((WaWMenuVariable)tokens[index].Type) || !tokens[index + 1].IsString ||
+                    !tokens[index + 2].IsOperator(1) || tokens[index + 3] is not { Kind: 0, Type: 0x0C or 0x0D })
+                    return null;
+                var variable = (WaWMenuVariable)tokens[index].Type;
+                var operand = tokens[index + 4];
+                bool numeric = variable is WaWMenuVariable.DvarFloat or WaWMenuVariable.LocalInt;
+                if (numeric ? operand is not { Kind: 1, Type: 0 or 1 } : !operand.IsString)
+                    return null;
+                float? number = numeric ? operand.Type == 0 ? (int)operand.Value
+                    : BitConverter.UInt32BitsToSingle(operand.Value) : null;
+                comparisons.Add(new WaWMenuComparison(variable, tokens[index + 1].Text,
+                    tokens[index + 3].Type == 0x0C, number, operand.Text));
+                index += 5;
+            }
+            if (index == tokens.Length || index == tokens.Length - 1 && tokens[index].IsOperator(1))
+                break;
+            if (!tokens[index++].IsOperator(0x0E) || index == tokens.Length)
+                return null;
+        }
+        return comparisons.Count == 0 ? null : comparisons.AsReadOnly();
     }
 
     private bool Effect(bool collect = false)

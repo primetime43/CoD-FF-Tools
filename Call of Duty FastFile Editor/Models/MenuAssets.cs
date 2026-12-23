@@ -249,7 +249,9 @@ namespace Call_of_Duty_FastFile_Editor.Models
         internal FastFileLib.WaWMenuVisibility? WaWVisibility { get; set; }
         internal string? WaWGroup { get; set; }
         internal IReadOnlyList<string>? WaWFocusTargets { get; set; }
+        internal IReadOnlyDictionary<string, string>? WaWFocusVariables { get; set; }
         internal bool WaWCanShowOnFocus { get; set; }
+        internal IReadOnlyList<WaWPreviewComparison>? WaWVisibilityConditions { get; set; }
         public WindowDef Window { get; set; }
         public RectDef[] TextRect { get; set; }     // 1 on PC, 4 on console
         public int Type { get; set; }
@@ -271,6 +273,9 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
         // Many more fields omitted for initial implementation
     }
+
+    internal readonly record struct WaWPreviewComparison(FastFileLib.WaWMenuVariable Variable,
+        string Name, bool Equal, float? Number, string? Text);
 
     /// <summary>
     /// Menu definition - the main menu structure.

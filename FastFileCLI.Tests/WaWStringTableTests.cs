@@ -367,6 +367,7 @@ public class WaWStringTableTests
     [InlineData(1u, 0u, WaWMenuVisibility.Hidden)]
     [InlineData(1u, 1u, WaWMenuVisibility.Visible)]
     [InlineData(0u, 1u, WaWMenuVisibility.RuntimeConditional)]
+    [InlineData(0u, 0x1Fu, WaWMenuVisibility.RuntimeConditional)]
     public void ReadMenus_ResolvesPackedMenuSlotsAndReadsItemsAtTheirActualOffsets(
         uint tokenType, uint tokenValue, WaWMenuVisibility expectedVisibility)
     {
@@ -398,14 +399,29 @@ public class WaWStringTableTests
         var secondItem = new byte[0x1D8];
         WriteWord(secondItem, 0xA4, 0x800000D1); // Block 4 item start + background field + packed pointer bias.
         WriteWord(secondItem, 0x50, 4);
-        WriteWord(secondItem, 0x198, 1);
+        bool comparesDvar = tokenType == 0 && tokenValue == (uint)WaWMenuVariable.DvarString;
+        WriteWord(secondItem, 0x198, comparesDvar ? 6u : 1u);
         WriteWord(secondItem, 0x19C, uint.MaxValue);
         WriteWord(secondItem, 0x1A0, 2);
         WriteWord(secondItem, 0x1A4, uint.MaxValue);
-        var expression = new byte[16]; // One token pointer followed by its 12-byte entry.
-        WriteWord(expression, 0, uint.MaxValue);
-        WriteWord(expression, 4, tokenType);
-        WriteWord(expression, tokenType == 1 ? 12 : 8, tokenValue);
+        byte[] expression;
+        if (comparesDvar)
+        {
+            var pointers = Enumerable.Repeat((byte)0xFF, 24).ToArray();
+            var literal = new byte[12];
+            WriteWord(literal, 0, 1);
+            WriteWord(literal, 4, 2);
+            WriteWord(literal, 8, uint.MaxValue);
+            expression = [.. pointers, .. Operator(0x10), .. Operator(tokenValue), .. literal, .. "setting\0"u8,
+                .. Operator(1), .. Operator(0x0C), .. literal, .. "default\0"u8];
+        }
+        else
+        {
+            expression = new byte[16]; // One token pointer followed by its 12-byte entry.
+            WriteWord(expression, 0, uint.MaxValue);
+            WriteWord(expression, 4, tokenType);
+            WriteWord(expression, tokenType == 1 ? 12 : 8, tokenValue);
+        }
         var textExpression = new byte[32];
         WriteWord(textExpression, 0, uint.MaxValue);
         WriteWord(textExpression, 4, uint.MaxValue);
@@ -430,10 +446,27 @@ public class WaWStringTableTests
         Assert.Equal("Button text", references.ReadMenuText(parsedItem.Text));
         Assert.Equal(WaWMenuVisibility.Hidden, parsedItem.Visibility);
         Assert.Equal(expectedVisibility, first.Items[1].Visibility);
+        if (comparesDvar)
+        {
+            var term = Assert.Single(first.Items[1].VisibilityConditions!);
+            Assert.Equal(WaWMenuVariable.DvarString, term.Variable);
+            Assert.Equal("setting", references.ReadMenuText(term.Name));
+            Assert.Equal("default", references.ReadMenuText(term.Text));
+            Assert.True(term.Equal);
+        }
+        else
+            Assert.Null(first.Items[1].VisibilityConditions);
         Assert.Equal("@LABEL", references.ReadMenuText(first.Items[1].TextExpression));
         Assert.All(first.Items, item => Assert.Equal("menu_background", item.Background.Name));
         Assert.Equal(zone.Length, first.EndOffset);
         Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
+
+        static byte[] Operator(uint opcode)
+        {
+            var token = new byte[12];
+            WriteWord(token, 4, opcode);
+            return token;
+        }
     }
 
     [Fact]

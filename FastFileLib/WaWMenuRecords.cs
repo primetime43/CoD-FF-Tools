@@ -9,6 +9,17 @@ public enum WaWMenuVisibility
     RuntimeConditional
 }
 
+public enum WaWMenuVariable
+{
+    DvarFloat = 0x1E,
+    DvarString = 0x1F,
+    LocalInt = 0x3A,
+    LocalString = 0x3D
+}
+
+public readonly record struct WaWMenuComparison(WaWMenuVariable Variable, WaWMenuText Name,
+    bool Equal, float? Number, WaWMenuText Text);
+
 public sealed record WaWMenuItem(int Slot, int Offset, WaWMenuText Name, WaWMenuText Text)
 {
     public WaWModelMaterial Background { get; init; }
@@ -18,6 +29,7 @@ public sealed record WaWMenuItem(int Slot, int Offset, WaWMenuText Name, WaWMenu
     public WaWMenuText OnFocus { get; init; }
     public WaWMenuText LeaveFocus { get; init; }
     public bool CanShowOnFocus { get; init; }
+    public IReadOnlyList<WaWMenuComparison>? VisibilityConditions { get; init; }
 }
 
 public sealed record WaWMenu(int StartOffset, int EndOffset, WaWMenuText Name, IReadOnlyList<WaWMenuItem> Items)

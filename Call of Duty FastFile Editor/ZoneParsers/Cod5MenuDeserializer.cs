@@ -217,32 +217,44 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             return ReadMenuDef(0, source.EndOffset, source, resolver);
         }
 
-        private static IReadOnlyList<string>? ReadFocusTargets(string? onFocus, string? leaveFocus)
+        private static IEnumerable<string[]> ReadCommands(string? script)
         {
-            if (string.IsNullOrEmpty(onFocus) || string.IsNullOrEmpty(leaveFocus))
-                return null;
-            var targets = ReadCommands(onFocus, "show")
-                .Intersect(ReadCommands(leaveFocus, "hide"), StringComparer.OrdinalIgnoreCase).ToArray();
-            return targets.Length == 0 ? null : targets;
-
-            static IEnumerable<string> ReadCommands(string script, string command)
+            if (string.IsNullOrEmpty(script))
+                yield break;
+            // The menu compiler writes quoted command arguments. Semicolons inside quotes are text.
+            var tokens = new List<string>();
+            foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
+                script + ";", """(?<word>"[^"]*"|[^\s;"]+)|;"""))
             {
-                // The menu compiler writes quoted command arguments. Treat semicolons inside
-                // quoted arguments as text rather than command boundaries.
-                var tokens = new List<string>();
-                foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
-                    script + ";", """(?<word>"[^"]*"|[^\s;"]+)|;"""))
+                if (match.Groups["word"].Success)
                 {
-                    if (match.Groups["word"].Success)
-                    {
-                        tokens.Add(match.Value.Trim('"'));
-                        continue;
-                    }
-                    if (tokens.Count == 2 && tokens[0].Equals(command, StringComparison.OrdinalIgnoreCase))
-                        yield return tokens[1];
-                    tokens.Clear();
+                    tokens.Add(match.Value.Trim('"'));
+                    continue;
                 }
+                if (tokens.Count != 0)
+                    yield return tokens.ToArray();
+                tokens.Clear();
             }
+        }
+
+        private static bool IsCommand(string token, string command) =>
+            token.Equals(command, StringComparison.OrdinalIgnoreCase);
+
+        private static IReadOnlyList<WaWPreviewComparison>? ReadVisibilityConditions(WaWMenuItem item,
+            WaWStringReferences resolver)
+        {
+            if (item.VisibilityConditions is not { } comparisons)
+                return null;
+            var result = new List<WaWPreviewComparison>(comparisons.Count);
+            foreach (var comparison in comparisons)
+            {
+                string? name = resolver.ReadMenuText(comparison.Name);
+                string? value = resolver.ReadMenuText(comparison.Text);
+                if (string.IsNullOrEmpty(name) || comparison.Number == null && value == null)
+                    return null;
+                result.Add(new WaWPreviewComparison(comparison.Variable, name, comparison.Equal, comparison.Number, value));
+            }
+            return result;
         }
 
         private MenuDef ReadMenuDef(int menuIndex, int nextStopOffset, WaWMenu? source, WaWStringReferences? resolver)
@@ -320,15 +332,27 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                     menu.ReferenceTarget = menu.Window.Name[1..];
                 foreach (var item in source.Items)
                 {
+                    var focus = ReadCommands(resolver.ReadMenuText(item.OnFocus)).ToArray();
+                    var targets = focus.Where(command => command.Length == 2 && IsCommand(command[0], "show"))
+                        .Select(command => command[1])
+                        .Intersect(ReadCommands(resolver.ReadMenuText(item.LeaveFocus))
+                            .Where(command => command.Length == 2 && IsCommand(command[0], "hide"))
+                            .Select(command => command[1]), StringComparer.OrdinalIgnoreCase).ToArray();
+                    var focusVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var command in focus)
+                        if (command.Length == 3 && (IsCommand(command[0], "setLocalVarInt") ||
+                            IsCommand(command[0], "setLocalVarString")))
+                            focusVariables[command[1]] = command[2];
                     menu.Items.Add(new ItemDef
                     {
                         SlotIndex = item.Slot,
                         StartOffset = item.Offset,
                         WaWVisibility = item.Visibility,
                         WaWGroup = resolver.ReadMenuText(item.Group),
-                        WaWFocusTargets = ReadFocusTargets(resolver.ReadMenuText(item.OnFocus),
-                            resolver.ReadMenuText(item.LeaveFocus)),
+                        WaWFocusTargets = targets.Length == 0 ? null : targets,
+                        WaWFocusVariables = focusVariables.Count == 0 ? null : focusVariables,
                         WaWCanShowOnFocus = item.CanShowOnFocus,
+                        WaWVisibilityConditions = ReadVisibilityConditions(item, resolver),
                         Type = ReadI32(item.Offset + 0x108),
                         TextAlignMode = ReadI32(item.Offset + 0x118),
                         TextAlignX = ReadF32(item.Offset + 0x11C),

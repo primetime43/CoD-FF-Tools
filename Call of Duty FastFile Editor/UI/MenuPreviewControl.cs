@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using Call_of_Duty_FastFile_Editor.Models;
+using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI
 {
@@ -17,6 +19,17 @@ namespace Call_of_Duty_FastFile_Editor.UI
         // MW2 UI virtual resolution. Menu/item rects are authored in this space.
         private const float VirtualW = 640f;
         private const float VirtualH = 480f;
+
+        // Registered WaW PS3 multiplayer defaults for the controller settings shown in Options.
+        private static readonly Dictionary<string, string> PreviewDvars = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["input_invertpitch"] = "0",
+            ["gpad_sticksconfig"] = "thumbstick_default",
+            ["gpad_buttonsconfig"] = "buttons_default",
+            ["input_viewsensitivity"] = "1",
+            ["input_targetassist"] = "1",
+            ["team_indicator"] = "0"
+        };
 
         private MenuDef? _menu;
         private ItemDef? _focusedItem;
@@ -253,7 +266,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 bool shownOnFocus = item.WaWCanShowOnFocus && _focusedItem?.WaWFocusTargets is { } targets &&
                     (targets.Contains(item.WaWGroup ?? "", StringComparer.OrdinalIgnoreCase) ||
                      targets.Contains(item.Window?.Name ?? "", StringComparer.OrdinalIgnoreCase));
-                bool hidden = item.WaWVisibility == FastFileLib.WaWMenuVisibility.Hidden && !shownOnFocus;
+                bool hidden = (item.WaWVisibility == WaWMenuVisibility.Hidden && !shownOnFocus) ||
+                    IsVisibleInPreview(item) == false;
                 if (hidden && !ShowLayoutGuides && !selected)
                     continue;
 
@@ -269,7 +283,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     DrawTexture(bitmap, box, item.Window!);
 
                 bool hasText = !string.IsNullOrEmpty(item.Text);
-                if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || item.WaWFocusTargets != null))
+                if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || CanReceiveFocus(item)))
                     _hitBoxes.Add((item, ShowLayoutGuides ? box : RectangleF.Intersect(box, window)));
 
                 if (ShowLayoutGuides && isBackground && !selected && bitmap == null)
@@ -307,8 +321,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     var rect = item.Window?.RectClient;
                     float anchorWidth = rect is { W: 0 } ? 0 : box.Width;
                     float anchorHeight = rect is { H: 0 } ? 0 : box.Height;
-                    if (anchorWidth > 0)
-                        width = Math.Min(width, anchorWidth);
                     float x = box.X + (float.IsFinite(item.TextAlignX) ? item.TextAlignX * scale : 0);
                     float y = box.Y + (float.IsFinite(item.TextAlignY) ? item.TextAlignY * scale : 0);
                     x += (item.TextAlignMode & 3) switch
@@ -459,12 +471,41 @@ namespace Call_of_Duty_FastFile_Editor.UI
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            var focused = _hitBoxes.FindLast(hit => hit.Item.WaWFocusTargets != null && hit.Bounds.Contains(e.Location)).Item;
+            var focused = _hitBoxes.FindLast(hit => CanReceiveFocus(hit.Item) && hit.Bounds.Contains(e.Location)).Item;
             if (!ReferenceEquals(_focusedItem, focused))
             {
                 _focusedItem = focused;
                 Invalidate();
             }
+        }
+
+        private static bool CanReceiveFocus(ItemDef item) => item.WaWFocusTargets != null || item.WaWFocusVariables != null;
+
+        private bool? IsVisibleInPreview(ItemDef item)
+        {
+            if (item.WaWVisibilityConditions is not { } conditions)
+                return null;
+            bool? visible = true;
+            foreach (var condition in conditions)
+            {
+                string? value = condition.Variable switch
+                {
+                    WaWMenuVariable.LocalInt => _focusedItem?.WaWFocusVariables?.GetValueOrDefault(condition.Name) ?? "0",
+                    WaWMenuVariable.LocalString => _focusedItem?.WaWFocusVariables?.GetValueOrDefault(condition.Name) ?? "",
+                    _ => PreviewDvars.GetValueOrDefault(condition.Name)
+                };
+                if (value == null)
+                {
+                    visible = null;
+                    continue;
+                }
+                bool equal = condition.Number is float expected
+                    ? float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float actual) && actual == expected
+                    : string.Equals(value, condition.Text, StringComparison.OrdinalIgnoreCase);
+                if (equal != condition.Equal)
+                    return false;
+            }
+            return visible;
         }
 
         protected override void OnMouseLeave(EventArgs e)
