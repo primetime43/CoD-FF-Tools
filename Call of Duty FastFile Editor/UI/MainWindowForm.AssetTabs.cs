@@ -1,5 +1,6 @@
 using Call_of_Duty_FastFile_Editor.UI;
 using Call_of_Duty_FastFile_Editor.Services;
+using Call_of_Duty_FastFile_Editor.Models;
 using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor;
@@ -13,6 +14,22 @@ public partial class MainWindowForm
         DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, DropDownWidth = 210, AccessibleName = "Asset type"
     };
     private string _assetPoolSummary = string.Empty;
+    private IReadOnlySet<string>? _selectedAssetTypes;
+
+    private bool SelectAssetTabs()
+    {
+        var fastFile = _openedFastFile!;
+        var zone = fastFile.OpenedFastFileZone;
+        int tagCount = fastFile.IsGhostsFile ? 0 : TagOperations.GetTagCount(zone);
+        using var dialog = new AssetSelectionDialog(zone.ZoneFileAssets.ZoneAssetRecords, fastFile, tagCount);
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return false;
+
+        _selectedAssetTypes = dialog.SelectedTypes;
+        return true;
+    }
+
+    private bool ShowAssetType(string type) => _selectedAssetTypes == null || _selectedAssetTypes.Contains(type);
 
     private sealed record AssetPoolTypeChoice(string? Type, string Label)
     {
@@ -57,7 +74,7 @@ public partial class MainWindowForm
         assetPoolSearchTextBox.TextChanged += AssetPoolFilterChanged;
     }
 
-    private static string AssetTypeFilterLabel(string type) => type.ToLowerInvariant() switch
+    internal static string AssetTypeFilterLabel(string type) => type.ToLowerInvariant() switch
     {
         "col_map_mp" => "Collision Maps (MP)",
         "col_map_sp" => "Collision Maps (SP)",
@@ -106,7 +123,9 @@ public partial class MainWindowForm
         if (_openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
             return;
 
+        ApplyAssetTabSelection();
         var types = _allAssetPoolItems.GroupBy(row => row.SubItems[1].Text, StringComparer.OrdinalIgnoreCase)
+            .Where(group => ShowAssetType(group.Key))
             .OrderBy(group => AssetTypeFilterLabel(group.Key), StringComparer.OrdinalIgnoreCase).ToArray();
         bool hasMenuFiles = types.Any(group => string.Equals(group.Key, "menufile", StringComparison.OrdinalIgnoreCase));
         var usedPages = new HashSet<TabPage>();
@@ -142,6 +161,34 @@ public partial class MainWindowForm
             page.Name = type;
             page.ToolTipText = type;
             _assetTabs.Add(page, activate);
+        }
+    }
+
+    private void ApplyAssetTabSelection()
+    {
+        bool showRawFiles = _openedFastFile?.IsGhostsFile == true
+            ? AssetSelectionDialog.GhostsRawFileTypes.Any(ShowAssetType)
+            : ShowAssetType("rawfile");
+        if (showRawFiles && !mainTabControl.TabPages.Contains(rawFilesPage))
+            mainTabControl.TabPages.Insert(0, rawFilesPage);
+        else if (!showRawFiles)
+            mainTabControl.TabPages.Remove(rawFilesPage);
+
+        HideUnless(localizeTabPage, "localize");
+        HideUnless(menuFilesTabPage, "menufile", "menu");
+        HideUnless(techSetsTabPage, "techset");
+        HideUnless(xAnimsTabPage, "xanim");
+        HideUnless(weaponsTabPage, "weapon");
+        HideUnless(imagesTabPage, "image");
+        HideUnless(stringTablesTabPage, "stringtable");
+        HideUnless(_structDataTabPage, "structureddatadef");
+        HideUnless(_materialsTabPage, "material");
+        HideUnless(collision_Map_AssetTabPage, "col_map", "col_map_sp", "col_map_mp", "map_ents");
+
+        void HideUnless(TabPage? page, params string[] typeNames)
+        {
+            if (page != null && !typeNames.Any(ShowAssetType))
+                mainTabControl.TabPages.Remove(page);
         }
     }
 

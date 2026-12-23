@@ -1,336 +1,102 @@
 using Call_of_Duty_FastFile_Editor.GameDefinitions;
 using Call_of_Duty_FastFile_Editor.Models;
-using System;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Linq;
-using System.Windows.Forms;
 
-namespace Call_of_Duty_FastFile_Editor.UI
+namespace Call_of_Duty_FastFile_Editor.UI;
+
+public partial class AssetSelectionDialog : Form
 {
-    /// <summary>
-    /// Dialog that displays available assets in a zone file and allows the user
-    /// to select which asset types to load.
-    /// </summary>
-    public partial class AssetSelectionDialog : Form
+    internal static readonly string[] GhostsRawFileTypes = ["rawfile", "scriptfile", "luafile"];
+    private sealed record AssetChoice(string Label, string[] Types, int Count, string View);
+
+    public IReadOnlySet<string> SelectedTypes { get; private set; } = new HashSet<string>();
+
+    public AssetSelectionDialog(IReadOnlyList<ZoneAssetRecord>? records, FastFile fastFile, int tagCount = 0)
     {
-        private readonly List<AssetTypeInfo> _assetTypes;
-        private readonly FastFile _fastFile;
-        private readonly IGameDefinition _gameDefinition;
-        private readonly int _tagCount;
+        InitializeComponent();
 
-        /// <summary>
-        /// Gets whether to load rawfiles.
-        /// </summary>
-        public bool LoadRawFiles { get; private set; } = true;
+        Text = "Choose Asset Tabs";
+        titleLabel.Text = "Asset tabs";
+        infoLabel.Text = "Choose which tabs to show. The Asset Pool lists all assets.";
+        okButton.Text = "Open";
+        supportedColumn.Text = "View";
+        typeColumn.Width = 244;
+        countColumn.Width = 76;
+        supportedColumn.Width = 129;
+        assetListView.ShowItemToolTips = true;
+        assetListView.GridLines = false;
+        assetListView.AccessibleName = "Asset tabs";
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MinimumSize = Size;
 
-        /// <summary>
-        /// Gets whether to load localized entries.
-        /// </summary>
-        public bool LoadLocalizedEntries { get; private set; } = true;
+        var definition = GameDefinitionFactory.GetDefinition(fastFile);
+        gameLabel.Text = $"Game: {(fastFile.IsCod5File ? "WaW" : definition.ShortName)}";
+        platformLabel.Text = $"Platform: {fastFile.Platform}";
+        signedLabel.Text = $"Signed: {(fastFile.FastFileMagic == FastFileLib.FastFileInfo.SignedMagic ? "Yes" : "No")}";
+        sizeLabel.Text = $"Size: {FastFileLib.FastFileInfo.FormatFileSize(fastFile.FileLength)}";
 
-        /// <summary>
-        /// Gets whether to load tags (script strings).
-        /// </summary>
-        public bool LoadTags { get; private set; } = true;
-
-        /// <summary>
-        /// Gets whether to load menufiles.
-        /// </summary>
-        public bool LoadMenuFiles { get; private set; } = true;
-
-        /// <summary>
-        /// Gets whether to load string tables.
-        /// </summary>
-        public bool LoadStringTables { get; private set; } = true;
-
-        /// <summary>
-        /// Gets whether to load weapons.
-        /// </summary>
-        public bool LoadWeapons { get; private set; } = true;
-
-        /// <summary>
-        /// Gets whether to load images.
-        /// </summary>
-        public bool LoadImages { get; private set; } = true;
-
-        /// <summary>
-        /// Gets whether to load techsets.
-        /// </summary>
-        public bool LoadTechSets { get; private set; } = true;
-
-        /// <summary>
-        /// Creates a new AssetSelectionDialog.
-        /// </summary>
-        /// <param name="zoneAssetRecords">The asset records from the zone.</param>
-        /// <param name="fastFile">The FastFile being opened.</param>
-        /// <param name="tagCount">Number of tags in the zone.</param>
-        public AssetSelectionDialog(List<ZoneAssetRecord> zoneAssetRecords, FastFile fastFile, int tagCount = 0)
+        var groups = (records ?? []).GroupBy(record => definition.GetAssetTypeName(
+            MainWindowForm.GetAssetTypeValue(fastFile, record)), StringComparer.OrdinalIgnoreCase).ToArray();
+        var choices = new List<AssetChoice>();
+        if (fastFile.IsGhostsFile)
         {
-            InitializeComponent();
-            _fastFile = fastFile;
-            _gameDefinition = GameDefinitionFactory.GetDefinition(fastFile);
-            _tagCount = tagCount;
-            _assetTypes = AnalyzeAssets(zoneAssetRecords);
-            PopulateFileInfo();
-            PopulateAssetList();
+            int rawCount = groups.Where(group => GhostsRawFileTypes.Contains(group.Key, StringComparer.OrdinalIgnoreCase))
+                .Sum(group => group.Count());
+            if (rawCount > 0)
+                choices.Add(new AssetChoice("Raw Files and Scripts", GhostsRawFileTypes, rawCount, "Viewer"));
         }
 
-        /// <summary>
-        /// Populates the source file information labels.
-        /// </summary>
-        private void PopulateFileInfo()
+        foreach (var group in groups)
         {
-            // Game name
-            string gameName = _fastFile.IsCod4File ? "CoD4" :
-                              _fastFile.IsCod5File ? "WaW" :
-                              _fastFile.IsMW2File ? "MW2" :
-                              _fastFile.IsGhostsFile ? "Ghosts" : "Unknown";
-            gameLabel.Text = $"Game: {gameName}";
+            string type = group.Key.ToLowerInvariant();
+            if (fastFile.IsGhostsFile && GhostsRawFileTypes.Contains(type))
+                continue;
 
-            // Platform - use FastFile's detected platform (handles PC detection)
-            platformLabel.Text = $"Platform: {_fastFile.Platform}";
-
-            // Signed status
-            bool isSigned = _fastFile.FastFileMagic == FastFileLib.FastFileInfo.SignedMagic;
-            signedLabel.Text = $"Signed: {(isSigned ? "Yes" : "No")}";
-
-            // File size - use shared library method
-            sizeLabel.Text = $"Size: {FastFileLib.FastFileInfo.FormatFileSize(_fastFile.FileLength)}";
+            bool wawPs3 = fastFile.IsCod5File && fastFile.Platform == "PS3";
+            bool hasViewer = definition.IsSupportedAssetTypeName(type) ||
+                wawPs3 && type is ("fx" or "sound" or "xmodel" or "menu" or "map_ents");
+            choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], group.Count(),
+                hasViewer ? "Viewer" : "Asset list"));
         }
+        if (tagCount > 0)
+            choices.Add(new AssetChoice("Script Strings", ["tags"], tagCount, "Viewer"));
 
-        private List<AssetTypeInfo> AnalyzeAssets(List<ZoneAssetRecord> records)
+        foreach (var choice in choices.OrderBy(choice => choice.View == "Asset list")
+                     .ThenBy(choice => choice.Label, StringComparer.OrdinalIgnoreCase))
         {
-            var assetCounts = new Dictionary<string, int>();
-
-            foreach (var record in records)
-            {
-                string typeName;
-                if (_fastFile.IsCod4File && _fastFile.IsPC)
-                    typeName = record.AssetType_COD4_PC.ToString();
-                // CoD4 Wii uses the Xbox 360 enum, verified against retail Reflex zones.
-                else if (_fastFile.IsCod4File && (_fastFile.IsXbox360 || _fastFile.IsWii))
-                    typeName = record.AssetType_COD4_Xbox360.ToString();
-                else if (_fastFile.IsCod4File)
-                    typeName = record.AssetType_COD4.ToString();
-                // Wii reuses the PC enum (same shader-less layout) even though it's big-endian.
-                else if (_fastFile.IsCod5File && (_fastFile.IsPC || _fastFile.IsWii))
-                    typeName = record.AssetType_COD5_PC.ToString();
-                else if (_fastFile.IsCod5File && _fastFile.IsXbox360)
-                    typeName = record.AssetType_COD5_Xbox360.ToString();
-                else if (_fastFile.IsCod5File)
-                    typeName = record.AssetType_COD5.ToString();
-                else if (_fastFile.IsMW2File && _fastFile.IsPC)
-                    typeName = record.AssetType_MW2_PC.ToString();
-                else if (_fastFile.IsMW2File && _fastFile.IsXbox360)
-                    typeName = record.AssetType_MW2_Xbox360.ToString();
-                else if (_fastFile.IsMW2File)
-                    typeName = record.AssetType_MW2.ToString();
-                else if (_fastFile.IsGhostsFile)
-                    typeName = record.AssetType_Ghosts.ToString();
-                else
-                    typeName = "unknown";
-
-                if (assetCounts.ContainsKey(typeName))
-                    assetCounts[typeName]++;
-                else
-                    assetCounts[typeName] = 1;
-            }
-
-            var result = new List<AssetTypeInfo>();
-            foreach (var kvp in assetCounts.OrderByDescending(x => x.Value))
-            {
-                bool isSupported = _gameDefinition.IsSupportedAssetTypeName(kvp.Key);
-                result.Add(new AssetTypeInfo
-                {
-                    TypeName = kvp.Key,
-                    Count = kvp.Value,
-                    IsSupported = isSupported,
-                    IsSelected = isSupported // Pre-select supported types
-                });
-            }
-
-            return result;
+            var item = new ListViewItem(choice.Label) { Tag = choice, ToolTipText = string.Join(", ", choice.Types) };
+            item.SubItems.Add(choice.Count.ToString("N0"));
+            item.SubItems.Add(choice.View);
+            assetListView.Items.Add(item);
+            item.Checked = true;
         }
+        UpdateSummary();
+    }
 
-        // Row text colors, brightened in dark mode for contrast on the dark background.
-        private static Color SupportedColor =>
-            ThemeManager.IsDark ? Color.FromArgb(78, 201, 160) : Color.DarkGreen;
+    private void okButton_Click(object sender, EventArgs e)
+    {
+        SelectedTypes = assetListView.CheckedItems.Cast<ListViewItem>()
+            .SelectMany(item => ((AssetChoice)item.Tag!).Types).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        DialogResult = DialogResult.OK;
+    }
 
-        private static Color UnsupportedColor =>
-            ThemeManager.IsDark ? Color.FromArgb(150, 150, 150) : Color.Gray;
+    private void cancelButton_Click(object sender, EventArgs e) => DialogResult = DialogResult.Cancel;
 
-        private void PopulateAssetList()
-        {
-            assetListView.Items.Clear();
+    private void selectAllButton_Click(object sender, EventArgs e) => SetAll(true);
 
-            int supportedCount = 0;
-            int unsupportedCount = 0;
+    private void selectNoneButton_Click(object sender, EventArgs e) => SetAll(false);
 
-            // Add tags at the top (special item, not an asset type)
-            if (_tagCount > 0)
-            {
-                var tagItem = new ListViewItem("tags (script strings)");
-                tagItem.SubItems.Add(_tagCount.ToString());
-                tagItem.SubItems.Add("Yes");
-                tagItem.Tag = new AssetTypeInfo
-                {
-                    TypeName = "tags",
-                    Count = _tagCount,
-                    IsSupported = true,
-                    IsSelected = true
-                };
-                tagItem.Checked = true;
-                tagItem.ForeColor = SupportedColor;
-                assetListView.Items.Add(tagItem);
-                supportedCount += _tagCount;
-            }
+    private void SetAll(bool value)
+    {
+        foreach (ListViewItem item in assetListView.Items)
+            item.Checked = value;
+    }
 
-            foreach (var asset in _assetTypes)
-            {
-                var item = new ListViewItem(asset.TypeName);
-                item.SubItems.Add(asset.Count.ToString());
-                item.SubItems.Add(asset.IsSupported ? "Yes" : "No");
-                item.Tag = asset;
-                item.Checked = asset.IsSelected;
+    private void assetListView_ItemCheck(object sender, ItemCheckEventArgs e) => UpdateSummary(e);
 
-                if (asset.IsSupported)
-                {
-                    item.ForeColor = SupportedColor;
-                    supportedCount += asset.Count;
-                }
-                else
-                {
-                    item.ForeColor = UnsupportedColor;
-                    unsupportedCount += asset.Count;
-                }
-
-                assetListView.Items.Add(item);
-            }
-
-            // Update summary label
-            summaryLabel.Text = $"Total: {supportedCount + unsupportedCount} items | " +
-                               $"Supported: {supportedCount} | Unsupported: {unsupportedCount}";
-        }
-
-        // Ghosts viewable types all route through the same GhostsAssetWalker -> RawFiles tab,
-        // which is gated by a single LoadRawFiles flag (no per-type Ghosts load path yet).
-        private static readonly HashSet<string> GhostsRawFileTabTypes = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "rawfile",
-            "scriptfile",
-            "luafile"
-        };
-
-        private void okButton_Click(object sender, EventArgs e)
-        {
-            // Sync each row's IsSelected with its checkbox.
-            foreach (ListViewItem item in assetListView.Items)
-            {
-                if (item.Tag is AssetTypeInfo asset)
-                    asset.IsSelected = item.Checked;
-            }
-
-            if (_fastFile.IsGhostsFile)
-            {
-                // rawfile / scriptfile / luafile are the only loadable Ghosts categories,
-                // and they share one walker. Load it when any of them is checked.
-                LoadRawFiles = assetListView.Items.Cast<ListViewItem>()
-                    .Any(i => i.Checked && i.Tag is AssetTypeInfo a && GhostsRawFileTabTypes.Contains(a.TypeName));
-                LoadLocalizedEntries = false;
-                LoadTags = false;
-                LoadMenuFiles = false;
-            }
-            else
-            {
-                // Update load flags based on asset type.
-                foreach (ListViewItem item in assetListView.Items)
-                {
-                    if (item.Tag is not AssetTypeInfo asset)
-                        continue;
-                    switch (asset.TypeName)
-                    {
-                        case "rawfile":
-                            LoadRawFiles = item.Checked;
-                            break;
-                        case "localize":
-                            LoadLocalizedEntries = item.Checked;
-                            break;
-                        case "tags":
-                            LoadTags = item.Checked;
-                            break;
-                        case "menufile":
-                            LoadMenuFiles = item.Checked;
-                            break;
-                        case "stringtable":
-                            LoadStringTables = item.Checked;
-                            break;
-                        case "weapon":
-                            LoadWeapons = item.Checked;
-                            break;
-                        case "image":
-                            LoadImages = item.Checked;
-                            break;
-                        case "techset":
-                            LoadTechSets = item.Checked;
-                            break;
-                    }
-                }
-            }
-
-            DialogResult = DialogResult.OK;
-            Close();
-        }
-
-        private void cancelButton_Click(object sender, EventArgs e)
-        {
-            DialogResult = DialogResult.Cancel;
-            Close();
-        }
-
-        private void selectAllButton_Click(object sender, EventArgs e)
-        {
-            foreach (ListViewItem item in assetListView.Items)
-            {
-                var asset = item.Tag as AssetTypeInfo;
-                if (asset != null && asset.IsSupported)
-                    item.Checked = true;
-            }
-        }
-
-        private void selectNoneButton_Click(object sender, EventArgs e)
-        {
-            foreach (ListViewItem item in assetListView.Items)
-            {
-                item.Checked = false;
-            }
-        }
-
-        private void assetListView_ItemCheck(object sender, ItemCheckEventArgs e)
-        {
-            // Prevent checking unsupported items
-            var item = assetListView.Items[e.Index];
-            var asset = item.Tag as AssetTypeInfo;
-
-            if (asset != null && !asset.IsSupported && e.NewValue == CheckState.Checked)
-            {
-                e.NewValue = CheckState.Unchecked;
-                MessageBox.Show($"'{asset.TypeName}' is not currently supported for parsing.",
-                               "Unsupported Asset Type",
-                               MessageBoxButtons.OK,
-                               MessageBoxIcon.Information);
-            }
-        }
-
-        /// <summary>
-        /// Information about an asset type in the zone.
-        /// </summary>
-        private class AssetTypeInfo
-        {
-            public string TypeName { get; set; } = "";
-            public int Count { get; set; }
-            public bool IsSupported { get; set; }
-            public bool IsSelected { get; set; }
-        }
+    private void UpdateSummary(ItemCheckEventArgs? pending = null)
+    {
+        int selected = assetListView.Items.Cast<ListViewItem>().Count(item =>
+            item.Index == pending?.Index ? pending.NewValue == CheckState.Checked : item.Checked);
+        summaryLabel.Text = selected == 0 ? "Asset Pool only" : $"{selected:N0} of {assetListView.Items.Count:N0} asset groups selected";
     }
 }

@@ -421,42 +421,10 @@ namespace Call_of_Duty_FastFile_Editor
                 // Load & parse that zone in one go
                 _openedFastFile.LoadZone();
 
-                // Asset selection dialog: ask which categories to load. Ghosts (IW6) is
-                // included too — it lists every IW6 asset type with counts and lets the
-                // user toggle the viewable rawfile/scriptfile/luafile content. Ghosts has
-                // no script-string parser, so no tags row is surfaced for it.
-                bool loadRawFiles = true;
-                bool loadLocalizedEntries = true;
-                bool loadTags = true;
-                bool loadMenuFiles = true;
-                bool loadStringTables = true;
-                bool loadWeapons = true;
-                bool loadImages = true;
-                bool loadTechSets = true;
-
+                if (!SelectAssetTabs())
                 {
-                    int tagCount = _openedFastFile.IsGhostsFile
-                        ? 0
-                        : TagOperations.GetTagCount(_openedFastFile.OpenedFastFileZone);
-                    using (var assetDialog = new AssetSelectionDialog(
-                        _openedFastFile.OpenedFastFileZone.ZoneFileAssets.ZoneAssetRecords,
-                        _openedFastFile,
-                        tagCount))
-                    {
-                        if (assetDialog.ShowDialog(this) == DialogResult.Cancel)
-                        {
-                            SaveCloseFastFileAndCleanUp();
-                            return;
-                        }
-                        loadRawFiles = assetDialog.LoadRawFiles;
-                        loadLocalizedEntries = assetDialog.LoadLocalizedEntries;
-                        loadTags = assetDialog.LoadTags;
-                        loadMenuFiles = assetDialog.LoadMenuFiles;
-                        loadStringTables = assetDialog.LoadStringTables;
-                        loadWeapons = assetDialog.LoadWeapons;
-                        loadImages = assetDialog.LoadImages;
-                        loadTechSets = assetDialog.LoadTechSets;
-                    }
+                    SaveCloseFastFileAndCleanUp();
+                    return;
                 }
 
                 // Show loading indicator while parsing assets
@@ -466,9 +434,7 @@ namespace Call_of_Duty_FastFile_Editor
                 // For Ghosts, GhostsGameDefinition returns null from all Parse* methods, so the
                 // parsed-content lists (rawfile/localize/menu/etc.) come back empty — but the
                 // asset-pool listing still works.
-                LoadAssetRecordsData(loadRawFiles: loadRawFiles, loadLocalizedEntries: loadLocalizedEntries, loadTags: loadTags,
-                        loadMenuFiles: loadMenuFiles, loadStringTables: loadStringTables, loadWeapons: loadWeapons,
-                        loadImages: loadImages, loadTechSets: loadTechSets);
+                LoadAssetRecordsData();
             }
             catch (Exception ex)
             {
@@ -573,47 +539,16 @@ namespace Call_of_Duty_FastFile_Editor
                     _openedFastFile.LoadZone();
                 });
 
-                // Asset selection dialog: shown for every game including Ghosts (IW6).
-                // For Ghosts it lists all IW6 asset types with counts and lets the user
-                // toggle the viewable rawfile/scriptfile/luafile content; no tags row is
-                // surfaced because IW6 script strings aren't parsed.
-                bool loadRawFiles = true;
-                bool loadLocalizedEntries = true;
-                bool loadTags = true;
-                bool loadMenuFiles = true;
-                bool loadStringTables = true;
-                bool loadWeapons = true;
-                bool loadImages = true;
-                bool loadTechSets = true;
-
+                bool selected = false;
+                RunOnUIThread(() =>
                 {
-                    int tagCount = 0;
-                    RunOnUIThread(() =>
-                    {
-                        if (!_openedFastFile.IsGhostsFile)
-                            tagCount = TagOperations.GetTagCount(_openedFastFile.OpenedFastFileZone);
-                        HideLoading();
-                    });
-
-                    using (var assetDialog = new AssetSelectionDialog(
-                        _openedFastFile.OpenedFastFileZone.ZoneFileAssets.ZoneAssetRecords,
-                        _openedFastFile,
-                        tagCount))
-                    {
-                        if (assetDialog.ShowDialog(this) == DialogResult.Cancel)
-                        {
-                            SaveCloseFastFileAndCleanUp();
-                            return;
-                        }
-                        loadRawFiles = assetDialog.LoadRawFiles;
-                        loadLocalizedEntries = assetDialog.LoadLocalizedEntries;
-                        loadTags = assetDialog.LoadTags;
-                        loadMenuFiles = assetDialog.LoadMenuFiles;
-                        loadStringTables = assetDialog.LoadStringTables;
-                        loadWeapons = assetDialog.LoadWeapons;
-                        loadImages = assetDialog.LoadImages;
-                        loadTechSets = assetDialog.LoadTechSets;
-                    }
+                    HideLoading();
+                    selected = SelectAssetTabs();
+                });
+                if (!selected)
+                {
+                    SaveCloseFastFileAndCleanUp();
+                    return;
                 }
 
                 // Show loading indicator while parsing assets
@@ -622,9 +557,7 @@ namespace Call_of_Duty_FastFile_Editor
                 // Parse asset records on a background thread
                 await Task.Run(() =>
                 {
-                    LoadAssetRecordsData(loadRawFiles: loadRawFiles, loadLocalizedEntries: loadLocalizedEntries, loadTags: loadTags,
-                        loadMenuFiles: loadMenuFiles, loadStringTables: loadStringTables, loadWeapons: loadWeapons,
-                        loadImages: loadImages, loadTechSets: loadTechSets);
+                    LoadAssetRecordsData();
                 });
             }
             catch (Exception ex)
@@ -706,8 +639,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>
         /// Parses and processes the asset records from the opened Fast File's zone.
         /// </summary>
-        private void LoadAssetRecordsData(bool forcePatternMatching = false, bool loadRawFiles = true, bool loadLocalizedEntries = true, bool loadTags = true,
-            bool loadMenuFiles = true, bool loadStringTables = true, bool loadWeapons = true, bool loadImages = true, bool loadTechSets = true)
+        private void LoadAssetRecordsData(bool forcePatternMatching = false)
         {
             var zone = _openedFastFile.OpenedFastFileZone;
             increaseFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize File" : "Increase File Size";
@@ -731,7 +663,7 @@ namespace Call_of_Duty_FastFile_Editor
                 _processResult = new AssetRecordCollection();
                 _menuLists = new List<MenuList>();
 
-                if (loadRawFiles && _zoneAssetRecords != null && _zoneAssetRecords.Count > 0)
+                if (_zoneAssetRecords != null && _zoneAssetRecords.Count > 0)
                 {
                     var walk = GhostsAssetWalker.Walk(zone.Data, _zoneAssetRecords, scanStart: _assetPoolEndOffset);
                     _rawFileNodes = walk.RawFileNodes;
@@ -753,32 +685,28 @@ namespace Call_of_Duty_FastFile_Editor
                 _originalLocalizeCount = 0;
                 _hasUnsavedChanges = false;
                 _localizeNeedsRebuild = false;
-                _loadTags = false;                  // no IW6 script-string parser
                 return;
             }
 
             // Process asset records - uses structure-based parsing first, then pattern matching fallback
             _processResult = AssetRecordProcessor.ProcessAssetRecords(_openedFastFile, _zoneAssetRecords, forcePatternMatching);
 
-            // store the typed lists based on user selection
-            _menuLists = loadMenuFiles ? (_processResult.MenuLists ?? new List<MenuList>()) : new List<MenuList>();
+            // Keep parsed data available regardless of which tabs are shown.
+            _menuLists = _processResult.MenuLists ?? new List<MenuList>();
 
             // Filter out rawfiles that are actually MenuList names (they have same .txt name but are menu
-            // data). Compute the filter set from the processor's full menu list regardless of the
-            // load-menus toggle, so de-selecting menus doesn't leak menu-named entries into the raw files.
+            // data). Use the full menu list so hiding its tab has no effect on the Raw Files list.
             var menuListNames = new HashSet<string>(
                 (_processResult.MenuLists ?? new List<MenuList>()).Select(m => m.Name),
                 StringComparer.OrdinalIgnoreCase);
-            _rawFileNodes = loadRawFiles
-                ? _processResult.RawFileNodes.Where(r => IsWaWPs3Open || !menuListNames.Contains(r.FileName)).ToList()
-                : new List<RawFileNode>();
+            _rawFileNodes = _processResult.RawFileNodes.Where(r => IsWaWPs3Open || !menuListNames.Contains(r.FileName)).ToList();
             RawFileNode.CurrentZone = zone;
-            _localizedEntries = loadLocalizedEntries ? _processResult.LocalizedEntries : new List<LocalizedEntry>();
-            _techSets = loadTechSets ? (_processResult.TechSets ?? new List<TechSetAsset>()) : new List<TechSetAsset>();
+            _localizedEntries = _processResult.LocalizedEntries;
+            _techSets = _processResult.TechSets ?? new List<TechSetAsset>();
             _xanims = _processResult.XAnims ?? new List<XAnimParts>();
-            _weapons = loadWeapons ? (_processResult.Weapons ?? new List<WeaponAsset>()) : new List<WeaponAsset>();
-            _images = loadImages ? (_processResult.Images ?? new List<ImageAsset>()) : new List<ImageAsset>();
-            _stringTables = loadStringTables ? (_processResult.StringTables ?? new List<StringTable>()) : new List<StringTable>();
+            _weapons = _processResult.Weapons ?? new List<WeaponAsset>();
+            _images = _processResult.Images ?? new List<ImageAsset>();
+            _stringTables = _processResult.StringTables ?? new List<StringTable>();
             _materials = _processResult.Materials ?? new List<MaterialAsset>(); // names from the pattern scan
             _structuredDataDefs = new List<StructuredDataDefAsset>(); // only the IW4 walk (MW2 PS3) produces these
 
@@ -797,29 +725,21 @@ namespace Call_of_Duty_FastFile_Editor
                     if (iw4.Complete)
                     {
                         // A complete walk is authoritative for every type it covers — replace the scan.
-                        if (loadRawFiles)
-                        {
-                            var iw4Names = new HashSet<string>(iw4.RawFileNodes.Select(n => n.FileName), StringComparer.OrdinalIgnoreCase);
-                            var scannerOnly = _rawFileNodes.Where(n => !iw4Names.Contains(n.FileName)).ToList();
-                            _rawFileNodes = iw4.RawFileNodes
-                                .Where(r => !menuListNames.Contains(r.FileName))
-                                .Concat(scannerOnly)
-                                .ToList();
-                        }
-                        if (loadLocalizedEntries)
-                            _localizedEntries = iw4.LocalizedEntries;
-                        if (loadStringTables)
-                            _stringTables = iw4.StringTables;
-                        if (loadWeapons)
-                            _weapons = iw4.Weapons;
-                        if (loadTechSets)
-                            _techSets = iw4.TechSets;
-                        if (loadMenuFiles && iw4.MenuLists.Count > 0)
+                        var iw4Names = new HashSet<string>(iw4.RawFileNodes.Select(n => n.FileName), StringComparer.OrdinalIgnoreCase);
+                        var scannerOnly = _rawFileNodes.Where(n => !iw4Names.Contains(n.FileName)).ToList();
+                        _rawFileNodes = iw4.RawFileNodes
+                            .Where(r => !menuListNames.Contains(r.FileName))
+                            .Concat(scannerOnly)
+                            .ToList();
+                        _localizedEntries = iw4.LocalizedEntries;
+                        _stringTables = iw4.StringTables;
+                        _weapons = iw4.Weapons;
+                        _techSets = iw4.TechSets;
+                        if (iw4.MenuLists.Count > 0)
                             _menuLists = iw4.MenuLists;
                         _structuredDataDefs = iw4.StructuredDataDefs;
                     }
-                    else if (loadLocalizedEntries
-                             && iw4.LocalizedEntries.Count > 0
+                    else if (iw4.LocalizedEntries.Count > 0
                              && iw4.LocalizedEntries.Count == iw4.DeclaredLocalizeCount)
                     {
                         // Partial walk, but it read EVERY declared localize entry before stopping
@@ -847,14 +767,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             // also store updated records
             _zoneAssetRecords = _processResult.UpdatedRecords;
-
-            // Note: Tag parsing and UI updates moved to LoadZoneDataToUI to avoid cross-thread issues
-            // when LoadAssetRecordsData runs on a background thread
-            _loadTags = loadTags;
         }
-
-        // Flag to track if tags should be loaded (set by LoadAssetRecordsData, used by LoadZoneDataToUI)
-        private bool _loadTags = true;
 
         /// <summary>
         /// Loads all parsed zone data into the UI components for display.
@@ -882,8 +795,8 @@ namespace Call_of_Duty_FastFile_Editor
             PopulateMaterials();
             PopulateCollision_Map_Asset_StringData();
 
-            // Handle tags tab based on loadTags flag (set by LoadAssetRecordsData)
-            if (_loadTags)
+            // Ghosts has no script-string parser.
+            if (!_openedFastFile.IsGhostsFile && ShowAssetType("tags"))
             {
                 PopulateTags();
                 // Ensure tags tab is visible
@@ -5326,7 +5239,7 @@ namespace Call_of_Duty_FastFile_Editor
                 var record = _zoneAssetRecords[i];
 
                 // Get the asset type based on game
-                int assetTypeValue = GetAssetTypeValue(record);
+                int assetTypeValue = GetAssetTypeValue(_openedFastFile, record);
                 string assetTypeName = gameDefinition.GetAssetTypeName(assetTypeValue);
                 bool isRawFile = gameDefinition.IsRawFileType(assetTypeValue);
                 bool isLocalize = gameDefinition.IsLocalizeType(assetTypeValue);
@@ -5709,31 +5622,31 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>
         /// Gets the asset type value from a record based on the current game.
         /// </summary>
-        private int GetAssetTypeValue(Models.ZoneAssetRecord record)
+        internal static int GetAssetTypeValue(FastFile fastFile, Models.ZoneAssetRecord record)
         {
-            if (_openedFastFile.IsCod4File && _openedFastFile.IsPC)
+            if (fastFile.IsCod4File && fastFile.IsPC)
                 return (int)record.AssetType_COD4_PC;
             // CoD4 Wii uses the Xbox 360 enum (rawfile=0x20 etc), verified against
             // retail Reflex zones. Asymmetric vs CoD5 Wii which uses the PC enum.
-            if (_openedFastFile.IsCod4File && (_openedFastFile.IsXbox360 || _openedFastFile.IsWii))
+            if (fastFile.IsCod4File && (fastFile.IsXbox360 || fastFile.IsWii))
                 return (int)record.AssetType_COD4_Xbox360;
-            if (_openedFastFile.IsCod4File)
+            if (fastFile.IsCod4File)
                 return (int)record.AssetType_COD4;
             // Wii uses the PC enum (no shader asset slots) - the type byte lives in
             // AssetType_COD5_PC even though Wii is big-endian.
-            if (_openedFastFile.IsCod5File && (_openedFastFile.IsPC || _openedFastFile.IsWii))
+            if (fastFile.IsCod5File && (fastFile.IsPC || fastFile.IsWii))
                 return (int)record.AssetType_COD5_PC;
-            if (_openedFastFile.IsCod5File && _openedFastFile.IsXbox360)
+            if (fastFile.IsCod5File && fastFile.IsXbox360)
                 return (int)record.AssetType_COD5_Xbox360;
-            if (_openedFastFile.IsCod5File)
+            if (fastFile.IsCod5File)
                 return (int)record.AssetType_COD5;
-            if (_openedFastFile.IsMW2File && _openedFastFile.IsPC)
+            if (fastFile.IsMW2File && fastFile.IsPC)
                 return (int)record.AssetType_MW2_PC;
-            if (_openedFastFile.IsMW2File && _openedFastFile.IsXbox360)
+            if (fastFile.IsMW2File && fastFile.IsXbox360)
                 return (int)record.AssetType_MW2_Xbox360;
-            if (_openedFastFile.IsMW2File)
+            if (fastFile.IsMW2File)
                 return (int)record.AssetType_MW2;
-            if (_openedFastFile.IsGhostsFile)
+            if (fastFile.IsGhostsFile)
                 return (int)record.AssetType_Ghosts;
             return 0;
         }
@@ -6784,45 +6697,14 @@ namespace Call_of_Duty_FastFile_Editor
                     // Load & parse the zone directly (no decompression needed)
                     _openedFastFile.LoadZone();
 
-                    // Get tag count for the dialog (Ghosts has no script-string parser).
-                    int tagCount = _openedFastFile.IsGhostsFile
-                        ? 0
-                        : TagOperations.GetTagCount(_openedFastFile.OpenedFastFileZone);
-
-                    // Show asset selection dialog
-                    bool loadRawFiles = true;
-                    bool loadLocalizedEntries = true;
-                    bool loadTags = true;
-                    bool loadMenuFiles = true;
-                    bool loadStringTables = true;
-                    bool loadWeapons = true;
-                    bool loadImages = true;
-                    bool loadTechSets = true;
-
-                    using (var assetDialog = new AssetSelectionDialog(
-                        _openedFastFile.OpenedFastFileZone.ZoneFileAssets.ZoneAssetRecords,
-                        _openedFastFile,
-                        tagCount))
+                    if (!SelectAssetTabs())
                     {
-                        if (assetDialog.ShowDialog(this) == DialogResult.Cancel)
-                        {
-                            SaveCloseFastFileAndCleanUp();
-                            return;
-                        }
-                        loadRawFiles = assetDialog.LoadRawFiles;
-                        loadLocalizedEntries = assetDialog.LoadLocalizedEntries;
-                        loadTags = assetDialog.LoadTags;
-                        loadMenuFiles = assetDialog.LoadMenuFiles;
-                        loadStringTables = assetDialog.LoadStringTables;
-                        loadWeapons = assetDialog.LoadWeapons;
-                        loadImages = assetDialog.LoadImages;
-                        loadTechSets = assetDialog.LoadTechSets;
+                        SaveCloseFastFileAndCleanUp();
+                        return;
                     }
 
                     // Parse asset records from the zone
-                    LoadAssetRecordsData(loadRawFiles: loadRawFiles, loadLocalizedEntries: loadLocalizedEntries, loadTags: loadTags,
-                        loadMenuFiles: loadMenuFiles, loadStringTables: loadStringTables, loadWeapons: loadWeapons,
-                        loadImages: loadImages, loadTechSets: loadTechSets);
+                    LoadAssetRecordsData();
                 }
                 catch (Exception ex)
                 {
