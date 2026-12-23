@@ -240,6 +240,13 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         private static bool IsCommand(string token, string command) =>
             token.Equals(command, StringComparison.OrdinalIgnoreCase);
 
+        private static bool ClosesMenu(IEnumerable<string[]> commands, string menuName)
+        {
+            var meaningful = commands.Where(command => !IsCommand(command[0], "play")).ToArray();
+            return meaningful is [[var action, var target]] && IsCommand(action, "close") &&
+                target.Equals(menuName, StringComparison.OrdinalIgnoreCase);
+        }
+
         private static IReadOnlyList<WaWPreviewComparison>? ReadVisibilityConditions(WaWMenuItem item,
             WaWStringReferences resolver)
         {
@@ -328,6 +335,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             {
                 menu.Window.Name = resolver.ReadMenuText(source.Name) ?? string.Empty;
                 menu.Window.WaWBackground = source.Background;
+                bool escapeClosesMenu = ClosesMenu(ReadCommands(resolver.ReadMenuText(source.OnEscape)), menu.Window.Name);
                 if (menu.Window.Name.Length > 1 && menu.Window.Name[0] == ',')
                     menu.ReferenceTarget = menu.Window.Name[1..];
                 foreach (var item in source.Items)
@@ -343,8 +351,11 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                         if (command.Length == 3 && (IsCommand(command[0], "setLocalVarInt") ||
                             IsCommand(command[0], "setLocalVarString")))
                             focusVariables[command[1]] = command[2];
-                    var preset = targets.Length == 0 ? null : ReadCommands(resolver.ReadMenuText(item.Action))
+                    var actions = ReadCommands(resolver.ReadMenuText(item.Action)).ToArray();
+                    var preset = targets.Length == 0 ? null : actions
                         .FirstOrDefault(command => command.Length >= 3 && IsCommand(command[0], "setDvar"));
+                    var open = actions.FirstOrDefault(command => command.Length == 2 && IsCommand(command[0], "open"));
+                    string text = resolver.ReadMenuText(item.TextExpression) ?? resolver.ReadMenuText(item.Text) ?? string.Empty;
                     menu.Items.Add(new ItemDef
                     {
                         SlotIndex = item.Slot,
@@ -354,13 +365,16 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                         WaWFocusTargets = targets.Length == 0 ? null : targets,
                         WaWFocusVariables = focusVariables.Count == 0 ? null : focusVariables,
                         WaWPreset = preset == null ? null : (preset[1], preset[2]),
+                        WaWOpenMenu = open?[1],
+                        WaWBackAction = ClosesMenu(actions, menu.Window.Name) ||
+                            (actions.Length == 0 && escapeClosesMenu && text.Equals("@PLATFORM_BACK", StringComparison.OrdinalIgnoreCase)),
                         WaWCanShowOnFocus = item.CanShowOnFocus,
                         WaWVisibilityConditions = ReadVisibilityConditions(item, resolver),
                         Type = ReadI32(item.Offset + 0x108),
                         TextAlignMode = ReadI32(item.Offset + 0x118),
                         TextAlignX = ReadF32(item.Offset + 0x11C),
                         TextAlignY = ReadF32(item.Offset + 0x120),
-                        Text = resolver.ReadMenuText(item.TextExpression) ?? resolver.ReadMenuText(item.Text) ?? string.Empty,
+                        Text = text,
                         Window = new WindowDef
                         {
                             Name = resolver.ReadMenuText(item.Name) ?? string.Empty,

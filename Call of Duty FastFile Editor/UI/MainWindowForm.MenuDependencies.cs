@@ -12,8 +12,12 @@ public partial class MainWindowForm
     private FlowLayoutPanel? _menuDependencyToolbar;
     private Label? _menuDependencyStatus;
     private Button? _menuDependencyBrowse;
+    private Button? _menuPreviewBack;
     private CheckBox? _menuLayoutGuides;
     private bool _menuDependenciesSearched;
+    private readonly Stack<TreeNode> _menuPreviewHistory = new();
+    private TreeNode? _menuPreviewTreeNode;
+    private bool _navigatingMenuPreview;
 
     private void BuildMenuDependencyControls(Control container)
     {
@@ -22,13 +26,16 @@ public partial class MainWindowForm
             Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Visible = false
         };
         _menuDependencyBrowse = new Button { Text = "Search Folder…", AutoSize = true };
+        _menuPreviewBack = new Button { Text = "Back", AccessibleName = "Back to previous menu", AutoSize = true, Visible = false };
+        _menuPreviewBack.Click += (_, _) => ReturnToPreviewMenu();
         _menuLayoutGuides = new CheckBox { Text = "Layout guides", AutoSize = true, Anchor = AnchorStyles.Left };
         _menuDependencyStatus = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
-        _menuDependencyToolbar.Controls.AddRange([_menuDependencyBrowse, _menuLayoutGuides, _menuDependencyStatus]);
+        _menuDependencyToolbar.Controls.AddRange([_menuPreviewBack, _menuDependencyBrowse, _menuLayoutGuides, _menuDependencyStatus]);
         container.Controls.Add(_menuDependencyToolbar);
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
         _menuPreview.ResolveButtonGlyph = code => _menuDependencies?.FindButtonGlyph(code);
+        _menuPreview.Navigate = FollowPreviewMenuLink;
         _menuLayoutGuides.CheckedChanged += (_, _) => UpdateMenuDependencyVisibility();
 
         mainTabControl.Selected += async (_, e) =>
@@ -67,9 +74,84 @@ public partial class MainWindowForm
         _menuDependencies = null;
         _menuDefinitionSource = null;
         _menuDependenciesSearched = false;
+        _menuPreviewTreeNode = null;
+        _menuPreviewHistory.Clear();
+        UpdateMenuPreviewBack();
         if (_menuDependencyBrowse != null)
             _menuDependencyBrowse.Enabled = true;
         UpdateMenuDependencyVisibility();
+    }
+
+    private void TrackPreviewMenuSelection(TreeNode? node)
+    {
+        if (!_navigatingMenuPreview && !ReferenceEquals(_menuPreviewTreeNode, node))
+            _menuPreviewHistory.Clear();
+        _menuPreviewTreeNode = node;
+        UpdateMenuPreviewBack();
+    }
+
+    private void UpdateMenuPreviewBack()
+    {
+        bool canGoBack = _menuPreviewHistory.Count != 0;
+        if (_menuPreviewBack != null)
+            _menuPreviewBack.Visible = canGoBack;
+        if (_menuPreview != null)
+            _menuPreview.GoBack = canGoBack ? ReturnToPreviewMenu : null;
+    }
+
+    private void FollowPreviewMenuLink(ItemDef item)
+    {
+        if (item.WaWBackAction)
+        {
+            ReturnToPreviewMenu();
+            return;
+        }
+        if (!IsWaWPs3MenuPreview || item.WaWOpenMenu is not { Length: > 0 } target ||
+            menuFilesTreeView.SelectedNode is not { } source)
+            return;
+
+        bool Matches(TreeNode node) => node.Tag is MenuDef menu &&
+            string.Equals(menu.ReferenceTarget ?? menu.Name, target, StringComparison.OrdinalIgnoreCase);
+
+        TreeNode? destination = source.Parent?.Nodes.Cast<TreeNode>().FirstOrDefault(Matches) ??
+            menuFilesTreeView.Nodes.Cast<TreeNode>().SelectMany(root => root.Nodes.Cast<TreeNode>()).FirstOrDefault(Matches);
+        if (destination == null)
+        {
+            _menuDependencyStatus!.Text = $"Menu link unavailable: {target}";
+            return;
+        }
+        if (ReferenceEquals(source, destination))
+            return;
+
+        _menuPreviewHistory.Push(source);
+        SelectPreviewMenu(destination);
+    }
+
+    private void ReturnToPreviewMenu()
+    {
+        while (_menuPreviewHistory.TryPop(out var previous))
+        {
+            if (previous.TreeView != menuFilesTreeView)
+                continue;
+            SelectPreviewMenu(previous);
+            return;
+        }
+        UpdateMenuPreviewBack();
+    }
+
+    private void SelectPreviewMenu(TreeNode node)
+    {
+        _navigatingMenuPreview = true;
+        try
+        {
+            menuFilesTreeView.SelectedNode = node;
+            node.EnsureVisible();
+        }
+        finally
+        {
+            _navigatingMenuPreview = false;
+            UpdateMenuPreviewBack();
+        }
     }
 
     private void UpdateMenuDependencyVisibility()

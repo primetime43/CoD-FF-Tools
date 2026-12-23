@@ -2455,6 +2455,7 @@ namespace Call_of_Duty_FastFile_Editor
         {
             if (_menuPreview == null)
                 return;
+            TrackPreviewMenuSelection(e.Node);
 
             if (e.Node?.Tag is MenuDef menu)
             {

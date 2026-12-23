@@ -38,10 +38,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private string? _emptyMessage;
         private bool _showLayoutGuides = true;
         private readonly List<(ItemDef Item, RectangleF Bounds)> _hitBoxes = new();
+        private readonly List<(ItemDef Item, RectangleF Bounds)> _navigationHitBoxes = new();
         internal Func<string, string?>? Localize { get; set; }
         internal Func<FastFileLib.WaWModelMaterial, Bitmap?>? ResolveTexture { get; set; }
         internal Func<char, Bitmap?>? ResolveButtonGlyph { get; set; }
         internal bool? WaWMultiplayer { get; set; }
+        internal Action<ItemDef>? Navigate { get; set; }
+        internal Action? GoBack { get; set; }
 
         internal bool ShowLayoutGuides
         {
@@ -73,7 +76,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             DoubleBuffered = true;
             BackColor = Color.FromArgb(32, 32, 36);
-            SetStyle(ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            TabStop = false;
         }
 
         public ItemDef? SelectedItem { get; private set; }
@@ -96,6 +100,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         public void ShowMenu(MenuDef? menu, string? emptyMessage = null)
         {
             _menu = menu;
+            _navigationHitBoxes.Clear();
+            Cursor = Cursors.Default;
             _focusedItem = null;
             _defaultFocusItem = menu?.Items?.FirstOrDefault(item => item.WaWPreset is { } preset &&
                 string.Equals(PreviewDvars.GetValueOrDefault(preset.Name), preset.Value, StringComparison.OrdinalIgnoreCase));
@@ -185,6 +191,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             _hitBoxes.Clear();
+            _navigationHitBoxes.Clear();
 
             if (_menu == null)
             {
@@ -290,6 +297,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 bool hasText = !string.IsNullOrEmpty(item.Text);
                 if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || CanReceiveFocus(item)))
                     _hitBoxes.Add((item, ShowLayoutGuides ? box : RectangleF.Intersect(box, window)));
+                bool navigable = !hidden && !ShowLayoutGuides && Navigate != null &&
+                    (item.WaWOpenMenu != null || item.WaWBackAction && GoBack != null);
+                if (navigable)
+                    _navigationHitBoxes.Add((item, RectangleF.Intersect(box, window)));
 
                 if (ShowLayoutGuides && isBackground && !selected && bitmap == null)
                 {
@@ -340,7 +351,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         12 => anchorHeight - height,
                         _ => (anchorHeight - height) / 2
                     };
-                    labels.Add((label, new RectangleF(x, y, width, height), selected));
+                    var textRect = new RectangleF(x, y, width, height);
+                    labels.Add((label, textRect, selected));
+                    if (navigable)
+                        _navigationHitBoxes.Add((item, RectangleF.Intersect(textRect, window)));
                 }
                 else if (box.Height > 10 && (box.Width > 26 || label.Any(IsGlyphCode)))
                 {
@@ -464,6 +478,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && !ShowLayoutGuides && FindNavigationItem(e.Location) != null)
+            {
+                Focus();
+                return;
+            }
             // Topmost item wins (later items draw on top).
             ItemDef? hit = null;
             for (int i = _hitBoxes.Count - 1; i >= 0; i--)
@@ -473,9 +492,30 @@ namespace Call_of_Duty_FastFile_Editor.UI
             SelectItem(hit);
         }
 
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (e.Button == MouseButtons.Left && !ShowLayoutGuides && FindNavigationItem(e.Location) is { } item)
+                Navigate?.Invoke(item);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape && !ShowLayoutGuides && GoBack is { } goBack)
+            {
+                goBack();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private ItemDef? FindNavigationItem(Point point) =>
+            _navigationHitBoxes.FindLast(hit => hit.Bounds.Contains(point)).Item;
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            Cursor = !ShowLayoutGuides && FindNavigationItem(e.Location) != null ? Cursors.Hand : Cursors.Default;
             var focused = _hitBoxes.FindLast(hit => CanReceiveFocus(hit.Item) && hit.Bounds.Contains(e.Location)).Item;
             if (!ReferenceEquals(_focusedItem, focused))
             {
@@ -519,6 +559,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            Cursor = Cursors.Default;
             if (_focusedItem != null)
             {
                 _focusedItem = null;

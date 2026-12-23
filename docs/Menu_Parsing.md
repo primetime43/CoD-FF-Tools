@@ -8,6 +8,8 @@ On WaW PS3, the editor reads menu lists, standalone menus, and items from verifi
 
 Comma-prefixed menu names are references. Select one to preview its definition from the open FastFile or a companion file. Use **Search Folder** to add a dependency folder. PS3 previews use the game's Cross and Circle textures for localized button codes `0x01` and `0x02`. **Layout guides** restores item boxes, initially hidden items, and the 640 × 480 safe area.
 
+With guides off, click an in-game button to follow its saved `open` link when the destination is listed in the Menus tree. Use the in-game Back prompt, the toolbar's **Back** button, or **Esc** in the preview to return. Navigation is preview-only.
+
 Shader-backed windows multiply the decoded image by the window's stored foreground color and opacity. The PS3 `G8B8` remap (`0x01AAFE`) uses G for opacity and B for grayscale, including menu bars and highlight gradients.
 
 The PS3 preview uses player one's stored visibility bit (`0x4` at item offset `+0x50`). It reads literals, Boolean settings, and supported variable comparisons in `visibleExp` (`+0x198`), and localizes literal strings from `textExp` (`+0x1A0`). Controller diagrams start at the preset that matches the registered default. Hover previews variable assignments and paired `show` and `hide` commands from the item's focus handlers (`+0x158` and `+0x15C`). Unsupported conditions use stored visibility.

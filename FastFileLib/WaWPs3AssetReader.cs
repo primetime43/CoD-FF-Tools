@@ -176,7 +176,8 @@ internal ref partial struct WaWPs3AssetReader
     {
         menu = null;
         if (!Take(0x138, out int header) || !Window(header, out var name, out _, out var background) ||
-            !Strings(header, [0xA8, 0xDC, 0xE0, 0xE4, 0xE8]) ||
+            !Strings(header, [0xA8, 0xDC, 0xE0, 0xE4]) ||
+            !MenuText(Word(header + 0xE8), out var onEscape) ||
             !KeyHandlers(Word(header + 0xEC)) || !Statement(header + 0xF0) ||
             !Strings(header, [0xF8, 0xFC]) ||
             !Statement(header + 0x124) || !Statement(header + 0x12C))
@@ -192,7 +193,7 @@ internal ref partial struct WaWPs3AssetReader
                     return false;
         }
         if (items != null)
-            menu = new WaWMenu(header, _file, name, items.AsReadOnly()) { Background = background };
+            menu = new WaWMenu(header, _file, name, items.AsReadOnly()) { Background = background, OnEscape = onEscape };
         return true;
     }
 

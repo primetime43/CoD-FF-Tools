@@ -37,6 +37,7 @@ public sealed record WaWMenuItem(int Slot, int Offset, WaWMenuText Name, WaWMenu
 public sealed record WaWMenu(int StartOffset, int EndOffset, WaWMenuText Name, IReadOnlyList<WaWMenuItem> Items)
 {
     public WaWModelMaterial Background { get; init; }
+    public WaWMenuText OnEscape { get; init; }
 }
 
 public readonly record struct WaWMenuSlot(int BlockOffset, uint Pointer, WaWMenu? Menu);
