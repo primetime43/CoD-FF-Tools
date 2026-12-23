@@ -12,6 +12,7 @@ public partial class MainWindowForm
     private FlowLayoutPanel? _menuDependencyToolbar;
     private Label? _menuDependencyStatus;
     private Button? _menuDependencyBrowse;
+    private CheckBox? _menuLayoutGuides;
     private bool _menuDependenciesSearched;
 
     private void BuildMenuDependencyControls(Control container)
@@ -21,11 +22,14 @@ public partial class MainWindowForm
             Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Visible = false
         };
         _menuDependencyBrowse = new Button { Text = "Search Folder…", AutoSize = true };
+        _menuLayoutGuides = new CheckBox { Text = "Layout guides", AutoSize = true, Anchor = AnchorStyles.Left };
         _menuDependencyStatus = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
-        _menuDependencyToolbar.Controls.AddRange([_menuDependencyBrowse, _menuDependencyStatus]);
+        _menuDependencyToolbar.Controls.AddRange([_menuDependencyBrowse, _menuLayoutGuides, _menuDependencyStatus]);
         container.Controls.Add(_menuDependencyToolbar);
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
+        _menuPreview.ResolveButtonGlyph = code => _menuDependencies?.FindButtonGlyph(code);
+        _menuLayoutGuides.CheckedChanged += (_, _) => UpdateMenuDependencyVisibility();
 
         mainTabControl.Selected += async (_, e) =>
         {
@@ -72,6 +76,8 @@ public partial class MainWindowForm
     {
         if (_menuDependencyToolbar != null)
             _menuDependencyToolbar.Visible = IsWaWPs3MenuPreview;
+        if (_menuPreview != null)
+            _menuPreview.ShowLayoutGuides = !IsWaWPs3MenuPreview || _menuLayoutGuides?.Checked == true;
     }
 
     private async Task SearchMenuDependencies(string? folder = null)

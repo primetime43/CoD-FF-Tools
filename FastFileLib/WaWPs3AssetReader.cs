@@ -175,7 +175,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool Menu(out WaWMenu? menu)
     {
         menu = null;
-        if (!Take(0x138, out int header) || !Window(header, out var name, out var background) ||
+        if (!Take(0x138, out int header) || !Window(header, out var name, out _, out var background) ||
             !Strings(header, [0xA8, 0xDC, 0xE0, 0xE4, 0xE8]) ||
             !KeyHandlers(Word(header + 0xEC)) || !Statement(header + 0xF0) ||
             !Strings(header, [0xF8, 0xFC]) ||
@@ -196,11 +196,12 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool Window(int header, out WaWMenuText name, out WaWModelMaterial background)
+    private bool Window(int header, out WaWMenuText name, out WaWMenuText group, out WaWModelMaterial background)
     {
         background = default;
+        group = default;
         uint pointer = Word(header + 0xA4);
-        if (!MenuText(Word(header), out name) || !XString(Word(header + 0x34)) ||
+        if (!MenuText(Word(header), out name) || !MenuText(Word(header + 0x34), out group) ||
             !MaterialPointer(pointer, out background))
             return false;
         background = background with { Pointer = pointer };
@@ -210,21 +211,41 @@ internal ref partial struct WaWPs3AssetReader
     private bool MenuItem(int slot, List<WaWMenuItem>? items)
     {
         int blockStart = (_block + 3) & ~3;
-        if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header, out var name, out var background) ||
+        if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header, out var name, out var group, out var background) ||
             !MenuText(Word(header + 0x134), out var text) ||
-            !Strings(header, [0x140, 0x144, 0x148, 0x14C, 0x150, 0x154, 0x158,
-                0x15C, 0x160, 0x164, 0x168]) ||
+            !Strings(header, [0x140, 0x144, 0x148, 0x14C, 0x150, 0x154]) ||
+            !MenuText(Word(header + 0x158), out var onFocus) ||
+            !MenuText(Word(header + 0x15C), out var leaveFocus) ||
+            !Strings(header, [0x160, 0x164, 0x168]) ||
             !KeyHandlers(Word(header + 0x16C)) || !XString(Word(header + 0x170)) ||
             !SoundPointer(Word(header + 0x178)) ||
             !ItemType(Word(header + 0x108), Word(header + 0x190)))
             return false;
-        for (int field = 0x198; field <= 0x1D0; field += 8)
+        // The first item statement is visibleExp. The visible bit is in each client's dynamicFlags.
+        if (!Statement(header + 0x198, out bool? constantVisibility, out _) ||
+            !Statement(header + 0x1A0, out _, out var textExpression))
+            return false;
+        for (int field = 0x1A8; field <= 0x1D0; field += 8)
             if (!Statement(header + field))
                 return false;
         if (_models != null && background.Pointer != 0 && (background.Name != null || background.NamePointer != 0 ||
             background.ColorImage != null || background.PreviewImage != null))
             _models.Materials[WaWModelReadContext.Block4Pointer(blockStart + 0xA4)] = background;
-        items?.Add(new WaWMenuItem(slot, header, name, text) { Background = background });
+        if (items != null)
+        {
+            const uint windowVisible = 0x4;
+            var visibility = (Word(header + 0x50) & windowVisible) == 0 || constantVisibility == false
+                ? WaWMenuVisibility.Hidden
+                : Word(header + 0x198) != 0 && constantVisibility == null
+                    ? WaWMenuVisibility.RuntimeConditional
+                    : WaWMenuVisibility.Visible;
+            items.Add(new WaWMenuItem(slot, header, name, text)
+            {
+                Background = background, Visibility = visibility, TextExpression = textExpression,
+                Group = group, OnFocus = onFocus, LeaveFocus = leaveFocus,
+                CanShowOnFocus = constantVisibility != false
+            });
+        }
         return true;
     }
 
@@ -276,21 +297,46 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool Statement(int header)
+    private bool Statement(int header) => Statement(header, out _, out _);
+
+    private bool Statement(int header, out bool? constantBoolean, out WaWMenuText constantText)
     {
+        constantBoolean = null;
+        constantText = default;
         if (Word(header + 4) == 0)
             return true;
-        if (!Array(Word(header), 4, out int pointers, out int end))
+        uint count = Word(header);
+        if (!Array(count, 4, out int pointers, out int end))
             return false;
+        int literalIndex = count == 1 ? 0 : -1;
+        bool? boolean = null;
+        WaWMenuText text = default;
         for (int entry = pointers; entry < end; entry += 4)
         {
             if (Word(entry) == 0)
                 continue;
             if (!Align(4) || !TakeBlock(0x0C, out int token))
                 return false;
+            uint kind = Word(token);
+            uint type = Word(token + 4);
+            int index = (entry - pointers) / 4;
+            // The compiler also emits literals preceded by the opening-parenthesis opcode.
+            if (index == 0 && count is 2 or 3 && kind == 0 && type == 0x10)
+                literalIndex = 1;
             // An operand with data type 2 carries an XString in its value union.
-            if (Word(token) != 0 && Word(token + 4) == 2 && !XString(Word(token + 8)))
+            WaWMenuText operand = default;
+            if (kind != 0 && type == 2 && !MenuText(Word(token + 8), out operand))
                 return false;
+            if (index == literalIndex && kind == 1)
+            {
+                if (type == 0)
+                    boolean = Word(token + 8) != 0;
+                text = operand;
+                if (count <= 2)
+                    (constantBoolean, constantText) = (boolean, text);
+            }
+            else if (count == 3 && literalIndex == 1 && index == 2 && kind == 0 && type == 1)
+                (constantBoolean, constantText) = (boolean, text);
         }
         return true;
     }

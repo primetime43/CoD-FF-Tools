@@ -2662,6 +2662,13 @@ namespace Call_of_Duty_FastFile_Editor
             AddPropRow("Item type", typeName);
             if (item.StartOffset is int offset) AddPropRow("Zone offset", $"0x{offset:X}");
             if (!string.IsNullOrEmpty(item.Window?.Name)) AddPropRow("name", item.Window!.Name);
+            if (item.WaWVisibility is { } visibility)
+                AddPropRow("Visibility", visibility switch
+                {
+                    WaWMenuVisibility.Hidden => "Hidden in stored layout",
+                    WaWMenuVisibility.RuntimeConditional => "Depends on game state",
+                    _ => "Visible in stored layout"
+                });
             if (!string.IsNullOrEmpty(item.Text))
             {
                 string display = _menuPreview?.DisplayText(item.Text) ?? item.Text;

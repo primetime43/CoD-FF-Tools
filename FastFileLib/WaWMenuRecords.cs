@@ -2,9 +2,22 @@ namespace FastFileLib;
 
 public readonly record struct WaWMenuText(uint Pointer, int InlineOffset, int InlineLength);
 
+public enum WaWMenuVisibility
+{
+    Visible,
+    Hidden,
+    RuntimeConditional
+}
+
 public sealed record WaWMenuItem(int Slot, int Offset, WaWMenuText Name, WaWMenuText Text)
 {
     public WaWModelMaterial Background { get; init; }
+    public WaWMenuVisibility Visibility { get; init; }
+    public WaWMenuText TextExpression { get; init; }
+    public WaWMenuText Group { get; init; }
+    public WaWMenuText OnFocus { get; init; }
+    public WaWMenuText LeaveFocus { get; init; }
+    public bool CanShowOnFocus { get; init; }
 }
 
 public sealed record WaWMenu(int StartOffset, int EndOffset, WaWMenuText Name, IReadOnlyList<WaWMenuItem> Items)

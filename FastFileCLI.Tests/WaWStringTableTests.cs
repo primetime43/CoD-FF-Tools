@@ -363,8 +363,12 @@ public class WaWStringTableTests
             .TryResolve(0x80000105, out _, out _));
     }
 
-    [Fact]
-    public void ReadMenus_ResolvesPackedMenuSlotsAndReadsItemsAtTheirActualOffsets()
+    [Theory]
+    [InlineData(1u, 0u, WaWMenuVisibility.Hidden)]
+    [InlineData(1u, 1u, WaWMenuVisibility.Visible)]
+    [InlineData(0u, 1u, WaWMenuVisibility.RuntimeConditional)]
+    public void ReadMenus_ResolvesPackedMenuSlotsAndReadsItemsAtTheirActualOffsets(
+        uint tokenType, uint tokenValue, WaWMenuVisibility expectedVisibility)
     {
         var prefix = new byte[0x3C];
         WriteWord(prefix, 0x18, 0x1000);
@@ -393,8 +397,25 @@ public class WaWStringTableTests
         WriteWord(material, 0, uint.MaxValue);
         var secondItem = new byte[0x1D8];
         WriteWord(secondItem, 0xA4, 0x800000D1); // Block 4 item start + background field + packed pointer bias.
+        WriteWord(secondItem, 0x50, 4);
+        WriteWord(secondItem, 0x198, 1);
+        WriteWord(secondItem, 0x19C, uint.MaxValue);
+        WriteWord(secondItem, 0x1A0, 2);
+        WriteWord(secondItem, 0x1A4, uint.MaxValue);
+        var expression = new byte[16]; // One token pointer followed by its 12-byte entry.
+        WriteWord(expression, 0, uint.MaxValue);
+        WriteWord(expression, 4, tokenType);
+        WriteWord(expression, tokenType == 1 ? 12 : 8, tokenValue);
+        var textExpression = new byte[32];
+        WriteWord(textExpression, 0, uint.MaxValue);
+        WriteWord(textExpression, 4, uint.MaxValue);
+        WriteWord(textExpression, 12, 0x10); // Opening-parenthesis operator.
+        WriteWord(textExpression, 20, 1); // Operand.
+        WriteWord(textExpression, 24, 2); // String.
+        WriteWord(textExpression, 28, uint.MaxValue);
         byte[] zone = [.. prefix, .. menuList, .. "list\0"u8, .. slots, .. menu, .. "menu\0"u8,
-            .. itemPointers, .. item, .. material, .. "menu_background\0"u8, .. "Button text\0"u8, .. secondItem];
+            .. itemPointers, .. item, .. material, .. "menu_background\0"u8, .. "Button text\0"u8,
+            .. secondItem, .. expression, .. textExpression, .. "@LABEL\0"u8];
 
         var references = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
         var parsed = Assert.Single(references.AssetRanges).MenuList!;
@@ -407,6 +428,9 @@ public class WaWStringTableTests
         var parsedItem = first.Items[0];
         Assert.Equal(prefix.Length + menuList.Length + 5 + slots.Length + menu.Length + 5 + itemPointers.Length, parsedItem.Offset);
         Assert.Equal("Button text", references.ReadMenuText(parsedItem.Text));
+        Assert.Equal(WaWMenuVisibility.Hidden, parsedItem.Visibility);
+        Assert.Equal(expectedVisibility, first.Items[1].Visibility);
+        Assert.Equal("@LABEL", references.ReadMenuText(first.Items[1].TextExpression));
         Assert.All(first.Items, item => Assert.Equal("menu_background", item.Background.Name));
         Assert.Equal(zone.Length, first.EndOffset);
         Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);

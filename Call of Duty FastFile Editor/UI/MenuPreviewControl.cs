@@ -9,10 +9,7 @@ using Call_of_Duty_FastFile_Editor.Models;
 namespace Call_of_Duty_FastFile_Editor.UI
 {
     /// <summary>
-    /// Visual preview of a parsed <see cref="MenuDef"/>: draws the 640×480 virtual screen and each
-    /// item as a positioned box (from its window rect), colored by item type. Clicking an item box
-    /// selects it and raises <see cref="SelectionChanged"/> so the host can show the item's properties.
-    /// Read-only — a layout view of the structure the IW4 reader parsed.
+    /// Previews a parsed <see cref="MenuDef"/> and exposes item selection to its properties pane.
     /// </summary>
     public sealed class MenuPreviewControl : Panel
     {
@@ -21,18 +18,36 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private const float VirtualH = 480f;
 
         private MenuDef? _menu;
+        private ItemDef? _focusedItem;
         private string? _emptyMessage;
+        private bool _showLayoutGuides = true;
         private readonly List<(ItemDef Item, RectangleF Bounds)> _hitBoxes = new();
         internal Func<string, string?>? Localize { get; set; }
         internal Func<FastFileLib.WaWModelMaterial, Bitmap?>? ResolveTexture { get; set; }
+        internal Func<char, Bitmap?>? ResolveButtonGlyph { get; set; }
 
-        internal string DisplayText(string text)
+        internal bool ShowLayoutGuides
         {
-            string value = text.Length > 1 && text[0] == '@' ? Localize?.Invoke(text[1..]) ?? text : text;
-            return value.Any(char.IsControl)
-                ? string.Concat(value.Select(c => char.IsControl(c) && c is not ('\t' or '\r' or '\n') ? $"\\x{(int)c:X2}" : c.ToString()))
-                : value;
+            get => _showLayoutGuides;
+            set
+            {
+                if (_showLayoutGuides == value)
+                    return;
+                _showLayoutGuides = value;
+                Invalidate();
+            }
         }
+
+        internal string DisplayText(string text) => EscapeControls(ResolveText(text));
+
+        private string ResolveText(string text) =>
+            text.Length > 1 && text[0] == '@' ? Localize?.Invoke(text[1..]) ?? text : text;
+
+        private static bool IsGlyphCode(char c) => char.IsControl(c) && c is not ('\t' or '\r' or '\n');
+
+        private static string EscapeControls(string value) => value.Any(IsGlyphCode)
+            ? string.Concat(value.Select(c => IsGlyphCode(c) ? $"\\x{(int)c:X2}" : c.ToString()))
+            : value;
 
         /// <summary>Raised when the selected item changes (null = the menu itself / empty area).</summary>
         public event EventHandler? SelectionChanged;
@@ -64,6 +79,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         public void ShowMenu(MenuDef? menu, string? emptyMessage = null)
         {
             _menu = menu;
+            _focusedItem = null;
             _emptyMessage = emptyMessage;
             SelectedItem = null;
             Invalidate();
@@ -192,8 +208,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
             // Fit the view to the union of the game window and all NON-background item rects, so
             // nothing is clipped away and nothing bleeds into the panel.
             var bounds = gameWindow;
-            foreach (var (_, vr, bg) in resolved)
-                if (!bg) bounds = RectangleF.Union(bounds, vr);
+            if (ShowLayoutGuides)
+                foreach (var (_, vr, bg) in resolved)
+                    if (!bg) bounds = RectangleF.Union(bounds, vr);
             bounds.Inflate(bounds.Width * 0.02f, bounds.Height * 0.04f);
 
             const float margin = 12f;
@@ -217,73 +234,125 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
             using (var pen = new Pen(Color.FromArgb(120, 120, 132)))
                 g.DrawRectangle(pen, window.X, window.Y, window.Width, window.Height);
-            TextRenderer.DrawText(g, "Static layout · 16:9", Font,
-                new Point((int)window.X + 4, (int)(window.Bottom - 18)), Color.FromArgb(120, 120, 132));
-
-            // 640×480 4:3 safe-area reference (dotted), centered in the window.
             var screen = Map(new RectangleF(0, 0, VirtualW, VirtualH));
-            using (var pen = new Pen(Color.FromArgb(80, 90, 110)) { DashStyle = DashStyle.Dash })
-                g.DrawRectangle(pen, screen.X, screen.Y, screen.Width, screen.Height);
-            TextRenderer.DrawText(g, "640 × 480 safe area", Font,
-                new Point((int)screen.X + 4, (int)screen.Y + 2), Color.FromArgb(95, 105, 125));
 
             using var labelFont = new Font(Font.FontFamily, 7.5f);
             using var labelBrush = new SolidBrush(Color.White);
             using var labelFormat = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+            using var glyphTextFormat = new StringFormat(StringFormat.GenericTypographic)
+            {
+                FormatFlags = StringFormat.GenericTypographic.FormatFlags | StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
+                LineAlignment = StringAlignment.Center
+            };
 
             var labels = new List<(string Text, RectangleF Bounds, bool Selected)>();
             foreach (var (item, vr, isBackground) in resolved)
             {
+                bool selected = ReferenceEquals(item, SelectedItem);
+                bool shownOnFocus = item.WaWCanShowOnFocus && _focusedItem?.WaWFocusTargets is { } targets &&
+                    (targets.Contains(item.WaWGroup ?? "", StringComparer.OrdinalIgnoreCase) ||
+                     targets.Contains(item.Window?.Name ?? "", StringComparer.OrdinalIgnoreCase));
+                bool hidden = item.WaWVisibility == FastFileLib.WaWMenuVisibility.Hidden && !shownOnFocus;
+                if (hidden && !ShowLayoutGuides && !selected)
+                    continue;
+
                 var box = Map(vr);
                 if (box.Width < 5) box.Width = 5;
                 if (box.Height < 4) box.Height = 4;
 
                 var color = TypeColor(item.Type);
-                bool selected = ReferenceEquals(item, SelectedItem);
-                _hitBoxes.Add((item, box));
-
-                var bitmap = item.Window is { } itemWindow ? ResolveTexture?.Invoke(itemWindow.WaWBackground) : null;
+                var bitmap = (!hidden || ShowLayoutGuides) && item.Window is { } itemWindow
+                    ? ResolveTexture?.Invoke(itemWindow.WaWBackground)
+                    : null;
                 if (bitmap != null)
                     DrawTexture(bitmap, box);
 
-                if (isBackground && !selected && bitmap == null)
+                bool hasText = !string.IsNullOrEmpty(item.Text);
+                if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || item.WaWFocusTargets != null))
+                    _hitBoxes.Add((item, ShowLayoutGuides ? box : RectangleF.Intersect(box, window)));
+
+                if (ShowLayoutGuides && isBackground && !selected && bitmap == null)
                 {
                     using var pen = new Pen(Color.FromArgb(70, color)) { DashStyle = DashStyle.Dot };
                     g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
                     continue; // outline only — keeps the canvas readable
                 }
 
-                if (bitmap == null)
+                if (ShowLayoutGuides && bitmap == null)
                 {
                     using var fill = new SolidBrush(Color.FromArgb(selected ? 165 : 110, color));
                     g.FillRectangle(fill, box);
                 }
-                if (bitmap == null || selected)
+                if ((ShowLayoutGuides && bitmap == null) || selected)
                 {
                     using var pen = new Pen(selected ? Color.White : Color.FromArgb(215, color), selected ? 2f : 1f);
                     g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
                 }
 
-                string? label = !string.IsNullOrEmpty(item.Text) ? DisplayText(item.Text)
-                    : bitmap == null || selected
+                string? label = hasText && (!hidden || ShowLayoutGuides) ? ResolveText(item.Text!)
+                    : (ShowLayoutGuides && bitmap == null) || selected
                         ? !string.IsNullOrEmpty(item.Window?.Name) ? item.Window!.Name
                             : !item.StartOffset.HasValue || selected ? ((ItemType)item.Type).ToString() : null
                         : null;
-                if (label != null && box.Width > 26 && box.Height > 10)
+                if (label == null)
+                    continue;
+                if (hasText && !hidden && item.WaWVisibility.HasValue)
+                {
+                    const float lineHeight = 12f;
+                    float width = label.Any(IsGlyphCode)
+                        ? MeasureGlyphLabel(label, lineHeight)
+                        : g.MeasureString(label, labelFont).Width;
+                    float height = lineHeight * (1 + label.Count(c => c == '\n'));
+                    var rect = item.Window?.RectClient;
+                    float anchorWidth = rect is { W: 0 } ? 0 : box.Width;
+                    float anchorHeight = rect is { H: 0 } ? 0 : box.Height;
+                    if (anchorWidth > 0)
+                        width = Math.Min(width, anchorWidth);
+                    float x = box.X + (float.IsFinite(item.TextAlignX) ? item.TextAlignX * scale : 0);
+                    float y = box.Y + (float.IsFinite(item.TextAlignY) ? item.TextAlignY * scale : 0);
+                    x += (item.TextAlignMode & 3) switch
+                    {
+                        1 => (anchorWidth - width) / 2,
+                        2 => anchorWidth - width,
+                        _ => 0
+                    };
+                    y += (item.TextAlignMode & 12) switch
+                    {
+                        4 => 0,
+                        12 => anchorHeight - height,
+                        _ => (anchorHeight - height) / 2
+                    };
+                    labels.Add((label, new RectangleF(x, y, width, height), selected));
+                }
+                else if (box.Height > 10 && (box.Width > 26 || label.Any(IsGlyphCode)))
                 {
                     var textRect = new RectangleF(box.X + 2, box.Y + (box.Height - 11) / 2, box.Width - 4, 11);
                     labels.Add((label, textRect, selected));
                 }
             }
 
+            if (ShowLayoutGuides)
+            {
+                using var pen = new Pen(Color.FromArgb(80, 90, 110)) { DashStyle = DashStyle.Dash };
+                g.DrawRectangle(pen, screen.X, screen.Y, screen.Width, screen.Height);
+                TextRenderer.DrawText(g, "640 × 480 safe area", Font,
+                    new Point((int)screen.X + 4, (int)screen.Y + 2), Color.FromArgb(150, 160, 180));
+                TextRenderer.DrawText(g, "Static layout · 16:9", Font,
+                    new Point((int)window.X + 4, (int)(window.Bottom - 18)), Color.FromArgb(150, 160, 180));
+            }
+
+            var labelState = g.Save();
+            if (!ShowLayoutGuides)
+                g.SetClip(window, CombineMode.Intersect);
             var paintedLabels = new List<RectangleF>();
             foreach (var (text, textBounds, _) in labels.AsEnumerable().Reverse().OrderByDescending(label => label.Selected))
             {
                 if (paintedLabels.Any(rect => rect.IntersectsWith(textBounds)))
                     continue;
-                g.DrawString(text, labelFont, labelBrush, textBounds, labelFormat);
+                DrawLabel(text, textBounds);
                 paintedLabels.Add(textBounds);
             }
+            g.Restore(labelState);
 
             if (resolved.Count == 0)
             {
@@ -298,6 +367,64 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 g.DrawImage(bitmap, destination);
                 g.Restore(state);
             }
+
+            float MeasureGlyphLabel(string text, float lineHeight)
+            {
+                float width = 2;
+                int start = 0;
+                for (int i = 0; i < text.Length; i++)
+                {
+                    if (!IsGlyphCode(text[i]) || ResolveButtonGlyph?.Invoke(text[i]) is not { } icon)
+                        continue;
+                    MeasureRun(text[start..i]);
+                    width += lineHeight * icon.Width / icon.Height;
+                    start = i + 1;
+                }
+                MeasureRun(text[start..]);
+                return width;
+
+                void MeasureRun(string run)
+                {
+                    if (run.Length != 0)
+                        width += g.MeasureString(EscapeControls(run), labelFont, PointF.Empty, glyphTextFormat).Width;
+                }
+            }
+
+            void DrawLabel(string text, RectangleF bounds)
+            {
+                if (ResolveButtonGlyph == null || !text.Any(IsGlyphCode))
+                {
+                    g.DrawString(EscapeControls(text), labelFont, labelBrush, bounds, labelFormat);
+                    return;
+                }
+
+                var state = g.Save();
+                g.SetClip(bounds, CombineMode.Intersect);
+                float x = bounds.X;
+                int start = 0;
+                for (int i = 0; i < text.Length && x < bounds.Right; i++)
+                {
+                    if (!IsGlyphCode(text[i]) || ResolveButtonGlyph(text[i]) is not { } icon)
+                        continue;
+                    DrawTextRun(text[start..i]);
+                    float width = bounds.Height * icon.Width / icon.Height;
+                    g.DrawImage(icon, new RectangleF(x, bounds.Y, width, bounds.Height));
+                    x += width;
+                    start = i + 1;
+                }
+                DrawTextRun(text[start..]);
+                g.Restore(state);
+
+                void DrawTextRun(string run)
+                {
+                    if (run.Length == 0 || x >= bounds.Right)
+                        return;
+                    string escaped = EscapeControls(run);
+                    g.DrawString(escaped, labelFont, labelBrush,
+                        new RectangleF(x, bounds.Y, bounds.Right - x, bounds.Height), glyphTextFormat);
+                    x += g.MeasureString(escaped, labelFont, PointF.Empty, glyphTextFormat).Width;
+                }
+            }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -310,6 +437,27 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (_hitBoxes[i].Bounds.Contains(e.Location)) { hit = _hitBoxes[i].Item; break; }
             }
             SelectItem(hit);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            var focused = _hitBoxes.FindLast(hit => hit.Item.WaWFocusTargets != null && hit.Bounds.Contains(e.Location)).Item;
+            if (!ReferenceEquals(_focusedItem, focused))
+            {
+                _focusedItem = focused;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_focusedItem != null)
+            {
+                _focusedItem = null;
+                Invalidate();
+            }
         }
     }
 }

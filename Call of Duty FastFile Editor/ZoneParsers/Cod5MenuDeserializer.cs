@@ -217,6 +217,34 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             return ReadMenuDef(0, source.EndOffset, source, resolver);
         }
 
+        private static IReadOnlyList<string>? ReadFocusTargets(string? onFocus, string? leaveFocus)
+        {
+            if (string.IsNullOrEmpty(onFocus) || string.IsNullOrEmpty(leaveFocus))
+                return null;
+            var targets = ReadCommands(onFocus, "show")
+                .Intersect(ReadCommands(leaveFocus, "hide"), StringComparer.OrdinalIgnoreCase).ToArray();
+            return targets.Length == 0 ? null : targets;
+
+            static IEnumerable<string> ReadCommands(string script, string command)
+            {
+                // The menu compiler writes quoted command arguments. Treat semicolons inside
+                // quoted arguments as text rather than command boundaries.
+                var tokens = new List<string>();
+                foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
+                    script + ";", """(?<word>"[^"]*"|[^\s;"]+)|;"""))
+                {
+                    if (match.Groups["word"].Success)
+                    {
+                        tokens.Add(match.Value.Trim('"'));
+                        continue;
+                    }
+                    if (tokens.Count == 2 && tokens[0].Equals(command, StringComparison.OrdinalIgnoreCase))
+                        yield return tokens[1];
+                    tokens.Clear();
+                }
+            }
+        }
+
         private MenuDef ReadMenuDef(int menuIndex, int nextStopOffset, WaWMenu? source, WaWStringReferences? resolver)
         {
             int menuStart = _pos;
@@ -296,8 +324,16 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                     {
                         SlotIndex = item.Slot,
                         StartOffset = item.Offset,
+                        WaWVisibility = item.Visibility,
+                        WaWGroup = resolver.ReadMenuText(item.Group),
+                        WaWFocusTargets = ReadFocusTargets(resolver.ReadMenuText(item.OnFocus),
+                            resolver.ReadMenuText(item.LeaveFocus)),
+                        WaWCanShowOnFocus = item.CanShowOnFocus,
                         Type = ReadI32(item.Offset + 0x108),
-                        Text = resolver.ReadMenuText(item.Text) ?? string.Empty,
+                        TextAlignMode = ReadI32(item.Offset + 0x118),
+                        TextAlignX = ReadF32(item.Offset + 0x11C),
+                        TextAlignY = ReadF32(item.Offset + 0x120),
+                        Text = resolver.ReadMenuText(item.TextExpression) ?? resolver.ReadMenuText(item.Text) ?? string.Empty,
                         Window = new WindowDef
                         {
                             Name = resolver.ReadMenuText(item.Name) ?? string.Empty,

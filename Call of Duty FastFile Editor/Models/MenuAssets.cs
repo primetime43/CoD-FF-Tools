@@ -246,6 +246,10 @@ namespace Call_of_Duty_FastFile_Editor.Models
     {
         public int? SlotIndex { get; set; }
         public int? StartOffset { get; set; }
+        internal FastFileLib.WaWMenuVisibility? WaWVisibility { get; set; }
+        internal string? WaWGroup { get; set; }
+        internal IReadOnlyList<string>? WaWFocusTargets { get; set; }
+        internal bool WaWCanShowOnFocus { get; set; }
         public WindowDef Window { get; set; }
         public RectDef[] TextRect { get; set; }     // 1 on PC, 4 on console
         public int Type { get; set; }

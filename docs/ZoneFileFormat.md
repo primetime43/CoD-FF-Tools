@@ -264,7 +264,7 @@ Non-streaming images consume packed payload bytes in block 5 or 6. Streamed imag
 
 Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x134` precedes three optional materials at `+0x174`, `+0x178`, and `+0x17C`. The item expressions follow this payload.
 
-The PS3 Menus preview follows comma-prefixed menu names into companion FastFiles. For multiplayer menus, `ui_mp.ff` supplies base definitions and `code_post_gfx_mp.ff` supplies localized text. Item backgrounds use the material pointer at window offset `+0xA4`, including packed references to earlier item fields in block 4. The preview uses the color texture or the sole image on a material. **Search Folder** adds local dependencies. External menus are read-only, and missing dependencies appear by name when available. This is a static preview of the stored layout.
+For PS3 multiplayer menus, `ui_mp.ff` supplies base definitions and `code_post_gfx_mp.ff` supplies localized text and button textures. Item backgrounds use the material pointer at window offset `+0xA4`, including packed references to earlier item fields in block 4. The preview uses the material's color texture or its sole image. See [Menus tab](Menu_Parsing.md#menus-tab) for dependency loading and visibility.
 
 The reader reaches the declared block 4 size for the retail PS3 multiplayer patch (381 records), `code_post_gfx.ff` (3,143), and `code_post_gfx_mp.ff` (3,614). The multiplayer patch ends at file offset `0x2685BE` after the empty `patch_mp` rawfile and its buffer NUL.
 

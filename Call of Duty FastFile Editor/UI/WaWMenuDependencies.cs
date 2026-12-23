@@ -90,14 +90,25 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
     {
         if (disposed || background.Pointer == 0)
             return null;
-        if (background.Name is { Length: > 0 } name)
-        {
-            foreach (Source source in OrderedSources())
-                if (source.Materials.TryGetValue(name.TrimStart(','), out var material) &&
-                    Image(material) is { } image && GetBitmap(source, image) is { } bitmap)
-                    return bitmap;
-        }
+        if (background.Name is { Length: > 0 } name && FindNamedTexture(name.TrimStart(',')) is { } bitmap)
+            return bitmap;
         return owner != null && Image(background) is { } inline ? GetBitmap(owner, inline) : null;
+    }
+
+    public Bitmap? FindButtonGlyph(char code) => code switch
+    {
+        '\x01' => FindNamedTexture("ui_button_ps3_x_32x32"),
+        '\x02' => FindNamedTexture("ui_button_ps3_o_32x32"),
+        _ => null
+    };
+
+    private Bitmap? FindNamedTexture(string name)
+    {
+        foreach (Source source in OrderedSources())
+            if (source.Materials.TryGetValue(name, out var material) &&
+                Image(material) is { } image && GetBitmap(source, image) is { } bitmap)
+                return bitmap;
+        return null;
     }
 
     public Source? ActiveSource => sources.FirstOrDefault(source => ReferenceEquals(source.Zone, ActiveZone));
