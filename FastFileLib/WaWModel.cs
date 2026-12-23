@@ -73,6 +73,7 @@ public readonly record struct WaWModelMaterial(uint Pointer, string? Name, WaWMo
 {
     internal uint NamePointer { get; init; }
     public WaWModelImage? PreviewImage { get; init; }
+    public WaWMaterialDetails? Details { get; init; }
 }
 public readonly record struct WaWModelLod(int Index, float Distance, int FirstSurface, int SurfaceCount);
 public readonly record struct WaWModelBone(int Index, int? Parent, ushort? ScriptStringId, string? Name, Vector3? Position)
@@ -104,7 +105,7 @@ public sealed class WaWModel
     internal int ParentOffset { get; }
     internal int BonePoseOffset { get; }
     public IReadOnlyList<WaWModelSurface> Surfaces { get; }
-    public IReadOnlyList<WaWModelMaterial> Materials { get; }
+    public IReadOnlyList<WaWModelMaterial> Materials { get; internal set; }
     public IReadOnlyList<WaWModelLod> Lods { get; }
 
     public WaWModelBone[] ReadBones(byte[] zone)
@@ -173,8 +174,12 @@ internal sealed class WaWModelReadContext
     private readonly List<(int Stream, int Offset, WaWModelImage Image)> _streamedImages = new();
     private readonly long[] _streamSizes = new long[2];
     public WaWModelImage? Image { get; set; }
-    public WaWModelImage? MaterialColorImage { get; set; }
-    public WaWModelImage? MaterialPreviewImage { get; set; }
+    public WaWModelMaterial Material { get; set; }
+    public readonly Dictionary<uint, WaWTechSet> MaterialTechSets = new();
+    public readonly Dictionary<uint, IReadOnlyList<WaWMaterialTexture>> MaterialTextures = new();
+    public readonly Dictionary<uint, IReadOnlyList<WaWMaterialConstant>> MaterialConstants = new();
+    public readonly Dictionary<uint, IReadOnlyList<WaWMaterialState>> MaterialStates = new();
+    public readonly Dictionary<uint, WaWMaterialStateWords> MaterialStateAliases = new();
     public WaWModel? Model { get; set; }
     public WaWGraphicsWorld? GraphicsWorld { get; set; }
     public WaWNavigationGraph? Navigation { get; set; }

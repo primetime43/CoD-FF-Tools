@@ -23,6 +23,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public IReadOnlyList<FastFileLib.WaWAssetDependency> WaWExternalReferences { get; set; } = [];
         public int WaWVerifiedEndOffset { get; set; }
         public int WaWVerifiedEndBlockOffset { get; set; }
+        public FastFileLib.WaWTechniqueReferences? WaWTechniques { get; set; }
     }
 
 }

@@ -3475,6 +3475,7 @@ namespace Call_of_Duty_FastFile_Editor
         // per-constant detail (double-click).
         private TabPage? _materialsTabPage;
         private ListView? _materialsListView;
+        private TextBox? _materialsSearchBox;
 
         private void PopulateMaterials()
         {
@@ -3502,8 +3503,15 @@ namespace Call_of_Duty_FastFile_Editor
                 _materialsListView.Columns.Add("Technique Set", 220);
                 _materialsListView.Columns.Add("Source", 150);
                 _materialsListView.Columns.Add("Offset", 90);
-                _materialsListView.DoubleClick += materialsListView_DoubleClick;
+                _materialsListView.ItemActivate += materialsListView_DoubleClick;
                 _materialsTabPage.Controls.Add(_materialsListView);
+                _materialsSearchBox = new TextBox
+                {
+                    Dock = DockStyle.Top, PlaceholderText = "Filter by name, TechSet, owner, or offset",
+                    AccessibleName = "Filter materials"
+                };
+                _materialsSearchBox.TextChanged += (_, _) => RefreshMaterialsList();
+                _materialsTabPage.Controls.Add(_materialsSearchBox);
                 // The form was already themed before this tab existed, so theme it now (the
                 // auto-themer only walks each form once); no-op in light mode.
                 UI.ThemeManager.ApplyTheme(_materialsTabPage);
@@ -3512,20 +3520,42 @@ namespace Call_of_Duty_FastFile_Editor
             if (!mainTabControl.TabPages.Contains(_materialsTabPage))
                 AddAssetTab(_materialsTabPage);
 
-            _materialsListView!.Items.Clear();
-            foreach (var mat in _materials)
+            if (_materialsSearchBox!.TextLength != 0)
+                _materialsSearchBox.Clear();
+            else
+                RefreshMaterialsList();
+        }
+
+        private void RefreshMaterialsList()
+        {
+            if (_materialsListView == null)
+                return;
+
+            string query = _materialsSearchBox?.Text.Trim() ?? "";
+            _materialsListView.BeginUpdate();
+            try
             {
-                var lvi = new ListViewItem(mat.Name);
-                // The pattern scan only recovers the name, so counts are shown as "-" unless the
-                // IW4 walk filled them in.
-                lvi.SubItems.Add(mat.IsStructuredView ? mat.TextureCount.ToString() : "-");
-                lvi.SubItems.Add(mat.IsStructuredView ? mat.ConstantCount.ToString() : "-");
-                lvi.SubItems.Add(mat.IsStructuredView ? mat.StateBitsCount.ToString() : "-");
-                lvi.SubItems.Add(mat.TechniqueSetName);
-                lvi.SubItems.Add(mat.AdditionalData);
-                lvi.SubItems.Add($"0x{mat.StartOfFileHeader:X}");
-                lvi.Tag = mat;
-                _materialsListView.Items.Add(lvi);
+                _materialsListView.Items.Clear();
+                foreach (var mat in _materials ?? [])
+                {
+                    string offset = $"0x{mat.StartOfFileHeader:X}";
+                    if (query.Length != 0 && !mat.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !mat.TechniqueSetName.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !mat.AdditionalData.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !offset.Contains(query, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    string name = mat.WaWDetails == null ? mat.Name : mat.Name.TrimStart(',');
+                    string techSet = mat.WaWDetails == null ? mat.TechniqueSetName : mat.TechniqueSetName.TrimStart(',');
+                    var row = new ListViewItem([name, mat.IsStructuredView ? mat.TextureCount.ToString() : "—",
+                        mat.IsStructuredView ? mat.ConstantCount.ToString() : "—",
+                        mat.IsStructuredView ? mat.StateBitsCount.ToString() : "—", techSet,
+                        mat.AdditionalData, offset]) { Tag = mat };
+                    _materialsListView.Items.Add(row);
+                }
+            }
+            finally
+            {
+                _materialsListView.EndUpdate();
             }
         }
 
@@ -3535,6 +3565,11 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             if (_materialsListView.SelectedItems[0].Tag is MaterialAsset mat)
             {
+                if (mat.WaWDetails is { } details)
+                {
+                    OpenWaWMaterialInspector(details, this);
+                    return;
+                }
                 using var viewer = new MaterialViewerForm(mat);
                 viewer.ShowDialog(this);
             }
@@ -5524,6 +5559,11 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.Tag = range;
                             lvi.ToolTipText = "Double-click or press Enter to inspect this physics asset.";
                         }
+                        else if (range.Material is { Details: not null })
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = "Double-click or press Enter to inspect this material.";
+                        }
                         else if (range.Animation != null)
                         {
                             lvi.Tag = range;
@@ -5569,7 +5609,8 @@ namespace Call_of_Duty_FastFile_Editor
             if (row.Tag is not WaWAssetRange range || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
                 return false;
 
-            using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone) :
+            using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone, OpenWaWMaterialInspector) :
+                range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
                 range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Tag)
                     .OfType<WaWAssetRange>(), GetSoundPreviewSource(zone)) :

@@ -6,20 +6,22 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWModelViewerForm : Form
 {
-    public WaWModelViewerForm(WaWAssetRange asset, WaWModel model, byte[] zone)
+    public WaWModelViewerForm(WaWAssetRange asset, WaWModel model, byte[] zone,
+        Action<WaWMaterialDetails, IWin32Window> openMaterial)
     {
         Text = $"XModel – {asset.Name ?? $"0x{asset.StartOffset:X}"}";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1050, 730);
         MinimumSize = new Size(650, 420);
-        Controls.Add(new WaWModelViewer(asset, model, zone) { Dock = DockStyle.Fill });
+        Controls.Add(new WaWModelViewer(asset, model, zone, openMaterial) { Dock = DockStyle.Fill });
         ThemeManager.ApplyTheme(this);
     }
 }
 
 internal sealed class WaWModelViewer : UserControl
 {
-    public WaWModelViewer(WaWAssetRange asset, WaWModel model, byte[] zone)
+    public WaWModelViewer(WaWAssetRange asset, WaWModel model, byte[] zone,
+        Action<WaWMaterialDetails, IWin32Window> openMaterial)
     {
         var bones = model.ReadBones(zone);
         var tabs = new TabControl { Dock = DockStyle.Fill };
@@ -102,7 +104,19 @@ internal sealed class WaWModelViewer : UserControl
             UpdateSurfacePicker(selected);
             preview?.Focus();
         };
+        var inspectMaterial = new Button { Text = "Open Material", AutoSize = true, Enabled = false };
+        var surfaceTools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(4) };
+        surfaceTools.Controls.Add(inspectMaterial);
+        surfaces.SelectedIndexChanged += (_, _) => inspectMaterial.Enabled = SelectedMaterial() != null;
+        inspectMaterial.Click += (_, _) =>
+        {
+            if (SelectedMaterial() is { } material)
+                openMaterial(material, FindForm() ?? (IWin32Window)this);
+        };
         surfacesTab.Controls.Add(surfaces);
+        surfacesTab.Controls.Add(surfaceTools);
+        WaWMaterialDetails? SelectedMaterial() => surfaces.SelectedIndices.Count == 1 &&
+            surfaces.SelectedIndices[0] < model.Materials.Count ? model.Materials[surfaces.SelectedIndices[0]].Details : null;
         tabs.TabPages.Add(surfacesTab);
 
         var bonesTab = new TabPage("Bones");

@@ -419,7 +419,7 @@ public partial class MainWindowForm
         report.ShowDialog(this);
     }
 
-    private static TabPage CreateXModelsTab(ListViewItem[] rows, byte[] zone, out Action activate)
+    private TabPage CreateXModelsTab(ListViewItem[] rows, byte[] zone, out Action activate)
     {
         var page = new TabPage("XModels");
         var models = CreateAssetList(("Name", 210), ("LODs", 45), ("Surfaces", 60), ("Bones", 55));
@@ -459,7 +459,7 @@ public partial class MainWindowForm
             if (split.Panel2.Controls.Count > 0)
                 split.Panel2.Controls[0].Dispose();
             Control detail = row?.Tag is WaWAssetRange { Model: { } model } asset
-                ? new WaWModelViewer(asset, model, zone)
+                ? new WaWModelViewer(asset, model, zone, OpenWaWMaterialInspector)
                 : new Label
                 {
                     Text = row == null ? "Select a model to preview it." : $"Model preview unavailable.\n{row.SubItems[7].Text}",

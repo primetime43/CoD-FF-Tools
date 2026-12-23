@@ -21,6 +21,7 @@ internal ref partial struct WaWPs3AssetReader
     private readonly WaWModelReadContext? _models;
     private readonly List<WaWNamedAsset>? _namedAssets;
     private List<WaWPhysicsAsset>? _physicsAssets;
+    private List<WaWMaterialDetails>? _materialDetails;
 
     private WaWPs3AssetReader(ReadOnlySpan<byte> zone, int file, int block, int blockLimit, bool collectMenus,
         WaWModelReadContext? models, bool collectNamedAssets)
@@ -37,13 +38,15 @@ internal ref partial struct WaWPs3AssetReader
         _models = models;
         _namedAssets = collectNamedAssets ? [] : null;
         _physicsAssets = null;
+        _materialDetails = null;
     }
 
     public static bool TryRead(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
         bool collectMenus, bool collectNamedAssets, WaWModelReadContext? models,
         out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
         out WaWMenuList? menuList, out WaWCollisionMap? collisionMap, out WaWMapEntities? mapEntities,
-        out IReadOnlyList<WaWNamedAsset> namedAssets, out IReadOnlyList<WaWPhysicsAsset> physicsAssets)
+        out IReadOnlyList<WaWNamedAsset> namedAssets, out IReadOnlyList<WaWPhysicsAsset> physicsAssets,
+        out IReadOnlyList<WaWMaterialDetails> materialDetails)
     {
         endFile = file;
         endBlock = block;
@@ -53,6 +56,7 @@ internal ref partial struct WaWPs3AssetReader
         mapEntities = null;
         namedAssets = [];
         physicsAssets = [];
+        materialDetails = [];
         var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus, models, collectNamedAssets);
         bool success = type switch
         {
@@ -91,6 +95,8 @@ internal ref partial struct WaWPs3AssetReader
             namedAssets = names;
         if (reader._physicsAssets is { } physics)
             physicsAssets = physics;
+        if (reader._materialDetails is { } materials)
+            materialDetails = materials;
         return true;
     }
 

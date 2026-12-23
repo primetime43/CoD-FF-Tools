@@ -64,6 +64,15 @@ public sealed class WaWAssetDependencies
                 foreach (var slot in impactEffects.Rows.SelectMany(row => row.Slots))
                     if (slot.EffectName?.StartsWith(',') == true)
                         Reference(CoD5AssetTypePS3.fx, slot.EffectName);
+            if (collectReferences && asset.MaterialDetails is { } materials)
+                foreach (var material in materials)
+                {
+                    if (material.TechniqueSetName?.StartsWith(',') == true)
+                        Reference(CoD5AssetTypePS3.techset, material.TechniqueSetName);
+                    foreach (var texture in material.Textures.Entries)
+                        if (texture.ImageName?.StartsWith(',') == true)
+                            Reference(CoD5AssetTypePS3.image, texture.ImageName);
+                }
 
             foreach (var target in targets)
                 references.Add(new WaWAssetDependency(target, index, asset.StartOffset, source));

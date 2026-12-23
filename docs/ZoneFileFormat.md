@@ -428,6 +428,18 @@ The **Impact Effects** inspector uses the engine's ordered surface names and sho
 
 The PS3 multiplayer `code_post_gfx_mp.ff` sample contains 519 populated slots and all 519 resolve to named FX in the same FastFile. The single-player `code_post_gfx.ff` sample stores a full table with null pointers.
 
+### WaW PS3 materials
+
+`material` (type `0x06`) has a `0xD0`-byte temporary header. The name pointer is at `+0x00`, and the texture, constant, and render-state counts occupy bytes `+0x4B` through `+0x4D`. The TechSet pointer is at `+0xBC`, followed by the texture, constant, and render-state table pointers at `+0xC0`, `+0xC4`, and `+0xC8`. The state-entry index at `+0xB8` occupies block 1 without packed file bytes.
+
+| Inline table | Alignment | Serialized layout |
+|--------------|-----------|-------------------|
+| Textures | Block 4, 4 bytes | `0x10` bytes per binding. Name hash at `+0x00`, name endpoint bytes at `+0x04` and `+0x05`, sampler at `+0x06`, semantic at `+0x07`, mature-content byte at `+0x08`, and resource pointer at `+0x0C`. Embedded image bodies follow the array. Semantic 11 is a water resource. |
+| Constants | Block 4, 16 bytes | `0x20` bytes per constant. Big-endian name hash, 12-byte name, and four big-endian floats. |
+| Render states | Block 4, 4 bytes | One pointer word per state entry. Each inline state points to two serialized 32-bit load words. |
+
+The reader associates shared tables and resources with their verified block addresses. The **Materials** tab lists both standalone materials and definitions embedded inside other assets. Its inspector displays texture roles, decoded images, shader constants, and raw render-state words. **Open TechSet** follows a verified TechSet body, and **Open Material** in the XModel **Surfaces** tab follows a verified material binding. An unresolved pointer remains visible in the relevant inspector.
+
 ### WaW PS3 fonts
 
 `font` (type `0x16`) has a big-endian `0x18`-byte temporary header. After the name XString, the header stores the signed pixel height at `+0x04`, glyph count at `+0x08`, main and glow material pointers at `+0x0C` and `+0x10`, and the glyph array pointer at `+0x14`. The material bodies are visited before reading an inline glyph array. The array aligns to four bytes in block 4. A packed glyph pointer can reuse a verified array with enough glyph records.

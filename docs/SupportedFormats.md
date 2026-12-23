@@ -143,7 +143,7 @@ All assets in the zone pool are automatically detected and displayed. The tables
 | physconstraints | `0x02` | `0x02` | `0x02` | View top-level and inline constraint slots on PS3 |
 | destructibledef | `0x03` | `0x03` | `0x03` | View pieces and stages on PS3 |
 | xanim | `0x04` | `0x04` | `0x04` | View on PS3 / Xbox 360 |
-| material | `0x06` | `0x06` | `0x06` | View on PS3 / Xbox 360 |
+| material | `0x06` | `0x06` | `0x06` | Inspect texture bindings, constants, and states on PS3. List support on Xbox 360. |
 | techset | `0x09` | `0x08` | `0x07` | View on PS3 / Xbox 360 |
 | image | `0x0A` | `0x09` | `0x08` | View on PS3 / Xbox 360 |
 | col_map_sp | `0x0D` | `0x0C` | `0x0B` | View on PS3 / Xbox 360 |

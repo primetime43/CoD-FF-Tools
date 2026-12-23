@@ -59,7 +59,7 @@ public partial class AssetSelectionDialog : Form
         }
         if (wawPs3)
         {
-            foreach (string type in new[] { "physpreset", "physconstraints" })
+            foreach (string type in new[] { "physpreset", "physconstraints", "material" })
                 if (!groups.Any(group => string.Equals(group.Key, type, StringComparison.OrdinalIgnoreCase)))
                     choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], null, "Viewer"));
         }
@@ -71,8 +71,8 @@ public partial class AssetSelectionDialog : Form
         {
             var item = new ListViewItem(choice.Label) { Tag = choice, ToolTipText = string.Join(", ", choice.Types) };
             item.SubItems.Add(choice.Count?.ToString("N0") ?? "—");
-            if (wawPs3 && choice.Types[0] is ("physpreset" or "physconstraints"))
-                item.ToolTipText = "Includes inline physics definitions found while parsing asset bodies.";
+            if (wawPs3 && choice.Types[0] is ("physpreset" or "physconstraints" or "material"))
+                item.ToolTipText = "Includes inline definitions found while parsing asset bodies.";
             item.SubItems.Add(choice.View);
             assetListView.Items.Add(item);
             item.Checked = true;

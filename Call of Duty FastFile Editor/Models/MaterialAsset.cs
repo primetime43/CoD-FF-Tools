@@ -52,6 +52,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// MW2 PS3 reader).
         /// </summary>
         public string AdditionalData { get; set; } = string.Empty;
+        public FastFileLib.WaWMaterialDetails? WaWDetails { get; set; }
 
         // --- Optional detail, populated only by the IW4 (MW2 PS3) pointer-walk reader.
         //     The pattern scan leaves these empty (it only recovers the name). ---

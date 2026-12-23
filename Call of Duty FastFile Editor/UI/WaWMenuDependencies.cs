@@ -1,5 +1,3 @@
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using Call_of_Duty_FastFile_Editor.Models;
 using Call_of_Duty_FastFile_Editor.ZoneParsers;
 using FastFileLib;
@@ -158,21 +156,7 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
         if (textures.TryGetValue((source, image), out var bitmap))
             return bitmap;
         if (image.DecodeBaseMip(source.Zone) is { } texture)
-        {
-            bitmap = new Bitmap(texture.Width, texture.Height, PixelFormat.Format32bppArgb);
-            var data = bitmap.LockBits(new Rectangle(0, 0, texture.Width, texture.Height),
-                ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-            try
-            {
-                int[] pixels = texture.Pixels.ToArray();
-                for (int row = 0; row < texture.Height; row++)
-                    Marshal.Copy(pixels, row * texture.Width, data.Scan0 + row * data.Stride, texture.Width);
-            }
-            finally
-            {
-                bitmap.UnlockBits(data);
-            }
-        }
+            bitmap = WaWTextureBitmap.Create(texture);
         textures[(source, image)] = bitmap;
         return bitmap;
     }

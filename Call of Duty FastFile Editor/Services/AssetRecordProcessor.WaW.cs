@@ -21,7 +21,10 @@ public static partial class AssetRecordProcessor
             WaWVerifiedEndBlockOffset = references.VerifiedEndBlockOffset
         };
 
-        var techniques = WaWTechniqueReferences.Create(references.TechSets.Values);
+        var techniques = WaWTechniqueReferences.Create(references.TechSets.Values.Concat(references.AssetRanges
+            .SelectMany(range => range.MaterialDetails ?? []).Select(material => material.TechniqueSet)
+            .OfType<WaWTechSet>()).DistinctBy(set => set.StartOffset));
+        result.WaWTechniques = techniques;
         for (int i = 0; i < references.AssetRanges.Count && i < records.Count; i++)
         {
             var range = references.AssetRanges[i];
@@ -44,14 +47,21 @@ public static partial class AssetRecordProcessor
                 result.Weapons.Add(ReadWaWWeapon(zone, range));
             if (range.TypeId == (uint)CoD5AssetTypePS3.image)
                 result.Images.Add(ReadWaWImage(zone, range));
-            if (range.Material != null)
-                result.Materials.Add(new MaterialAsset
-                {
-                    Name = range.Name ?? string.Empty,
-                    StartOfFileHeader = range.StartOffset,
-                    EndOffset = range.EndOffset,
-                    AdditionalData = "Structure-based (COD5)"
-                });
+            if (range.MaterialDetails is { } materials)
+                foreach (var material in materials)
+                    result.Materials.Add(new MaterialAsset
+                    {
+                        Name = material.Name ?? "Unnamed",
+                        StartOfFileHeader = material.Offset,
+                        EndOffset = material.EndOffset,
+                        TextureCount = material.Textures.DeclaredCount,
+                        ConstantCount = material.Constants.DeclaredCount,
+                        StateBitsCount = material.States.DeclaredCount,
+                        TechniqueSetName = material.TechniqueSetName ?? "",
+                        AdditionalData = material.Offset == range.StartOffset ? "Asset Pool" : range.Name ?? $"0x{range.StartOffset:X}",
+                        IsStructuredView = true,
+                        WaWDetails = material
+                    });
         }
 
         ApplyVerifiedWaWRawFiles(zone, references, result, records);

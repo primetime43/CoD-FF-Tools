@@ -1,0 +1,213 @@
+using System.Numerics;
+using System.Text;
+using FastFileLib.GameDefinitions;
+
+namespace FastFileLib;
+
+internal ref partial struct WaWPs3AssetReader
+{
+    private bool MaterialPointer(uint pointer) => MaterialPointer(pointer, out _);
+
+    private bool MaterialPointer(uint pointer, out WaWModelMaterial binding)
+    {
+        binding = new WaWModelMaterial(pointer, null);
+        if (pointer < Insert)
+        {
+            if (_models != null && _models.Materials.TryGetValue(pointer, out var existing))
+                binding = existing with { Pointer = pointer };
+            return true;
+        }
+
+        int aliasOffset = (_block + 3) & ~3;
+        if (!ReserveAlias(pointer) || !Material(out binding))
+            return false;
+
+        binding = binding with { Pointer = pointer };
+        if (pointer == Insert && _models != null)
+            _models.Materials[WaWModelReadContext.Block4Pointer(aliasOffset)] = binding;
+        return true;
+    }
+
+    private bool Material()
+    {
+        if (!Material(out var binding))
+            return false;
+        if (_models != null)
+            _models.Material = binding;
+        return true;
+    }
+
+    private bool Material(out WaWModelMaterial binding)
+    {
+        binding = default;
+        int nameIndex = _strings.Count;
+        if (!Take(0xD0, out int header))
+            return false;
+
+        uint namePointer = Word(header);
+        uint techniqueSetPointer = Word(header + 0xBC);
+        if (!AssetName(CoD5AssetTypePS3.material, namePointer) ||
+            !MaterialTechSet(techniqueSetPointer, out var techniqueSet) ||
+            !MaterialTextures(header, out var textures, out var colorImage, out var previewImage) ||
+            !MaterialConstants(header, out var constants) ||
+            !MaterialStates(header, out var states))
+            return false;
+
+        if (_models != null)
+        {
+            string? name = namePointer == Inline ? ReadModelString(nameIndex) : null;
+            var details = new WaWMaterialDetails(header, _file, namePointer, name, techniqueSetPointer, techniqueSet,
+                textures, constants, states);
+            (_materialDetails ??= []).Add(details);
+            binding = new WaWModelMaterial(namePointer, name, colorImage)
+                { NamePointer = namePointer, PreviewImage = previewImage, Details = details };
+        }
+        return true;
+    }
+
+    private bool MaterialTextures(int header, out WaWMaterialTable<WaWMaterialTexture> table,
+        out WaWModelImage? colorImage, out WaWModelImage? previewImage)
+    {
+        colorImage = previewImage = null;
+        uint pointer = Word(header + 0xC0);
+        int count = _zone[header + 0x4B];
+        table = new(pointer, count, []);
+        if (pointer != Inline)
+            return pointer != Insert;
+
+        const int size = 0x10;
+        int blockStart = (_block + 3) & ~3;
+        if (!Array((uint)count, size, out int start, out int end))
+            return false;
+        var entries = _models == null ? null : new WaWMaterialTexture[count];
+        for (int offset = start; offset < end; offset += size)
+        {
+            byte semantic = _zone[offset + 7];
+            uint resource = Word(offset + 0x0C);
+            WaWModelImage? image = null;
+            string? fallbackName = null;
+            if (semantic == 11)
+            {
+                if (resource >= Insert)
+                    return false;
+            }
+            else
+            {
+                int nameIndex = _strings.Count;
+                int imageStart = _file;
+                if (!ImagePointer(resource, out image))
+                    return false;
+                if (_models != null && resource >= Insert && Word(imageStart + 0x30) == Inline)
+                    fallbackName = ReadModelString(nameIndex);
+                if (image != null && _models != null)
+                {
+                    _models.Images[WaWModelReadContext.Block4Pointer(blockStart + offset - start + 0x0C)] = image;
+                    if (semantic == 2)
+                        colorImage ??= image;
+                    if (count == 1)
+                        previewImage = image;
+                }
+            }
+            if (entries != null)
+                entries[(offset - start) / size] = new WaWMaterialTexture(Word(offset), _zone[offset + 4],
+                    _zone[offset + 5], _zone[offset + 6], semantic, _zone[offset + 8], resource,
+                    image?.Name ?? fallbackName, image);
+        }
+        if (entries != null)
+        {
+            table = table with { Entries = System.Array.AsReadOnly(entries) };
+            _models!.MaterialTextures[WaWModelReadContext.Block4Pointer(blockStart)] = table.Entries;
+        }
+        return true;
+    }
+
+    private bool MaterialConstants(int header, out WaWMaterialTable<WaWMaterialConstant> table)
+    {
+        uint pointer = Word(header + 0xC4);
+        int count = _zone[header + 0x4C];
+        table = new(pointer, count, []);
+        if (pointer != Inline)
+            return pointer != Insert;
+
+        const int size = 0x20;
+        int blockStart = (_block + 15) & ~15;
+        if (!Array((uint)count, size, out int start, out int end, 16))
+            return false;
+        if (_models == null)
+            return true;
+
+        var entries = new WaWMaterialConstant[count];
+        for (int offset = start; offset < end; offset += size)
+        {
+            string name = Encoding.Latin1.GetString(_zone.Slice(offset + 4, 12)).Split('\0', 2)[0];
+            entries[(offset - start) / size] = new WaWMaterialConstant(Word(offset), name,
+                new Vector4(Single(offset + 0x10), Single(offset + 0x14), Single(offset + 0x18), Single(offset + 0x1C)));
+        }
+        table = table with { Entries = System.Array.AsReadOnly(entries) };
+        _models.MaterialConstants[WaWModelReadContext.Block4Pointer(blockStart)] = table.Entries;
+        return true;
+    }
+
+    private bool MaterialStates(int header, out WaWMaterialTable<WaWMaterialState> table)
+    {
+        uint pointer = Word(header + 0xC8);
+        int count = _zone[header + 0x4D];
+        table = new(pointer, count, []);
+        if (pointer != Inline)
+            return pointer != Insert;
+
+        int blockStart = (_block + 3) & ~3;
+        if (!Array((uint)count, sizeof(uint), out int start, out int end))
+            return false;
+        var entries = _models == null ? null : new WaWMaterialState[count];
+        for (int field = start; field < end; field += sizeof(uint))
+        {
+            uint state = Word(field);
+            WaWMaterialStateWords? words = null;
+            if (state >= Insert)
+            {
+                int aliasOffset = (_block + 3) & ~3;
+                if (!ReserveAlias(state) || !Take(8, out int offset))
+                    return false;
+                words = new WaWMaterialStateWords(Word(offset), Word(offset + 4));
+                if (state == Insert && _models != null)
+                    _models.MaterialStateAliases[WaWModelReadContext.Block4Pointer(aliasOffset)] = words.Value;
+            }
+            if (entries != null)
+                entries[(field - start) / sizeof(uint)] = new WaWMaterialState(state, words);
+        }
+        if (entries != null)
+        {
+            table = table with { Entries = System.Array.AsReadOnly(entries) };
+            _models!.MaterialStates[WaWModelReadContext.Block4Pointer(blockStart)] = table.Entries;
+        }
+        return true;
+    }
+
+    private bool MaterialTechSet(uint pointer, out WaWTechSet? set)
+    {
+        set = null;
+        if (pointer < Insert)
+            return true;
+        int aliasOffset = (_block + 3) & ~3;
+        if (!ReserveAlias(pointer) ||
+            !WaWTechSetReader.TryReadPs3(_zone, _file, _block, out set) || set.EndBlockOffset > _blockLimit)
+            return false;
+        _file = set.EndOffset;
+        _block = set.EndBlockOffset;
+        if (set.Name is { } name)
+            _strings.Add(name);
+        if (pointer == Insert && _models != null)
+            _models.MaterialTechSets[WaWModelReadContext.Block4Pointer(aliasOffset)] = set;
+        if (_namedAssets != null)
+        {
+            var text = new WaWMenuText(Word(set.StartOffset), set.Name?.FileOffset ?? -1, set.Name?.Length ?? 0);
+            _namedAssets.Add(new WaWNamedAsset(CoD5AssetTypePS3.techset, text, Lookup: false));
+        }
+        foreach (var technique in set.Techniques)
+            if (technique.Name is { } techniqueName)
+                _strings.Add(techniqueName);
+        _strings.AddRange(set.ShaderNames);
+        return true;
+    }
+}

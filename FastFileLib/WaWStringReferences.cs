@@ -11,6 +11,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWMapEntities? MapEntities { get; init; }
     public WaWModel? Model { get; init; }
     public WaWModelMaterial? Material { get; init; }
+    public IReadOnlyList<WaWMaterialDetails>? MaterialDetails { get; init; }
     public WaWModelImage? Image { get; init; }
     public WaWGraphicsWorld? GraphicsWorld { get; init; }
     public WaWNavigationGraph? Navigation { get; init; }
@@ -240,6 +241,8 @@ public sealed class WaWStringReferences
             WaWMapEntities? mapEntities = null;
             IReadOnlyList<WaWNamedAsset>? namedAssets = null;
             IReadOnlyList<WaWPhysicsAsset>? physicsAssets = null;
+            IReadOnlyList<WaWMaterialDetails>? materialDetails = null;
+            WaWTechSet? topLevelTechSet = null;
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
@@ -332,13 +335,14 @@ public sealed class WaWStringReferences
                 foreach (var shaderName in techSet.ShaderNames)
                     AddTechSetString(shaderName);
                 techSets?.Add((record - assetTableStart) / ZoneAssetPool.RecordSize, techSet);
+                topLevelTechSet = techSet;
                 fileCursor = techSet.EndOffset;
                 blockCursor = techSet.EndBlockOffset;
             }
             else if (!isXbox360 && WaWPs3AssetReader.TryRead(zone, (CoD5AssetTypePS3)type,
                 fileCursor, blockCursor, (int)blockSize, assetRanges != null, collectNamedAssets && assetRanges != null, models,
                 out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap, out mapEntities,
-                out namedAssets, out physicsAssets))
+                out namedAssets, out physicsAssets, out materialDetails))
             {
                 foreach (var name in inlineNames)
                     AddTechSetString(name);
@@ -383,8 +387,7 @@ public sealed class WaWStringReferences
                         string? materialName = assetName;
                         if (materialName == null && TryGetStringLocation(strings, namePointer, out var name))
                             materialName = Encoding.Latin1.GetString(zone, name.Offset, name.Length);
-                        models.Materials[slot] = new WaWModelMaterial(slot, materialName, models.MaterialColorImage)
-                            { PreviewImage = models.MaterialPreviewImage };
+                        models.Materials[slot] = models.Material with { Pointer = slot, Name = materialName };
                     }
                     else if (type == (uint)CoD5AssetTypePS3.image && models.Image != null)
                     {
@@ -398,6 +401,10 @@ public sealed class WaWStringReferences
                     {
                         models.EffectAliases[slot] = new WaWEffectIdentity(start, effectName);
                     }
+                    else if (topLevelTechSet != null)
+                    {
+                        models.MaterialTechSets[slot] = topLevelTechSet;
+                    }
                 }
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
@@ -407,8 +414,8 @@ public sealed class WaWStringReferences
                     Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,
                     Image = type == (uint)CoD5AssetTypePS3.image ? models?.Image : null,
                     Material = type == (uint)CoD5AssetTypePS3.material && models != null
-                        ? new WaWModelMaterial(namePointer, assetName, models.MaterialColorImage)
-                            { PreviewImage = models.MaterialPreviewImage } : null,
+                        ? models.Material : null,
+                    MaterialDetails = materialDetails is { Count: > 0 } ? materialDetails : null,
                     GraphicsWorld = type == (uint)CoD5AssetTypePS3.gfx_map ? models?.GraphicsWorld : null,
                     Navigation = type is (uint)CoD5AssetTypePS3.game_map_sp or (uint)CoD5AssetTypePS3.game_map_mp
                         ? models?.Navigation : null,
@@ -444,10 +451,24 @@ public sealed class WaWStringReferences
         }
         if (assetRanges != null)
         {
+            if (models != null)
+            {
+                foreach (var asset in assetRanges)
+                    if (asset.MaterialDetails is { } materials)
+                        foreach (var material in materials)
+                            ResolveMaterialDetails(material, models);
+                foreach (var model in models.ModelAliases.Values.Distinct())
+                    model.Materials = Array.AsReadOnly(model.Materials.Select(binding => ResolveMaterial(binding, models)).ToArray());
+            }
             ResolveCollisionMapEntities(assetRanges);
             for (int i = 0; i < assetRanges.Count; i++)
             {
                 var range = assetRanges[i];
+                if (range.Material is { } material && models != null)
+                {
+                    range = range with { Material = ResolveMaterial(material, models) };
+                    assetRanges[i] = range;
+                }
                 if (range.PhysicsAssets is { } physics && models != null)
                 {
                     range = range with { PhysicsAssets = Array.AsReadOnly(physics.Select(asset => ResolvePhysics(asset, models)).ToArray()) };
@@ -565,11 +586,47 @@ public sealed class WaWStringReferences
 
         WaWModelMaterial ResolveMaterial(WaWModelMaterial binding, WaWModelReadContext context)
         {
-            if (binding.Pointer == 0)
+            if (binding.Pointer == 0 && binding.Details == null)
                 return binding;
-            var resolved = context.Materials.GetValueOrDefault(binding.Pointer, binding);
-            return resolved with { Pointer = binding.Pointer, Name = resolved.Name ?? ReadMappedString(resolved.NamePointer) };
+            var resolved = binding.Details != null ? binding : context.Materials.GetValueOrDefault(binding.Pointer, binding);
+            var textures = resolved.Details?.Textures.Entries;
+            return resolved with
+            {
+                Pointer = binding.Pointer,
+                Name = resolved.Name ?? resolved.Details?.Name ?? ReadMappedString(resolved.NamePointer),
+                ColorImage = resolved.ColorImage ?? textures?.FirstOrDefault(texture => texture.Semantic == 2 && texture.Image != null).Image,
+                PreviewImage = resolved.PreviewImage ?? (textures is { Count: 1 } ? textures[0].Image : null)
+            };
         }
+
+        void ResolveMaterialDetails(WaWMaterialDetails material, WaWModelReadContext context)
+        {
+            material.Name ??= ReadMappedString(material.NamePointer);
+            material.TechniqueSet ??= context.MaterialTechSets.GetValueOrDefault(material.TechniqueSetPointer);
+            if (material.TechniqueSet is { } technique)
+                material.TechniqueSetName = technique.Name is { } name
+                    ? Encoding.Latin1.GetString(zone, name.FileOffset, name.Length) : ReadMappedString(ReadWord(zone, technique.StartOffset));
+
+            var textures = FindMaterialTable(material.Textures, context.MaterialTextures);
+            material.Textures = textures with { Entries = Array.AsReadOnly(textures.Entries.Select(texture =>
+            {
+                if (texture.IsWater)
+                    return texture;
+                var image = texture.Image ?? context.Images.GetValueOrDefault(texture.ResourcePointer);
+                return texture with { Image = image, ImageName = texture.ImageName ?? image?.Name };
+            }).ToArray()) };
+            material.Constants = FindMaterialTable(material.Constants, context.MaterialConstants);
+            var states = FindMaterialTable(material.States, context.MaterialStates);
+            material.States = states with { Entries = Array.AsReadOnly(states.Entries.Select(state =>
+                state.Words == null && context.MaterialStateAliases.TryGetValue(state.Pointer, out var words)
+                    ? state with { Words = words } : state).ToArray()) };
+        }
+
+        static WaWMaterialTable<T> FindMaterialTable<T>(WaWMaterialTable<T> table, Dictionary<uint, IReadOnlyList<T>> tables) =>
+            table.Entries.Count == 0 && table.DeclaredCount > 0 &&
+            tables.TryGetValue(table.Pointer, out var entries) && entries.Count >= table.DeclaredCount
+                ? table with { Entries = entries.Count == table.DeclaredCount ? entries : Array.AsReadOnly(entries.Take(table.DeclaredCount).ToArray()) }
+                : table;
 
         WaWPhysicsAsset ResolvePhysics(WaWPhysicsAsset asset, WaWModelReadContext context) => asset switch
         {
