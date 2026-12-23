@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Call_of_Duty_FastFile_Editor.IO;
 using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
@@ -13,7 +14,8 @@ internal sealed class WaWXAnimPlayback : UserControl
     }
 
     public WaWXAnimPlayback(string clipName, WaWXAnim animation, WaWXAnimModelSource current, IReadOnlyList<WaWXAnimModelSource> previous,
-        IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource, TrackBar slider)
+        IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource, TrackBar slider,
+        RecentFiles? dependencyFolders)
     {
         var pose = animation.DecodePose(current.Zone, out string? error);
         if (pose == null)
@@ -30,6 +32,7 @@ internal sealed class WaWXAnimPlayback : UserControl
             DropDownStyle = ComboBoxStyle.DropDownList, Width = 218, AccessibleName = "Compatible XModel"
         };
         var browse = new Button { Text = "Add Model File…", AutoSize = true };
+        var chooseFolder = new Button { Text = "Search Folder…", AutoSize = true };
         var export = new Button { Text = "Export GLB…", AutoSize = true, Enabled = false };
         var exportTip = new ToolTip();
         exportTip.SetToolTip(export, "Export the assembled model and animation. Root motion follows the preview setting.");
@@ -55,15 +58,22 @@ internal sealed class WaWXAnimPlayback : UserControl
             AccessibleName = "Held weapon", Visible = false
         };
         var status = new Label { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6) };
-        toolbar.Controls.AddRange([play, models, browse, export, direction, root, follow, bones, held, otherModels]);
+        toolbar.Controls.AddRange([play, models, browse, chooseFolder, export, direction, root, follow, bones, held, otherModels]);
         Controls.Add(view);
         Controls.Add(toolbar);
         Controls.Add(status);
 
         var clock = new Stopwatch();
         var timer = new System.Windows.Forms.Timer { Interval = 16 };
+        var lifetime = new CancellationTokenSource();
+        var cancellation = lifetime.Token;
         float startFrame = 0;
-        Disposed += (_, _) => timer.Dispose();
+        Disposed += (_, _) =>
+        {
+            lifetime.Cancel();
+            lifetime.Dispose();
+            timer.Dispose();
+        };
         slider.ValueChanged += (_, _) => view.SetFrame(slider.Value);
         slider.MouseDown += (_, _) => StopPlayback();
         slider.KeyDown += (_, _) => StopPlayback();
@@ -159,6 +169,19 @@ internal sealed class WaWXAnimPlayback : UserControl
         follow.CheckedChanged += (_, _) => view.SetFollowRoot(follow.Checked);
         bones.CheckedChanged += (_, _) => view.SetShowBones(bones.Checked);
         otherModels.CheckedChanged += (_, _) => RefreshChoices(models.SelectedItem as ModelChoice);
+        chooseFolder.Click += async (_, _) =>
+        {
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = "Choose a folder containing WaW PS3 FastFiles",
+                UseDescriptionForTitle = true,
+                SelectedPath = dependencyFolders?.Paths.FirstOrDefault() ?? Path.GetDirectoryName(current.Path) ?? ""
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+            dependencyFolders?.Record(dialog.SelectedPath);
+            await SearchSources(dialog.SelectedPath);
+        };
         browse.Click += async (_, _) =>
         {
             using var dialog = new OpenFileDialog
@@ -174,9 +197,14 @@ internal sealed class WaWXAnimPlayback : UserControl
             status.Text = "Looking for compatible XModels…";
             try
             {
-                var source = await Task.Run(() => WaWXAnimModelSource.Read(path));
+                var (source, loadError) = await Task.Run(() => WaWXAnimModelSource.TryRead(path));
                 if (IsDisposed)
                     return;
+                if (source == null)
+                {
+                    status.Text = loadError ?? $"Could not open {Path.GetFileName(path)}.";
+                    return;
+                }
                 if (AddSource(source, select: models.SelectedItem is not ModelChoice))
                     rememberSource(source);
                 else if (source.Models.Length != 0 && models.SelectedItem is ModelChoice)
@@ -185,11 +213,6 @@ internal sealed class WaWXAnimPlayback : UserControl
                     status.Text = $"Only alternate rigs in {Path.GetFileName(path)}. Use Other bone matches to see them.";
                 else
                     status.Text = $"No compatible XModels found in {Path.GetFileName(path)}.";
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
-            {
-                if (!IsDisposed)
-                    status.Text = ex.Message;
             }
             finally
             {
@@ -209,50 +232,59 @@ internal sealed class WaWXAnimPlayback : UserControl
             foreach (var source in previous)
                 if (!string.Equals(source.Path, current.Path, StringComparison.OrdinalIgnoreCase))
                     AddSource(source, select: models.SelectedIndex == 0);
-            if (models.SelectedItem is ModelChoice chosen && !assembly.NeedsHands(new(chosen.Source, chosen.Model)))
-                return;
+            await SearchSources();
+        };
+
+        async Task SearchSources(string? selectedFolder = null)
+        {
             browse.Enabled = false;
-            status.Text = "Looking for models in recent and nearby FastFiles…";
-            var candidates = recentPaths.Concat(NearbyFiles(current.Path))
-                .Where(path => !sources.Any(source => string.Equals(path, source.Path, StringComparison.OrdinalIgnoreCase)))
-                .Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists);
+            chooseFolder.Enabled = false;
+            status.Text = "Looking for model dependencies…";
+            string[] folders = selectedFolder != null ? [selectedFolder] : dependencyFolders?.Paths.ToArray() ?? [];
             try
             {
+                var candidates = await Task.Run(() => WaWDependencyFiles.Find(current.Path, recentPaths, folders, cancellation,
+                    includeNearby: selectedFolder == null), cancellation);
                 foreach (string path in candidates)
                 {
-                    WaWXAnimModelSource source;
-                    try
-                    {
-                        source = await Task.Run(() => WaWXAnimModelSource.Read(path));
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
-                    {
-                        if (IsDisposed)
-                            return;
+                    cancellation.ThrowIfCancellationRequested();
+                    if (sources.Any(source => string.Equals(path, source.Path, StringComparison.OrdinalIgnoreCase)))
                         continue;
-                    }
+                    bool companionPatch = !WaWDependencyFiles.IsPatch(current.Path) &&
+                        WaWDependencyFiles.IsCompanionPatch(path, current.Path);
+                    if (!companionPatch && selectedFolder == null && assembly.MissingModels(SelectedModel()).Length == 0)
+                        break;
+                    var (source, _) = await Task.Run(() => WaWXAnimModelSource.TryRead(path), cancellation);
                     if (IsDisposed)
                         return;
-                    if (AddSource(source, select: models.SelectedItem is not ModelChoice, keepAlternates: false) &&
-                        models.SelectedItem is ModelChoice result && !assembly.NeedsHands(new(result.Source, result.Model)))
+                    if (source == null)
+                        continue;
+                    bool added = AddSource(source, select: models.SelectedItem is not ModelChoice,
+                        keepAlternates: companionPatch);
+                    if (added)
                     {
                         rememberSource(source);
-                        return;
+                        if (selectedFolder != null && !companionPatch &&
+                            assembly.MissingModels(SelectedModel()).Length == 0)
+                            break;
                     }
                 }
-                if (models.SelectedItem is not ModelChoice)
-                    status.Text = otherModels.Visible
-                        ? "No suggested XModel found. Add a matching FastFile or check Other bone matches."
-                        : "No matching XModel found. Add a map or other WaW PS3 FastFile.";
-                else
+                if (!IsDisposed)
                     UpdatePreview(updateWeapons: true);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                // The preview was closed.
             }
             finally
             {
                 if (!IsDisposed)
+                {
                     browse.Enabled = true;
+                    chooseFolder.Enabled = true;
+                }
             }
-        };
+        }
 
         void StopPlayback()
         {
@@ -282,21 +314,33 @@ internal sealed class WaWXAnimPlayback : UserControl
                 }).OfType<ModelChoice>().OrderByDescending(choice => choice.Rig.MatchedTrackCount)
                 .ThenBy(choice => choice.Rig.Bones.Count).ThenBy(choice => choice.Model.Name).ToArray();
             var best = matches.FirstOrDefault(choice => choice.Suggested);
-            if (best == null && !keepAlternates)
-                return false;
+            var primary = SelectedModel();
+            var missingBefore = assembly.MissingModels(primary);
+            int weaponsBefore = primary == null ? 0 : assembly.HeldWeapons(primary).Length;
             sources.RemoveAll(existing => string.Equals(existing.Path, source.Path, StringComparison.OrdinalIgnoreCase));
             sources.Add(source);
+            bool resolved = missingBefore.Except(assembly.MissingModels(primary), StringComparer.OrdinalIgnoreCase).Any();
+            bool addedWeapons = primary != null && assembly.HeldWeapons(primary).Length > weaponsBefore;
+            if (best == null && !resolved && !addedWeapons && !keepAlternates)
+            {
+                sources.Remove(source);
+                return false;
+            }
             choices.RemoveAll(choice => string.Equals(choice.Source.Path, source.Path, StringComparison.OrdinalIgnoreCase));
             choices.AddRange(matches);
             otherModels.Visible = choices.Any(choice => !choice.Suggested);
             RefreshChoices((select ? best : null) ?? models.SelectedItem as ModelChoice);
-            return best != null;
+            return best != null || resolved || addedWeapons;
         }
 
         void RefreshChoices(ModelChoice? selected)
         {
             // Preserve the current model when a source adds choices or the filter changes.
-            var visible = choices.Where(choice => choice.Suggested || otherModels.Checked).ToArray();
+            var visible = choices.Where(choice => choice.Suggested || otherModels.Checked)
+                .GroupBy(choice => choice.Model.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.OrderByDescending(choice => choice.Model.Asset.Surfaces.Count > 0)
+                    .ThenByDescending(choice => WaWDependencyFiles.IsPatch(choice.Source.Path)).First())
+                .ToArray();
             updatingChoices = true;
             models.BeginUpdate();
             try
@@ -307,7 +351,8 @@ internal sealed class WaWXAnimPlayback : UserControl
                 models.DropDownWidth = Math.Max(models.Width, visible.Select(choice =>
                     TextRenderer.MeasureText(choice.ToString(), models.Font).Width + SystemInformation.VerticalScrollBarWidth)
                     .DefaultIfEmpty().Max());
-                int index = selected == null ? -1 : Array.IndexOf(visible, selected);
+                int index = selected == null ? -1 : Array.FindIndex(visible,
+                    choice => string.Equals(choice.Model.Name, selected.Model.Name, StringComparison.OrdinalIgnoreCase));
                 models.SelectedIndex = (index >= 0 ? index : Array.FindIndex(visible, choice => choice.Suggested)) + 1;
             }
             finally
@@ -321,7 +366,7 @@ internal sealed class WaWXAnimPlayback : UserControl
         void UpdatePreview(bool updateWeapons)
         {
             var choice = models.SelectedItem as ModelChoice;
-            var primary = choice == null ? null : new WaWXAnimAssembly.Model(choice.Source, choice.Model);
+            var primary = SelectedModel();
             if (updateWeapons)
             {
                 var selected = held.SelectedItem as WaWXAnimAssembly.Model;
@@ -346,8 +391,8 @@ internal sealed class WaWXAnimPlayback : UserControl
             UpdatePlaybackAvailability();
             if (choice == null || result.Rig == null)
             {
-                status.Text = pose.HasRootMotion ? "Root motion preview. Add a map or other FastFile with a matching XModel." :
-                    "Add a map or other FastFile with a matching XModel.";
+                status.Text = pose.HasRootMotion ? "Root motion preview • No compatible XModel found." :
+                    "No compatible XModel found. Add a model file or search a WaW folder.";
                 return;
             }
             var mesh = result.Mesh;
@@ -355,7 +400,13 @@ internal sealed class WaWXAnimPlayback : UserControl
                 $" • {result.Rig.MatchedTrackCount} of {animation.BoneCount} bone tracks • {Path.GetFileName(choice.Source.Path)}";
             if (mesh is { PartNames.Count: > 1 })
                 status.Text += $" • {string.Join(" + ", mesh.PartNames)}";
+            var missing = assembly.MissingModels(primary);
+            if (missing.Length != 0)
+                status.Text += $" • Missing: {string.Join(", ", missing)}";
         }
+
+        WaWXAnimAssembly.Model? SelectedModel() => models.SelectedItem is ModelChoice choice
+            ? new(choice.Source, choice.Model) : null;
     }
 
     private static bool IsSuggested(string clipName, WaWXAnimModelSource.Model model, int matched, int trackCount)
@@ -377,17 +428,4 @@ internal sealed class WaWXAnimPlayback : UserControl
                 .Any(part => clipParts.Skip(1).Contains(part, StringComparer.OrdinalIgnoreCase));
     }
 
-    private static string[] NearbyFiles(string path)
-    {
-        if (Path.GetDirectoryName(path) is not { Length: > 0 } directory)
-            return [];
-        try
-        {
-            return Directory.GetFiles(directory, "*.ff");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-    }
 }

@@ -25,6 +25,9 @@ namespace Call_of_Duty_FastFile_Editor
         private readonly RecentFiles _recentFiles = new(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             ApplicationConstants.ProgramName, "recent-files.txt"));
+        private readonly RecentFiles _waWDependencyFolders = new(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            ApplicationConstants.ProgramName, "waw-fastfile-folders.txt"));
         private readonly ToolStripMenuItem _recentFilesMenu = new("Recent Files");
         private readonly List<WaWXAnimModelSource> _animationModelSources = [];
 
@@ -5586,7 +5589,7 @@ namespace Call_of_Duty_FastFile_Editor
                 range.Animation != null ? new WaWXAnimViewerForm(range,
                     new WaWXAnimModelSource(_openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath,
                         zone, _processResult?.WaWAssetRanges ?? []), _animationModelSources.ToArray(), _recentFiles.Paths.ToArray(),
-                    RememberAnimationModelSource) : null;
+                    RememberAnimationModelSource, _waWDependencyFolders) : null;
             if (viewer == null)
                 return false;
             viewer.ShowDialog(this);

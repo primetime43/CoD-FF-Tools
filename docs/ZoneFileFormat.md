@@ -397,6 +397,8 @@ Player bodies pair with the matching `_player_head` variant. The head's root joi
 
 The PS3 weapon definition stores 16 viewmodel pointers at `+0x0C`, the hands pointer at `+0x4C`, animation name slots beginning at `+0x50`, and 16 world model pointers beginning at `+0x384`. Preview attachments resolve these references by name across loaded zones.
 
+The XAnim viewer looks for companion FastFiles beside the open file, in recent files, and under recognized PS3 `USRDIR` folders. **Search Folder** adds a local folder to that search, including its subfolders. Duplicate model and weapon definitions favor the loaded patch. A partial installation works for the dependencies it contains. The preview reports a missing head, hands, or referenced viewmodel when it can identify the missing part.
+
 **Export GLB** includes the selected preview's assembled mesh, skeleton, skin weights, and available color textures. The export converts Z-up coordinates to Y-up and uses 0.0254 meters per game unit. It samples at the clip's frame rate and bakes root motion when **Root motion** is checked. Each animation's `extras.notetracks` array stores event names, script IDs, normalized times, frames, and seconds. The loop flag is in `extras.loops`.
 
 ### WaW PS3 sounds

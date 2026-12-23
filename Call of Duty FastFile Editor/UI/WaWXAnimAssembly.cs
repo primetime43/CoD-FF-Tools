@@ -10,7 +10,11 @@ internal sealed class WaWXAnimAssembly(string clipName, WaWXAnim clip, IReadOnly
         public override string ToString() => Item.Name;
     }
 
-    private IEnumerable<WaWWeaponPreview> ClipWeapons => sources.SelectMany(source => source.Weapons)
+    private IEnumerable<WaWWeaponPreview> Weapons => sources.OrderByDescending(source => WaWDependencyFiles.IsPatch(source.Path))
+        .SelectMany(source => source.Weapons).DistinctBy(weapon => weapon.Name, StringComparer.OrdinalIgnoreCase)
+        .Select(weapon => weapon.Definition);
+
+    private IEnumerable<WaWWeaponPreview> ClipWeapons => Weapons
         .Where(weapon => weapon.Animations.Contains(clipName, StringComparer.OrdinalIgnoreCase));
 
     public Model[] HeldWeapons(Model primary)
@@ -18,15 +22,34 @@ internal sealed class WaWXAnimAssembly(string clipName, WaWXAnim clip, IReadOnly
         if (clipName.StartsWith("viewmodel_", StringComparison.OrdinalIgnoreCase) ||
             !HasBone(primary.Item, "tag_weapon_right") || !HasBone(primary.Item, "j_head"))
             return [];
-        return sources.SelectMany(source => source.Weapons).SelectMany(weapon => weapon.WorldModels)
+        return Weapons.SelectMany(weapon => weapon.WorldModels)
             .Distinct(StringComparer.OrdinalIgnoreCase).Select(name => Find(name, primary.Source))
             .OfType<Model>().OrderBy(model => model.Item.Name).ToArray();
     }
 
-    public bool NeedsHands(Model primary) =>
-        IsViewModel && !HasBone(primary.Item, "tag_weapon") &&
-        ClipWeapons.Any(weapon => weapon.ViewModels.Contains(primary.Item.Name, StringComparer.OrdinalIgnoreCase)) &&
-        FindHands(primary.Source) == null;
+    public string[] MissingModels(Model? primary)
+    {
+        if (primary == null)
+            return ["compatible character or viewmodel"];
+        if (!IsViewModel)
+            return HeadName(primary.Item) is { } name && Find(name, primary.Source) == null ? [name] : [];
+
+        var weapons = ClipWeapons.ToArray();
+        if (HasBone(primary.Item, "tag_weapon"))
+        {
+            var viewNames = weapons.SelectMany(weapon => weapon.ViewModels).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return viewNames.Any(name => Find(name, primary.Source) != null) ? [] : viewNames;
+        }
+        if (weapons.Any(weapon => weapon.ViewModels.Contains(primary.Item.Name, StringComparer.OrdinalIgnoreCase)) &&
+            FindHands(primary.Source) == null)
+        {
+            var hands = weapons.Select(weapon => weapon.Hands).OfType<string>()
+                .Where(name => !name.EndsWith("_no_model", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return hands.Length > 0 ? hands : ["compatible first-person hands"];
+        }
+        return [];
+    }
 
     public (WaWXAnimRig Rig, WaWXAnimMesh? Mesh) Build(Model primary, WaWXAnimRig rig, Model? heldWeapon)
     {
@@ -54,10 +77,8 @@ internal sealed class WaWXAnimAssembly(string clipName, WaWXAnim clip, IReadOnly
         {
             new(primary.Item.Name, primary.Item.Asset, primary.Source.Zone, 0, Matrix4x4.Identity)
         };
-        const string playerBody = "_player_body";
-        if (primary.Item.Name.Contains(playerBody, StringComparison.OrdinalIgnoreCase) &&
-            Find(primary.Item.Name.Replace(playerBody, "_player_head", StringComparison.OrdinalIgnoreCase),
-                primary.Source) is { } head && head.Item.Bones.FirstOrDefault().Name is { } headRoot &&
+        if (HeadName(primary.Item) is { } headName && Find(headName, primary.Source) is { } head &&
+            head.Item.Bones.FirstOrDefault().Name is { } headRoot &&
             HasBone(head.Item, "j_head") && HasBone(primary.Item, "j_head"))
             Attach(head, headRoot, merge: true);
         if (viewWeapon != null)
@@ -105,7 +126,11 @@ internal sealed class WaWXAnimAssembly(string clipName, WaWXAnim clip, IReadOnly
     }
 
     private IEnumerable<WaWXAnimModelSource> OrderedSources(WaWXAnimModelSource preferred) =>
-        sources.Prepend(preferred).Distinct();
+        sources.Prepend(preferred).Distinct().OrderByDescending(source => WaWDependencyFiles.IsPatch(source.Path));
+
+    private static string? HeadName(WaWXAnimModelSource.Model model) =>
+        HasBone(model, "j_head") && model.Name.Contains("_player_body", StringComparison.OrdinalIgnoreCase)
+            ? model.Name.Replace("_player_body", "_player_head", StringComparison.OrdinalIgnoreCase) : null;
 
     private static bool HasBone(WaWXAnimModelSource.Model model, string name) =>
         model.Bones.Any(bone => string.Equals(bone.Name, name, StringComparison.OrdinalIgnoreCase));

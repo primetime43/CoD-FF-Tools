@@ -1,0 +1,75 @@
+using System.Text.RegularExpressions;
+
+namespace FastFileLib;
+
+/// <summary>Finds candidate WaW FastFiles without requiring a complete installation.</summary>
+public static class WaWDependencyFiles
+{
+    private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
+    private static readonly Regex CopySuffix = new(@" \(\d+\)$", RegexOptions.CultureInvariant);
+
+    public static bool IsPatch(string path)
+    {
+        string name = FastFileName(path);
+        return name == "patch" || name.StartsWith("patch_", StringComparison.Ordinal) ||
+            name.EndsWith("_patch", StringComparison.Ordinal);
+    }
+
+    public static bool IsCompanionPatch(string path, string active)
+    {
+        string name = FastFileName(path);
+        return name is "patch" or "patch_mp" || name == FastFileName(active) + "_patch";
+    }
+
+    public static string[] Find(string active, IReadOnlyList<string> recent, IReadOnlyList<string> folders,
+        CancellationToken cancellationToken = default, bool includeNearby = true)
+    {
+        var candidates = new List<string>();
+        var scanned = new HashSet<string>(PathComparer);
+        var roots = includeNearby ? folders.Concat(recent.Prepend(active).Select(InstallRoot).OfType<string>()) : folders;
+        foreach (string folder in roots)
+            if (Directory.Exists(folder) && scanned.Add(folder))
+                AddFolder(folder, recursive: true);
+        if (includeNearby && Path.GetDirectoryName(active) is { Length: > 0 } adjacent && scanned.Add(adjacent))
+            AddFolder(adjacent, recursive: false);
+
+        return (includeNearby ? recent : []).Concat(candidates.OrderBy(path => FastFileName(path).EndsWith("_load", StringComparison.Ordinal))
+                .ThenBy(path => path, PathComparer))
+            .Where(path => !PathComparer.Equals(path, active) && File.Exists(path))
+            .Distinct(PathComparer)
+            .OrderByDescending(path => IsCompanionPatch(path, active))
+            .ThenByDescending(IsPatch).ToArray();
+
+        void AddFolder(string folder, bool recursive)
+        {
+            try
+            {
+                var options = new EnumerationOptions
+                {
+                    RecurseSubdirectories = recursive, IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint
+                };
+                foreach (string path in Directory.EnumerateFiles(folder, "*.ff", options))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    candidates.Add(path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A removed or unreadable folder does not invalidate other sources.
+            }
+        }
+    }
+
+    private static string FastFileName(string path) =>
+        CopySuffix.Replace(Path.GetFileNameWithoutExtension(path), "").ToLowerInvariant();
+
+    private static string? InstallRoot(string path)
+    {
+        for (string? folder = Path.GetDirectoryName(path); !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+            if (PathComparer.Equals(Path.GetFileName(folder), "USRDIR"))
+                return folder;
+        return null;
+    }
+}

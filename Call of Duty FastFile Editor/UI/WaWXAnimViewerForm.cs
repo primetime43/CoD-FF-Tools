@@ -1,11 +1,12 @@
 using FastFileLib;
+using Call_of_Duty_FastFile_Editor.IO;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWXAnimViewerForm : Form
 {
     public WaWXAnimViewerForm(WaWAssetRange asset, WaWXAnimModelSource current, IReadOnlyList<WaWXAnimModelSource> previous,
-        IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource)
+        IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource, RecentFiles? dependencyFolders = null)
     {
         var animation = asset.Animation!;
         Text = $"XAnim – {asset.Name ?? $"0x{asset.StartOffset:X}"}";
@@ -73,7 +74,8 @@ internal sealed class WaWXAnimViewerForm : Form
 
         var tabs = new TabControl { Dock = DockStyle.Fill };
         var preview = new TabPage("Preview");
-        preview.Controls.Add(new WaWXAnimPlayback(asset.Name ?? "", animation, current, previous, recentPaths, rememberSource, slider)
+        preview.Controls.Add(new WaWXAnimPlayback(asset.Name ?? "", animation, current, previous, recentPaths, rememberSource, slider,
+            dependencyFolders)
             { Dock = DockStyle.Fill });
         var tracks = new TabPage("Tracks");
         tracks.Controls.Add(details);
