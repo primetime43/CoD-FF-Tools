@@ -139,6 +139,7 @@ All assets in the zone pool are automatically detected and displayed. The tables
 
 | Asset type | PS3 | Xbox 360 | PC / Wii | Editor support |
 |------------|-----|----------|----------|----------------|
+| destructibledef | `0x03` | `0x03` | `0x03` | View pieces and stages on PS3 |
 | xanim | `0x04` | `0x04` | `0x04` | View on PS3 / Xbox 360 |
 | material | `0x06` | `0x06` | `0x06` | View on PS3 / Xbox 360 |
 | techset | `0x09` | `0x08` | `0x07` | View on PS3 / Xbox 360 |

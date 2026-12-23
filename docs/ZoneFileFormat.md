@@ -360,6 +360,31 @@ Use the type dropdown in **Asset Pool** to narrow the inventory to one asset typ
 | `mp_kneedeep.ff` | 147 | 1,354 |
 | `nazi_zombie_factory.ff` | 311 | 2,194 |
 
+### WaW PS3 destructible definitions
+
+`destructibledef` (type `0x03`) starts with a big-endian `0x14`-byte header in the temporary load block. Read the name XString at `+0x00` and pristine XModel pointer at `+0x04` first. The piece count is at `+0x08` and the piece array word at `+0x0C`. The reader presents `+0x10` as a raw word.
+
+When the piece array word is nonzero, align the block 4 cursor to four bytes and consume all `count × 0xF8` serialized piece bytes as a contiguous array. Then walk the nested payloads for each piece in array order. Alignment advances the block cursor only.
+
+| Record | Offset | Field |
+|--------|--------|-------|
+| Piece | `+0x00` through `+0xC7` | Five inline `0x28`-byte stages |
+| Piece | `+0xC8` | Name XString |
+| Piece | `+0xCC`, `+0xF4` | Big-endian 16-bit script-string handles |
+| Piece | `+0xE0` | PhysConstraints pointer |
+| Piece | `+0xE4` | Base health word |
+| Piece | `+0xE8`, `+0xEC`, `+0xF0` | Sound alias wrapper, FX pointer, second sound alias wrapper |
+| Stage | `+0x00` | XModel pointer |
+| Stage | `+0x0C`, `+0x10` | FX pointer, sound alias wrapper |
+| Stage | `+0x14`, `+0x18` | XStrings |
+| Stage | `+0x1C`, `+0x20`, `+0x24` | Additional XModel pointers |
+
+For each piece, visit the stage fixups in the order shown, followed by the piece name, constraints, first sound, FX and second sound. Packed asset pointers consume no inline payload. Inline sound alias wrappers allocate four bytes in block 4 and load the name XString using the same reader as weapon sound aliases.
+
+In the editor, open **Destructibles** and double-click an entry for a read-only look at the piece list and each piece's five stages. Resource fields show their serialized storage or packed address. Named references encountered while parsing are available in **Graph**.
+
+The structural reader completed all 1,156 asset ranges in `mp_bgate.ff`, all 1,263 in `mp_nachtfeuer.ff`, and all 3,720 in `nazi_zombie_asylum.ff`. Each final block 4 cursor matched the zone header.
+
 ### WaW PS3 effects
 
 The `fx` asset (type `0x1C`) has a `0x24`-byte header. The name pointer is at `+0x00`, the looping, one-shot, and emission counts are at `+0x10`, `+0x14`, and `+0x18`, and the element array pointer is at `+0x20`. The array stores those groups in order, with a `0x100`-byte stride.

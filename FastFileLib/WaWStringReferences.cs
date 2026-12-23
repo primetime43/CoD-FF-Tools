@@ -16,6 +16,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWNavigationGraph? Navigation { get; init; }
     public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
     public WaWLightDefinition? LightDefinition { get; init; }
+    public WaWDestructibleDefinition? Destructible { get; init; }
     public WaWEffect? Effect { get; init; }
     public WaWXAnim? Animation { get; init; }
     public WaWWeaponPreview? WeaponPreview { get; init; }
@@ -390,6 +391,7 @@ public sealed class WaWStringReferences
                     PrimaryLights = type == (uint)CoD5AssetTypePS3.com_map && models?.PrimaryLights is { } lights
                         ? Array.AsReadOnly(lights) : null,
                     LightDefinition = type == (uint)CoD5AssetTypePS3.lightdef ? models?.LightDefinition : null,
+                    Destructible = type == (uint)CoD5AssetTypePS3.destructibledef ? models?.Destructible : null,
                     Effect = type == (uint)CoD5AssetTypePS3.fx ? models?.Effect : null,
                     Animation = type == (uint)CoD5AssetTypePS3.xanim ? models?.Animation : null,
                     WeaponPreviewReferences = type == (uint)CoD5AssetTypePS3.weapon ? models?.WeaponPreview : null,

@@ -5504,6 +5504,11 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.Tag = range;
                             lvi.ToolTipText = $"{lvi.ToolTipText}\nDouble-click or press Enter to inspect sound aliases.".TrimStart();
                         }
+                        else if (range.Destructible != null)
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = "Double-click or press Enter to inspect destructible pieces.";
+                        }
                         else if (range.Animation != null)
                         {
                             lvi.Tag = range;
@@ -5554,6 +5559,7 @@ namespace Call_of_Duty_FastFile_Editor
                 range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Tag)
                     .OfType<WaWAssetRange>(), GetSoundPreviewSource(zone)) :
                 range.Sound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) :
+                range.Destructible is { } destructible ? new WaWDestructibleViewerForm(range, destructible, zone) :
                 range.Animation != null ? new WaWXAnimViewerForm(range,
                     new WaWXAnimModelSource(_openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath,
                         zone, _processResult?.WaWAssetRanges ?? []), _animationModelSources.ToArray(), _recentFiles.Paths.ToArray(),

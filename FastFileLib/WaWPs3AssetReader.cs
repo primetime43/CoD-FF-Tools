@@ -55,6 +55,7 @@ internal ref partial struct WaWPs3AssetReader
         {
             CoD5AssetTypePS3.physpreset => reader.PhysicsPreset(),
             CoD5AssetTypePS3.physconstraints => reader.PhysicsConstraints(),
+            CoD5AssetTypePS3.destructibledef => reader.Destructible(),
             CoD5AssetTypePS3.menufile => reader.MenuList(),
             CoD5AssetTypePS3.menu => reader.StandaloneMenu(),
             CoD5AssetTypePS3.fx => reader.Effect(collect: models != null),

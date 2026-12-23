@@ -24,7 +24,7 @@ internal ref partial struct WaWPs3AssetReader
             !WeaponMaterials(header, [1308, 1312, 1552, 1564]) || !XString(Word(header + 1592)) ||
             !ModelPointer(Word(header + 1664)) || !WeaponEffects(header, [1672, 1680]) ||
             !WeaponSounds(header + 1684, 4) || !WeaponEffects(header, [1980, 2008]) ||
-            !WeaponSound(Word(header + 2012)))
+            !SoundAliasPointer(Word(header + 2012)))
             return false;
 
         if (_models != null)
@@ -92,12 +92,12 @@ internal ref partial struct WaWPs3AssetReader
     private bool WeaponSounds(int start, int count)
     {
         for (int i = 0; i < count; i++)
-            if (!WeaponSound(Word(start + i * 4)))
+            if (!SoundAliasPointer(Word(start + i * 4)))
                 return false;
         return true;
     }
 
-    private bool WeaponSound(uint pointer)
+    private bool SoundAliasPointer(uint pointer)
     {
         // This is a pointer to a name wrapper. The engine finds the sound alias
         // by that name without reading a nested sound-list asset here.

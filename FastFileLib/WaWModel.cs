@@ -178,6 +178,7 @@ internal sealed class WaWModelReadContext
     public WaWNavigationGraph? Navigation { get; set; }
     public WaWPrimaryLight[]? PrimaryLights { get; set; }
     public WaWLightDefinition? LightDefinition { get; set; }
+    public WaWDestructibleDefinition? Destructible { get; set; }
     public WaWEffect? Effect { get; set; }
     public WaWXAnim? Animation { get; set; }
     public WaWWeaponPreviewReferences? WeaponPreview { get; set; }

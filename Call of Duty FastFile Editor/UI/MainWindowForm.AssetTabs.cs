@@ -80,6 +80,7 @@ public partial class MainWindowForm
         "col_map_sp" => "Collision Maps (SP)",
         "col_map" => "Collision Map",
         "com_map" => "Common World",
+        "destructibledef" => "Destructibles",
         "fx" => "Effects",
         "game_map_mp" => "Game World (MP)",
         "game_map_sp" => "Game World (SP)",
@@ -227,6 +228,8 @@ public partial class MainWindowForm
             list.Columns.Add("Emitters", 75);
         else if (type == "sound")
             list.Columns.Add("Aliases", 75);
+        else if (type == "destructibledef")
+            list.Columns.Add("Pieces", 75);
         list.Columns.Add("Index", 65);
         list.Columns.Add("Pool offset", 90);
         list.Columns.Add("Data start", 90);
@@ -248,6 +251,9 @@ public partial class MainWindowForm
                     ? effect.Elements.Count.ToString("N0") : "—");
             else if (type == "sound")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Sound: { } sound } ? sound.DeclaredCount.ToString("N0") : "—");
+            else if (type == "destructibledef")
+                item.SubItems.Add(source.Tag is WaWAssetRange { Destructible: { } definition }
+                    ? definition.DeclaredPieceCount.ToString("N0") : "—");
             foreach (int index in new[] { 0, 2, 3, 4, 5, 7 })
                 item.SubItems.Add(source.SubItems[index].Text);
             return item;
