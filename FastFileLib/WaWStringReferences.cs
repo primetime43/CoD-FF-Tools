@@ -17,6 +17,18 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
     public WaWLightDefinition? LightDefinition { get; init; }
     public WaWDestructibleDefinition? Destructible { get; init; }
+    public IReadOnlyList<WaWPhysicsAsset>? PhysicsAssets { get; init; }
+    public WaWPhysicsAsset? TopLevelPhysics
+    {
+        get
+        {
+            if (PhysicsAssets != null)
+                foreach (var asset in PhysicsAssets)
+                    if (asset.Offset == StartOffset)
+                        return asset;
+            return null;
+        }
+    }
     public WaWEffect? Effect { get; init; }
     public WaWXAnim? Animation { get; init; }
     public WaWWeaponPreview? WeaponPreview { get; init; }
@@ -224,6 +236,7 @@ public sealed class WaWStringReferences
             WaWCollisionMap? collisionMap = null;
             WaWMapEntities? mapEntities = null;
             IReadOnlyList<WaWNamedAsset>? namedAssets = null;
+            IReadOnlyList<WaWPhysicsAsset>? physicsAssets = null;
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
@@ -322,7 +335,7 @@ public sealed class WaWStringReferences
             else if (!isXbox360 && WaWPs3AssetReader.TryRead(zone, (CoD5AssetTypePS3)type,
                 fileCursor, blockCursor, (int)blockSize, assetRanges != null, collectNamedAssets && assetRanges != null, models,
                 out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap, out mapEntities,
-                out namedAssets))
+                out namedAssets, out physicsAssets))
             {
                 foreach (var name in inlineNames)
                     AddTechSetString(name);
@@ -392,6 +405,7 @@ public sealed class WaWStringReferences
                         ? Array.AsReadOnly(lights) : null,
                     LightDefinition = type == (uint)CoD5AssetTypePS3.lightdef ? models?.LightDefinition : null,
                     Destructible = type == (uint)CoD5AssetTypePS3.destructibledef ? models?.Destructible : null,
+                    PhysicsAssets = physicsAssets is { Count: > 0 } ? physicsAssets : null,
                     Effect = type == (uint)CoD5AssetTypePS3.fx ? models?.Effect : null,
                     Animation = type == (uint)CoD5AssetTypePS3.xanim ? models?.Animation : null,
                     WeaponPreviewReferences = type == (uint)CoD5AssetTypePS3.weapon ? models?.WeaponPreview : null,
@@ -421,6 +435,11 @@ public sealed class WaWStringReferences
             for (int i = 0; i < assetRanges.Count; i++)
             {
                 var range = assetRanges[i];
+                if (range.PhysicsAssets is { } physics && models != null)
+                {
+                    range = range with { PhysicsAssets = Array.AsReadOnly(physics.Select(asset => ResolvePhysics(asset, models)).ToArray()) };
+                    assetRanges[i] = range;
+                }
                 if (range.MenuList is { } menuList && models != null)
                 {
                     assetRanges[i] = range with
@@ -517,6 +536,30 @@ public sealed class WaWStringReferences
             var resolved = context.Materials.GetValueOrDefault(binding.Pointer, binding);
             return resolved with { Pointer = binding.Pointer, Name = resolved.Name ?? ReadMappedString(resolved.NamePointer) };
         }
+
+        WaWPhysicsAsset ResolvePhysics(WaWPhysicsAsset asset, WaWModelReadContext context) => asset switch
+        {
+            WaWPhysicsPreset preset => preset with
+            {
+                Name = ResolvePhysicsText(preset.Name),
+                SoundAliasPrefix = ResolvePhysicsText(preset.SoundAliasPrefix)
+            },
+            WaWPhysicsConstraints constraints => constraints with
+            {
+                Name = ResolvePhysicsText(constraints.Name),
+                Slots = Array.AsReadOnly(constraints.Slots.Select(slot => slot with
+                {
+                    First = slot.First with { Name = ResolvePhysicsText(slot.First.Name) },
+                    Second = slot.Second with { Name = ResolvePhysicsText(slot.Second.Name) },
+                    Material = ResolveMaterial(slot.Material, context)
+                }).ToArray())
+            },
+            _ => asset
+        };
+
+        WaWPhysicsText ResolvePhysicsText(WaWPhysicsText text) => text.Value == null
+            ? text with { Value = ReadMappedString(text.Pointer) }
+            : text;
 
         static IReadOnlyList<string> Names(IEnumerable<string?> values) => Array.AsReadOnly(values.OfType<string>()
             .Select(name => name.TrimStart(',')).Where(name => name.Length != 0)

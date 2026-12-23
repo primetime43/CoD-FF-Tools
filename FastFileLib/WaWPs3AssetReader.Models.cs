@@ -197,8 +197,24 @@ internal ref partial struct WaWPs3AssetReader
     private bool PhysicsPresetPointer(uint pointer) =>
         pointer < Insert || (ReserveAlias(pointer) && PhysicsPreset());
 
-    private bool PhysicsPreset() => Take(0x30, out int preset) &&
-        AssetName(CoD5AssetTypePS3.physpreset, Word(preset)) && XString(Word(preset + 0x1C));
+    private bool PhysicsPreset()
+    {
+        if (!Take(0x30, out int preset))
+            return false;
+        uint namePointer = Word(preset);
+        int nameIndex = _strings.Count;
+        if (!AssetName(CoD5AssetTypePS3.physpreset, namePointer) ||
+            !PhysicsText(Word(preset + 0x1C), out var sound))
+            return false;
+
+        if (_models != null)
+            (_physicsAssets ??= []).Add(new WaWPhysicsPreset(preset, PhysicsText(namePointer, nameIndex),
+                unchecked((int)Word(preset + 4)), PhysicsFloat(preset + 8), PhysicsFloat(preset + 0x0C),
+                PhysicsFloat(preset + 0x10), PhysicsFloat(preset + 0x14), PhysicsFloat(preset + 0x18),
+                sound, PhysicsFloat(preset + 0x20), PhysicsFloat(preset + 0x24),
+                Word(preset + 0x28), PhysicsFloat(preset + 0x2C)));
+        return true;
+    }
 
     private bool PhysicsConstraintsPointer(uint pointer) =>
         pointer < Insert || (ReserveAlias(pointer) && PhysicsConstraints());
@@ -207,19 +223,55 @@ internal ref partial struct WaWPs3AssetReader
     {
         const int constraintSize = 0x98;
         const int constraintSlots = 16;
+        int nameIndex = _strings.Count;
         if (!Take(8 + constraintSize * constraintSlots, out int header) ||
             !AssetName(CoD5AssetTypePS3.physconstraints, Word(header)))
             return false;
 
+        var slots = _models == null ? null : new WaWPhysicsConstraint[constraintSlots];
         int row = header + 8;
         for (int i = 0; i < constraintSlots; i++, row += constraintSize)
-            if (!PhysicsConstraintFields(row))
+        {
+            if (!PhysicsConstraintFields(row, out var first, out var second, out var material))
                 return false;
+            if (slots != null)
+                slots[i] = new WaWPhysicsConstraint(row, HalfWord(row), unchecked((int)Word(row + 4)),
+                    new WaWPhysicsEndpoint(unchecked((int)Word(row + 8)), HalfWord(row + 0x10), first),
+                    new WaWPhysicsEndpoint(unchecked((int)Word(row + 0x18)), HalfWord(row + 0x20), second),
+                    unchecked((int)Word(row + 0x60)), unchecked((int)Word(row + 0x64)),
+                    material with { Pointer = Word(row + 0x8C) });
+        }
+        if (slots != null)
+            (_physicsAssets ??= []).Add(new WaWPhysicsConstraints(header, PhysicsText(Word(header), nameIndex),
+                Word(header + 4), System.Array.AsReadOnly(slots)));
         return true;
     }
 
     private bool PhysicsConstraintFields(int row) =>
-        Strings(row, [0x14, 0x24]) && MaterialPointer(Word(row + 0x8C));
+        PhysicsConstraintFields(row, out _, out _, out _);
+
+    private bool PhysicsConstraintFields(int row, out WaWPhysicsText first, out WaWPhysicsText second,
+        out WaWModelMaterial material)
+    {
+        second = default;
+        material = default;
+        return PhysicsText(Word(row + 0x14), out first) &&
+            PhysicsText(Word(row + 0x24), out second) &&
+            MaterialPointer(Word(row + 0x8C), out material);
+    }
+
+    private bool PhysicsText(uint pointer, out WaWPhysicsText text)
+    {
+        int index = _strings.Count;
+        bool success = XString(pointer);
+        text = success && _models != null ? PhysicsText(pointer, index) : new WaWPhysicsText(pointer, null);
+        return success;
+    }
+
+    private WaWPhysicsText PhysicsText(uint pointer, int index) =>
+        new(pointer, pointer == Inline ? ReadModelString(index) : null);
+
+    private float PhysicsFloat(int offset) => BitConverter.UInt32BitsToSingle(Word(offset));
 
     private bool PackedOrGeometry(int field)
     {

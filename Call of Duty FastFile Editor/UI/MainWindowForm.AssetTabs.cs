@@ -130,9 +130,16 @@ public partial class MainWindowForm
             .OrderBy(group => AssetTypeFilterLabel(group.Key), StringComparer.OrdinalIgnoreCase).ToArray();
         bool hasMenuFiles = types.Any(group => string.Equals(group.Key, "menufile", StringComparison.OrdinalIgnoreCase));
         var usedPages = new HashSet<TabPage>();
+        var physics = _processResult?.WaWAssetRanges
+            .Where(range => range.PhysicsAssets != null)
+            .SelectMany(range => range.PhysicsAssets!.Select(asset => (Range: range, Asset: asset))).ToArray() ?? [];
+        AddPhysicsTab("physpreset", physics.Where(entry => entry.Asset is WaWPhysicsPreset).ToArray());
+        AddPhysicsTab("physconstraints", physics.Where(entry => entry.Asset is WaWPhysicsConstraints).ToArray());
         foreach (var group in types)
         {
             string type = group.Key.ToLowerInvariant();
+            if (type is ("physpreset" or "physconstraints") && mainTabControl.TabPages.ContainsKey(type))
+                continue;
             var dedicated = GetDedicatedAssetTab(type, hasMenuFiles);
             if (dedicated != null && mainTabControl.TabPages.Contains(dedicated) && usedPages.Add(dedicated))
                 continue;
@@ -163,6 +170,43 @@ public partial class MainWindowForm
             page.ToolTipText = type;
             _assetTabs.Add(page, activate);
         }
+
+        void AddPhysicsTab(string type, (WaWAssetRange Range, WaWPhysicsAsset Asset)[] entries)
+        {
+            if (!ShowAssetType(type) || entries.Length == 0)
+                return;
+            var page = new TabPage(AssetTypeFilterLabel(type));
+            Register(page, type, () => PopulatePhysicsListTab(page, entries, zone));
+            AddAssetTab(page);
+        }
+    }
+
+    private void PopulatePhysicsListTab(TabPage page, (WaWAssetRange Range, WaWPhysicsAsset Asset)[] entries, byte[] zone)
+    {
+        var list = CreateAssetList(("Name", 235), ("Stored in", 255), ("Zone offset", 105), ("Entry", 120));
+        list.AccessibleName = page.Text;
+        var rows = entries.Select(entry =>
+        {
+            var (range, asset) = entry;
+            string name = asset.Name.Value?.TrimStart(',') ?? "Unnamed";
+            string owner = asset.Offset == range.StartOffset ? "Asset Pool" : range.Name ?? $"0x{range.StartOffset:X}";
+            return new ListViewItem([name, owner, $"0x{asset.Offset:X}",
+                asset.Name.Value?.StartsWith(',') == true ? "Named reference" : "Definition"])
+            {
+                Tag = asset,
+                ToolTipText = "Double-click or press Enter to inspect this asset."
+            };
+        }).OrderBy(row => row.Text, StringComparer.OrdinalIgnoreCase).ToArray();
+        list.ItemActivate += (_, _) =>
+        {
+            if (list.SelectedItems.Count == 1 && list.SelectedItems[0].Tag is WaWPhysicsAsset asset)
+            {
+                using var viewer = new WaWPhysicsViewerForm(asset, zone);
+                viewer.ShowDialog(this);
+            }
+        };
+        page.Controls.Add(CreateAssetBrowser(rows, list, source => (ListViewItem)source.Clone()));
+        ThemeManager.ApplyTheme(page);
     }
 
     private void ApplyAssetTabSelection()

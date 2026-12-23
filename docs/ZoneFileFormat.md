@@ -360,6 +360,22 @@ Use the type dropdown in **Asset Pool** to narrow the inventory to one asset typ
 | `mp_kneedeep.ff` | 147 | 1,354 |
 | `nazi_zombie_factory.ff` | 311 | 2,194 |
 
+### WaW PS3 physics presets and constraints
+
+`physpreset` (type `0x01`) has a `0x30`-byte fixed header. The first word is the name pointer. The signed type is at `+0x04`. Mass, bounce, friction, bullet force scale, and explosive force scale are big-endian float32 values at `+0x08` through `+0x18`. The next XString at `+0x1C` is the sound alias prefix. Spread fraction, upward velocity, and gravity scale are floats at `+0x20`, `+0x24`, and `+0x2C`. The viewer displays `+0x28` as a raw word.
+
+`physconstraints` (type `0x02`) has a name pointer at `+0x00` and active count at `+0x04`. All 16 slots are serialized inline from `+0x08` with a `0x98` stride, for a fixed body of `0x988` bytes. The reader consumes that fixed body before visiting each slot's XStrings at `+0x14` and `+0x24` and its material pointer at `+0x8C`. The active count controls the default view.
+
+| Slot offsets | Fields exposed by the inspector |
+|--------------|---------------------------------|
+| `+0x00`, `+0x04` | 16-bit constraint script-string ID and 32-bit constraint type |
+| `+0x08`, `+0x10`, `+0x14` | First endpoint type, script-string ID and XString |
+| `+0x18`, `+0x20`, `+0x24` | Second endpoint type, script-string ID and XString |
+| `+0x60`, `+0x64` | Signed health bounds |
+| `+0x8C` | Material reference |
+
+The **Physics Presets** and **Physics Constraints** tabs include top-level entries and inline definitions read inside verified assets. **Stored in** identifies the owning asset for inline definitions. Double-click a row to open its read-only inspector. Constraint tags use the zone's script-string slots, and shared XStrings resolve against the block 4 string map when available. **Show unused slots** exposes the remainder of the 16 stored records.
+
 ### WaW PS3 destructible definitions
 
 `destructibledef` (type `0x03`) starts with a big-endian `0x14`-byte header in the temporary load block. Read the name XString at `+0x00` and pristine XModel pointer at `+0x04` first. The piece count is at `+0x08` and the piece array word at `+0x0C`. The reader presents `+0x10` as a raw word.
