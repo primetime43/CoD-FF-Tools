@@ -36,10 +36,7 @@ internal sealed class WaWSoundViewerForm : Form
             var alias = sound.Aliases[i];
             var file = alias.File;
             bool namedReference = file?.Type == 1 && file.Name?.StartsWith(',') == true;
-            string? audioPath = namedReference ? file!.Name![1..] : file?.Name;
-            if (!string.IsNullOrEmpty(file?.Directory))
-                audioPath = audioPath == null ? file.Directory : $"{file.Directory.TrimEnd('/', '\\')}/{audioPath.TrimStart('/', '\\')}";
-            audioPath = audioPath?.Replace('\\', '/');
+            string? audioPath = WaWSoundPreviewSource.GetAudioPath(file);
             var item = new ListViewItem([
                 (i + 1).ToString(), alias.Name ?? "—", FormatRange(alias.VolumeMin, alias.VolumeMax),
                 FormatRange(alias.PitchMin, alias.PitchMax),
@@ -165,11 +162,11 @@ internal sealed class WaWSoundViewerForm : Form
                 {
                     Title = partial ? "Export Embedded MP3 Preview" : "Export Sound",
                     Filter = "MP3 audio (*.mp3)|*.mp3", DefaultExt = "mp3",
-                    FileName = ExportFileName(audioPath ?? aliasName, partial)
+                    FileName = WaWSoundExporter.ExportFileName(audioPath ?? aliasName, partial)
                 };
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                     return;
-                WriteMp3(dialog.FileName, audio.Span);
+                WaWSoundExporter.WriteMp3(dialog.FileName, audio.Span, overwrite: true);
                 status.Text = partial ? "Exported the embedded preview." : "Exported MP3.";
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -195,42 +192,4 @@ internal sealed class WaWSoundViewerForm : Form
     }
 
     private static string FormatRange(float min, float max) => min == max ? $"{min:G5}" : $"{min:G5}–{max:G5}";
-
-    private static string ExportFileName(string? audioPath, bool partial)
-    {
-        string name = audioPath == null ? "sound" : audioPath[(audioPath.LastIndexOfAny(['/', '\\']) + 1)..];
-        if (name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
-            name = name[..^4];
-        foreach (char character in Path.GetInvalidFileNameChars())
-            name = name.Replace(character, '_');
-        name = name.Trim(',', ' ', '.');
-        if (name.Length == 0)
-            name = "sound";
-        return partial ? $"{name}-preview.mp3" : $"{name}.mp3";
-    }
-
-    private static void WriteMp3(string path, ReadOnlySpan<byte> audio)
-    {
-        string temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
-        bool ownsTemp = false;
-        try
-        {
-            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                ownsTemp = true;
-                output.Write(audio);
-            }
-            File.Move(temp, path, overwrite: true);
-            ownsTemp = false;
-        }
-        finally
-        {
-            if (ownsTemp)
-            {
-                try { File.Delete(temp); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
-    }
 }

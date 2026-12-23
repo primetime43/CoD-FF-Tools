@@ -193,7 +193,7 @@ public partial class MainWindowForm
             if (e.KeyCode == Keys.Enter && OpenSelected())
                 e.SuppressKeyPress = true;
         };
-        page.Controls.Add(CreateAssetBrowser(rows, list, source =>
+        var browser = CreateAssetBrowser(rows, list, source =>
         {
             var item = new ListViewItem(source.SubItems[6].Text) { Tag = source, ToolTipText = source.ToolTipText };
             if (type == "fx")
@@ -204,11 +204,105 @@ public partial class MainWindowForm
             foreach (int index in new[] { 0, 2, 3, 4, 5, 7 })
                 item.SubItems.Add(source.SubItems[index].Text);
             return item;
-        }));
+        });
+        page.Controls.Add(browser);
+        if (type == "sound" && _openedFastFile?.OpenedFastFileZone?.Data is byte[] zone &&
+            rows.Any(row => row.Tag is WaWAssetRange { Sound: not null }))
+            AddSoundExportControls(browser, list, GetSoundPreviewSource(zone));
         ThemeManager.ApplyTheme(page);
 
         bool OpenSelected() => list.SelectedItems.Count == 1 &&
             list.SelectedItems[0].Tag is ListViewItem source && OpenAssetInspector(source);
+    }
+
+    private void AddSoundExportControls(Panel browser, ListView list, WaWSoundPreviewSource source)
+    {
+        list.MultiSelect = true;
+        var export = new Button { Text = "Export Selected MP3s…", AutoSize = true, Enabled = false };
+        var choosePack = new Button { Text = "Choose Sound Pack…", AutoSize = true };
+        var status = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
+        bar.Controls.AddRange([export, choosePack, status]);
+        browser.Controls.Add(bar);
+
+        list.SelectedIndexChanged += (_, _) => export.Enabled = list.SelectedItems.Count > 0;
+        list.KeyDown += (_, e) =>
+        {
+            if (e.Control && e.KeyCode == Keys.A)
+            {
+                foreach (ListViewItem item in list.Items)
+                    item.Selected = true;
+                e.SuppressKeyPress = true;
+            }
+        };
+        choosePack.Click += (_, _) =>
+        {
+            using var dialog = new OpenFileDialog { Title = "Choose a WaW Sound Pack", Filter = "Sound Packs (*.pak)|*.pak" };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                source.SoundPackPath = dialog.FileName;
+                status.Text = Path.GetFileName(dialog.FileName);
+            }
+        };
+        export.Click += async (_, _) =>
+        {
+            var sounds = list.SelectedItems.Cast<ListViewItem>().Select(item =>
+            {
+                var row = (ListViewItem)item.Tag!;
+                return (row.SubItems[6].Text, row.Tag is WaWAssetRange asset ? asset.Sound : null);
+            }).ToArray();
+            using var dialog = new FolderBrowserDialog { Description = "Choose a folder for the selected MP3s",
+                UseDescriptionForTitle = true };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            string folder = dialog.SelectedPath;
+            browser.Enabled = false;
+            status.Text = "Exporting sounds…";
+            try
+            {
+                var result = await Task.Run(() => WaWSoundExporter.ExportBatch(source, folder, sounds));
+                if (!browser.IsDisposed && !IsDisposed)
+                    ShowSoundExportResult(folder, result);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                if (!browser.IsDisposed && !IsDisposed)
+                    MessageBox.Show(this, ex.Message, "Sound Export", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (!browser.IsDisposed)
+                {
+                    browser.Enabled = true;
+                    status.Text = Path.GetFileName(source.SoundPackPath) ?? "";
+                }
+            }
+        };
+    }
+
+    private void ShowSoundExportResult(string folder, WaWSoundExporter.Result result)
+    {
+        string summary = $"Exported {result.Saved:N0} MP3s to {folder}.";
+        if (result.Previews > 0)
+            summary += $" {result.Previews:N0} contain only the embedded preview.";
+        if (result.Issues.Count == 0)
+        {
+            MessageBox.Show(this, summary, "Sound Export");
+            return;
+        }
+
+        using var report = new Form { Text = "Sound Export", StartPosition = FormStartPosition.CenterParent,
+            Size = new Size(800, 400), MinimumSize = new Size(440, 240), ShowInTaskbar = false };
+        var details = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+            ScrollBars = ScrollBars.Both, WordWrap = false, AccessibleName = "Sound export results",
+            Text = $"{summary}\r\n\r\n{string.Join("\r\n", result.Issues)}" };
+        var close = new Button { Text = "Close", DialogResult = DialogResult.OK, Dock = DockStyle.Bottom };
+        report.Controls.Add(details);
+        report.Controls.Add(close);
+        report.CancelButton = close;
+        ThemeManager.ApplyTheme(report);
+        report.ShowDialog(this);
     }
 
     private static TabPage CreateXModelsTab(ListViewItem[] rows, byte[] zone, out Action activate)

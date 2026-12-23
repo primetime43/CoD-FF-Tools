@@ -7,11 +7,12 @@ internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath)
     public byte[] Zone { get; } = zone;
     public string? SoundPackPath { get; set; }
 
-    public (ReadOnlyMemory<byte> Data, string Source, bool IsPartial) ReadAudio(WaWSoundFile file, string? audioPath)
+    public (ReadOnlyMemory<byte> Data, string Source, bool IsPartial) ReadAudio(WaWSoundFile file, string? audioPath,
+        IReadOnlyList<string>? soundPacks = null)
     {
         if (audioPath != null && file.Type is 2 or 3)
         {
-            foreach (string path in FindSoundPacks().Distinct(StringComparer.OrdinalIgnoreCase))
+            foreach (string path in soundPacks ?? GetSoundPacks())
             {
                 try
                 {
@@ -35,6 +36,18 @@ internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath)
             ? "Audio wasn't found in a sound pack. Choose the matching .pak file."
             : "This sound has no audio payload in the loaded zone.";
         return (default, message, false);
+    }
+
+    public string[] GetSoundPacks() => FindSoundPacks().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    public static string? GetAudioPath(WaWSoundFile? file)
+    {
+        string? name = file?.Name;
+        if (file?.Type == 1 && name?.StartsWith(',') == true)
+            name = name[1..];
+        if (!string.IsNullOrEmpty(file?.Directory))
+            name = name == null ? file.Directory : $"{file.Directory.TrimEnd('/', '\\')}/{name.TrimStart('/', '\\')}";
+        return name?.Replace('\\', '/');
     }
 
     private static ReadOnlyMemory<byte> RequireMp3(ReadOnlyMemory<byte> audio)

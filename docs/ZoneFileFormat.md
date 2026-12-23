@@ -381,6 +381,8 @@ The `0x14`-byte SoundFile starts with a type byte. Type 1 points to a LoadedSoun
 
 From the Sounds tab or Asset Pool, open a sound and select a variant to play or export its MP3. The Effects inspector can open a sound alias in the current zone. Loaded sounds use the zone data, while streamed sounds use a nearby or manually selected sound pack. Primed sounds use the full pack entry when available. Exports of the embedded portion default to a `-preview.mp3` filename.
 
+Use **Export Selected MP3s** on the Sounds tab to export all variants of the selected sounds to a folder. Batch export preserves the audio directory paths, numbers filename collisions, and lists variants it could not export.
+
 PS3 sound packs begin with `0KAP`. The header gives the count, sector size, and data start at `+0x08/+0x0C/+0x10`. The sorted index begins at `0x14`, with 12-byte entries containing the path ID, sector relative to the data start, and byte size. The ID starts at 5381 and folds each lowercase, slash-normalized byte of the `.mp3` path as `id * 65599 + byte` modulo 2³². A zero result becomes one.
 
 ### WaW console TechSets
