@@ -36,6 +36,12 @@ The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing supp
 | FastFile Extractor | Simple extract/repack utility for zone files |
 | FastFile CLI (`ffcli`) | Command-line tool for FastFile/zone operations |
 
+### Compare FastFiles
+
+In the editor, open **Tools → Compare FastFiles** and select the original and patch archives. Raw files are matched by path. Select a changed GSC or other text file for a side-by-side line diff, then use **Previous change** and **Next change** to move between change blocks. Binary entries show their byte counts and comparison status. **Base only** means the patch has no matching entry in the scan.
+
+For WaW PS3 pairs, select a menu list to compare its definitions and references by name. Double-click a menu entry to inspect decoded item, layout, text, and action changes. Other packed assets show comparison status and size. A packed-byte difference can include changes to serialized pointers. Both input files stay untouched.
+
 ## Screenshots
 
 <details>

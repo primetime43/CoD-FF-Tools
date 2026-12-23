@@ -164,6 +164,14 @@ namespace Call_of_Duty_FastFile_Editor
         public MainWindowForm(IRawFileService rawFileService)
         {
             InitializeComponent();
+            var compareFastFiles = new ToolStripMenuItem("Compare FastFiles…");
+            compareFastFiles.Click += (_, _) =>
+            {
+                using var dialog = new UI.FastFileComparisonForm(_openedFastFile is { IsFromZoneFile: false } opened
+                    ? opened.FfFilePath : null);
+                dialog.ShowDialog(this);
+            };
+            toolsToolStripMenuItem.DropDownItems.Add(compareFastFiles);
             fileToolStripMenuItem.DropDownItems.Insert(
                 fileToolStripMenuItem.DropDownItems.IndexOf(openFromFolderToolStripMenuItem) + 1, _recentFilesMenu);
             _recentFilesMenu.DropDown.ShowItemToolTips = true;
