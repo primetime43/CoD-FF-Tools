@@ -5499,6 +5499,11 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.Tag = range;
                             lvi.ToolTipText = $"{lvi.ToolTipText}\nDouble-click or press Enter to inspect the effect.".TrimStart();
                         }
+                        else if (range.ImpactEffects != null)
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = "Double-click or press Enter to inspect impact effects.";
+                        }
                         else if (range.Sound != null)
                         {
                             lvi.Tag = range;
@@ -5563,6 +5568,8 @@ namespace Call_of_Duty_FastFile_Editor
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
                 range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Tag)
                     .OfType<WaWAssetRange>(), GetSoundPreviewSource(zone)) :
+                range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
+                    _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone)) :
                 range.Sound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) :
                 range.Destructible is { } destructible ? new WaWDestructibleViewerForm(range, destructible, zone) :
                 range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone) :

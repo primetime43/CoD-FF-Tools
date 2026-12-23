@@ -420,6 +420,14 @@ Packed model and material references can target a scalar visual slot or an array
 
 Open an effect from the Effects tab or Asset Pool to inspect emitters and references. Named references use a leading comma and open a local definition by full asset name when available. The inspector shows the stored pointer when a reference name cannot be resolved.
 
+### WaW PS3 impact effects
+
+`impactfx` (type `0x1D`) starts with an 8-byte temporary header containing a name XString pointer and a table-presence word. When the table is present, align the block 4 cursor to four bytes and consume 16 contiguous records of `0x8C` bytes before reading any embedded effects. A record holds 31 big-endian surface effect pointers followed by four flesh-variant pointers. Visit the pointers in row and slot order. Inline FX bodies follow the array. An inline alias reserves a four-byte block 4 slot before its FX body.
+
+The **Impact Effects** inspector uses the engine's ordered surface names and shows numeric impact-row and flesh-variant indexes. It resolves packed effect handles through verified FX entries in the asset pool or recorded inline aliases. A reference can open its local FX definition when that definition has an Effects inspector. Named external targets appear under the impact table's source in **Graph**. An unknown packed handle stays visible at its original pointer value in the inspector.
+
+The PS3 multiplayer `code_post_gfx_mp.ff` sample contains 519 populated slots and all 519 resolve to named FX in the same FastFile. The single-player `code_post_gfx.ff` sample stores a full table with null pointers.
+
 ### WaW PS3 animations
 
 The `xanim` asset (`0x04`) stores the frame count as a big-endian halfword at `+0x0E`, loop and delta flags at `+0x10/+0x11`, and the frame rate as a float at `+0x2C`. Duration is frame count divided by frame rate.

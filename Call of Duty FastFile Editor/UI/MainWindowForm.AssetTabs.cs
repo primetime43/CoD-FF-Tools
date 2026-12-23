@@ -270,6 +270,8 @@ public partial class MainWindowForm
         var list = CreateAssetList(("Name", 300));
         if (type == "fx")
             list.Columns.Add("Emitters", 75);
+        else if (type == "impactfx")
+            list.Columns.Add("Used slots", 85);
         else if (type == "sound")
             list.Columns.Add("Aliases", 75);
         else if (type == "destructibledef")
@@ -293,6 +295,9 @@ public partial class MainWindowForm
             if (type == "fx")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Effect: { } effect } range && range.Name?.StartsWith(',') != true
                     ? effect.Elements.Count.ToString("N0") : "—");
+            else if (type == "impactfx")
+                item.SubItems.Add(source.Tag is WaWAssetRange { ImpactEffects: { } table }
+                    ? table.Rows.Sum(row => row.Slots.Count(slot => slot.Pointer != 0)).ToString("N0") : "—");
             else if (type == "sound")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Sound: { } sound } ? sound.DeclaredCount.ToString("N0") : "—");
             else if (type == "destructibledef")

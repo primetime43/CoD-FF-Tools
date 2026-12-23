@@ -486,21 +486,71 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool EffectPointer(uint pointer) => pointer < Insert || (ReserveAlias(pointer) && Effect());
+    private bool EffectPointer(uint pointer) => EffectPointer(pointer, out _);
+
+    private bool EffectPointer(uint pointer, out WaWEffectIdentity? target)
+    {
+        target = null;
+        if (pointer < Insert)
+            return true;
+
+        // Insertion reserves a block 4 alias word before loading the temporary effect header.
+        int aliasOffset = (_block + 3) & ~3;
+        int start = _file;
+        int nameIndex = _strings.Count;
+        if (!ReserveAlias(pointer) || !Effect())
+            return false;
+
+        if (_models != null)
+        {
+            uint namePointer = Word(start);
+            var name = namePointer == Inline ? _strings[nameIndex] : default;
+            var identity = new WaWEffectIdentity(start,
+                new WaWMenuText(namePointer, namePointer == Inline ? name.FileOffset : -1, name.Length));
+            target = identity;
+            if (pointer == Insert)
+                _models.EffectAliases[WaWModelReadContext.Block4Pointer(aliasOffset)] = identity;
+        }
+        return true;
+    }
 
     private bool ImpactEffects()
     {
-        if (!Take(8, out int header) || !XString(Word(header)))
+        if (!Take(8, out int header) || !AssetName(CoD5AssetTypePS3.impactfx, Word(header)))
             return false;
         if (Word(header + 4) == 0)
+        {
+            if (_models != null)
+                _models.ImpactEffects = new WaWImpactEffects([]);
             return true;
+        }
 
         // Sixteen impact records, each with 31 surface and four flesh effect pointers.
-        if (!Array(16 * 35, 4, out int effects, out int end))
+        const int stride = WaWImpactEffects.SlotsPerRow * sizeof(uint);
+        if (!Array(WaWImpactEffects.RowCount, stride, out int effects, out int end))
             return false;
-        for (int field = effects; field < end; field += 4)
-            if (!EffectPointer(Word(field)))
-                return false;
+
+        var rows = _models == null ? null : new WaWImpactEffectRow[WaWImpactEffects.RowCount];
+        for (int row = effects; row < end; row += stride)
+        {
+            var slots = rows == null ? null : new WaWImpactEffectSlot[WaWImpactEffects.SlotsPerRow];
+            for (int index = 0; index < WaWImpactEffects.SlotsPerRow; index++)
+            {
+                int field = row + index * sizeof(uint);
+                uint pointer = Word(field);
+                if (!EffectPointer(pointer, out var target))
+                    return false;
+                if (slots != null)
+                    slots[index] = new WaWImpactEffectSlot(field, pointer, null, null) { Target = target };
+            }
+            if (rows != null)
+            {
+                int index = (row - effects) / stride;
+                rows[index] = new WaWImpactEffectRow(index, System.Array.AsReadOnly(slots!));
+            }
+        }
+        if (rows != null)
+            _models!.ImpactEffects = new WaWImpactEffects(System.Array.AsReadOnly(rows));
         return true;
     }
 

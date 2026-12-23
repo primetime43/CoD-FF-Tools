@@ -151,6 +151,7 @@ All assets in the zone pool are automatically detected and displayed. The tables
 | menufile | `0x17` | `0x16` | `0x15` | Edit supported fields on PS3 / Xbox 360 / PC |
 | localize | `0x19` | `0x18` | `0x17` | Edit on all four platforms |
 | weapon | `0x1A` | `0x19` | `0x18` | Edit on PS3 / Xbox 360 |
+| impactfx | `0x1D` | `0x1C` | `0x1B` | View surface and flesh slots on PS3 |
 | rawfile | `0x22` | `0x21` | `0x20` | Edit on all four platforms |
 | stringtable | `0x23` | `0x22` | `0x21` | View on PS3 / Xbox 360 |
 

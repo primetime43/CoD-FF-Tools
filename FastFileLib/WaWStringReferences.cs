@@ -30,6 +30,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
         }
     }
     public WaWEffect? Effect { get; init; }
+    public WaWImpactEffects? ImpactEffects { get; init; }
     public WaWXAnim? Animation { get; init; }
     public WaWWeaponPreview? WeaponPreview { get; init; }
     public string? WeaponDisplayName { get; init; }
@@ -231,6 +232,7 @@ public sealed class WaWStringReferences
             uint type = ReadWord(zone, record);
             uint namePointer = 0;
             string? assetName = null;
+            WaWMenuText effectName = default;
             WaWMenuList? menuList = null;
             WaWStringTable? stringTable = null;
             WaWCollisionMap? collisionMap = null;
@@ -355,7 +357,11 @@ public sealed class WaWStringReferences
                     {
                         var name = inlineNames[nameIndex];
                         assetName = Encoding.Latin1.GetString(zone, name.FileOffset, name.Length);
+                        if (type == (uint)CoD5AssetTypePS3.fx)
+                            effectName = new WaWMenuText(namePointer, name.FileOffset, name.Length);
                     }
+                    else if (type == (uint)CoD5AssetTypePS3.fx)
+                        effectName = new WaWMenuText(namePointer, -1, 0);
                 }
                 fileCursor = endFile;
                 blockCursor = endBlock;
@@ -387,6 +393,10 @@ public sealed class WaWStringReferences
                     {
                         models.ModelAliases[slot] = models.Model;
                     }
+                    else if (type == (uint)CoD5AssetTypePS3.fx)
+                    {
+                        models.EffectAliases[slot] = new WaWEffectIdentity(start, effectName);
+                    }
                 }
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
@@ -407,6 +417,7 @@ public sealed class WaWStringReferences
                     Destructible = type == (uint)CoD5AssetTypePS3.destructibledef ? models?.Destructible : null,
                     PhysicsAssets = physicsAssets is { Count: > 0 } ? physicsAssets : null,
                     Effect = type == (uint)CoD5AssetTypePS3.fx ? models?.Effect : null,
+                    ImpactEffects = type == (uint)CoD5AssetTypePS3.impactfx ? models?.ImpactEffects : null,
                     Animation = type == (uint)CoD5AssetTypePS3.xanim ? models?.Animation : null,
                     WeaponPreviewReferences = type == (uint)CoD5AssetTypePS3.weapon ? models?.WeaponPreview : null,
                     Sound = type == (uint)CoD5AssetTypePS3.sound ? models?.Sound : null,
@@ -469,6 +480,14 @@ public sealed class WaWStringReferences
                             reference with { Name = reference.Name ?? ResolveEffectName(reference, models) }).ToArray())
                     });
                     assetRanges[i] = range with { Effect = effect with { Elements = Array.AsReadOnly(elements.ToArray()) } };
+                }
+                else if (range.ImpactEffects is { Rows.Count: > 0 } table && models != null)
+                {
+                    var rows = table.Rows.Select(row => row with
+                    {
+                        Slots = Array.AsReadOnly(row.Slots.Select(slot => ResolveImpactEffect(slot, models)).ToArray())
+                    });
+                    assetRanges[i] = range with { ImpactEffects = new WaWImpactEffects(Array.AsReadOnly(rows.ToArray())) };
                 }
                 else if (range.Sound is { DeclaredCount: > 0 } sound && models != null)
                 {
@@ -560,6 +579,24 @@ public sealed class WaWStringReferences
         WaWPhysicsText ResolvePhysicsText(WaWPhysicsText text) => text.Value == null
             ? text with { Value = ReadMappedString(text.Pointer) }
             : text;
+
+        WaWImpactEffectSlot ResolveImpactEffect(WaWImpactEffectSlot slot, WaWModelReadContext context)
+        {
+            var target = slot.Target;
+            if (target == null && context.EffectAliases.TryGetValue(slot.Pointer, out var alias))
+                target = alias;
+            if (target is not { } effect)
+                return slot;
+
+            var name = effect.Name;
+            return slot with
+            {
+                Target = null,
+                EffectName = name.InlineOffset >= 0 ? Encoding.Latin1.GetString(zone, name.InlineOffset, name.InlineLength)
+                    : ReadMappedString(name.Pointer),
+                EffectOffset = effect.Offset
+            };
+        }
 
         static IReadOnlyList<string> Names(IEnumerable<string?> values) => Array.AsReadOnly(values.OfType<string>()
             .Select(name => name.TrimStart(',')).Where(name => name.Length != 0)

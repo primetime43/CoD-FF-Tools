@@ -75,7 +75,7 @@ internal ref partial struct WaWPs3AssetReader
         foreach (int field in fields)
         {
             uint pointer = Word(header + field);
-            if (pointer >= Insert && (!ReserveAlias(pointer) || !Effect()))
+            if (!EffectPointer(pointer))
                 return false;
         }
         return true;

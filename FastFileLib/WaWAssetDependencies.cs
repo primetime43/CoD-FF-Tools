@@ -31,7 +31,7 @@ public sealed class WaWAssetDependencies
         {
             var asset = zone.AssetRanges[index];
             var type = (CoD5AssetTypePS3)asset.TypeId;
-            string source = asset.Name?.TrimStart(',') ?? type.ToString();
+            string source = asset.Name?.TrimStart(',') is { Length: > 0 } ownerName ? ownerName : type.ToString();
             var targets = new HashSet<WaWAssetKey>(KeyComparer);
             if (type != CoD5AssetTypePS3.menu || asset.MenuList == null)
                 ReadNamedAsset(type, asset.Name);
@@ -60,6 +60,10 @@ public sealed class WaWAssetDependencies
             if (asset.PrimaryLights is { } lights)
                 foreach (var light in lights)
                     Reference(CoD5AssetTypePS3.lightdef, light.DefinitionName);
+            if (collectReferences && asset.ImpactEffects is { } impactEffects)
+                foreach (var slot in impactEffects.Rows.SelectMany(row => row.Slots))
+                    if (slot.EffectName?.StartsWith(',') == true)
+                        Reference(CoD5AssetTypePS3.fx, slot.EffectName);
 
             foreach (var target in targets)
                 references.Add(new WaWAssetDependency(target, index, asset.StartOffset, source));
