@@ -243,8 +243,42 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         private static bool ClosesMenu(IEnumerable<string[]> commands, string menuName)
         {
             var meaningful = commands.Where(command => !IsCommand(command[0], "play")).ToArray();
-            return meaningful is [[var action, var target]] && IsCommand(action, "close") &&
-                target.Equals(menuName, StringComparison.OrdinalIgnoreCase);
+            return meaningful.Length == 1 && IsCloseCommand(meaningful[0], menuName);
+        }
+
+        private static bool IsCloseCommand(string[] command, string menuName) =>
+            command is [var action, var target] && IsCommand(action, "close") &&
+            (IsCommand(target, "self") || IsCommand(target, menuName));
+
+        private static (string Name, string? Value)? ReadPreviewSetting(IEnumerable<string[]> actions)
+        {
+            foreach (var command in actions)
+            {
+                if (command.Length >= 3 && IsCommand(command[0], "setDvar"))
+                    return (command[1], command[2]);
+                if (command.Length < 2 || !IsCommand(command[0], "exec"))
+                    continue;
+
+                var words = command[1].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (words is [var toggle, var variable] && IsCommand(toggle, "toggle"))
+                    return (variable, null);
+                if (words is [var set, var name, var value] && IsCommand(set, "set"))
+                    return (name, value);
+                if (words is [var exec, var config] && IsCommand(exec, "exec"))
+                {
+                    // The shipped preset configs contain one input_viewSensitivity assignment.
+                    string? sensitivity = config.ToLowerInvariant() switch
+                    {
+                        "viewsensitivity_low" => "0.6",
+                        "viewsensitivity_med" => "1",
+                        "viewsensitivity_high" => "1.8",
+                        _ => null
+                    };
+                    if (sensitivity != null)
+                        return ("input_viewSensitivity", sensitivity);
+                }
+            }
+            return null;
         }
 
         private static IReadOnlyList<WaWPreviewComparison>? ReadVisibilityConditions(WaWMenuItem item,
@@ -352,10 +386,13 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                             IsCommand(command[0], "setLocalVarString")))
                             focusVariables[command[1]] = command[2];
                     var actions = ReadCommands(resolver.ReadMenuText(item.Action)).ToArray();
-                    var preset = targets.Length == 0 ? null : actions
-                        .FirstOrDefault(command => command.Length >= 3 && IsCommand(command[0], "setDvar"));
+                    var setting = ReadPreviewSetting(actions);
+                    bool closesMenu = actions.Any(command => IsCloseCommand(command, menu.Window.Name));
                     var open = actions.FirstOrDefault(command => command.Length == 2 && IsCommand(command[0], "open"));
                     string text = resolver.ReadMenuText(item.TextExpression) ?? resolver.ReadMenuText(item.Text) ?? string.Empty;
+                    if (text.Length == 0 && setting is { } change && change.Value is { } sensitivity &&
+                        IsCommand(change.Name, "input_viewSensitivity"))
+                        text = sensitivity;
                     menu.Items.Add(new ItemDef
                     {
                         SlotIndex = item.Slot,
@@ -364,7 +401,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                         WaWGroup = resolver.ReadMenuText(item.Group),
                         WaWFocusTargets = targets.Length == 0 ? null : targets,
                         WaWFocusVariables = focusVariables.Count == 0 ? null : focusVariables,
-                        WaWPreset = preset == null ? null : (preset[1], preset[2]),
+                        WaWSetting = setting,
+                        WaWClosesMenu = closesMenu,
                         WaWOpenMenu = open?[1],
                         WaWBackAction = ClosesMenu(actions, menu.Window.Name) ||
                             (actions.Length == 0 && escapeClosesMenu && text.Equals("@PLATFORM_BACK", StringComparison.OrdinalIgnoreCase)),

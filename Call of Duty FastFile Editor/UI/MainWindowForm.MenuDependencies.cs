@@ -13,6 +13,7 @@ public partial class MainWindowForm
     private Label? _menuDependencyStatus;
     private Button? _menuDependencyBrowse;
     private Button? _menuPreviewBack;
+    private Button? _menuPreviewReset;
     private CheckBox? _menuLayoutGuides;
     private bool _menuDependenciesSearched;
     private readonly Stack<TreeNode> _menuPreviewHistory = new();
@@ -28,14 +29,16 @@ public partial class MainWindowForm
         _menuDependencyBrowse = new Button { Text = "Search Folder…", AutoSize = true };
         _menuPreviewBack = new Button { Text = "Back", AccessibleName = "Back to previous menu", AutoSize = true, Visible = false };
         _menuPreviewBack.Click += (_, _) => ReturnToPreviewMenu();
+        _menuPreviewReset = new Button { Text = "Reset preview", AutoSize = true, Enabled = false };
+        _menuPreviewReset.Click += (_, _) => ResetMenuPreviewSettings();
         _menuLayoutGuides = new CheckBox { Text = "Layout guides", AutoSize = true, Anchor = AnchorStyles.Left };
         _menuDependencyStatus = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
-        _menuDependencyToolbar.Controls.AddRange([_menuPreviewBack, _menuDependencyBrowse, _menuLayoutGuides, _menuDependencyStatus]);
+        _menuDependencyToolbar.Controls.AddRange([_menuPreviewBack, _menuDependencyBrowse, _menuLayoutGuides, _menuPreviewReset, _menuDependencyStatus]);
         container.Controls.Add(_menuDependencyToolbar);
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
         _menuPreview.ResolveButtonGlyph = code => _menuDependencies?.FindButtonGlyph(code);
-        _menuPreview.Navigate = FollowPreviewMenuLink;
+        _menuPreview.Navigate = ActivatePreviewMenuItem;
         _menuLayoutGuides.CheckedChanged += (_, _) => UpdateMenuDependencyVisibility();
 
         mainTabControl.Selected += async (_, e) =>
@@ -76,10 +79,18 @@ public partial class MainWindowForm
         _menuDependenciesSearched = false;
         _menuPreviewTreeNode = null;
         _menuPreviewHistory.Clear();
+        ResetMenuPreviewSettings();
         UpdateMenuPreviewBack();
         if (_menuDependencyBrowse != null)
             _menuDependencyBrowse.Enabled = true;
         UpdateMenuDependencyVisibility();
+    }
+
+    private void ResetMenuPreviewSettings()
+    {
+        _menuPreview?.ResetPreviewSettings();
+        if (_menuPreviewReset != null)
+            _menuPreviewReset.Enabled = false;
     }
 
     private void TrackPreviewMenuSelection(TreeNode? node)
@@ -99,15 +110,26 @@ public partial class MainWindowForm
             _menuPreview.GoBack = canGoBack ? ReturnToPreviewMenu : null;
     }
 
-    private void FollowPreviewMenuLink(ItemDef item)
+    private void ActivatePreviewMenuItem(ItemDef item)
     {
+        if (!IsWaWPs3MenuPreview)
+            return;
         if (item.WaWBackAction)
         {
             ReturnToPreviewMenu();
             return;
         }
-        if (!IsWaWPs3MenuPreview || item.WaWOpenMenu is not { Length: > 0 } target ||
-            menuFilesTreeView.SelectedNode is not { } source)
+        bool appliedSetting = _menuPreview?.ApplyPreviewSetting(item) == true;
+        if (appliedSetting && _menuPreviewReset != null)
+            _menuPreviewReset.Enabled = _menuPreview!.HasPreviewOverrides;
+
+        if (item.WaWOpenMenu is not { Length: > 0 } target)
+        {
+            if (appliedSetting && item.WaWClosesMenu)
+                ReturnToPreviewMenu();
+            return;
+        }
+        if (menuFilesTreeView.SelectedNode is not { } source)
             return;
 
         bool Matches(TreeNode node) => node.Tag is MenuDef menu &&
@@ -123,7 +145,15 @@ public partial class MainWindowForm
         if (ReferenceEquals(source, destination))
             return;
 
-        _menuPreviewHistory.Push(source);
+        if (!item.WaWClosesMenu)
+            _menuPreviewHistory.Push(source);
+        else if (_menuPreviewHistory.Contains(destination))
+        {
+            while (!ReferenceEquals(_menuPreviewHistory.Pop(), destination))
+            {
+                // The saved action closes the submenu and reopens this earlier destination.
+            }
+        }
         SelectPreviewMenu(destination);
     }
 

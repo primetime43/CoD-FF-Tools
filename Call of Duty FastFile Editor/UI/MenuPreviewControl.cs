@@ -21,7 +21,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private const float VirtualH = 480f;
 
         // Registered WaW PS3 multiplayer defaults for the controller settings shown in Options.
-        private static readonly Dictionary<string, string> PreviewDvars = new(StringComparer.OrdinalIgnoreCase)
+        private static readonly Dictionary<string, string> PreviewDefaults = new(StringComparer.OrdinalIgnoreCase)
         {
             ["input_invertpitch"] = "0",
             ["gpad_sticksconfig"] = "thumbstick_default",
@@ -30,6 +30,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             ["input_targetassist"] = "1",
             ["team_indicator"] = "0"
         };
+        private readonly Dictionary<string, string> _previewOverrides = new(StringComparer.OrdinalIgnoreCase);
 
         private MenuDef? _menu;
         private ItemDef? _focusedItem;
@@ -45,6 +46,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         internal bool? WaWMultiplayer { get; set; }
         internal Action<ItemDef>? Navigate { get; set; }
         internal Action? GoBack { get; set; }
+        internal bool HasPreviewOverrides => _previewOverrides.Count != 0;
 
         internal bool ShowLayoutGuides
         {
@@ -103,11 +105,52 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _navigationHitBoxes.Clear();
             Cursor = Cursors.Default;
             _focusedItem = null;
-            _defaultFocusItem = menu?.Items?.FirstOrDefault(item => item.WaWPreset is { } preset &&
-                string.Equals(PreviewDvars.GetValueOrDefault(preset.Name), preset.Value, StringComparison.OrdinalIgnoreCase));
+            UpdateDefaultFocus();
             _emptyMessage = emptyMessage;
             SelectedItem = null;
             Invalidate();
+        }
+
+        internal void ResetPreviewSettings()
+        {
+            _previewOverrides.Clear();
+            _focusedItem = null;
+            UpdateDefaultFocus();
+            Invalidate();
+        }
+
+        private string? PreviewSetting(string name) =>
+            _previewOverrides.GetValueOrDefault(name) ?? PreviewDefaults.GetValueOrDefault(name);
+
+        private static bool CanChangePreviewSetting(ItemDef item)
+        {
+            if (item.WaWSetting is not { } setting || !PreviewDefaults.ContainsKey(setting.Name))
+                return false;
+            return setting.Value != null ||
+                setting.Name.Equals("input_invertpitch", StringComparison.OrdinalIgnoreCase) ||
+                setting.Name.Equals("input_targetassist", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal bool ApplyPreviewSetting(ItemDef item)
+        {
+            if (!CanChangePreviewSetting(item) || item.WaWSetting is not { } setting)
+                return false;
+
+            string value = setting.Value ?? (PreviewSetting(setting.Name) == "0" ? "1" : "0");
+            if (string.Equals(PreviewDefaults[setting.Name], value, StringComparison.OrdinalIgnoreCase))
+                _previewOverrides.Remove(setting.Name);
+            else
+                _previewOverrides[setting.Name] = value;
+            UpdateDefaultFocus();
+            Invalidate();
+            return true;
+        }
+
+        private void UpdateDefaultFocus()
+        {
+            _defaultFocusItem = _menu?.Items?.FirstOrDefault(item => item.WaWFocusTargets != null &&
+                item.WaWSetting is { } preset && preset.Value != null &&
+                string.Equals(PreviewSetting(preset.Name), preset.Value, StringComparison.OrdinalIgnoreCase));
         }
 
         // Type → fill color, so the layout reads at a glance.
@@ -298,7 +341,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || CanReceiveFocus(item)))
                     _hitBoxes.Add((item, ShowLayoutGuides ? box : RectangleF.Intersect(box, window)));
                 bool navigable = !hidden && !ShowLayoutGuides && Navigate != null &&
-                    (item.WaWOpenMenu != null || item.WaWBackAction && GoBack != null);
+                    (item.WaWOpenMenu != null || item.WaWBackAction && GoBack != null || CanChangePreviewSetting(item));
                 if (navigable)
                     _navigationHitBoxes.Add((item, RectangleF.Intersect(box, window)));
 
@@ -539,7 +582,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     WaWMenuVariable.LocalString => PreviewFocus?.WaWFocusVariables?.GetValueOrDefault(condition.Name) ?? "",
                     WaWMenuVariable.DvarBool when condition.Name.Equals("ui_multiplayer", StringComparison.OrdinalIgnoreCase) =>
                         WaWMultiplayer is bool multiplayer ? (multiplayer ? "1" : "0") : null,
-                    _ => PreviewDvars.GetValueOrDefault(condition.Name)
+                    _ => PreviewSetting(condition.Name)
                 };
                 if (value == null)
                 {
