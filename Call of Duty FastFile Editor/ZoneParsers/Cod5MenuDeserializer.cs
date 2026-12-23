@@ -387,6 +387,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                             focusVariables[command[1]] = command[2];
                     var actions = ReadCommands(resolver.ReadMenuText(item.Action)).ToArray();
                     var setting = ReadPreviewSetting(actions);
+                    var slider = item.Slider;
+                    string? sliderName = slider is { } control ? resolver.ReadMenuText(control.Dvar) : null;
                     bool closesMenu = actions.Any(command => IsCloseCommand(command, menu.Window.Name));
                     var open = actions.FirstOrDefault(command => command.Length == 2 && IsCommand(command[0], "open"));
                     string text = resolver.ReadMenuText(item.TextExpression) ?? resolver.ReadMenuText(item.Text) ?? string.Empty;
@@ -403,6 +405,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                         WaWFocusVariables = focusVariables.Count == 0 ? null : focusVariables,
                         WaWSetting = setting,
                         WaWClosesMenu = closesMenu,
+                        WaWSlider = slider is { } range && !string.IsNullOrEmpty(sliderName)
+                            ? (sliderName, range.Minimum, range.Maximum, range.Default) : null,
                         WaWOpenMenu = open?[1],
                         WaWBackAction = ClosesMenu(actions, menu.Window.Name) ||
                             (actions.Length == 0 && escapeClosesMenu && text.Equals("@PLATFORM_BACK", StringComparison.OrdinalIgnoreCase)),

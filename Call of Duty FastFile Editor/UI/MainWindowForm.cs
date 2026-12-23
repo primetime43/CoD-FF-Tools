@@ -2681,6 +2681,12 @@ namespace Call_of_Duty_FastFile_Editor
                     AddPropRow("Localization", $"Missing {item.Text}");
             }
             AddMenuMaterialProperty(item.Window);
+            if (item.WaWSlider is { } slider)
+            {
+                AddPropRow("Slider variable", slider.Name);
+                AddPropRow("Slider range", FormattableString.Invariant($"{slider.Minimum:g}–{slider.Maximum:g}"));
+                AddPropRow("Slider default", FormattableString.Invariant($"{slider.Default:g}"));
+            }
             if (!string.IsNullOrEmpty(item.Dvar)) AddPropRow("dvar", item.Dvar);
             if (!string.IsNullOrEmpty(item.DvarTest)) AddPropRow("dvarTest", item.DvarTest);
             if (!string.IsNullOrEmpty(item.EnableDvar)) AddPropRow("enableDvar", item.EnableDvar);

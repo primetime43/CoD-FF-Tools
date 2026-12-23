@@ -252,6 +252,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         internal IReadOnlyDictionary<string, string>? WaWFocusVariables { get; set; }
         internal (string Name, string? Value)? WaWSetting { get; set; }
         internal bool WaWClosesMenu { get; set; }
+        internal (string Name, float Minimum, float Maximum, float Default)? WaWSlider { get; set; }
         internal string? WaWOpenMenu { get; set; }
         internal bool WaWBackAction { get; set; }
         internal bool WaWCanShowOnFocus { get; set; }

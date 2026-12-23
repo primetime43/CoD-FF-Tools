@@ -40,13 +40,18 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private bool _showLayoutGuides = true;
         private readonly List<(ItemDef Item, RectangleF Bounds)> _hitBoxes = new();
         private readonly List<(ItemDef Item, RectangleF Bounds)> _navigationHitBoxes = new();
+        private readonly List<SliderTrack> _sliderTracks = new();
+        private SliderTrack? _sliderDrag;
+        private readonly record struct SliderTrack(ItemDef Item, RectangleF Track, RectangleF HitArea);
         internal Func<string, string?>? Localize { get; set; }
         internal Func<FastFileLib.WaWModelMaterial, Bitmap?>? ResolveTexture { get; set; }
+        internal Func<string, Bitmap?>? ResolveNamedTexture { get; set; }
         internal Func<char, Bitmap?>? ResolveButtonGlyph { get; set; }
         internal bool? WaWMultiplayer { get; set; }
         internal Action<ItemDef>? Navigate { get; set; }
         internal Action? GoBack { get; set; }
         internal bool HasPreviewOverrides => _previewOverrides.Count != 0;
+        internal event EventHandler? PreviewSettingsChanged;
 
         internal bool ShowLayoutGuides
         {
@@ -56,6 +61,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (_showLayoutGuides == value)
                     return;
                 _showLayoutGuides = value;
+                if (value)
+                    EndSliderDrag();
                 Invalidate();
             }
         }
@@ -102,6 +109,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         public void ShowMenu(MenuDef? menu, string? emptyMessage = null)
         {
             _menu = menu;
+            EndSliderDrag();
+            _sliderTracks.Clear();
             _navigationHitBoxes.Clear();
             Cursor = Cursors.Default;
             _focusedItem = null;
@@ -117,6 +126,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _focusedItem = null;
             UpdateDefaultFocus();
             Invalidate();
+            PreviewSettingsChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private string? PreviewSetting(string name) =>
@@ -137,13 +147,22 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 return false;
 
             string value = setting.Value ?? (PreviewSetting(setting.Name) == "0" ? "1" : "0");
-            if (string.Equals(PreviewDefaults[setting.Name], value, StringComparison.OrdinalIgnoreCase))
-                _previewOverrides.Remove(setting.Name);
+            SetPreviewSetting(setting.Name, value, PreviewDefaults[setting.Name]);
+            return true;
+        }
+
+        private void SetPreviewSetting(string name, string value, string defaultValue)
+        {
+            string previous = _previewOverrides.GetValueOrDefault(name) ?? defaultValue;
+            if (string.Equals(previous, value, StringComparison.OrdinalIgnoreCase))
+                return;
+            if (string.Equals(defaultValue, value, StringComparison.OrdinalIgnoreCase))
+                _previewOverrides.Remove(name);
             else
-                _previewOverrides[setting.Name] = value;
+                _previewOverrides[name] = value;
             UpdateDefaultFocus();
             Invalidate();
-            return true;
+            PreviewSettingsChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private void UpdateDefaultFocus()
@@ -235,6 +254,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             _hitBoxes.Clear();
             _navigationHitBoxes.Clear();
+            _sliderTracks.Clear();
 
             if (_menu == null)
             {
@@ -244,6 +264,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
 
             var items = _menu.Items ?? new List<ItemDef>();
+            float gamma = float.TryParse(PreviewSetting("r_gamma"), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out float previewGamma) && previewGamma > 0
+                ? 1 / previewGamma : 1;
 
             // The "game window" is 16:9 widescreen (how MW2 actually renders) — wider than the 640×480
             // 4:3 authoring space. The 4:3 area is the centered safe area; backgrounds overscan to fill
@@ -336,9 +359,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     : null;
                 if (bitmap != null)
                     DrawTexture(bitmap, box, item.Window!);
+                if (!hidden && item.WaWSlider != null)
+                    DrawSlider(item, box);
 
                 bool hasText = !string.IsNullOrEmpty(item.Text);
-                if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || CanReceiveFocus(item)))
+                if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || CanReceiveFocus(item) || item.WaWSlider != null))
                     _hitBoxes.Add((item, ShowLayoutGuides ? box : RectangleF.Intersect(box, window)));
                 bool navigable = !hidden && !ShowLayoutGuides && Navigate != null &&
                     (item.WaWOpenMenu != null || item.WaWBackAction && GoBack != null || CanChangePreviewSetting(item));
@@ -440,15 +465,22 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 var state = g.Save();
                 g.SetClip(window, CombineMode.Intersect);
                 const int shaderStyle = 3;
-                if (definition.Style == shaderStyle && definition.ForeColor is [var red, var green, var blue, var alpha] &&
-                    (red != 1 || green != 1 || blue != 1 || alpha != 1))
+                bool tinted = definition.Style == shaderStyle && definition.ForeColor is { Length: 4 } color &&
+                    color.Any(channel => channel != 1);
+                if (tinted || gamma != 1)
                 {
                     using var attributes = new ImageAttributes();
-                    attributes.SetColorMatrix(new ColorMatrix
+                    if (tinted)
                     {
-                        Matrix00 = Channel(red), Matrix11 = Channel(green),
-                        Matrix22 = Channel(blue), Matrix33 = Channel(alpha)
-                    });
+                        var rgba = definition.ForeColor;
+                        attributes.SetColorMatrix(new ColorMatrix
+                        {
+                            Matrix00 = Channel(rgba[0]), Matrix11 = Channel(rgba[1]),
+                            Matrix22 = Channel(rgba[2]), Matrix33 = Channel(rgba[3])
+                        });
+                    }
+                    if (gamma != 1)
+                        attributes.SetGamma(gamma);
                     g.DrawImage(bitmap, Rectangle.Round(destination), 0, 0, bitmap.Width, bitmap.Height,
                         GraphicsUnit.Pixel, attributes);
                 }
@@ -457,6 +489,40 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 g.Restore(state);
 
                 static float Channel(float value) => float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1;
+            }
+
+            void DrawSlider(ItemDef item, RectangleF box)
+            {
+                if (item.WaWSlider is not { } slider || !float.IsFinite(item.TextAlignX))
+                    return;
+                float start = box.Left + item.TextAlignX * scale;
+                float width = box.Right - start - 4 * scale;
+                if (width < 8)
+                    return;
+
+                float centerY = box.Top + box.Height / 2;
+                var track = new RectangleF(start, centerY - 6 * scale, width, 12 * scale);
+                var hitArea = RectangleF.Intersect(new RectangleF(start - 5 * scale, box.Top,
+                    width + 10 * scale, box.Height), window);
+                if (!ShowLayoutGuides && !hitArea.IsEmpty)
+                    _sliderTracks.Add(new SliderTrack(item, track, hitArea));
+
+                float value = ReadSliderValue(slider);
+                float thumbX = start + width * ((value - slider.Minimum) / (slider.Maximum - slider.Minimum));
+                var thumb = new RectangleF(thumbX - 4 * scale, centerY - 8 * scale, 8 * scale, 16 * scale);
+                var state = g.Save();
+                g.SetClip(window, CombineMode.Intersect);
+                if (ResolveNamedTexture?.Invoke("ui_slider2") is { } trackTexture)
+                    g.DrawImage(trackTexture, track);
+                else
+                    g.DrawLine(Pens.DarkGray, start, centerY, track.Right, centerY);
+                if (ResolveNamedTexture?.Invoke("ui_sliderbutt_1") is { } knob)
+                    g.DrawImage(knob, thumb);
+                else
+                    g.FillRectangle(Brushes.Gainsboro, thumb);
+                g.DrawString(value.ToString("0.##", CultureInfo.InvariantCulture), labelFont, labelBrush,
+                    new RectangleF(track.Right + 8 * scale, centerY - 7, 48, 14), labelFormat);
+                g.Restore(state);
             }
 
             float MeasureGlyphLabel(string text, float lineHeight)
@@ -521,6 +587,15 @@ namespace Call_of_Duty_FastFile_Editor.UI
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && !ShowLayoutGuides &&
+                FindSlider(e.Location) is { } slider)
+            {
+                Focus();
+                _sliderDrag = slider;
+                Capture = true;
+                MoveSlider(slider, e.X);
+                return;
+            }
             if (e.Button == MouseButtons.Left && !ShowLayoutGuides && FindNavigationItem(e.Location) != null)
             {
                 Focus();
@@ -538,8 +613,57 @@ namespace Call_of_Duty_FastFile_Editor.UI
         protected override void OnMouseClick(MouseEventArgs e)
         {
             base.OnMouseClick(e);
-            if (e.Button == MouseButtons.Left && !ShowLayoutGuides && FindNavigationItem(e.Location) is { } item)
+            if (e.Button == MouseButtons.Left && !ShowLayoutGuides && _sliderDrag == null &&
+                FindSlider(e.Location) == null && FindNavigationItem(e.Location) is { } item)
                 Navigate?.Invoke(item);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && _sliderDrag is { } slider)
+            {
+                MoveSlider(slider, e.X);
+                EndSliderDrag();
+            }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture)
+                _sliderDrag = null;
+        }
+
+        private void EndSliderDrag()
+        {
+            if (_sliderDrag == null)
+                return;
+            _sliderDrag = null;
+            Capture = false;
+        }
+
+        private SliderTrack? FindSlider(Point point)
+        {
+            int index = _sliderTracks.FindLastIndex(slider => slider.HitArea.Contains(point));
+            return index >= 0 ? _sliderTracks[index] : null;
+        }
+
+        private float ReadSliderValue((string Name, float Minimum, float Maximum, float Default) slider) =>
+            float.TryParse(_previewOverrides.GetValueOrDefault(slider.Name), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out float value)
+                ? Math.Clamp(value, slider.Minimum, slider.Maximum) : slider.Default;
+
+        private void MoveSlider(SliderTrack track, int x)
+        {
+            if (track.Item.WaWSlider is not { } slider)
+                return;
+            float fraction = Math.Clamp((x - track.Track.X) / track.Track.Width, 0, 1);
+            float value = fraction == 1 ? slider.Maximum :
+                Math.Clamp(MathF.Round(slider.Minimum + fraction * (slider.Maximum - slider.Minimum), 2),
+                    slider.Minimum, slider.Maximum);
+            SetPreviewSetting(slider.Name, value.ToString("R", CultureInfo.InvariantCulture),
+                slider.Default.ToString("R", CultureInfo.InvariantCulture));
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -558,7 +682,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            Cursor = !ShowLayoutGuides && FindNavigationItem(e.Location) != null ? Cursors.Hand : Cursors.Default;
+            if (_sliderDrag is { } slider)
+            {
+                MoveSlider(slider, e.X);
+                return;
+            }
+            Cursor = !ShowLayoutGuides && (FindSlider(e.Location) != null || FindNavigationItem(e.Location) != null)
+                ? Cursors.Hand : Cursors.Default;
             var focused = _hitBoxes.FindLast(hit => CanReceiveFocus(hit.Item) && hit.Bounds.Contains(e.Location)).Item;
             if (!ReferenceEquals(_focusedItem, focused))
             {

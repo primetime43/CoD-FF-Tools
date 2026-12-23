@@ -21,6 +21,8 @@ public enum WaWMenuVariable
 public readonly record struct WaWMenuComparison(WaWMenuVariable Variable, WaWMenuText Name,
     bool Equal, float? Number, WaWMenuText Text);
 
+public readonly record struct WaWMenuSlider(WaWMenuText Dvar, float Minimum, float Maximum, float Default);
+
 public sealed record WaWMenuItem(int Slot, int Offset, WaWMenuText Name, WaWMenuText Text)
 {
     public WaWModelMaterial Background { get; init; }
@@ -32,6 +34,7 @@ public sealed record WaWMenuItem(int Slot, int Offset, WaWMenuText Name, WaWMenu
     public WaWMenuText LeaveFocus { get; init; }
     public bool CanShowOnFocus { get; init; }
     public IReadOnlyList<WaWMenuComparison>? VisibilityConditions { get; init; }
+    public WaWMenuSlider? Slider { get; init; }
 }
 
 public sealed record WaWMenu(int StartOffset, int EndOffset, WaWMenuText Name, IReadOnlyList<WaWMenuItem> Items)

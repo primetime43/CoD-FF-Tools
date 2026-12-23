@@ -10,7 +10,7 @@ Comma-prefixed menu names are references. Select one to preview its definition f
 
 With guides off, click an in-game button to follow its saved `open` link when the destination is listed in the Menus tree. Use the in-game Back prompt, the toolbar's **Back** button, or **Esc** in the preview to return. Navigation is preview-only.
 
-Controller presets, Sensitivity, Look Inversion, Target Assist, and Player Name Indicator update the preview's settings. **Reset preview** restores the game defaults. The preview reads the supported setting commands and leaves game profiles and FastFile bytes untouched.
+Controller presets, Sensitivity, Look Inversion, Target Assist, and Player Name Indicator update the preview's settings. Drag the Game Volume and Brightness sliders to change their preview values. Brightness also changes the preview's texture gamma. PS3 slider items (type 10) read the variable pointer at `+0x160` and the minimum, maximum, and default floats through the edit-field pointer at `+0x190`. **Reset preview** restores the defaults. Preview settings leave game profiles and FastFile bytes untouched.
 
 Shader-backed windows multiply the decoded image by the window's stored foreground color and opacity. The PS3 `G8B8` remap (`0x01AAFE`) uses G for opacity and B for grayscale, including menu bars and highlight gradients.
 

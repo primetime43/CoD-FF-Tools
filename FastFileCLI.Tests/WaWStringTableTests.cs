@@ -393,7 +393,14 @@ public class WaWStringTableTests
         WriteWord(itemPointers, 4, uint.MaxValue);
         var item = new byte[0x1D8];
         WriteWord(item, 0xA4, uint.MaxValue);
+        WriteWord(item, 0x108, 10);
         WriteWord(item, 0x134, uint.MaxValue);
+        WriteWord(item, 0x160, uint.MaxValue);
+        WriteWord(item, 0x190, uint.MaxValue);
+        var sliderData = new byte[32];
+        WriteWord(sliderData, 0, BitConverter.SingleToUInt32Bits(0.5f));
+        WriteWord(sliderData, 4, BitConverter.SingleToUInt32Bits(1.5f));
+        WriteWord(sliderData, 8, BitConverter.SingleToUInt32Bits(1f));
         var material = new byte[0xD0];
         WriteWord(material, 0, uint.MaxValue);
         var secondItem = new byte[0x1D8];
@@ -431,7 +438,7 @@ public class WaWStringTableTests
         WriteWord(textExpression, 28, uint.MaxValue);
         byte[] zone = [.. prefix, .. menuList, .. "list\0"u8, .. slots, .. menu, .. "menu\0"u8,
             .. itemPointers, .. item, .. material, .. "menu_background\0"u8, .. "Button text\0"u8,
-            .. secondItem, .. expression, .. textExpression, .. "@LABEL\0"u8];
+            .. "r_gamma\0"u8, .. sliderData, .. secondItem, .. expression, .. textExpression, .. "@LABEL\0"u8];
 
         var references = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
         var parsed = Assert.Single(references.AssetRanges).MenuList!;
@@ -444,6 +451,9 @@ public class WaWStringTableTests
         var parsedItem = first.Items[0];
         Assert.Equal(prefix.Length + menuList.Length + 5 + slots.Length + menu.Length + 5 + itemPointers.Length, parsedItem.Offset);
         Assert.Equal("Button text", references.ReadMenuText(parsedItem.Text));
+        var slider = Assert.IsType<WaWMenuSlider>(parsedItem.Slider);
+        Assert.Equal("r_gamma", references.ReadMenuText(slider.Dvar));
+        Assert.Equal((0.5f, 1.5f, 1f), (slider.Minimum, slider.Maximum, slider.Default));
         Assert.Equal(WaWMenuVisibility.Hidden, parsedItem.Visibility);
         Assert.Equal(expectedVisibility, first.Items[1].Visibility);
         if (comparesDvar)

@@ -218,10 +218,10 @@ internal ref partial struct WaWPs3AssetReader
             !MenuText(Word(header + 0x150), out var action) || !XString(Word(header + 0x154)) ||
             !MenuText(Word(header + 0x158), out var onFocus) ||
             !MenuText(Word(header + 0x15C), out var leaveFocus) ||
-            !Strings(header, [0x160, 0x164, 0x168]) ||
+            !MenuText(Word(header + 0x160), out var itemDvar) || !Strings(header, [0x164, 0x168]) ||
             !KeyHandlers(Word(header + 0x16C)) || !XString(Word(header + 0x170)) ||
             !SoundPointer(Word(header + 0x178)) ||
-            !ItemType(Word(header + 0x108), Word(header + 0x190)))
+            !ItemType(Word(header + 0x108), Word(header + 0x190), itemDvar, out var slider))
             return false;
         // The first item statement is visibleExp. The visible bit is in each client's dynamicFlags.
         uint conditionCount = Word(header + 0x198);
@@ -249,7 +249,8 @@ internal ref partial struct WaWPs3AssetReader
                 Background = background, Visibility = visibility, TextExpression = textExpression,
                 Group = group, Action = action, OnFocus = onFocus, LeaveFocus = leaveFocus,
                 CanShowOnFocus = constantVisibility != false,
-                VisibilityConditions = ReadComparisons(conditions)
+                VisibilityConditions = ReadComparisons(conditions),
+                Slider = slider
             });
         }
         return true;
@@ -266,11 +267,24 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool ItemType(uint type, uint pointer)
+    private bool ItemType(uint type, uint pointer, WaWMenuText dvar, out WaWMenuSlider? slider)
     {
+        slider = null;
         switch (type)
         {
-            case 0: case 4: case 9: case 10: case 11: case 14: case 16: case 17: case 18:
+            case 10:
+                if (pointer == 0)
+                    return true;
+                if (!Align(4) || !TakeBlock(0x20, out int editField))
+                    return false;
+                float min = BitConverter.UInt32BitsToSingle(Word(editField));
+                float max = BitConverter.UInt32BitsToSingle(Word(editField + 4));
+                float initial = BitConverter.UInt32BitsToSingle(Word(editField + 8));
+                if (dvar.Pointer != 0 && float.IsFinite(min) && float.IsFinite(max - min) &&
+                    min < max && float.IsFinite(initial) && initial >= min && initial <= max)
+                    slider = new WaWMenuSlider(dvar, min, max, initial);
+                return true;
+            case 0: case 4: case 9: case 11: case 14: case 16: case 17: case 18:
                 return pointer == 0 || Align(4) && TakeBlock(0x20, out _);
             case 6:
                 return pointer == 0 || Align(4) && TakeBlock(0x180, out int list) &&

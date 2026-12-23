@@ -102,7 +102,7 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
         _ => null
     };
 
-    private Bitmap? FindNamedTexture(string name)
+    internal Bitmap? FindNamedTexture(string name)
     {
         foreach (Source source in OrderedSources())
             if (source.Materials.TryGetValue(name, out var material) &&

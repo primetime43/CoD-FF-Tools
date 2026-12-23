@@ -37,8 +37,10 @@ public partial class MainWindowForm
         container.Controls.Add(_menuDependencyToolbar);
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
+        _menuPreview.ResolveNamedTexture = name => _menuDependencies?.FindNamedTexture(name);
         _menuPreview.ResolveButtonGlyph = code => _menuDependencies?.FindButtonGlyph(code);
         _menuPreview.Navigate = ActivatePreviewMenuItem;
+        _menuPreview.PreviewSettingsChanged += (_, _) => _menuPreviewReset.Enabled = _menuPreview.HasPreviewOverrides;
         _menuLayoutGuides.CheckedChanged += (_, _) => UpdateMenuDependencyVisibility();
 
         mainTabControl.Selected += async (_, e) =>
@@ -89,8 +91,6 @@ public partial class MainWindowForm
     private void ResetMenuPreviewSettings()
     {
         _menuPreview?.ResetPreviewSettings();
-        if (_menuPreviewReset != null)
-            _menuPreviewReset.Enabled = false;
     }
 
     private void TrackPreviewMenuSelection(TreeNode? node)
@@ -120,8 +120,6 @@ public partial class MainWindowForm
             return;
         }
         bool appliedSetting = _menuPreview?.ApplyPreviewSetting(item) == true;
-        if (appliedSetting && _menuPreviewReset != null)
-            _menuPreviewReset.Enabled = _menuPreview!.HasPreviewOverrides;
 
         if (item.WaWOpenMenu is not { Length: > 0 } target)
         {
