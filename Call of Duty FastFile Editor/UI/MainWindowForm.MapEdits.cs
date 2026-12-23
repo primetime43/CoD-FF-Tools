@@ -26,7 +26,7 @@ public partial class MainWindowForm
             _pendingLightEdits.Remove(light.RecordOffset);
         else
             _pendingLightEdits[light.RecordOffset] = patch;
-        MarkMapChanges();
+        UpdateWaWSaveState();
         return WaWPrimaryLightEditor.ReadPatch(patch, light);
     }
 
@@ -45,16 +45,8 @@ public partial class MainWindowForm
             _pendingNavigationEdits.Remove(offset);
         else
             _pendingNavigationEdits[offset] = (graph, changes);
-        MarkMapChanges();
+        UpdateWaWSaveState();
         return WaWNavigationLinkEditor.WithEdits(graph, changes);
     }
 
-    private void MarkMapChanges()
-    {
-        if (HasPendingMapEdits && !Text.EndsWith('*'))
-            Text += "*";
-        else if (!HasPendingMapEdits && !_hasUnsavedChanges && _directZoneValueEdits == 0 && Text.EndsWith('*') &&
-            _rawFileNodes?.Any(node => node.HasUnsavedChanges) != true)
-            Text = Text[..^1];
-    }
 }

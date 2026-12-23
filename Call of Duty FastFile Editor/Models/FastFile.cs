@@ -90,11 +90,15 @@ namespace Call_of_Duty_FastFile_Editor.Models
             IsGhostsFile ? FastFileLib.GameVersion.Ghosts :
                            FastFileLib.GameVersion.Unknown;
 
-        public FastFile(string filePath)
+        public FastFile(string filePath) : this(filePath, Path.ChangeExtension(filePath, ".zone"))
+        {
+        }
+
+        internal FastFile(string filePath, string zonePath)
         {
             FfFilePath = filePath
                 ?? throw new ArgumentException("File path cannot be null.", nameof(filePath));
-            ZoneFilePath = Path.ChangeExtension(filePath, ".zone");
+            ZoneFilePath = zonePath;
             IsFromZoneFile = false;
 
             if (!File.Exists(filePath))

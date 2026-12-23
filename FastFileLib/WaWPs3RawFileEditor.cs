@@ -6,10 +6,13 @@ namespace FastFileLib;
 /// <summary>Edits existing PS3 WaW rawfiles without rebuilding the asset pool.</summary>
 public static class WaWPs3RawFileEditor
 {
-    public static byte[] Replace(byte[] zone, int headerOffset, byte[] content)
+    public static byte[] Replace(byte[] zone, int headerOffset, byte[] content) =>
+        Replace(zone, new Dictionary<int, byte[]> { [headerOffset] = content });
+
+    public static byte[] Replace(byte[] zone, IReadOnlyDictionary<int, byte[]> replacements)
     {
         var before = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
-        return Apply(zone, new Dictionary<int, byte[]> { [headerOffset] = content }, before,
+        return Apply(zone, replacements, before,
             RawFileScanner.ReadWaWPs3RawFiles(zone, before));
     }
 
@@ -37,7 +40,7 @@ public static class WaWPs3RawFileEditor
         }, before, rawFiles);
     }
 
-    private static byte[] Apply(byte[] zone, Dictionary<int, byte[]> replacements,
+    private static byte[] Apply(byte[] zone, IReadOnlyDictionary<int, byte[]> replacements,
         WaWStringReferences before, IReadOnlyList<RawFileLocation> rawFiles)
     {
         const int blockSizeField = FastFileConstants.BlockSizeLargeOffset;

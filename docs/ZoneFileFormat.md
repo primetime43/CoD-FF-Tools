@@ -274,6 +274,14 @@ The reader reaches the declared block 4 size for the retail PS3 multiplayer patc
 
 The [shared-name rawfile samples](#waw-ps3-rawfile-with-a-shared-name) also verify through the final record and match the declared block 4 size. After a rawfile resize, the tool recalculates the block 4 size, including downstream alignment.
 
+#### Saving WaW PS3 edits in the editor
+
+Raw file text and allocation changes, supported menu and localization edits, and map entity, light, and navigation edits stay pending until **Save** or **Save As**. **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
+
+**Save** preserves a raw file's existing allocation when the edited text fits. Larger text requests a verified resize automatically. Use **Resize Raw File** to set a specific allocation or reclaim trailing padding. The editor checks the combined raw file replacements against the block 4 layout. A resize that would relocate a non-raw asset or invalidate a packed reference is refused.
+
+The editor writes the candidate to a temporary file, decompresses it, compares every zone byte with the prepared edits, and checks the asset ranges and block 4 allocation before replacing the destination. The status bar reports the verified range count and the changes saved. A validation failure keeps the pending edits available for retry.
+
 In `com_map`, count/pointer pairs at `+0x08/+0x0C`, `+0x20/+0x24`, and `+0x38/+0x3C` describe four-byte-aligned arrays with strides `0x48`, `0x08`, and `0x0C`. Inline light definition names follow the light array in record order, using the pointer at light offset `+0x44`. Entries in the last array with a nonzero pointer at `+0x08` each load an aligned 32-byte payload.
 
 A primary light stores its type byte at `+0x00` (0 unused, 1 directional, 2 spot, 3 point), linear RGB at `+0x08`, direction at `+0x14`, origin at `+0x20`, and radius at `+0x2C`. Spotlight outer and inner half-angle cosines are at `+0x30` and `+0x34`. The beam extends opposite the stored direction. The light name resolves to a `lightdef`. Its `0x10`-byte header stores the name pointer at `+0x00`, attenuation image pointer at `+0x04`, sampler byte at `+0x08`, and lightmap lookup start at `+0x0C`.

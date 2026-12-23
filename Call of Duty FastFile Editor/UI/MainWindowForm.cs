@@ -178,6 +178,9 @@ namespace Call_of_Duty_FastFile_Editor
             RefreshRecentFilesMenu();
             InitializeStringTablesLayout();
             InitializeTechSetViewer();
+            statusStripBottom.Items.Add(_saveState);
+            saveFastFileToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.S;
+            saveFastFileAsToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.S;
             _rawFileService = rawFileService;
             textEditorControlEx1.SyntaxHighlighting = "C#";
             this.SetProgramTitle();
@@ -373,7 +376,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();
-                if (HasPendingMapEdits)
+                if (_openedFastFile != null)
                     return;
             }
 
@@ -478,7 +481,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();
-                if (HasPendingMapEdits)
+                if (_openedFastFile != null)
                     return;
             }
 
@@ -1023,6 +1026,8 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void filesTreeView_BeforeSelect(object sender, TreeViewCancelEventArgs e)
         {
+            if (IsWaWPs3Open)
+                return;
             if (_previousSelectedNode?.Tag is RawFileNode prevNode && prevNode.HasUnsavedChanges)
             {
                 var result = MessageBox.Show(
@@ -1123,12 +1128,13 @@ namespace Call_of_Duty_FastFile_Editor
                 UIManager.UpdateStatusStrip(
                     selectedFileMaxSizeStatusLabel,
                     selectedFileCurrentSizeStatusLabel,
-                    selectedNode.MaxSize,
-                    textEditorControlEx1.Text.Length
+                    IsWaWPs3Open ? WaWRawAllocation(selectedNode) : selectedNode.MaxSize,
+                    IsWaWPs3Open ? Encoding.UTF8.GetByteCount(textEditorControlEx1.Text) : textEditorControlEx1.Text.Length
                 );
 
                 // Reset this node’s dirty flag now that its content is in sync
-                selectedNode.HasUnsavedChanges = false;
+                if (!IsWaWPs3Open)
+                    selectedNode.HasUnsavedChanges = false;
 
                 // Track for BeforeSelect logic
                 _previousSelectedNode = e.Node;
@@ -1146,17 +1152,26 @@ namespace Call_of_Duty_FastFile_Editor
                 // Update the RawFileContent in memory
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
                 // Mark the file as having unsaved changes (dirty)
-                selectedNode.HasUnsavedChanges = true;
-                _hasUnsavedChanges = true; // Mark form-level dirty flag
+                if (IsWaWPs3Open)
+                {
+                    selectedNode.HasUnsavedChanges = !string.Equals(selectedNode.RawFileContent,
+                        Encoding.UTF8.GetString(selectedNode.RawFileBytes), StringComparison.Ordinal);
+                    UpdateWaWSaveState();
+                }
+                else
+                {
+                    selectedNode.HasUnsavedChanges = true;
+                    _hasUnsavedChanges = true;
+                }
 
                 // The "current size" is simply the length of the editor text
-                int currentSize = textEditorControlEx1.Text.Length;
+                int currentSize = IsWaWPs3Open ? Encoding.UTF8.GetByteCount(textEditorControlEx1.Text) : textEditorControlEx1.Text.Length;
 
                 // Update the status strip to reflect the new size
                 UIManager.UpdateStatusStrip(
                     selectedFileMaxSizeStatusLabel,       // The label displaying "Max Size: XYZ"
                     selectedFileCurrentSizeStatusLabel,   // The label displaying "Current Size: XYZ"
-                    selectedNode.MaxSize,                 // The raw file's maximum allowed size
+                    IsWaWPs3Open ? WaWRawAllocation(selectedNode) : selectedNode.MaxSize,
                     currentSize                           // The new size in the editor
                 );
             }
@@ -1172,6 +1187,12 @@ namespace Call_of_Duty_FastFile_Editor
             if (_openedFastFile == null)
             {
                 MessageBox.Show("No Fast File is currently opened.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (IsWaWPs3Open)
+            {
+                TrySaveWaWEdits();
                 return;
             }
 
@@ -1248,6 +1269,11 @@ namespace Call_of_Duty_FastFile_Editor
 
                 if (saveFileDialog.ShowDialog() == DialogResult.OK)
                 {
+                    if (IsWaWPs3Open)
+                    {
+                        TrySaveWaWEdits(saveFileDialog.FileName);
+                        return;
+                    }
                     try
                     {
                         string newFilePath = saveFileDialog.FileName;
@@ -1588,7 +1614,7 @@ namespace Call_of_Duty_FastFile_Editor
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
         {
             SaveCloseFastFileAndCleanUp(!keepZoneFileToolStripMenuItem.Checked);
-            if (!HasPendingMapEdits)
+            if (_openedFastFile == null)
                 Close();
         }
 
@@ -1771,11 +1797,15 @@ namespace Call_of_Duty_FastFile_Editor
                     {
                         try
                         {
-                            if (IsWaWPs3Open && newFileMaxSize > existingNode.MaxSize)
+                            if (IsWaWPs3Open)
                             {
                                 if (CanResizeWaWRawFiles())
+                                {
+                                    if (rawFileContent.Length < existingNode.MaxSize)
+                                        Array.Resize(ref rawFileContent, existingNode.MaxSize);
                                     SaveWaWRawResize(WaWPs3RawFileEditor.Replace(_openedFastFile.OpenedFastFileZone.Data,
                                         existingNode.StartOfFileHeader, rawFileContent));
+                                }
                                 return;
                             }
                             if (newFileMaxSize > existingNode.MaxSize)
@@ -1971,6 +2001,8 @@ namespace Call_of_Duty_FastFile_Editor
         {
             RawFileNode selectedNode = GetSelectedRawFileNode();
             if (selectedNode == null)
+                return;
+            if (IsWaWPs3Open && !CanResizeWaWRawFiles())
                 return;
 
             _rawFileService.RenameRawFile(filesTreeView, _openedFastFile.FfFilePath, _openedFastFile.ZoneFilePath, _rawFileNodes, _openedFastFile);
@@ -2560,6 +2592,7 @@ namespace Call_of_Duty_FastFile_Editor
                     _openedFastFile.OpenedFastFileZone.Data, new List<MenuValue> { mv }, !_openedFastFile.IsPC);
                 _hasUnsavedChanges = true;
                 _directZoneValueEdits++;
+                UpdateWaWSaveState();
 
                 // Re-display canonical formatting + refresh the color swatch.
                 row.Cells[1].Value = mv.GetDisplayValue();
@@ -2651,12 +2684,12 @@ namespace Call_of_Duty_FastFile_Editor
         /// Modified strings are written back to their original offsets.
         /// Parses the formatted text to match strings regardless of formatting.
         /// </summary>
-        private void ApplyMenuFileChangesToZone()
+        private void ApplyMenuFileChangesToZone(byte[]? stagedData = null)
         {
             if (_menuLists == null || _openedFastFile?.OpenedFastFileZone?.Data == null)
                 return;
 
-            byte[] zoneData = _openedFastFile.OpenedFastFileZone.Data;
+            byte[] zoneData = stagedData ?? _openedFastFile.OpenedFastFileZone.Data;
             // PC zones store multi-byte values little-endian; console (PS3 / Xbox 360)
             // and Wii are big-endian. The parser reads with the right endianness via
             // FastFile.IsPC, so writes must match — otherwise edited colors/rects/floats
@@ -2674,8 +2707,15 @@ namespace Call_of_Duty_FastFile_Editor
                     // Parse and apply MenuValue changes (colors, rect, floats, etc.)
                     if (menu.EditableValues != null && menu.EditableValues.Count > 0)
                     {
-                        var modifiedValues = ZoneParsers.MenuDecompiler.ParseEditedValues(
-                            menu.StringContent, menu.EditableValues);
+                        var values = stagedData == null ? menu.EditableValues :
+                            menu.EditableValues.Select(value => new MenuValue(value.Name, value.Type, value.Offset)
+                            {
+                                Size = value.Size,
+                                StringValue = value.StringValue,
+                                IntValue = value.IntValue,
+                                FloatValues = (float[])value.FloatValues.Clone()
+                            }).ToList();
+                        var modifiedValues = ZoneParsers.MenuDecompiler.ParseEditedValues(menu.StringContent, values);
 
                         // Apply the float/color/rect changes to zone data
                         ZoneParsers.MenuDecompiler.ApplyMenuValueChanges(zoneData, modifiedValues, isBigEndian);
@@ -2708,13 +2748,17 @@ namespace Call_of_Duty_FastFile_Editor
                                 zoneData[original.Offset + j] = j < newBytes.Length ? newBytes[j] : (byte)0;
                             }
 
-                            original.Value = newValue;
-                            original.IsModified = true;
+                            if (stagedData == null)
+                            {
+                                original.Value = newValue;
+                                original.IsModified = true;
+                            }
                         }
                     }
 
                     // Reset the unsaved changes flag
-                    menu.HasUnsavedChanges = false;
+                    if (stagedData == null)
+                        menu.HasUnsavedChanges = false;
                 }
             }
         }
@@ -3720,8 +3764,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (!_pendingEntityMoves.TryGetValue(source.DataStartOffset, out var pending))
                 _pendingEntityMoves.Add(source.DataStartOffset, pending = (source, new()));
             pending.Positions[entity.SourceOffset - source.DataStartOffset] = position;
-            if (!Text.EndsWith('*'))
-                Text += "*";
+            UpdateWaWSaveState();
             PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
         }
 
@@ -4593,6 +4636,16 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void SaveCloseFastFileAndCleanUp(bool deleteZoneFile = false)
         {
+            if (IsWaWPs3Open)
+            {
+                if (!ConfirmWaWSave())
+                    return;
+                if (deleteZoneFile)
+                    DeleteWorkingZone(_openedFastFile);
+                _openedFastFile = null;
+                ResetAllViews();
+                return;
+            }
             if (!ConfirmPendingMapEdits())
                 return;
             try
@@ -4951,7 +5004,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             // Warn if adding new entries to a zone with unsupported assets
-            if (wouldAdd > 0 && _hasUnsupportedAssets)
+            if (wouldAdd > 0 && _hasUnsupportedAssets && !IsWaWPs3Open)
             {
                 var unsupportedTypes = ZoneFileBuilder.GetUnsupportedAssetInfo(
                     _openedFastFile.OpenedFastFileZone, _openedFastFile);
@@ -5010,11 +5063,27 @@ namespace Call_of_Duty_FastFile_Editor
                             readOnly++;
                         continue;
                     }
+                    if (string.Equals(existing.LocalizedText, text, StringComparison.Ordinal))
+                        continue;
+                    if (IsWaWPs3Open)
+                    {
+                        if (WaWLocalizeEditError(existing, text) != null)
+                        {
+                            skipped++;
+                            continue;
+                        }
+                        _pendingWaWLocalize.Add(existing);
+                    }
                     existing.LocalizedText = text;
                     updated++;
                 }
                 else
                 {
+                    if (IsWaWPs3Open)
+                    {
+                        skipped++;
+                        continue;
+                    }
                     var newEntry = new LocalizedEntry
                     {
                         Key = key,
@@ -5038,12 +5107,15 @@ namespace Call_of_Duty_FastFile_Editor
             if (updated > 0 || added > 0)
             {
                 _hasUnsavedChanges = true;
-                _localizeNeedsRebuild = true; // Force full zone rebuild after import
+                _localizeNeedsRebuild = !IsWaWPs3Open;
+                UpdateWaWSaveState();
             }
 
             string status = $"Import complete.\nUpdated: {updated}\nAdded: {added}\nSkipped: {skipped}";
             if (readOnly > 0)
                 status += $"\nShared strings kept read-only: {readOnly}";
+            if (IsWaWPs3Open && skipped > 0)
+                status += "\nWaW PS3 imports update existing strings that fit their text allocation.";
             MessageBox.Show(status, "Import Localize", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -5063,12 +5135,24 @@ namespace Call_of_Duty_FastFile_Editor
             string? newText = PromptForLocalizeEdit(currentKey, entry.DisplayText, entry.IsReadOnlyText);
             if (newText == null)
                 return;
+            if (string.Equals(entry.LocalizedText, newText, StringComparison.Ordinal))
+                return;
+            if (IsWaWPs3Open)
+            {
+                if (WaWLocalizeEditError(entry, newText) is { } error)
+                {
+                    MessageBox.Show(this, error, "Localize Edit", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                _pendingWaWLocalize.Add(entry);
+            }
 
             entry.LocalizedText = newText;
             UpdateLocalizeListViewRow(index, entry);
             _processResult.LocalizedEntries = _localizedEntries;
             localizeToolsMenuItem.Enabled = _localizedEntries.Count > 0;
             _hasUnsavedChanges = true; // Mark as modified
+            UpdateWaWSaveState();
             System.Diagnostics.Debug.WriteLine($"[DEBUG] Localize entry modified: {entry.Key}");
             System.Diagnostics.Debug.WriteLine($"[DEBUG]   NewText='{newText}'");
             System.Diagnostics.Debug.WriteLine($"[DEBUG]   TextBytes.Length={entry.TextBytes?.Length ?? -1}");
@@ -5827,6 +5911,11 @@ namespace Call_of_Duty_FastFile_Editor
             menuFilesTextEditor.ResetText();
             _selectedMenuList = null;
             _selectedMenuDef = null;
+            _previousSelectedNode = null;
+            _pendingWaWLocalize.Clear();
+            _pendingWaWRawSizes.Clear();
+            ClearPendingMapEdits();
+            _saveState.Visible = false;
             _menuLists?.Clear();
 
             // Clear data collections
@@ -5855,6 +5944,13 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void MainWindowForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (e.CloseReason == CloseReason.UserClosing && IsWaWPs3Open)
+            {
+                e.Cancel = !ConfirmWaWSave();
+                if (!e.Cancel)
+                    DeleteWorkingZone(_openedFastFile);
+                return;
+            }
             if (e.CloseReason == CloseReason.UserClosing && !ConfirmPendingMapEdits())
             {
                 e.Cancel = true;
@@ -5947,50 +6043,28 @@ namespace Call_of_Duty_FastFile_Editor
 
         private bool CanResizeWaWRawFiles()
         {
-            if (!_hasUnsavedChanges && !HasPendingMapEdits)
+            if (!HasPendingWaWSave)
                 return true;
-            MessageBox.Show("Save pending changes before resizing raw files.", "Raw File Resize",
+            MessageBox.Show("Save pending changes before running this raw file operation.", "Unsaved Changes",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return false;
         }
 
         private void SaveWaWRawResize(byte[] data)
         {
-            SaveWaWZoneData(data, writeFastFile: !_openedFastFile.IsFromZoneFile);
+            int verified = SaveWaWZoneData(data, writeFastFile: !_openedFastFile.IsFromZoneFile);
             RefreshZoneData();
+            EnableUI_Elements();
+            this.SetProgramTitle(_openedFastFile.IsFromZoneFile
+                ? $"{_openedFastFile.ZoneFilePath} (Zone File)" : _openedFastFile.FfFilePath);
+            _saveState.Text = $"Saved and verified · {verified:N0} asset ranges";
+            _saveState.Visible = true;
         }
 
-        private void SaveWaWZoneData(byte[] data, bool writeFastFile)
+        private int SaveWaWZoneData(byte[] data, bool writeFastFile)
         {
             var file = _openedFastFile;
-            string suffix = $".{Guid.NewGuid():N}.tmp";
-            string zoneTemp = file.ZoneFilePath + suffix;
-            string ffTemp = file.FfFilePath + suffix;
-            try
-            {
-                File.WriteAllBytes(zoneTemp, data);
-                if (writeFastFile)
-                    FastFileSave.Save(zoneTemp, ffTemp, file);
-                File.Move(zoneTemp, file.ZoneFilePath, overwrite: true);
-                if (writeFastFile)
-                {
-                    try
-                    {
-                        File.Move(ffTemp, file.FfFilePath, overwrite: true);
-                    }
-                    catch
-                    {
-                        File.WriteAllBytes(file.ZoneFilePath, file.OpenedFastFileZone.Data);
-                        throw;
-                    }
-                }
-            }
-            finally
-            {
-                File.Delete(zoneTemp);
-                File.Delete(ffTemp);
-            }
-
+            return WaWPs3VerifiedSave.Save(data, file.ZoneFilePath, writeFastFile ? file.FfFilePath : null);
         }
 
         private void increaseFileSizeToolStripMenuItem_Click(object sender, EventArgs e)
@@ -6000,20 +6074,12 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             if (IsWaWPs3Open)
             {
-                if (!CanResizeWaWRawFiles())
-                    return;
-                using var dialog = new RawFileSizeAdjust { CurrentFileSize = selectedNode.MaxSize, AllowShrink = true };
+                using var dialog = new RawFileSizeAdjust { CurrentFileSize = WaWRawAllocation(selectedNode), AllowShrink = true };
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                     return;
                 try
                 {
-                    byte[] content = selectedNode.RawFileBytes;
-                    if (dialog.NewFileSize < content.Length &&
-                        content.AsSpan(dialog.NewFileSize).IndexOfAnyExcept((byte)0) >= 0)
-                        throw new InvalidDataException("The requested size would truncate file content. Remove that content before resizing.");
-                    Array.Resize(ref content, dialog.NewFileSize);
-                    SaveWaWRawResize(WaWPs3RawFileEditor.Replace(_openedFastFile.OpenedFastFileZone.Data,
-                        selectedNode.StartOfFileHeader, content));
+                    StageWaWRawSize(selectedNode, dialog.NewFileSize);
                 }
                 catch (Exception ex)
                 {
@@ -6593,6 +6659,8 @@ namespace Call_of_Duty_FastFile_Editor
                 MessageBox.Show("No file is currently open.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
+            if (IsWaWPs3Open && !CanResizeWaWRawFiles())
+                return;
 
             if (filesTreeView.SelectedNode == null)
             {
@@ -6696,7 +6764,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();
-                if (HasPendingMapEdits)
+                if (_openedFastFile != null)
                     return;
             }
 

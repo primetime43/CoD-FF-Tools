@@ -14,6 +14,36 @@ namespace FastFileCLI.Tests;
 public class PatchCommandTests
 {
     [Fact]
+    public void VerifiedWaWPs3Save_ReopensBatchResizeAndPreservesOutputsOnFailure()
+    {
+        using var dir = new TempDir();
+        string zonePath = WriteZone(dir, GameVersion.WaW, "PS3", ("first.gsc", "a"), ("second.gsc", "second"));
+        byte[] original = File.ReadAllBytes(zonePath);
+        var files = RawFileScanner.ReadWaWPs3RawFiles(original);
+        byte[] resized = WaWPs3RawFileEditor.Replace(original, new Dictionary<int, byte[]>
+        {
+            [files[0].HeaderOffset] = "longer script"u8.ToArray(),
+            [files[1].HeaderOffset] = "b"u8.ToArray()
+        });
+        string fastFilePath = dir.Write("saved.ff", []);
+
+        Assert.Equal(3, WaWPs3VerifiedSave.Save(resized, zonePath, fastFilePath));
+        byte[] savedFastFile = File.ReadAllBytes(fastFilePath);
+        string reopened = dir.Write("reopened.zone", []);
+        Assert.True(FastFileProcessor.TryDecompress(fastFilePath, reopened, out _, out var error), error);
+        Assert.Equal(resized, File.ReadAllBytes(reopened));
+        var savedFiles = RawFileScanner.ReadWaWPs3RawFiles(File.ReadAllBytes(reopened));
+        Assert.Equal("longer script"u8.ToArray(), savedFiles[0].Data);
+        Assert.Equal("b"u8.ToArray(), savedFiles[1].Data);
+
+        byte[] invalid = (byte[])resized.Clone();
+        invalid[0x2F]++;
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(invalid, zonePath, fastFilePath));
+        Assert.Equal(resized, File.ReadAllBytes(zonePath));
+        Assert.Equal(savedFastFile, File.ReadAllBytes(fastFilePath));
+    }
+
+    [Fact]
     public void Patch_WaWPs3_SameSize_OverwritesPayload()
     {
         using var dir = new TempDir();
