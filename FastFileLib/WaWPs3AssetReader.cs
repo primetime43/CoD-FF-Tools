@@ -582,24 +582,61 @@ internal ref partial struct WaWPs3AssetReader
     {
         if (!Take(0x5C, out int header) || !XString(Word(header)))
             return false;
-        int indexSize = HalfWord(header + 14) > byte.MaxValue ? 2 : 1;
-        return (Word(header + 0x34) == 0 || Array(_zone[header + 29], 2, out _, out _, 2)) &&
-            (Word(header + 0x54) == 0 || Array(_zone[header + 30], 8, out _, out _)) &&
-            (Word(header + 0x58) == 0 || AnimationDelta(indexSize)) &&
-            AnimationArray(header, 0x38, HalfWord(header + 4), 1) &&
-            AnimationArray(header, 0x3C, HalfWord(header + 6), 2) &&
-            AnimationArray(header, 0x40, HalfWord(header + 8), 4) &&
-            AnimationArray(header, 0x44, Word(header + 0x24), 2) &&
-            AnimationArray(header, 0x48, HalfWord(header + 10), 1) &&
-            AnimationArray(header, 0x4C, HalfWord(header + 12), 4) &&
-            AnimationArray(header, 0x50, Word(header + 0x28), indexSize);
+        ushort frames = HalfWord(header + 0x0E);
+        byte boneCount = _zone[header + 0x1D];
+        byte notifyCount = _zone[header + 0x1E];
+        int indexSize = frames > byte.MaxValue ? 2 : 1;
+        int bones = -1, notifies = -1;
+        WaWXAnimRootStream translation = default, rotation = default;
+        bool success = (Word(header + 0x34) == 0 || Array(boneCount, 2, out bones, out _, 2)) &&
+            (Word(header + 0x54) == 0 || Array(notifyCount, 8, out notifies, out _)) &&
+            (Word(header + 0x58) == 0 || AnimationDelta(indexSize, out translation, out rotation));
+        if (!success ||
+            !AnimationArray(header, 0x38, HalfWord(header + 4), 1, out int bytes) ||
+            !AnimationArray(header, 0x3C, HalfWord(header + 6), 2, out int shorts) ||
+            !AnimationArray(header, 0x40, HalfWord(header + 8), 4, out int ints) ||
+            !AnimationArray(header, 0x44, Word(header + 0x24), 2, out int randomShorts) ||
+            !AnimationArray(header, 0x48, HalfWord(header + 10), 1, out int randomBytes) ||
+            !AnimationArray(header, 0x4C, HalfWord(header + 12), 4, out int randomInts) ||
+            !AnimationArray(header, 0x50, Word(header + 0x28), indexSize, out int indices))
+            return false;
+        if (_models != null)
+        {
+            var boneInfo = new WaWXAnimBone[bones >= 0 ? boneCount : 0];
+            for (int i = 0; i < boneInfo.Length; i++)
+                boneInfo[i] = new WaWXAnimBone(HalfWord(bones + 2 * i));
+            var notifyInfo = new WaWXAnimNotify[notifies >= 0 ? notifyCount : 0];
+            for (int i = 0; i < notifyInfo.Length; i++)
+            {
+                int item = notifies + 8 * i;
+                notifyInfo[i] = new WaWXAnimNotify(HalfWord(item), BitConverter.UInt32BitsToSingle(Word(item + 4)));
+            }
+            _models.Animation = new WaWXAnim(frames, BitConverter.UInt32BitsToSingle(Word(header + 0x2C)),
+                _zone[header + 0x10] != 0, _zone[header + 0x11] != 0,
+                boneCount, notifyCount, System.Array.AsReadOnly(boneInfo), System.Array.AsReadOnly(notifyInfo))
+            {
+                Streams = new WaWXAnimStreams(header, bytes, shorts, ints, randomShorts, randomBytes, randomInts, indices, translation, rotation)
+            };
+        }
+        return true;
     }
 
-    private bool AnimationArray(int header, int pointer, uint count, int width) =>
-        Word(header + pointer) == 0 || Array(count, width, out _, out _, width);
-
-    private bool AnimationDelta(int indexSize)
+    private bool AnimationArray(int header, int pointer, uint count, int width, out int offset)
     {
+        offset = -1;
+        uint value = Word(header + pointer);
+        if (value == 0)
+            return true;
+        if (!Array(count, width, out int start, out _, width))
+            return false;
+        if (value == Inline)
+            offset = start;
+        return true;
+    }
+
+    private bool AnimationDelta(int indexSize, out WaWXAnimRootStream move, out WaWXAnimRootStream turn)
+    {
+        move = turn = default;
         if (!Align(4) || !TakeBlock(8, out int delta))
             return false;
         if (Word(delta) != 0)
@@ -609,16 +646,21 @@ internal ref partial struct WaWPs3AssetReader
             uint count = HalfWord(translation);
             if (count == 0)
             {
-                if (!TakeBlock(12, out _))
+                if (!TakeBlock(12, out int values))
                     return false;
+                move = new WaWXAnimRootStream(values, 0, values, 1, 4);
             }
             else
             {
-                if (!TakeBlock(28, out int frames) || !TakeBlock((int)(count + 1) * indexSize, out _))
+                if (!TakeBlock(28, out int frames) || !TakeBlock((int)(count + 1) * indexSize, out int keys))
                     return false;
                 int width = _zone[translation + 2] == 0 ? 2 : 1;
-                if (Word(frames + 24) != 0 && !Array(count + 1, 3 * width, out _, out _, width == 2 ? 4 : 1))
-                    return false;
+                if (Word(frames + 24) != 0)
+                {
+                    if (!Array(count + 1, 3 * width, out int values, out _, width == 2 ? 4 : 1))
+                        return false;
+                    move = new WaWXAnimRootStream(frames, keys, values, (int)count + 1, width);
+                }
             }
         }
 
@@ -628,9 +670,21 @@ internal ref partial struct WaWPs3AssetReader
             return false;
         uint rotations = HalfWord(rotation);
         if (rotations == 0)
-            return TakeBlock(4, out _);
-        return TakeBlock(4, out int quaternionFrames) && TakeBlock((int)(rotations + 1) * indexSize, out _) &&
-            (Word(quaternionFrames) == 0 || Array(rotations + 1, 4, out _, out _));
+        {
+            if (!TakeBlock(4, out int value))
+                return false;
+            turn = new WaWXAnimRootStream(value, 0, value, 1, 2);
+            return true;
+        }
+        if (!TakeBlock(4, out int quaternionFrames) || !TakeBlock((int)(rotations + 1) * indexSize, out int indices))
+            return false;
+        if (Word(quaternionFrames) != 0)
+        {
+            if (!Array(rotations + 1, 4, out int values, out _))
+                return false;
+            turn = new WaWXAnimRootStream(quaternionFrames, indices, values, (int)rotations + 1, 2);
+        }
+        return true;
     }
 
     private bool Strings(int header, ReadOnlySpan<int> fields)

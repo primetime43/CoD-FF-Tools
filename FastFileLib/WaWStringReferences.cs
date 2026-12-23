@@ -15,6 +15,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
     public WaWLightDefinition? LightDefinition { get; init; }
     public WaWEffect? Effect { get; init; }
+    public WaWXAnim? Animation { get; init; }
     public WaWSoundAliasList? Sound { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
@@ -357,6 +358,7 @@ public sealed class WaWStringReferences
                         ? Array.AsReadOnly(lights) : null,
                     LightDefinition = type == (uint)CoD5AssetTypePS3.lightdef ? models?.LightDefinition : null,
                     Effect = type == (uint)CoD5AssetTypePS3.fx ? models?.Effect : null,
+                    Animation = type == (uint)CoD5AssetTypePS3.xanim ? models?.Animation : null,
                     Sound = type == (uint)CoD5AssetTypePS3.sound ? models?.Sound : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
@@ -417,9 +419,26 @@ public sealed class WaWStringReferences
                         Sound = sound with { Aliases = Array.AsReadOnly(aliases.Select(alias => ResolveSoundAlias(alias, models)).ToArray()) }
                     };
                 }
+                else if (range.Animation is { } animation)
+                {
+                    assetRanges[i] = range with
+                    {
+                        Animation = animation with
+                        {
+                            Bones = Array.AsReadOnly(animation.Bones.Select(bone =>
+                                bone with { Name = ReadScriptString(bone.ScriptString) }).ToArray()),
+                            Notifies = Array.AsReadOnly(animation.Notifies.Select(notify =>
+                                notify with { Name = ReadScriptString(notify.ScriptString) }).ToArray())
+                        }
+                    };
+                }
             }
         }
         return strings;
+
+        string? ReadScriptString(ushort id) => id < scriptStrings.Length &&
+            scriptStrings[id] is { Offset: int start } value
+                ? Encoding.Latin1.GetString(zone, start, value.Length) : null;
 
         void AddTechSetString(WaWTechSetString? value)
         {

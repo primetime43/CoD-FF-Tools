@@ -1,0 +1,293 @@
+using System.Buffers.Binary;
+using System.Numerics;
+
+namespace FastFileLib;
+
+public readonly record struct WaWXAnimTransform(Quaternion? Rotation, Vector3? Translation);
+
+public sealed class WaWXAnimPose
+{
+    private readonly WaWXAnimTrack<Quaternion>?[] rotations;
+    private readonly WaWXAnimTrack<Vector3>?[] translations;
+    private readonly WaWXAnimTrack<Vector3>? rootTranslation;
+    private readonly WaWXAnimTrack<Quaternion>? rootRotation;
+
+    internal WaWXAnimPose(WaWXAnimTrack<Quaternion>?[] rotations, WaWXAnimTrack<Vector3>?[] translations,
+        WaWXAnimTrack<Vector3>? rootTranslation, WaWXAnimTrack<Quaternion>? rootRotation)
+    {
+        this.rotations = rotations;
+        this.translations = translations;
+        this.rootTranslation = rootTranslation;
+        this.rootRotation = rootRotation;
+    }
+
+    public bool HasRootMotion => rootTranslation != null || rootRotation != null;
+    public WaWXAnimTransform SampleBone(int bone, float frame) =>
+        new(rotations[bone]?.Sample(frame, Quaternion.Slerp), translations[bone]?.Sample(frame, Vector3.Lerp));
+    public WaWXAnimTransform SampleRoot(float frame) =>
+        new(rootRotation?.Sample(frame, Quaternion.Slerp), rootTranslation?.Sample(frame, Vector3.Lerp));
+}
+
+internal sealed record WaWXAnimTrack<T>(ushort[] Frames, T[] Keys) where T : struct
+{
+    public T Sample(float frame, Func<T, T, float, T> interpolate)
+    {
+        if (Keys.Length == 1 || frame <= Frames[0])
+            return Keys[0];
+        if (frame >= Frames[^1])
+            return Keys[^1];
+        int next = Array.BinarySearch(Frames, (ushort)Math.Ceiling(frame));
+        if (next < 0)
+            next = ~next;
+        int first = next - 1;
+        float fraction = (frame - Frames[first]) / (Frames[next] - Frames[first]);
+        return interpolate(Keys[first], Keys[next], fraction);
+    }
+}
+
+internal static class WaWXAnimDecoder
+{
+    public static WaWXAnimPose? Decode(WaWXAnim clip, byte[] zone, out string? error)
+    {
+        error = null;
+        if (clip.Streams is not { } streams || clip.Bones.Count != clip.BoneCount || clip.BoneCount == 0)
+        {
+            error = "The animation has no resolved bone tracks.";
+            return null;
+        }
+        try
+        {
+            return ReadPose(clip, zone, streams);
+        }
+        catch (InvalidDataException ex)
+        {
+            error = ex.Message;
+            return null;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            error = "The animation data lies outside the supplied zone.";
+            return null;
+        }
+    }
+
+    private static WaWXAnimPose ReadPose(WaWXAnim clip, ReadOnlySpan<byte> zone, WaWXAnimStreams streams)
+    {
+        var header = zone.Slice(streams.Header, 0x5C);
+        var groups = header.Slice(0x12, 11);
+        var bytes = new Cursor(Slice(zone, streams.Bytes, Half(header, 4), 1), "byte");
+        var shorts = new Cursor(Slice(zone, streams.Shorts, Half(header, 6), 2), "short");
+        var ints = new Cursor(Slice(zone, streams.Ints, Half(header, 8), 4), "integer");
+        var randomShorts = new Cursor(Slice(zone, streams.RandomShorts, Word(header, 0x24), 2), "short sample");
+        var randomBytes = new Cursor(Slice(zone, streams.RandomBytes, Half(header, 10), 1), "byte sample");
+        var randomInts = new Cursor(Slice(zone, streams.RandomInts, Half(header, 12), 4), "integer sample");
+        var indices = new Cursor(Slice(zone, streams.Indices, Word(header, 0x28), clip.FrameCount > 255 ? 2 : 1), "index");
+
+        var rotations = new WaWXAnimTrack<Quaternion>?[clip.BoneCount];
+        int bone = groups[0];
+        if (bone > rotations.Length)
+            throw new InvalidDataException("The rotation group count exceeds the bone count.");
+        for (int i = 0; i < bone; i++)
+            rotations[i] = new([], [Quaternion.Identity]);
+        for (int group = 1; group <= 6; group++)
+        {
+            int width = group switch { 1 or 4 => 2, 2 or 5 => 4, _ => 3 };
+            for (int track = 0; track < groups[group]; track++)
+            {
+                if (bone >= rotations.Length)
+                    throw new InvalidDataException("The rotation tracks exceed the bone count.");
+                if (group <= 3)
+                {
+                    int count = shorts.Half() + 1;
+                    var frames = ReadFrames(clip.FrameCount, count, ref bytes, ref shorts, ref indices);
+                    var keys = new Quaternion[count];
+                    for (int i = 0; i < count; i++)
+                        keys[i] = group == 2 ? ReadBoneRotation(ref randomInts, width) :
+                            ReadBoneRotation(ref randomShorts, width);
+                    rotations[bone++] = new(frames, keys);
+                }
+                else
+                {
+                    Quaternion rotation = group == 5 ? ReadBoneRotation(ref ints, width) : ReadBoneRotation(ref shorts, width);
+                    rotations[bone++] = new([], [rotation]);
+                }
+            }
+        }
+        if (bone != rotations.Length)
+            throw new InvalidDataException("The rotation tracks do not cover the bones.");
+
+        var translations = new WaWXAnimTrack<Vector3>?[clip.BoneCount];
+        var visited = new bool[clip.BoneCount];
+        for (int group = 7; group <= 10; group++)
+        for (int track = 0; track < groups[group]; track++)
+        {
+            bone = bytes.Byte();
+            if (bone >= visited.Length || visited[bone])
+                throw new InvalidDataException("A translation points to an invalid or repeated bone.");
+            visited[bone] = true;
+            if (group == 10)
+                continue;
+            if (group == 9)
+            {
+                translations[bone] = new([], [ints.Vector()]);
+                continue;
+            }
+            int count = shorts.Half() + 1;
+            Vector3 min = ints.Vector(), step = ints.Vector();
+            var frames = ReadFrames(clip.FrameCount, count, ref bytes, ref shorts, ref indices);
+            var keys = new Vector3[count];
+            ref var cursor = ref (group == 7 ? ref randomBytes : ref randomShorts);
+            for (int i = 0; i < count; i++)
+                keys[i] = ReadTranslation(ref cursor, group == 7 ? 1 : 2, min, step);
+            translations[bone] = new(frames, keys);
+        }
+        if (Array.IndexOf(visited, false) >= 0)
+            throw new InvalidDataException("The translation tracks do not cover the bones.");
+
+        return new WaWXAnimPose(rotations, translations,
+            ReadRootTranslation(clip.FrameCount, zone, streams.Translation),
+            ReadRootRotation(clip.FrameCount, zone, streams.Rotation));
+    }
+
+    private static ushort[] ReadFrames(ushort frameCount, int count, ref Cursor bytes, ref Cursor shorts, ref Cursor indices)
+    {
+        if (frameCount <= 255)
+            return ReadIndices(frameCount, count, 1, ref bytes);
+        if (count <= 64)
+            return ReadIndices(frameCount, count, 2, ref shorts);
+        shorts.Skip(((count - 2) / 256 + 2) * 2);
+        return ReadIndices(frameCount, count, 2, ref indices);
+    }
+
+    private static ushort[] ReadIndices(ushort frameCount, int count, int width, ref Cursor cursor)
+    {
+        if (count > frameCount + 1)
+            throw new InvalidDataException($"The track has {count} samples for a {frameCount}-frame clip.");
+        var frames = new ushort[count];
+        for (int i = 0; i < frames.Length; i++)
+        {
+            ushort frame = width == 1 ? cursor.Byte() : cursor.Half();
+            if (frame > frameCount || i > 0 && frame <= frames[i - 1])
+                throw new InvalidDataException($"Invalid frame {frame} at key {i} of {count} (clip length {frameCount}).");
+            frames[i] = frame;
+        }
+        return frames;
+    }
+
+    private static Quaternion ReadBoneRotation(ref Cursor cursor, int width)
+    {
+        if (width == 2)
+        {
+            ushort word = cursor.Half();
+            float z = SignedField(word, 14) / 8191f;
+            var rotation = (word & 0x4000) == 0 ? new Quaternion(0, 0, z, 1) : new Quaternion(0, 0, 1, z);
+            return Quaternion.Normalize((word & 0x8000) == 0 ? rotation : Quaternion.Negate(rotation));
+        }
+
+        if (width == 4)
+        {
+            uint word = cursor.Word();
+            return NormalizeRatios(SignedField(word, 9) / 255f, SignedField(word >> 9, 10) / 511f,
+                SignedField(word >> 19, 10) / 511f, (int)(word >> 29) & 3, (word & 0x80000000) != 0);
+        }
+
+        ulong packed = ((ulong)cursor.Word() << 16) | cursor.Half();
+        return NormalizeRatios(SignedField(packed, 15) / 16383f, SignedField(packed >> 15, 15) / 16383f,
+            SignedField(packed >> 30, 15) / 16383f, (int)(packed >> 45) & 3, (packed & (1UL << 47)) != 0);
+    }
+
+    private static int SignedField(ulong word, int bits)
+    {
+        int sign = 1 << (bits - 1);
+        return (((int)word & (2 * sign - 1)) ^ sign) - sign;
+    }
+
+    private static Quaternion NormalizeRatios(float a, float b, float c, int shift, bool negative)
+    {
+        // The three signed fields are ratios to the implicit fourth component.
+        ReadOnlySpan<float> ratio = [a, b, c, 1f];
+        float scale = (negative ? -1f : 1f) / MathF.Sqrt(a * a + b * b + c * c + 1);
+        return new Quaternion(ratio[shift] * scale, ratio[(shift + 1) & 3] * scale,
+            ratio[(shift + 2) & 3] * scale, ratio[(shift + 3) & 3] * scale);
+    }
+
+    private static Quaternion Normalize(Quaternion q) =>
+        q.LengthSquared() > 0 ? Quaternion.Normalize(q) : Quaternion.Identity;
+
+    private static Vector3 ReadTranslation(ref Cursor cursor, int width, Vector3 min, Vector3 step)
+    {
+        var value = width == 1 ? new Vector3(cursor.Byte(), cursor.Byte(), cursor.Byte())
+            : new Vector3(cursor.Half(), cursor.Half(), cursor.Half());
+        return min + step * value;
+    }
+
+    private static WaWXAnimTrack<Vector3>? ReadRootTranslation(ushort frames, ReadOnlySpan<byte> zone, WaWXAnimRootStream stream)
+    {
+        if (stream.Count == 0)
+            return null;
+        var info = new Cursor(zone[stream.Header..]);
+        var min = info.Vector();
+        if (stream.Indices == 0)
+            return new([], [min]);
+        var step = info.Vector();
+        var cursor = new Cursor(zone[stream.Values..]);
+        var keys = new Vector3[stream.Count];
+        for (int i = 0; i < keys.Length; i++)
+            keys[i] = ReadTranslation(ref cursor, stream.Width, min, step);
+        return new(ReadRootIndices(frames, zone, stream), keys);
+    }
+
+    private static WaWXAnimTrack<Quaternion>? ReadRootRotation(ushort frames, ReadOnlySpan<byte> zone, WaWXAnimRootStream stream)
+    {
+        if (stream.Count == 0)
+            return null;
+        var cursor = new Cursor(zone[stream.Values..]);
+        var keys = new Quaternion[stream.Count];
+        for (int i = 0; i < keys.Length; i++)
+            keys[i] = Normalize(new Quaternion(0, 0, (short)cursor.Half(), (short)cursor.Half()));
+        return new(stream.Indices == 0 ? [] : ReadRootIndices(frames, zone, stream), keys);
+    }
+
+    private static ushort[] ReadRootIndices(ushort frames, ReadOnlySpan<byte> zone, WaWXAnimRootStream stream)
+    {
+        var indices = new Cursor(zone[stream.Indices..]);
+        return ReadIndices(frames, stream.Count, frames > 255 ? 2 : 1, ref indices);
+    }
+
+    private static ReadOnlySpan<byte> Slice(ReadOnlySpan<byte> zone, int start, uint count, int stride)
+    {
+        if (count == 0)
+            return [];
+        if (start < 0 || start > zone.Length || count > (zone.Length - start) / stride)
+            throw new InvalidDataException("The animation stream lies outside the zone.");
+        return zone.Slice(start, (int)count * stride);
+    }
+
+    private static ushort Half(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadUInt16BigEndian(data[offset..]);
+    private static uint Word(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadUInt32BigEndian(data[offset..]);
+
+    private ref struct Cursor(ReadOnlySpan<byte> data, string stream = "root motion")
+    {
+        private ReadOnlySpan<byte> remaining = data;
+
+        public void Skip(int count) => Take(count);
+        public byte Byte() => Take(1)[0];
+        public ushort Half() => BinaryPrimitives.ReadUInt16BigEndian(Take(2));
+        public uint Word() => BinaryPrimitives.ReadUInt32BigEndian(Take(4));
+        private float Float()
+        {
+            float value = BinaryPrimitives.ReadSingleBigEndian(Take(4));
+            return float.IsFinite(value) ? value : throw new InvalidDataException("A translation component is not finite.");
+        }
+        public Vector3 Vector() => new(Float(), Float(), Float());
+
+        private ReadOnlySpan<byte> Take(int count)
+        {
+            if (count > remaining.Length)
+                throw new InvalidDataException($"The {stream} stream ends before all of its samples.");
+            var result = remaining[..count];
+            remaining = remaining[count..];
+            return result;
+        }
+    }
+}

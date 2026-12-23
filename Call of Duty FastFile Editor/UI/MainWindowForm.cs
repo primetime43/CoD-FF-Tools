@@ -26,6 +26,7 @@ namespace Call_of_Duty_FastFile_Editor
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             ApplicationConstants.ProgramName, "recent-files.txt"));
         private readonly ToolStripMenuItem _recentFilesMenu = new("Recent Files");
+        private WaWXAnimModelSource? _animationModelSource;
 
         /// <summary>
         /// List of raw file nodes extracted from the zone file.
@@ -186,6 +187,12 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Asset pool search filter
             mainTabControl.Selected += AssetTabSelected;
+            xAnimsListView.DoubleClick += (_, _) => ViewSelectedXAnim();
+            xAnimsListView.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Enter && ViewSelectedXAnim())
+                    e.SuppressKeyPress = true;
+            };
             mainTabControl.ShowToolTips = true;
             InitializeAssetPoolFilters();
             assetPoolListView.DoubleClick += (_, _) => ViewSelectedAsset();
@@ -2844,8 +2851,10 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void PopulateXAnims()
         {
-            // Check if we have any xanims in our processed results.
-            if (_xanims == null || _xanims.Count <= 0)
+            var verified = _processResult?.WaWAssetRanges.Where(range => range.Animation != null).ToArray() ?? [];
+            int verifiedEnd = _processResult?.WaWVerifiedEndOffset ?? 0;
+            var scanned = _xanims?.Where(animation => animation.StartOffset >= verifiedEnd).ToArray() ?? [];
+            if (verified.Length == 0 && scanned.Length == 0)
             {
                 mainTabControl.TabPages.Remove(xAnimsTabPage); // hide the tab page if there's no data to show
                 return;
@@ -2865,6 +2874,7 @@ namespace Call_of_Duty_FastFile_Editor
             xAnimsListView.View = View.Details;
             xAnimsListView.FullRowSelect = true;
             xAnimsListView.GridLines = true;
+            xAnimsListView.ShowItemToolTips = true;
 
             // Add the required columns.
             xAnimsListView.Columns.Add("Name", 250);
@@ -2878,34 +2888,32 @@ namespace Call_of_Duty_FastFile_Editor
             xAnimsListView.Columns.Add("End Offset", 100);
             xAnimsListView.Columns.Add("Size", 80);
 
-            // Loop through each xanim.
-            foreach (var xanim in _xanims)
+            foreach (var range in verified)
             {
-                // Create a new ListViewItem with the Name as the main text.
-                ListViewItem lvi = new ListViewItem(xanim.Name);
-
-                // Add subitems.
-                lvi.SubItems.Add(xanim.NumFrames.ToString());
-                lvi.SubItems.Add(float.IsNaN(xanim.Framerate) ? "N/A" : $"{xanim.Framerate:F1}");
-                lvi.SubItems.Add(float.IsNaN(xanim.Duration) ? "N/A" : $"{xanim.Duration:F2}s");
-                lvi.SubItems.Add(xanim.TotalBoneCount.ToString());
-                lvi.SubItems.Add(xanim.IsLooping ? "Yes" : "No");
-                lvi.SubItems.Add(xanim.HasDelta ? "Yes" : "No");
-                lvi.SubItems.Add($"0x{xanim.StartOffset:X}");
-                lvi.SubItems.Add($"0x{xanim.EndOffset:X}");
-                int size = xanim.EndOffset - xanim.StartOffset;
-                lvi.SubItems.Add($"0x{size:X}");
-
-                // Store the xanim reference for potential selection handling
-                lvi.Tag = xanim;
-
-                // Add the ListViewItem to the ListView.
-                xAnimsListView.Items.Add(lvi);
+                var animation = range.Animation!;
+                AddRow(range, range.Name ?? $"XAnim at 0x{range.StartOffset:X}", animation.FrameCount,
+                    animation.FrameRate, animation.Duration, animation.BoneCount, animation.Loops, animation.HasDelta,
+                    range.StartOffset, range.EndOffset);
             }
+            foreach (var animation in scanned)
+                AddRow(animation, animation.Name, animation.NumFrames, animation.Framerate, animation.Duration,
+                    animation.TotalBoneCount, animation.IsLooping, animation.HasDelta, animation.StartOffset, animation.EndOffset);
 
-            // Auto-resize columns to fit header size.
-            xAnimsListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
+            void AddRow(object tag, string name, ushort frames, float rate, double? duration, int bones,
+                bool loops, bool delta, int start, int end)
+            {
+                var row = new ListViewItem([name, frames.ToString(), float.IsFinite(rate) && rate > 0 ? $"{rate:F1}" : "—",
+                    duration is double seconds && double.IsFinite(seconds) ? $"{seconds:F2}s" : "—",
+                    bones.ToString(), loops ? "Yes" : "No", delta ? "Yes" : "No",
+                    $"0x{start:X}", $"0x{end:X}", $"0x{end - start:X}"]) { Tag = tag };
+                if (tag is WaWAssetRange)
+                    row.ToolTipText = "Double-click or press Enter to inspect this animation.";
+                xAnimsListView.Items.Add(row);
+            }
         }
+
+        private bool ViewSelectedXAnim() =>
+            xAnimsListView.SelectedItems.Count == 1 && OpenAssetInspector(xAnimsListView.SelectedItems[0]);
 
         private static string Dash(string? s) => string.IsNullOrEmpty(s) ? "—" : s;
 
@@ -3089,8 +3097,13 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             var selectedItem = xAnimsListView.SelectedItems[0];
-            var xanim = selectedItem.Tag as XAnimParts;
-            if (xanim == null)
+            var (name, start, end, frames, rate) = selectedItem.Tag switch
+            {
+                XAnimParts xanim => (xanim.Name, xanim.StartOffset, xanim.EndOffset, xanim.NumFrames, xanim.Framerate),
+                WaWAssetRange { Animation: { } xanim } asset => (asset.Name, asset.StartOffset, asset.EndOffset, xanim.FrameCount, xanim.FrameRate),
+                _ => (null, -1, -1, (ushort)0, 0f)
+            };
+            if (start < 0)
             {
                 MessageBox.Show("Could not get XAnim data.", "Error",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -3098,7 +3111,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             // Clean up name for filename
-            string safeName = xanim.Name ?? "xanim";
+            string safeName = name ?? "xanim";
             foreach (char c in Path.GetInvalidFileNameChars())
             {
                 safeName = safeName.Replace(c, '_');
@@ -3116,8 +3129,8 @@ namespace Call_of_Duty_FastFile_Editor
                     {
                         // Get the zone data
                         byte[] zoneData = _openedFastFile.OpenedFastFileZone.Data;
-                        int startOffset = xanim.StartOffset;
-                        int length = xanim.EndOffset - xanim.StartOffset;
+                        int startOffset = start;
+                        int length = end - start;
 
                         if (startOffset < 0 || startOffset + length > zoneData.Length)
                         {
@@ -3131,10 +3144,10 @@ namespace Call_of_Duty_FastFile_Editor
 
                         File.WriteAllBytes(saveDialog.FileName, xanimData);
 
-                        MessageBox.Show($"XAnim '{xanim.Name}' exported successfully.\n\n" +
+                        MessageBox.Show($"XAnim '{name}' exported successfully.\n\n" +
                                        $"Size: {length} bytes (0x{length:X})\n" +
-                                       $"Frames: {xanim.NumFrames}\n" +
-                                       $"Framerate: {xanim.Framerate:F1} fps",
+                                       $"Frames: {frames}\n" +
+                                       $"Framerate: {rate:F1} fps",
                                        "Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                     catch (Exception ex)
@@ -5506,6 +5519,11 @@ namespace Call_of_Duty_FastFile_Editor
                             lvi.Tag = range;
                             lvi.ToolTipText = $"{lvi.ToolTipText}\nDouble-click or press Enter to inspect sound aliases.".TrimStart();
                         }
+                        else if (range.Animation != null)
+                        {
+                            lvi.Tag = range;
+                            lvi.ToolTipText = "Double-click or press Enter to inspect this animation.";
+                        }
                     }
                 }
                 else if (hasWaWRangeVerification && i == verifiedRanges.Count)
@@ -5564,7 +5582,11 @@ namespace Call_of_Duty_FastFile_Editor
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
                 range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Tag)
                     .OfType<WaWAssetRange>(), GetSoundPreviewSource(zone)) :
-                range.Sound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) : null;
+                range.Sound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) :
+                range.Animation != null ? new WaWXAnimViewerForm(range,
+                    new WaWXAnimModelSource(_openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath,
+                        zone, _processResult?.WaWAssetRanges ?? []), _animationModelSource, _recentFiles.Paths.ToArray(),
+                    source => _animationModelSource = source) : null;
             if (viewer == null)
                 return false;
             viewer.ShowDialog(this);

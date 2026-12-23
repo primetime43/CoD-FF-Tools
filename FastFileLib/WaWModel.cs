@@ -8,6 +8,13 @@ namespace FastFileLib;
 public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount, int PositionOffset, int IndexOffset,
     int SecondaryVertexOffset)
 {
+    internal WaWModelSkin? Skin { get; init; }
+
+    public bool TryReadSkin(ReadOnlySpan<byte> zone, int boneCount, out WaWVertexSkin[] weights)
+    {
+        weights = [];
+        return Skin is { } skin && skin.TryRead(zone, VertexCount, boneCount, out weights);
+    }
     public bool TryReadMesh(ReadOnlySpan<byte> zone, out Vector3[] vertices, out ushort[] indices)
     {
         vertices = [];
@@ -64,7 +71,10 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
 
 public readonly record struct WaWModelMaterial(uint Pointer, string? Name, WaWModelImage? ColorImage = null);
 public readonly record struct WaWModelLod(int Index, float Distance, int FirstSurface, int SurfaceCount);
-public readonly record struct WaWModelBone(int Index, int? Parent, ushort? ScriptStringId, string? Name, Vector3? Position);
+public readonly record struct WaWModelBone(int Index, int? Parent, ushort? ScriptStringId, string? Name, Vector3? Position)
+{
+    public Quaternion? BindRotation { get; init; }
+}
 
 /// <summary>Preview metadata captured while reading a PS3 WaW XModel in asset-pool order.</summary>
 public sealed class WaWModel
@@ -96,6 +106,11 @@ public sealed class WaWModel
     public WaWModelBone[] ReadBones(byte[] zone)
     {
         WaWZoneAssetList.TryReadScriptStrings(zone, false, out _, out _, out var scriptStrings);
+        return ReadBones(zone, scriptStrings);
+    }
+
+    public WaWModelBone[] ReadBones(byte[] zone, IReadOnlyList<WaWScriptString> scriptStrings)
+    {
         bool hasNames = Contains(zone, BoneNameOffset, BoneCount, 2);
         bool hasParents = Contains(zone, ParentOffset, BoneCount - RootCount, 1);
         bool hasPose = Contains(zone, BonePoseOffset, BoneCount, 0x20);
@@ -104,7 +119,7 @@ public sealed class WaWModel
         {
             ushort? id = hasNames ? BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(BoneNameOffset + 2 * i)) : null;
             string? name = null;
-            if (id is ushort slot && slot < scriptStrings.Length && scriptStrings[slot] is { Offset: int offset } text)
+            if (id is ushort slot && slot < scriptStrings.Count && scriptStrings[slot] is { Offset: int offset } text)
                 name = Encoding.Latin1.GetString(zone, offset, text.Length);
 
             int? parent = null;
@@ -115,16 +130,23 @@ public sealed class WaWModel
                     parent = i - distance;
             }
             Vector3? position = null;
+            Quaternion? orientation = null;
             if (hasPose)
             {
-                var translation = zone.AsSpan(BonePoseOffset + i * 0x20 + 0x10, 12);
+                var pose = zone.AsSpan(BonePoseOffset + i * 0x20, 0x20);
+                var q = new Quaternion(BinaryPrimitives.ReadSingleBigEndian(pose), BinaryPrimitives.ReadSingleBigEndian(pose[4..]),
+                    BinaryPrimitives.ReadSingleBigEndian(pose[8..]), BinaryPrimitives.ReadSingleBigEndian(pose[12..]));
+                float magnitude = q.LengthSquared();
+                if (float.IsFinite(magnitude) && magnitude > 0)
+                    orientation = Quaternion.Normalize(q);
+                var translation = pose[0x10..];
                 float x = BinaryPrimitives.ReadSingleBigEndian(translation);
                 float y = BinaryPrimitives.ReadSingleBigEndian(translation[4..]);
                 float z = BinaryPrimitives.ReadSingleBigEndian(translation[8..]);
                 if (float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z))
                     position = new Vector3(x, y, z);
             }
-            bones[i] = new WaWModelBone(i, parent, id, name, position);
+            bones[i] = new WaWModelBone(i, parent, id, name, position) { BindRotation = orientation };
         }
         return bones;
     }
@@ -133,7 +155,7 @@ public sealed class WaWModel
         offset >= 0 && offset <= zone.Length && count >= 0 && count <= (zone.Length - offset) / stride;
 }
 
-internal enum WaWModelBufferKind { BoneNames, Parents, BonePose, Positions, SecondaryVertices, Indices }
+internal enum WaWModelBufferKind { BoneNames, Parents, BonePose, Positions, SecondaryVertices, Indices, Blend, Rigid }
 
 internal sealed class WaWModelReadContext
 {
@@ -152,6 +174,7 @@ internal sealed class WaWModelReadContext
     public WaWPrimaryLight[]? PrimaryLights { get; set; }
     public WaWLightDefinition? LightDefinition { get; set; }
     public WaWEffect? Effect { get; set; }
+    public WaWXAnim? Animation { get; set; }
     public WaWSoundAliasList? Sound { get; set; }
     public readonly Dictionary<uint, IReadOnlyList<WaWSoundAlias>> SoundAliasArrays = new();
     public readonly Dictionary<uint, WaWSoundFile> SoundFiles = new();

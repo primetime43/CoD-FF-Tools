@@ -123,10 +123,11 @@ internal ref partial struct WaWPs3AssetReader
     private bool ModelSurface(int surface, out WaWModelSurface data)
     {
         data = default;
-        uint blendWords = (uint)(HalfWord(surface + 0x0C) + 3 * HalfWord(surface + 0x0E) +
-            5 * HalfWord(surface + 0x10) + 7 * HalfWord(surface + 0x12));
+        ushort one = HalfWord(surface + 0x0C), two = HalfWord(surface + 0x0E);
+        ushort three = HalfWord(surface + 0x10), four = HalfWord(surface + 0x12);
+        uint blendWords = (uint)(one + 3 * two + 5 * three + 7 * four);
         uint vertices = HalfWord(surface + 2);
-        if (!PackedOrArray(surface + 0x14, blendWords, 2, 2) ||
+        if (!ModelArray(surface + 0x14, blendWords, 2, 2, WaWModelBufferKind.Blend, out int blendOffset) ||
             !ModelArray(surface + 0x18, vertices, 0x10, 16, WaWModelBufferKind.Positions, out int positionOffset))
             return false;
 
@@ -150,27 +151,39 @@ internal ref partial struct WaWPs3AssetReader
             secondaryOffset = _models.Resolve(WaWModelBufferKind.SecondaryVertices, secondaryVertices, (int)vertices);
         }
 
-        if (Word(surface + 0x34) == Inline)
+        const int rigidListSize = 0x0C;
+        uint rigidPointer = Word(surface + 0x34);
+        uint rigidCount = Word(surface + 0x30);
+        int rigidOffset = -1;
+        if (rigidPointer == Inline)
         {
-            const int rigidListSize = 0x0C;
-            if (!Array(Word(surface + 0x30), rigidListSize, out int list, out int end))
+            int blockStart = (_block + 3) & ~3;
+            if (!Array(rigidCount, rigidListSize, out rigidOffset, out int end))
                 return false;
-            for (int rigid = list; rigid < end; rigid += rigidListSize)
+            _models?.Register(WaWModelBufferKind.Rigid, blockStart, rigidOffset, (int)rigidCount);
+            for (int rigid = rigidOffset; rigid < end; rigid += rigidListSize)
             {
                 uint tree = Word(rigid + 8);
                 if (tree == Insert || tree == Inline && !SurfaceCollisionTree())
                     return false;
             }
         }
-        else if (Word(surface + 0x34) == Insert)
+        else if (rigidPointer == Insert)
         {
             return false;
+        }
+        else if (rigidPointer != 0 && rigidCount <= int.MaxValue && _models != null)
+        {
+            rigidOffset = _models.Resolve(WaWModelBufferKind.Rigid, rigidPointer, (int)rigidCount);
         }
 
         uint triangles = HalfWord(surface + 4);
         if (!ModelArray(surface + 8, triangles, 6, 16, WaWModelBufferKind.Indices, out int indexOffset))
             return false;
-        data = new WaWModelSurface((int)vertices, (int)triangles, positionOffset, indexOffset, secondaryOffset);
+        data = new WaWModelSurface((int)vertices, (int)triangles, positionOffset, indexOffset, secondaryOffset)
+        {
+            Skin = new WaWModelSkin(blendOffset, one, two, three, four, rigidOffset, rigidPointer == 0 ? 0 : (int)rigidCount)
+        };
         return true;
     }
 

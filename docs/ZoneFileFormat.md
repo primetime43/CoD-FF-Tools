@@ -240,9 +240,9 @@ Asset names come from inline strings and resolved packed references. The Asset P
 | --- | --- | --- |
 | Menu list | `0x0C` | Name, menu pointer array, and inline menus |
 | Menu | `0x138` | Window and script strings, key handlers, expression tokens, and `0x1D8`-byte items |
+| XAnim | `0x5C` | Name, bone script-string IDs, notetracks, optional root-motion data, and track data arrays |
 | Effect | `0x24` | Name and `0x100`-byte elements followed by samples, visuals, effect-name references, and trail data |
 | Impact effect table | `0x08` | Name and 16 records with 35 effect pointers each |
-| Animation | `0x5C` | Name, bone and notify arrays, delta frames, and animation data arrays |
 | Sound alias list | `0x0C` | Name and `0xB8`-byte aliases followed by their strings and optional sound files |
 | Sound driver globals | `0x5C04` | Inline name |
 | XModel | `0xD4` | Skeleton arrays, `0x50`-byte surfaces and their buffers, materials, collision data, physics geometry and constraints |
@@ -372,6 +372,26 @@ The `fx` asset (type `0x1C`) has a `0x24`-byte header. The name pointer is at `+
 Packed model and material references can target a scalar visual slot or an array entry in block 4. The reader tracks those slots while walking effects.
 
 Open an effect from the Effects tab or Asset Pool to inspect emitters and references. Named references use a leading comma and open a local definition by full asset name when available. The inspector shows the stored pointer when a reference name cannot be resolved.
+
+### WaW PS3 animations
+
+The `xanim` asset (`0x04`) stores the frame count as a big-endian halfword at `+0x0E`, loop and delta flags at `+0x10/+0x11`, and the frame rate as a float at `+0x2C`. Duration is frame count divided by frame rate.
+
+The byte at `+0x1D` gives the total bone count. The pointer at `+0x34` leads to that many 16-bit script-string IDs. The notetrack count at `+0x1E` and pointer at `+0x54` describe 8-byte event records. Each event has a 16-bit script-string ID and a normalized time float at `+0x04`. The XAnims inspector resolves both sets of names from the zone's script-string slots.
+
+The PS3 rotation groups at `+0x12`–`+0x18` specify identity, keyed two-byte, keyed four-byte, keyed six-byte, and constant two-, four-, and six-byte samples in order. Each packed sample stores signed ratios to an implicit component of `1`. Normalize the ratios with that component, then apply the stored sign and component order.
+
+| Sample | Ratio fields from low bits | Divisors | Component order | Sign bit |
+| --- | --- | --- | --- | --- |
+| 16-bit | 14-bit | 8191 | Z and W, swapped if bit 14 is set | 15 |
+| 32-bit | 9, 10, 10 bits | 255, 511, 511 | Rotate the four components left by bits 29–30 | 31 |
+| 48-bit | 15, 15, 15 bits | 16383 each | Rotate the four components left by bits 45–46 | 47 |
+
+The four translation groups at `+0x19`–`+0x1C` specify byte keys, halfword keys, constants, and bind translations. Keyed translations store per-axis minima and steps, and nonroot translations are applied as offsets from the model's local bind position. Root-motion tracks are stored separately under the pointer at `+0x58`.
+
+The XAnim preview matches decoded poses to XModel bones by name and animates the highest-detail mesh with its available textures. PS3 rigid vertex groups bind each run of vertices to one bone. The blend stream stores up to four bone offsets per vertex with 16-bit secondary weights. Both layouts store bone offsets in 64-byte units. Use **Bones** to show the skeleton over the mesh.
+
+Track coverage shows how many clip bones the selected model supplies. The picker suggests player bodies for third-person player clips and first-person meshes for viewmodel clips. **Other bone matches** shows alternate rigs for manual testing. The preview checks the current zone, the last model source, and recent or neighboring FastFiles. Choose **Add Model File** to include another WaW PS3 FastFile or zone. For example, `patch_mp.ff` contains the bayonet and dog animations, while `mp_makin_day.ff` supplies matching character and dog models. A separate viewmodel with a `j_gun` root can follow the clip's `tag_weapon` attachment track. Root motion can be previewed independently of a model.
 
 ### WaW PS3 sounds
 
