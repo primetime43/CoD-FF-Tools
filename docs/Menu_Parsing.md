@@ -8,6 +8,8 @@ On WaW PS3, the editor reads menu lists, standalone menus, and items from verifi
 
 Comma-prefixed menu names are references. Select one to preview its definition from the open FastFile or a companion file. Use **Search Folder** to add a dependency folder. PS3 previews use the game's Cross and Circle textures for localized button codes `0x01` and `0x02`. **Layout guides** restores item boxes, initially hidden items, and the 640 × 480 safe area.
 
+Shader-backed windows multiply the decoded image by the window's stored foreground color and opacity. The PS3 `G8B8` remap (`0x01AAFE`) uses G for opacity and B for grayscale, including menu bars and highlight gradients.
+
 The PS3 preview uses player one's stored visibility bit (`0x4` at item offset `+0x50`) and reads integer literals in `visibleExp` (`+0x198`). It resolves literal strings, including packed references, in `textExp` (`+0x1A0`) and localizes them normally. Hovering over an item previews paired `show` and `hide` commands from its focus handlers (`+0x158` and `+0x15C`). Expressions that need live game state use stored visibility and are marked **Depends on game state**.
 
 The menu properties grid exposes supported fixed fields, including rectangles and colors, for in-place edits. Counts, item fields, and menu references are read-only. PS3 menu candidates found beyond the verified asset ranges are view-only. Xbox 360 and PC WaW use the existing layout-specific scanner. MW2 uses its own menu reader.

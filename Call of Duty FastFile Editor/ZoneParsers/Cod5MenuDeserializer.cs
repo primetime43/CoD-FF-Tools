@@ -339,8 +339,10 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                             Name = resolver.ReadMenuText(item.Name) ?? string.Empty,
                             Rect = ReadRect(item.Offset + 0x04),
                             RectClient = ReadRect(item.Offset + 0x1C),
+                            Style = ReadI32(item.Offset + 0x38),
                             Border = ReadI32(item.Offset + 0x3C),
                             BorderSize = ReadF32(item.Offset + 0x48),
+                            ForeColor = ReadColor(item.Offset + o.ForeColor),
                             WaWBackground = item.Background
                         }
                     });

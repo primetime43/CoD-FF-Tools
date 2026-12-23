@@ -69,7 +69,8 @@ public sealed class WaWModelImage
                 pixels[index] = Format switch
                 {
                     0x81 => Argb(255, source[offset], source[offset], source[offset]),
-                    0x8B => Argb(255, 0, source[offset], source[offset + 1]),
+                    // The supported G8B8 remap (0x01AAFE) routes G to alpha and B to RGB.
+                    0x8B => Argb(source[offset], source[offset + 1], source[offset + 1], source[offset + 1]),
                     _ => Argb(Format == 0x85 ? source[offset] : 255, source[offset + 1], source[offset + 2], source[offset + 3])
                 };
             }

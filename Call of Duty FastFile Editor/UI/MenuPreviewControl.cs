@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Linq;
 using System.Windows.Forms;
 using Call_of_Duty_FastFile_Editor.Models;
@@ -230,7 +231,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 var rect = ResolveRect(menuRect);
                 var destination = _menu.Fullscreen != 0 || rect.Width <= 0 || rect.Height <= 0 ? window : Map(rect);
-                DrawTexture(background, destination);
+                DrawTexture(background, destination, menuWindow);
             }
             using (var pen = new Pen(Color.FromArgb(120, 120, 132)))
                 g.DrawRectangle(pen, window.X, window.Y, window.Width, window.Height);
@@ -265,7 +266,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     ? ResolveTexture?.Invoke(itemWindow.WaWBackground)
                     : null;
                 if (bitmap != null)
-                    DrawTexture(bitmap, box);
+                    DrawTexture(bitmap, box, item.Window!);
 
                 bool hasText = !string.IsNullOrEmpty(item.Text);
                 if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || item.WaWFocusTargets != null))
@@ -360,12 +361,28 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
 
-            void DrawTexture(Bitmap bitmap, RectangleF destination)
+            void DrawTexture(Bitmap bitmap, RectangleF destination, WindowDef definition)
             {
                 var state = g.Save();
                 g.SetClip(window, CombineMode.Intersect);
-                g.DrawImage(bitmap, destination);
+                const int shaderStyle = 3;
+                if (definition.Style == shaderStyle && definition.ForeColor is [var red, var green, var blue, var alpha] &&
+                    (red != 1 || green != 1 || blue != 1 || alpha != 1))
+                {
+                    using var attributes = new ImageAttributes();
+                    attributes.SetColorMatrix(new ColorMatrix
+                    {
+                        Matrix00 = Channel(red), Matrix11 = Channel(green),
+                        Matrix22 = Channel(blue), Matrix33 = Channel(alpha)
+                    });
+                    g.DrawImage(bitmap, Rectangle.Round(destination), 0, 0, bitmap.Width, bitmap.Height,
+                        GraphicsUnit.Pixel, attributes);
+                }
+                else
+                    g.DrawImage(bitmap, destination);
                 g.Restore(state);
+
+                static float Channel(float value) => float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1;
             }
 
             float MeasureGlyphLabel(string text, float lineHeight)

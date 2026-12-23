@@ -8,8 +8,10 @@ namespace FastFileCLI.Tests;
 
 public class WaWModelTests
 {
-    [Fact]
-    public void ReaderUsesVerifiedSurfaceBuffersMaterialSlotsAndBoneParents()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReaderUsesVerifiedSurfaceBuffersMaterialSlotsAndBoneParents(bool grayscaleWithAlpha)
     {
         byte[] prefix = new byte[0x3C];
         Word(prefix, 0x18, 0x400);
@@ -64,17 +66,26 @@ public class WaWModelTests
         texture[7] = 2;
         Word(texture, 0x0C, uint.MaxValue);
         byte[] image = new byte[0x34];
-        image[4] = 0x86;
+        image[4] = grayscaleWithAlpha ? (byte)0x8B : (byte)0x86;
         image[5] = 1;
         image[6] = 2;
-        Word(image, 8, 0x01AAE4);
+        Word(image, 8, grayscaleWithAlpha ? 0x01AAFEu : 0x01AAE4u);
         Word(image, 0x0C, 0x00040004);
         image[0x11] = 1;
         image[0x2B] = 1;
         Word(image, 0x2C, uint.MaxValue);
         Word(image, 0x30, uint.MaxValue);
         byte[] pixels = new byte[128];
-        pixels[1] = 0xF8;
+        if (grayscaleWithAlpha)
+        {
+            for (int offset = 0; offset < 32; offset += 2)
+            {
+                pixels[offset] = 0x80;
+                pixels[offset + 1] = 0x40;
+            }
+        }
+        else
+            pixels[1] = 0xF8;
         byte[] zone = [.. prefix, .. "root\0child\0"u8, .. asset, .. header, .. "sample_model\0"u8,
             0, 0, 0, 1, 1, .. pose, .. surface, .. shared, .. positions, .. vertexData, 0, 0, 0, 1, 0, 2,
             .. materialPointers, .. material, .. "m/sample\0"u8, .. texture, .. image, .. "sample_c\0"u8, .. pixels];
@@ -98,7 +109,8 @@ public class WaWModelTests
         Assert.Equal("sample_c", colorImage.Name);
         Assert.Equal(range.EndOffset, colorImage.FileOffset);
         var colorMap = Assert.IsType<WaWModelTexture>(colorImage.DecodeBaseMip(zone));
-        Assert.Equal(unchecked((int)0xFFFF0000), colorMap.Sample(coordinates[0]));
+        Assert.Equal(unchecked((int)(grayscaleWithAlpha ? 0x80404040 : 0xFFFF0000)),
+            colorMap.Sample(coordinates[0]));
         Assert.Equal(new WaWModelBone(1, 0, 1, "child", new Vector3(2, 0, 5)), model.ReadBones(zone)[1]);
 
         var incomplete = Assert.Single(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
