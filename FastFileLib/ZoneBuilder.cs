@@ -176,8 +176,11 @@ public class ZoneBuilder
         int headerSize = FastFileConstants.GetZoneHeaderSize(_gameVersion, _isXbox360, _isPC, _isWii);
         var header = new byte[headerSize];
 
-        // ZoneSize = everything after the header (asset table + sections + footer, excluding padding).
+        // WaW PS3 counts the XAssetList as part of the declared XFile payload.
+        // The other builders retain their platform-specific size convention.
         int zoneSize = _assetTableSize + _rawFilesSize + _localizedSize + _footerSize;
+        if (_gameVersion == GameVersion.WaW && !_isXbox360 && !_isPC && !_isWii)
+            zoneSize += 0x10;
         int assetCount = _assetTableSize / 8;
 
         uint blockSizeTemp = GetBlockSizeTempValue();

@@ -1,0 +1,87 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using FastFileLib;
+
+const string usage = """
+    ffvalidate <file.ff|file.zone> [--expect-zone <file.zone>] [--provider <file.ff|file.zone>]...
+               [--complete-load-set] [--json]
+    Checks World at War PS3 zone reads and GSC/CSC source offline. Retail compilation remains unverified.
+    Exit codes: 0 passed, 1 failed, 2 usage error, 3 incomplete.
+    """;
+
+if (args.Length == 1 && args[0] is "--help" or "-h")
+{
+    Console.WriteLine(usage);
+    return 0;
+}
+if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
+    return UsageError("Supply an input FastFile or zone.");
+
+string? expected = null;
+var providers = new List<string>();
+bool complete = false, json = false;
+for (int index = 1; index < args.Length; index++)
+{
+    switch (args[index])
+    {
+        case "--json":
+            json = true;
+            break;
+        case "--complete-load-set":
+            complete = true;
+            break;
+        case "--expect-zone" when expected == null && HasValue(index):
+            expected = args[++index];
+            break;
+        case "--provider" when HasValue(index):
+            providers.Add(args[++index]);
+            break;
+        default:
+            return UsageError($"Invalid argument: {args[index]}");
+    }
+}
+
+var report = WaWPs3Validator.Validate(args[0], providers, expected, complete);
+if (json)
+{
+    var options = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+    Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, report }, options));
+}
+else
+{
+    Console.WriteLine($"{report.Status} · {report.Input}");
+    if (report.VerifiedFastFileBlocks is int blocks)
+        Console.WriteLine($"FastFile header and framing verified: {blocks:N0} blocks");
+    if (report.Structure is { } structure)
+    {
+        if (structure.Header is { } header)
+            Console.WriteLine($"XFile size: 0x{header.ZoneSize:X} · XAssetList script strings: {header.ScriptStringCount:N0}");
+        Console.WriteLine($"Asset records read: {structure.VerifiedAssets}/{structure.DeclaredAssets}");
+        if (structure.StreamedImages is { } images)
+            Console.WriteLine($"Image data accounted for in blocks 2 and 3: 0x{images.Block2:X} and 0x{images.Block3:X} bytes");
+        Console.WriteLine($"Block 4: 0x{structure.VerifiedBlock4:X}/0x{structure.DeclaredBlock4:X}");
+        Console.WriteLine($"Verified packed pointers: {report.VerifiedPackedPointers}");
+        Console.WriteLine($"Script sources parsed: {report.ParsedScripts}/{report.ScriptAssets} · Provider scripts visited: {report.ProviderScripts}");
+        if (report.ScriptAssets > 0)
+            Console.WriteLine("Retail script compiler: not run");
+    }
+    if (report.MatchesExpectedZone is bool matches)
+        Console.WriteLine($"Expected zone bytes: {(matches ? "match" : "differ")}");
+    foreach (var issue in report.Issues)
+        Console.WriteLine($"{issue.Severity} {issue.Code}{(issue.ZoneOffset is int offset ? $" at 0x{offset:X}" : "")}: {issue.Message}");
+    foreach (var dependency in report.Dependencies.Where(item => item.Status != WaWDependencyStatus.Resolved))
+        Console.WriteLine($"{dependency.Status} {dependency.Reference.Target.Type} {dependency.Reference.Target.Name} " +
+            $"(from {dependency.Reference.SourceName} at 0x{dependency.Reference.SourceOffset:X})");
+    int resolved = report.Dependencies.Count(item => item.Status == WaWDependencyStatus.Resolved);
+    Console.WriteLine($"Named dependencies: {resolved}/{report.Dependencies.Count} resolved with {report.Providers.Count} provider files checked");
+}
+return report.Status switch { WaWValidationStatus.Passed => 0, WaWValidationStatus.Failed => 1, _ => 3 };
+
+bool HasValue(int index) => index + 1 < args.Length && !args[index + 1].StartsWith("--", StringComparison.Ordinal);
+int UsageError(string error)
+{
+    Console.Error.WriteLine(error);
+    Console.Error.WriteLine(usage);
+    return 2;
+}

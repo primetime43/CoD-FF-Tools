@@ -10,6 +10,12 @@
     <Compile Update="UI\CollisionMapViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\FastFileComparisonForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\FastFileValidationForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\FileReportForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -25,7 +31,19 @@
     <Compile Update="UI\MainWindowForm.AssetTabs.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\MainWindowForm.DependencyGraph.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\MainWindowForm.MapEdits.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\MainWindowForm.Materials.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\MainWindowForm.MenuDependencies.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\MainWindowForm.WaWSave.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="UI\MaterialViewerForm.cs">
@@ -67,19 +85,49 @@
     <Compile Update="UI\TechSetViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\WaWDependencyGraph.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="UI\WaWDestructibleViewerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\WaWEffectViewerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\WaWFontViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="UI\WaWGraphicsWorldPreview.cs">
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Update="UI\WaWImpactEffectsViewerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\WaWLightEditDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\WaWMaterialViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="UI\WaWModelViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\WaWPhysicsViewerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\WaWShaderPassViewerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\WaWSoundViewerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\WaWXAnimPlayback.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="UI\WaWXAnimPreview.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="UI\WaWXAnimViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="UI\WeaponDetailForm.cs">

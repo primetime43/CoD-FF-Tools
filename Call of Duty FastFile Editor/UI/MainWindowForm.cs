@@ -172,6 +172,16 @@ namespace Call_of_Duty_FastFile_Editor
                 dialog.ShowDialog(this);
             };
             toolsToolStripMenuItem.DropDownItems.Add(compareFastFiles);
+            var validateFastFile = new ToolStripMenuItem("Validate FastFile…");
+            validateFastFile.Click += (_, _) =>
+            {
+                string? path = _openedFastFile is { } opened
+                    ? opened.IsFromZoneFile ? opened.ZoneFilePath : opened.FfFilePath
+                    : null;
+                using var dialog = new FastFileValidationForm(path);
+                dialog.ShowDialog(this);
+            };
+            toolsToolStripMenuItem.DropDownItems.Add(validateFastFile);
             fileToolStripMenuItem.DropDownItems.Insert(
                 fileToolStripMenuItem.DropDownItems.IndexOf(openFromFolderToolStripMenuItem) + 1, _recentFilesMenu);
             _recentFilesMenu.DropDown.ShowItemToolTips = true;

@@ -934,7 +934,9 @@ internal ref partial struct WaWPs3AssetReader
     private bool Array(uint count, int stride, out int start, out int end, int alignment = 4)
     {
         start = end = _file;
-        if (count > (uint)(_zone.Length - _file) / stride || !Align(alignment) ||
+        if (count > (uint)(_zone.Length - _file) / stride)
+            return FailedRead((long)count * stride);
+        if (!Align(alignment) ||
             !TakeBlock((int)count * stride, out start))
             return false;
         end = _file;
@@ -946,20 +948,31 @@ internal ref partial struct WaWPs3AssetReader
     private bool Allocate(int size)
     {
         if (size > _blockLimit - _block)
+        {
+            if (_models != null)
+                _models.ReadFailure = new(_file, $"Block 4 needs 0x{size:X} bytes at 0x{_block:X}, with 0x{_blockLimit - _block:X} available.");
             return false;
+        }
         _block += size;
         return true;
     }
 
     private bool TakeBlock(int size, out int offset) => Take(size, out offset) && Allocate(size);
 
-    private bool TakeBytes(uint size) => size <= (uint)(_zone.Length - _file) && Take((int)size, out _);
+    private bool TakeBytes(uint size) => size <= int.MaxValue ? Take((int)size, out _) : FailedRead(size);
+
+    private bool FailedRead(long size)
+    {
+        if (_models != null)
+            _models.ReadFailure = new(_file, $"Read requested 0x{size:X} bytes with 0x{_zone.Length - _file:X} remaining.");
+        return false;
+    }
 
     private bool Take(int size, out int offset)
     {
         offset = _file;
         if (size > _zone.Length - _file)
-            return false;
+            return FailedRead(size);
         _file += size;
         return true;
     }

@@ -417,14 +417,14 @@ internal ref partial struct WaWPs3AssetReader
 
         int mipCount = _zone[header + 5];
         if (mipCount == 0)
-            return true;
+            return !streamed || UnknownStreamedImage(header);
 
         int format = _zone[header + 4] & 0x9F; // Strip the linear and unnormalized flags.
         int width = HalfWord(header + 0x0C);
         int height = HalfWord(header + 0x0E);
         int depth = HalfWord(header + 0x10);
         if (width == 0 || height == 0 || depth == 0)
-            return streamed;
+            return streamed && UnknownStreamedImage(header);
 
         // The sizing routine combines the base format with the channel remap.
         uint remap = Word(header + 8) & 0x00FF_FFFF;
@@ -438,7 +438,7 @@ internal ref partial struct WaWPs3AssetReader
             _ => 0
         };
         if (bytesPerUnit == 0)
-            return streamed;
+            return streamed && UnknownStreamedImage(header);
         bool compressed = format is >= 0x86 and <= 0x88;
 
         int baseWidth = width, baseHeight = height, baseDepth = depth;
@@ -460,6 +460,8 @@ internal ref partial struct WaWPs3AssetReader
         // Non-streaming blocks 5 and 6 read the packed payload. Alignment
         // applies to the size of a mip chain per face, with no block 4 allocation.
         long size = ((faceSize + 127) & ~127L) * (cubemap ? 6 : 1);
+        if (streamed && baseMipSize > int.MaxValue)
+            return UnknownStreamedImage(header);
         if (_models != null && baseMipSize <= int.MaxValue)
         {
             string? name = Word(header + 0x30) == Inline && _strings.Count > firstString ? ReadModelString(firstString) : null;
@@ -473,6 +475,13 @@ internal ref partial struct WaWPs3AssetReader
         if (streamed)
             return true;
         return size <= _zone.Length - _file && Take((int)size, out _);
+    }
+
+    private bool UnknownStreamedImage(int header)
+    {
+        // Its bytes are delayed, so we can still read subsequent asset bodies.
+        _models!.UnknownDescriptorOffset ??= header;
+        return true;
     }
 
     private string ReadModelString(int index)

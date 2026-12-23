@@ -162,6 +162,9 @@ public sealed class WaWModel
 
 internal enum WaWModelBufferKind { BoneNames, Parents, BonePose, Positions, SecondaryVertices, Indices, Blend, Rigid }
 
+public sealed record WaWStreamedImageSizes(long Block2, long Block3, int? UnknownDescriptorOffset);
+internal sealed record WaWReadFailure(int Offset, string Message);
+
 internal sealed class WaWModelReadContext
 {
     private readonly Dictionary<(WaWModelBufferKind Kind, uint Pointer), (int Offset, int Count)> _buffers = new();
@@ -173,6 +176,9 @@ internal sealed class WaWModelReadContext
     public readonly Dictionary<uint, IReadOnlyList<WaWFontGlyph>> FontGlyphs = new();
     private readonly List<(int Stream, int Offset, WaWModelImage Image)> _streamedImages = new();
     private readonly long[] _streamSizes = new long[2];
+    public int? UnknownDescriptorOffset { get; set; }
+    public WaWReadFailure? ReadFailure { get; set; }
+    public WaWStreamedImageSizes StreamSizes => new(_streamSizes[0], _streamSizes[1], UnknownDescriptorOffset);
     public WaWModelImage? Image { get; set; }
     public WaWModelMaterial Material { get; set; }
     public readonly Dictionary<uint, WaWTechSet> MaterialTechSets = new();
@@ -219,7 +225,7 @@ internal sealed class WaWModelReadContext
     public void ResolveStreamedImages(int assetEnd, uint zoneSize, uint stream2Size, uint stream3Size, int fileLength)
     {
         long end = (long)assetEnd + stream2Size + stream3Size;
-        if (_streamSizes[0] != stream2Size || _streamSizes[1] != stream3Size ||
+        if (UnknownDescriptorOffset != null || _streamSizes[0] != stream2Size || _streamSizes[1] != stream3Size ||
             end != zoneSize + 0x24L || end > fileLength)
             return;
         foreach (var (stream, offset, image) in _streamedImages)

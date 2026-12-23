@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace FastFileLib;
 
 public static class WaWPs3VerifiedSave
@@ -13,24 +11,23 @@ public static class WaWPs3VerifiedSave
 
         string suffix = $".{Guid.NewGuid():N}.tmp";
         string stagedZone = zonePath + suffix;
-        string reopenedZone = stagedZone + ".reopened";
         string? stagedFastFile = fastFilePath == null ? null : fastFilePath + suffix;
         string rollbackZone = stagedZone + ".previous";
         try
         {
             File.WriteAllBytes(stagedZone, data);
             if (stagedFastFile != null)
-            {
                 FastFileSaveService.Save(stagedZone, stagedFastFile, GameVersion.WaW, "PS3");
-                if (!FastFileProcessor.TryDecompress(stagedFastFile, reopenedZone, out _, out var error))
-                    throw new InvalidDataException($"Could not reopen the saved FastFile. {error}");
-            }
 
-            byte[] reopened = File.ReadAllBytes(stagedFastFile == null ? stagedZone : reopenedZone);
+            byte[] reopened = stagedFastFile == null ? File.ReadAllBytes(stagedZone) :
+                WaWPs3FastFileReader.ReadZone(stagedFastFile, out _);
             if (!reopened.AsSpan().SequenceEqual(data))
                 throw new InvalidDataException("The reopened zone bytes differ from the prepared edits.");
 
-            int count = VerifyAssetRanges(reopened);
+            var structure = WaWPs3Validator.VerifyStructure(reopened);
+            if (structure.Issues.FirstOrDefault(issue => issue.Severity != WaWValidationSeverity.Warning) is { } failure)
+                throw new InvalidDataException(failure.Message);
+            int count = structure.VerifiedAssets;
             if (stagedFastFile == null)
             {
                 File.Move(stagedZone, zonePath, overwrite: true);
@@ -60,24 +57,8 @@ public static class WaWPs3VerifiedSave
         finally
         {
             CleanUp(stagedZone);
-            CleanUp(reopenedZone);
             CleanUp(stagedFastFile);
         }
-    }
-
-    private static int VerifyAssetRanges(byte[] data)
-    {
-        int countOffset = FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false);
-        if (data.Length < FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, false))
-            throw new InvalidDataException("The reopened zone header is incomplete.");
-        uint declared = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(countOffset));
-        var verified = WaWStringReferences.Create(data, false, [], collectAssetRanges: true);
-        if (verified.VerifiedAssetCount != declared)
-            throw new InvalidDataException($"Verified {verified.VerifiedAssetCount:N0} of {declared:N0} asset ranges in the reopened zone.");
-        uint blockSize = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(FastFileConstants.BlockSizeLargeOffset));
-        if (verified.VerifiedEndBlockOffset != blockSize && !verified.HasLegacyRawAllocation)
-            throw new InvalidDataException($"The reopened zone block 4 ends at 0x{verified.VerifiedEndBlockOffset:X}, and its header declares 0x{blockSize:X}.");
-        return verified.VerifiedAssetCount;
     }
 
     private static void CleanUp(string? path)

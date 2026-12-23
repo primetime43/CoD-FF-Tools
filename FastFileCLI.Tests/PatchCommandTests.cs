@@ -14,6 +14,148 @@ namespace FastFileCLI.Tests;
 public class PatchCommandTests
 {
     [Fact]
+    public void Validator_ChecksContainerAndXFileIndependentlyOfByteComparison()
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("test.txt", "test"));
+        string fastFile = dir.Write("valid.ff", []);
+        FastFileSaveService.Save(zone, fastFile, GameVersion.WaW, "PS3");
+        var valid = WaWPs3Validator.Validate(fastFile);
+        Assert.Equal(WaWValidationStatus.Passed, valid.Status);
+        Assert.Equal(1, valid.VerifiedFastFileBlocks);
+        Assert.Null(valid.MatchesExpectedZone);
+
+        byte[] bytes = File.ReadAllBytes(fastFile);
+        string missingEnd = dir.Write("missing-end.ff", bytes[..^6]);
+        var missingEndResult = WaWPs3Validator.Validate(missingEnd, expectedZone: zone);
+        Assert.Contains(missingEndResult.Issues, issue => issue.Code == "fastfile-container" &&
+            issue.Message.Contains("end marker"));
+
+        bytes[^7] ^= 1;
+        string badChecksum = dir.Write("bad-frame.ff", bytes);
+        Assert.Contains(WaWPs3Validator.Validate(badChecksum).Issues,
+            issue => issue.Code == "fastfile-container" && issue.Message.Contains("block 1"));
+
+        byte[] zoneBytes = File.ReadAllBytes(zone);
+        zoneBytes[3] ^= 1;
+        string badHeader = dir.Write("bad-header.zone", zoneBytes);
+        string recompiled = dir.Write("bad-header.ff", []);
+        FastFileSaveService.Save(badHeader, recompiled, GameVersion.WaW, "PS3");
+        var equalButInvalid = WaWPs3Validator.Validate(recompiled, expectedZone: badHeader);
+        Assert.True(equalButInvalid.MatchesExpectedZone);
+        Assert.Equal(WaWValidationStatus.Failed, equalButInvalid.Status);
+        Assert.Contains(equalButInvalid.Issues, issue => issue.Code == "zone-size-layout");
+    }
+
+    [Fact]
+    public void Validator_FindsSourceErrorEvenWhenRecompiledBytesMatch()
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("bad.gsc", "main()\r\n{\r\n  x = ;\r\n}"));
+        string ff = dir.Write("bad.ff", []);
+        FastFileSaveService.Save(zone, ff, GameVersion.WaW, "PS3");
+        var report = WaWPs3Validator.Validate(ff, expectedZone: zone);
+        Assert.True(report.MatchesExpectedZone);
+        Assert.Empty(report.Structure!.Issues);
+        Assert.Equal(WaWValidationStatus.Failed, report.Status);
+        var issue = Assert.Single(report.Issues, i => i.Code == "script-syntax");
+        Assert.Equal("bad.gsc", issue.ScriptName);
+        Assert.Equal(3, issue.Line);
+        Assert.Equal(7, issue.Column);
+        Assert.Equal((byte)';', File.ReadAllBytes(zone)[issue.ZoneOffset!.Value]);
+    }
+
+    [Theory]
+    [InlineData("main() { wait 1 }", "Expected ';'")]
+    [InlineData("main() {", "Expected '}'")]
+    [InlineData("main() { x = \"oops; }", "Unterminated string")]
+    [InlineData("main() {} MAIN() {}", "Duplicate function")]
+    [InlineData("#include maps\\test;\n#include MAPS/test;", "Duplicate #include")]
+    [InlineData("main() { /* unfinished", "Missing '*/'")]
+    [InlineData("main() {}\0more() {}", "Early NUL")]
+    [InlineData("main() { continue; }", "outside a loop")]
+    [InlineData("main() { break; }", "outside a loop or switch")]
+    public void Validator_ReportsScriptDiagnostics(string source, string diagnostic)
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("bad.csc", source));
+        var report = WaWPs3Validator.Validate(zone);
+        Assert.Equal(WaWValidationStatus.Failed, report.Status);
+        Assert.Contains(report.Issues, issue => issue.ScriptName == "bad.csc" && issue.Message.Contains(diagnostic));
+    }
+
+    [Fact]
+    public void Validator_LoadsOnlyReferencedProviderScriptsAndHandlesCycles()
+    {
+        using var dir = new TempDir();
+        using var providers = new TempDir();
+        const string source = """
+            #include Maps\helper;
+            main() {
+                // skipped::func();
+                self thread maps/helper::go("not::code", (1,2,3));
+                for(i=0; i<2; i++) self [[level.callbacks[i]]]();
+            }
+            """;
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("main.gsc", source));
+        var partial = WaWPs3Validator.Validate(zone);
+        Assert.Equal(WaWValidationStatus.Incomplete, partial.Status);
+        Assert.Single(partial.Issues, issue => issue.Code == "script-dependency");
+        Assert.Equal(WaWValidationStatus.Failed, WaWPs3Validator.Validate(zone, completeLoadSet: true).Status);
+        string companion = WriteZone(providers, GameVersion.WaW, "PS3",
+            ("maps/helper.gsc", "go(a,b) { other::test(); }"), ("other.gsc", "#include main; test() {}"),
+            ("ignored.gsc", "broken("));
+        var report = WaWPs3Validator.Validate(zone, [companion], completeLoadSet: true);
+        Assert.Equal(WaWValidationStatus.Incomplete, report.Status);
+        Assert.Equal("script-compile-unverified", Assert.Single(report.Issues).Code);
+        Assert.Equal(1, report.ParsedScripts);
+        Assert.Equal(2, report.ProviderScripts);
+        Assert.False(report.ScriptsChecked);
+    }
+
+    [Fact]
+    public void Validator_LeavesAmbiguousAndUnsupportedSourceIncomplete()
+    {
+        using var dir = new TempDir();
+        using var providers = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("main.gsc", "main() { helper::go(); }"),
+            ("helper.gsc", "go() {}"), ("unsupported.gsc", "#custom directive;"));
+        string companion = WriteZone(providers, GameVersion.WaW, "PS3", ("helper.gsc", "other() {}"));
+        var report = WaWPs3Validator.Validate(zone, [companion], completeLoadSet: true);
+        Assert.Equal(WaWValidationStatus.Incomplete, report.Status);
+        Assert.Contains(report.Issues, issue => issue.Code == "script-ambiguous");
+        Assert.Contains(report.Issues, issue => issue.Code == "script-unsupported");
+    }
+
+    [Fact]
+    public void Validator_ReportsMissingQualifiedFunctionAndBrokenProviderSource()
+    {
+        using var dir = new TempDir();
+        using var providers = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("main.gsc", "main() { helper::go(); }"));
+        string companion = WriteZone(providers, GameVersion.WaW, "PS3", ("helper.gsc", "other() {}"));
+        var missing = WaWPs3Validator.Validate(zone, [companion]);
+        Assert.Contains(missing.Issues, issue => issue.Code == "script-function" && issue.ScriptName == "main.gsc");
+        companion = WriteZone(providers, GameVersion.WaW, "PS3", ("helper.gsc", "go() { wait ; }"));
+        var broken = WaWPs3Validator.Validate(zone, [companion]);
+        Assert.Contains(broken.Issues, issue => issue.Code == "script-syntax" && issue.SourceFile == companion);
+    }
+
+    [Fact]
+    public void Validator_ReportsRawFileReadFailureAtTheRecord()
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("test.gsc", "main() {}"));
+        byte[] data = File.ReadAllBytes(zone);
+        var file = RawFileScanner.ReadWaWPs3RawFiles(data)[0];
+        data[file.DataOffset + file.DataSize] = 1;
+        var result = WaWPs3Validator.Validate(dir.Write("broken.zone", data));
+        Assert.Equal(WaWValidationStatus.Failed, result.Status);
+        Assert.Contains(result.Issues, i => i.Code == "rawfile-read" && i.ZoneOffset == file.HeaderOffset &&
+            i.Message.Contains("terminator"));
+    }
+
+    [Fact]
     public void VerifiedWaWPs3Save_ReopensBatchResizeAndPreservesOutputsOnFailure()
     {
         using var dir = new TempDir();
@@ -112,6 +254,7 @@ public class PatchCommandTests
             .Build();
         var rawFiles = RawFileScanner.ReadWaWPs3RawFiles(zone);
         Assert.Equal(new[] { "plain_name", "patch_test" }, rawFiles.Select(file => file.Name));
+        FastFileConstants.WriteUInt32BigEndian(zone, 0, (uint)(rawFiles[1].DataOffset + 1 - 0x34));
         FastFileConstants.WriteUInt32BigEndian(zone, 0x18, (uint)(rawFiles[1].HeaderOffset - rawFiles[0].HeaderOffset));
 
         byte[] updated = WaWPs3RawFileEditor.Replace(zone, rawFiles[0].HeaderOffset, "repacked"u8.ToArray());

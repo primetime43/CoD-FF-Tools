@@ -90,15 +90,30 @@ public static class RawFileScanner
         return files;
     }
 
-    internal static bool TryReadWaWRawFile(byte[] zone, int start, out uint namePointer, out int dataOffset, out int length)
+    internal static bool TryReadWaWRawFile(byte[] zone, int start, out uint namePointer, out int dataOffset, out int length) =>
+        TryReadWaWRawFile(zone, start, out namePointer, out dataOffset, out length, out _);
+
+    internal static bool TryReadWaWRawFile(byte[] zone, int start, out uint namePointer, out int dataOffset, out int length,
+        out string? failure)
     {
+        failure = null;
         namePointer = 0;
         dataOffset = length = 0;
-        if (start < 0 || start > zone.Length - 12 || !IsFfMarker(zone, start + 8))
+        if (start < 0 || start > zone.Length - 12)
+        {
+            failure = "Could not read the 12-byte RawFile header.";
+            return false;
+        }
+        if (!IsFfMarker(zone, start + 8))
             return false;
         namePointer = unchecked((uint)ReadInt32BigEndian(zone, start));
         length = ReadInt32BigEndian(zone, start + 4);
-        if (namePointer == 0 || namePointer == uint.MaxValue - 1 || length < 0 || length > MaxRawFileSize)
+        if (length < 0 || length >= zone.Length - start - 12)
+        {
+            failure = $"Invalid RawFile length {length} at 0x{start + 4:X}. The payload and terminator must fit in the zone.";
+            return false;
+        }
+        if (namePointer == 0 || namePointer == uint.MaxValue - 1 || length > MaxRawFileSize)
             return false;
 
         dataOffset = start + 12;
@@ -109,7 +124,12 @@ public static class RawFileScanner
                 return false;
             dataOffset += nameLength + 1;
         }
-        return length < zone.Length - dataOffset && zone[dataOffset + length] == 0;
+        if (length >= zone.Length - dataOffset || zone[dataOffset + length] != 0)
+        {
+            failure = $"Expected a NUL terminator after {length} bytes of RawFile data at 0x{dataOffset + length:X}.";
+            return false;
+        }
+        return true;
     }
 
     /// <summary>

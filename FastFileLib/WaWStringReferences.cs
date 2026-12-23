@@ -80,6 +80,8 @@ public sealed class WaWStringReferences
     /// <summary>The block 4 allocation cursor at that same point.</summary>
     public int VerifiedEndBlockOffset { get; }
     internal bool HasLegacyRawAllocation { get; private init; }
+    internal WaWStreamedImageSizes? StreamSizes { get; private init; }
+    internal WaWReadFailure? ReadFailure { get; private init; }
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
         int lastLocalizeOffset = -1, bool collectTechSets = false, bool collectAssetRanges = false,
@@ -88,7 +90,7 @@ public sealed class WaWStringReferences
         var techSets = new Dictionary<int, WaWTechSet>();
         List<WaWAssetRange>? assetRanges = collectAssetRanges ? [] : null;
         var strings = MapStrings(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets ? techSets : null,
-            assetRanges, out int count, out int end, out int endBlock, collectNamedAssets: collectNamedAssets);
+            assetRanges, out int count, out int end, out int endBlock, out var context, collectNamedAssets: collectNamedAssets);
         if (!isXbox360 && assetRanges != null && zone.Length >= FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, false) &&
             (count != ReadWord(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false)) ||
                 endBlock != ReadWord(zone, FastFileConstants.BlockSizeLargeOffset)) &&
@@ -96,7 +98,7 @@ public sealed class WaWStringReferences
         {
             var legacyRanges = new List<WaWAssetRange>();
             var legacyStrings = MapStrings(zone, false, tables, lastLocalizeOffset, null, legacyRanges,
-                out int legacyCount, out int legacyEnd, out int legacyBlock, useFullBlockLimit: true);
+                out int legacyCount, out int legacyEnd, out int legacyBlock, out _, useFullBlockLimit: true);
             if (legacyCount == assetCount &&
                 ReadWord(zone, FastFileConstants.BlockSizeLargeOffset) ==
                     legacyRanges[^1].StartOffset - table - assetCount * ZoneAssetPool.RecordSize &&
@@ -107,7 +109,8 @@ public sealed class WaWStringReferences
             }
         }
         return new WaWStringReferences(zone, strings, techSets,
-            assetRanges is null ? [] : assetRanges.AsReadOnly(), count, end, endBlock);
+            assetRanges is null ? [] : assetRanges.AsReadOnly(), count, end, endBlock)
+            { StreamSizes = context?.StreamSizes, ReadFailure = context?.ReadFailure };
     }
 
     private static bool IsLegacyRawZoneCandidate(byte[] zone, out int table, out int count)
@@ -188,8 +191,9 @@ public sealed class WaWStringReferences
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
         IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets,
         List<WaWAssetRange>? assetRanges, out int verifiedAssetCount, out int verifiedEndOffset, out int verifiedEndBlockOffset,
-        bool useFullBlockLimit = false, bool collectNamedAssets = false)
+        out WaWModelReadContext? context, bool useFullBlockLimit = false, bool collectNamedAssets = false)
     {
+        context = null;
         verifiedAssetCount = verifiedEndOffset = verifiedEndBlockOffset = 0;
         var strings = new Dictionary<int, (int Offset, int Length)>();
         if (!WaWZoneAssetList.TryReadScriptStrings(zone, isXbox360, out _, out int assetTableStart, out var scriptStrings))
@@ -223,13 +227,14 @@ public sealed class WaWStringReferences
         uint rawfileId = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, isXbox360, isPC: false);
         uint stringTableId = isXbox360 ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePS3.stringtable;
         List<(int Index, uint Pointer)>? packedNames = null;
-        var models = !isXbox360 && assetRanges != null ? new WaWModelReadContext() : null;
+        var models = context = !isXbox360 && assetRanges != null ? new WaWModelReadContext() : null;
 
         for (int record = assetTableStart;
             record < assetTableStart + tableSize && (techSets != null || assetRanges != null || fileCursor <= lastAssetOffset);
             record += ZoneAssetPool.RecordSize)
         {
             int start = fileCursor;
+            if (models != null) models.ReadFailure = null;
             int blockStart = blockCursor;
             uint type = ReadWord(zone, record);
             uint namePointer = 0;
