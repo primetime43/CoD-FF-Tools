@@ -85,21 +85,16 @@ internal static class WaWConsoleZlib
         {
             using var zlib = new ZLibStream(input, CompressionMode.Decompress, leaveOpen: true);
             var buffer = new byte[FastFileConstants.BlockSize];
-            const uint adlerBase = 65_521;
-            uint a = 1, b = 0;
+            uint checksum = 1;
             int count;
             while ((count = zlib.Read(buffer)) > 0)
             {
-                foreach (byte value in buffer.AsSpan(0, count))
-                {
-                    a = (a + value) % adlerBase;
-                    b = (b + a) % adlerBase;
-                }
+                checksum = CompressionHelper.Adler32(buffer.AsSpan(0, count), checksum);
                 output.Write(buffer, 0, count);
             }
 
             // ZLibStream can finish a read at input EOF before consuming a truncated trailer.
-            if (((b << 16) | a) != expectedAdler)
+            if (checksum != expectedAdler)
                 throw new InvalidDataException("Missing or invalid zlib checksum.");
             return 1;
         }

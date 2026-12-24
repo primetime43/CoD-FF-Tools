@@ -63,6 +63,34 @@ public class WaWAssetDependenciesTests
     }
 
     [Fact]
+    public void Validator_DoesNotDeclareAnAssetMissingWhenTheInputWalkStoppedEarly()
+    {
+        using var dir = new TempDir();
+        byte[] data = Build((CoD5AssetTypePS3.techset, Named(0xD4, ",shared")),
+            (CoD5AssetTypePS3.techset, Named(0xD4, "shared")));
+        Write(data, 0x3C, (uint)CoD5AssetTypePS3.packindex);
+        var report = WaWPs3Validator.Validate(dir.Write("partial.zone", data), completeLoadSet: true);
+        Assert.Equal(WaWValidationStatus.Incomplete, report.Status);
+        Assert.Equal(1, report.Structure!.VerifiedAssets);
+        Assert.Equal(WaWDependencyStatus.Unverified, Assert.Single(report.Dependencies).Status);
+    }
+
+    [Fact]
+    public void Validator_ExcludesProvidersWithInvalidPackedPointers()
+    {
+        using var dir = new TempDir();
+        string input = dir.Write("input.zone", Build((CoD5AssetTypePS3.techset, Named(0xD4, ",shared"))));
+        byte[] definition = Named(0xD4, "shared");
+        Write(definition, 8, 0xE0000001);
+        string provider = dir.Write("broken.zone", Build((CoD5AssetTypePS3.techset, definition)));
+        var report = WaWPs3Validator.Validate(input, [provider], completeLoadSet: true);
+        Assert.Equal(WaWValidationStatus.Incomplete, report.Status);
+        Assert.False(Assert.Single(report.Providers).StructureVerified);
+        Assert.Equal(WaWDependencyStatus.Unverified, Assert.Single(report.Dependencies).Status);
+        Assert.Contains(report.Issues, i => i.SourceFile == provider && i.ZoneOffset == 0x44);
+    }
+
+    [Fact]
     public void Validator_SizesDelayedImageReadsPerBlockEvenWhenTheTotalMatches()
     {
         byte[] image = new byte[0x34];

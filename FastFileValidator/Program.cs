@@ -1,5 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using FastFileLib;
 
 const string usage = """
@@ -44,9 +42,7 @@ for (int index = 1; index < args.Length; index++)
 var report = WaWPs3Validator.Validate(args[0], providers, expected, complete);
 if (json)
 {
-    var options = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
-    Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, report }, options));
+    Console.WriteLine(report.ToJson());
 }
 else
 {

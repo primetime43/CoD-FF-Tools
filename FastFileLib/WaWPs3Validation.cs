@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
@@ -35,6 +37,15 @@ public sealed record WaWPs3ValidationReport(string Input, WaWValidationStatus St
     public int? VerifiedFastFileBlocks { get; init; }
     public int ParsedScripts { get; init; }
     public int ProviderScripts { get; init; }
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
+
+    public string ToJson() => JsonSerializer.Serialize(new { schemaVersion = 1, report = this }, JsonOptions);
 }
 
 /// <summary>Offline structural and dependency validation for World at War PS3.</summary>
@@ -96,21 +107,25 @@ public static class WaWPs3Validator
                 }
 
                 var providerStructure = Inspect(providerZone, true, out var providerRanges);
-                bool verified = providerStructure.Issues.All(issue => issue.Severity == WaWValidationSeverity.Warning);
-                string? reason = verified ? null : providerStructure.Issues
-                    .First(issue => issue.Severity != WaWValidationSeverity.Warning).Message;
-                providerResults.Add(new(provider, verified, reason));
-                if (!verified)
-                    issues.Add(new("provider-structure", WaWValidationSeverity.Incomplete, $"{provider}: {reason}"));
-                if (verified && providerRanges != null)
+                var providerIssues = providerStructure.Issues.ToList();
+                if (providerRanges != null)
+                    CheckPointers(providerZone, providerRanges, providerStructure, providerIssues);
+                var failure = providerIssues.Where(issue => issue.Severity != WaWValidationSeverity.Warning)
+                    .MaxBy(issue => issue.Severity);
+                providerResults.Add(new(provider, failure == null, failure?.Message));
+                if (failure != null)
+                    issues.Add(new WaWValidationIssue("provider-structure", WaWValidationSeverity.Incomplete,
+                        $"{provider}: {failure.Message}", failure.ZoneOffset, failure.Pointer) { SourceFile = provider });
+                else if (providerRanges != null)
                 {
                     providerIndex.Add((provider, WaWAssetDependencies.Read(providerRanges, collectReferences: false)));
                     if (scripts.Count > 0) scripts.Add(provider, providerZone, providerRanges, provider: true);
                 }
             }
 
-            bool complete = completeLoadSet && providerResults.All(provider => provider.StructureVerified);
-            scripts.Check(complete && structure.VerifiedAssets == structure.DeclaredAssets, issues);
+            bool complete = completeLoadSet && structure.VerifiedAssets == structure.DeclaredAssets &&
+                providerResults.All(provider => provider.StructureVerified);
+            scripts.Check(complete, issues);
             foreach (var reference in external)
             {
                 string[] found = providerIndex.Where(provider => provider.Index.Defines(reference.Target))

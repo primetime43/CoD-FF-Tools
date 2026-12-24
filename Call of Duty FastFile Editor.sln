@@ -21,6 +21,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FastFileExtractor", "FastFi
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FastFileValidator", "FastFileValidator\FastFileValidator.csproj", "{F8AE2D51-8927-4B85-9FD4-8AC33AD15E13}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FastFileValidatorGUI", "FastFileValidatorGUI\FastFileValidatorGUI.csproj", "{092D8A97-F613-4720-A5E0-F3C3B7DDC427}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -139,6 +141,18 @@ Global
 		{F8AE2D51-8927-4B85-9FD4-8AC33AD15E13}.Release|x64.Build.0 = Release|Any CPU
 		{F8AE2D51-8927-4B85-9FD4-8AC33AD15E13}.Release|x86.ActiveCfg = Release|Any CPU
 		{F8AE2D51-8927-4B85-9FD4-8AC33AD15E13}.Release|x86.Build.0 = Release|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Debug|x64.Build.0 = Debug|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Debug|x86.Build.0 = Debug|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Release|Any CPU.Build.0 = Release|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Release|x64.ActiveCfg = Release|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Release|x64.Build.0 = Release|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Release|x86.ActiveCfg = Release|Any CPU
+		{092D8A97-F613-4720-A5E0-F3C3B7DDC427}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

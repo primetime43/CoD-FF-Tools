@@ -60,6 +60,9 @@ internal static class WaWPs3FastFileReader
                     previousSize = zlib.ReadAtLeast(decoded, decoded.Length, throwOnEndOfStream: false);
                     if (previousSize is 0 or > BlockSize)
                         throw new InvalidDataException("Expected between 1 byte and 64 KiB of decoded data.");
+                    uint expected = BinaryPrimitives.ReadUInt32BigEndian(packed.AsSpan(2 + length - sizeof(uint)));
+                    if (CompressionHelper.Adler32(decoded.AsSpan(0, previousSize)) != expected)
+                        throw new InvalidDataException("Missing or invalid zlib checksum.");
                 }
                 catch (InvalidDataException ex)
                 {

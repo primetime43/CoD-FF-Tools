@@ -93,6 +93,15 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true `
           -o ./publish-cli
 
+    - name: Publish FastFile Validator CLI and GUI
+      shell: pwsh
+      run: |
+        foreach ($project in 'FastFileValidator', 'FastFileValidatorGUI') {
+          dotnet publish "$project/$project.csproj" -c Release -r win-x64 --self-contained false `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish-validator
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+
     - name: Rename executables with version suffix
       shell: pwsh
       run: |
@@ -102,22 +111,23 @@ jobs:
         Move-Item "./publish-extractor/FastFileExtractor.exe" "./publish-extractor/FastFileExtractor-$s.exe"
         Move-Item "./publish-converter/FastFileConverter.exe" "./publish-converter/FastFileConverter-$s.exe"
         Move-Item "./publish-cli/ffcli.exe" "./publish-cli/ffcli-$s.exe"
+        Move-Item "./publish-validator/ffvalidate.exe" "./publish-validator/ffvalidate-$s.exe"
+        Move-Item "./publish-validator/FastFileValidatorGUI.exe" "./publish-validator/FastFileValidatorGUI-$s.exe"
 
     - name: Create All-Tools bundle zip
       shell: pwsh
       run: |
         $s = "${{ steps.get_version.outputs.suffix }}"
-        # Gather all 5 exes into one flat folder, then zip it. Compress-Archive flattens
-        # the input file list automatically (no parent-folder paths preserved), so the
-        # resulting zip is a single level deep — users get 5 exes side by side, not
-        # nested under publish/ publish-compiler/ etc.
+        # Keep all executables side by side in the zip.
         $bundle = "./All-Tools-$s.zip"
         Compress-Archive -Path `
           "./publish/Call of Duty FastFile Editor-$s.exe", `
           "./publish-compiler/FastFileCompilerGUI-$s.exe", `
           "./publish-extractor/FastFileExtractor-$s.exe", `
           "./publish-converter/FastFileConverter-$s.exe", `
-          "./publish-cli/ffcli-$s.exe" `
+          "./publish-cli/ffcli-$s.exe", `
+          "./publish-validator/ffvalidate-$s.exe", `
+          "./publish-validator/FastFileValidatorGUI-$s.exe" `
           -DestinationPath $bundle
         Write-Host "Bundle created: $bundle ($((Get-Item $bundle).Length) bytes)"
 
@@ -133,6 +143,7 @@ jobs:
         Get-ChildItem -Path ./publish-converter -Recurse
         Write-Host "CLI:"
         Get-ChildItem -Path ./publish-cli -Recurse
+        Get-ChildItem -Path ./publish-validator -Recurse
 
     - name: Create Release
       uses: softprops/action-gh-release@v1
@@ -148,6 +159,8 @@ jobs:
           ./publish-extractor/FastFileExtractor-${{ steps.get_version.outputs.suffix }}.exe
           ./publish-converter/FastFileConverter-${{ steps.get_version.outputs.suffix }}.exe
           ./publish-cli/ffcli-${{ steps.get_version.outputs.suffix }}.exe
+          ./publish-validator/ffvalidate-${{ steps.get_version.outputs.suffix }}.exe
+          ./publish-validator/FastFileValidatorGUI-${{ steps.get_version.outputs.suffix }}.exe
           ./All-Tools-${{ steps.get_version.outputs.suffix }}.zip
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

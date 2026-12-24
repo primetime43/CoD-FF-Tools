@@ -7,6 +7,27 @@ namespace FastFileLib;
 /// </summary>
 public static class CompressionHelper
 {
+    // ZLibStream can return all decoded bytes before a truncated checksum reaches EOF.
+    internal static uint Adler32(ReadOnlySpan<byte> data, uint previous = 1)
+    {
+        const uint modulus = 65_521;
+        uint a = previous & 0xFFFF, b = previous >> 16;
+        while (!data.IsEmpty)
+        {
+            // Reduce before the 32-bit sums can overflow.
+            int count = Math.Min(5552, data.Length);
+            foreach (byte value in data[..count])
+            {
+                a += value;
+                b += a;
+            }
+            a %= modulus;
+            b %= modulus;
+            data = data[count..];
+        }
+        return (b << 16) | a;
+    }
+
     /// <summary>
     /// Compresses data using zlib (deflate with zlib header).
     /// Used for zone-level raw file compression in MW2.

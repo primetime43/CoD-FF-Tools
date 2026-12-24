@@ -1,4 +1,5 @@
 using System.Text;
+using System.Buffers.Binary;
 using FastFileLib;
 using FastFileLib.Models;
 using Xunit;
@@ -13,6 +14,23 @@ namespace FastFileCLI.Tests;
 /// </summary>
 public class PatchCommandTests
 {
+    [Fact]
+    public void Validator_RejectsTruncatedChecksumEvenWithCorrectFrameLengthAndDecodedBytes()
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("test.txt", "test"));
+        string fastFile = dir.Write("valid.ff", []);
+        FastFileSaveService.Save(zone, fastFile, GameVersion.WaW, "PS3");
+        byte[] bytes = File.ReadAllBytes(fastFile);
+        ushort size = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(12));
+        int end = 14 + size;
+        BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(12), (ushort)(size - 1));
+        string broken = dir.Write("short.ff", [.. bytes[..(end - 1)], .. bytes[end..]]);
+        var report = WaWPs3Validator.Validate(broken, expectedZone: zone);
+        Assert.Equal(WaWValidationStatus.Failed, report.Status);
+        Assert.Contains(report.Issues, i => i.Code == "fastfile-container" && i.Message.Contains("block 1"));
+    }
+
     [Fact]
     public void Validator_ChecksContainerAndXFileIndependentlyOfByteComparison()
     {

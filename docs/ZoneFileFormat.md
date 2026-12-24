@@ -284,7 +284,9 @@ The editor writes the candidate to a temporary file, decompresses it, compares e
 
 #### Offline FastFile validation
 
-Open **Tools → Validate FastFile…** in the editor, or use the standalone `ffvalidate` CLI. Both run the same `FastFileLib.WaWPs3Validator` checks. The validator reads World at War PS3 FastFiles and zones, verifies the asset ranges and block 4 cursor, and checks known packed XString, technique, and shader bindings. For a recompiled FastFile, **Compare to zone…** checks its decompressed bytes against the input zone.
+Open **FastFileValidatorGUI.exe**, choose **Tools → Validate FastFile…** in the editor, or use the standalone `ffvalidate` CLI. All three run the same `FastFileLib.WaWPs3Validator` checks. The validator reads World at War PS3 FastFiles and zones, verifies the asset ranges and block 4 cursor, and checks known packed XString, technique, and shader bindings. For a recompiled FastFile, **Compare to zone…** checks its decompressed bytes against the input zone.
+
+The standalone GUI accepts one file path at startup. In either window, **Errors only** includes missing assets in a complete load set. **Script checks** shows source diagnostics. **Asset references** includes the providers of resolved assets. **Save JSON…** always exports the complete report using the CLI schema, regardless of the current filter.
 
 The unsigned PS3 container check requires `IWffu100`, big-endian version `0x183`, valid length-prefixed zlib or stored frames, and a `0x0001` end marker followed by optional zero padding. It reads frames in order and fails at the first broken frame. In the zone, `DB_AllocZoneMemoryBlocks` consumes seven block sizes from the 36-byte XFile header before the loader walks the 16-byte XAssetList. `ZoneSize + 0x24` must reach the end of the asset bodies and streamed data. Older tool-built rawfile zones that excluded the full 52-byte header produce a legacy-size warning. New WaW PS3 builds include the XAssetList in `ZoneSize`. These checks run independently of the optional zone comparison.
 
@@ -292,7 +294,7 @@ The unsigned PS3 container check requires `IWffu100`, big-endian version `0x183`
 dotnet run --project FastFileValidator -- "patch_mp.ff" --expect-zone "patch_mp.zone" --provider "common_mp.ff" --json
 ```
 
-Repeat `--provider` for each base or patch file loaded alongside the input. With a partial set, references without a matching provider are **unverified**. Set `--complete-load-set` only when the supplied files cover the intended load set. References still absent from the verified provider definitions are then **missing**. An unreadable or structurally incomplete provider cannot supply definitions or establish a complete set.
+Repeat `--provider` for each base or patch file loaded alongside the input. With a partial set, references without a matching provider are **unverified**. Set `--complete-load-set` only when the supplied files cover the intended load set. References still absent from the verified provider definitions are then **missing**. A provider must pass the same structure and known packed pointer checks as the input to supply definitions. If a provider fails these checks or the input asset walk stops early, unresolved references remain **unverified**.
 
 The JSON output is versioned under `schemaVersion` and includes `report.status`. Exit codes are `0` for passed checks, `1` for failures, `2` for command usage errors, and `3` for incomplete checks. A passing result covers only the checks listed in the report.
 

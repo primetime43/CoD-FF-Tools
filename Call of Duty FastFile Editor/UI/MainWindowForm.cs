@@ -178,7 +178,8 @@ namespace Call_of_Duty_FastFile_Editor
                 string? path = _openedFastFile is { } opened
                     ? opened.IsFromZoneFile ? opened.ZoneFilePath : opened.FfFilePath
                     : null;
-                using var dialog = new FastFileValidationForm(path);
+                using var dialog = new FastFileLib.WinForms.FastFileValidationForm(path);
+                ThemeManager.ApplyTheme(dialog);
                 dialog.ShowDialog(this);
             };
             toolsToolStripMenuItem.DropDownItems.Add(validateFastFile);

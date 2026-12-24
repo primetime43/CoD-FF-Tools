@@ -74,6 +74,15 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true `
           -o ./publish-cli
 
+    - name: Publish FastFile Validator CLI and GUI
+      shell: pwsh
+      run: |
+        foreach ($project in 'FastFileValidator', 'FastFileValidatorGUI') {
+          dotnet publish "$project/$project.csproj" -c Release -r win-x64 --self-contained false `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o ./publish-validator
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+
     - name: Rename executables with version suffix
       shell: pwsh
       run: |
@@ -83,6 +92,8 @@ jobs:
         Move-Item "./publish-extractor/FastFileExtractor.exe" "./publish-extractor/FastFileExtractor-$s.exe"
         Move-Item "./publish-converter/FastFileConverter.exe" "./publish-converter/FastFileConverter-$s.exe"
         Move-Item "./publish-cli/ffcli.exe" "./publish-cli/ffcli-$s.exe"
+        Move-Item "./publish-validator/ffvalidate.exe" "./publish-validator/ffvalidate-$s.exe"
+        Move-Item "./publish-validator/FastFileValidatorGUI.exe" "./publish-validator/FastFileValidatorGUI-$s.exe"
 
     - name: Upload Main Editor
       uses: actions/upload-artifact@v4
@@ -119,6 +130,13 @@ jobs:
         path: ./publish-cli/ffcli-${{ steps.ver.outputs.suffix }}.exe
         retention-days: 14
 
+    - name: Upload FastFile Validator CLI and GUI
+      uses: actions/upload-artifact@v4
+      with:
+        name: FastFileValidator-${{ steps.ver.outputs.suffix }}
+        path: ./publish-validator/*.exe
+        retention-days: 14
+
     - name: Upload All Tools Bundle
       uses: actions/upload-artifact@v4
       with:
@@ -129,4 +147,6 @@ jobs:
           ./publish-extractor/FastFileExtractor-${{ steps.ver.outputs.suffix }}.exe
           ./publish-converter/FastFileConverter-${{ steps.ver.outputs.suffix }}.exe
           ./publish-cli/ffcli-${{ steps.ver.outputs.suffix }}.exe
+          ./publish-validator/ffvalidate-${{ steps.ver.outputs.suffix }}.exe
+          ./publish-validator/FastFileValidatorGUI-${{ steps.ver.outputs.suffix }}.exe
         retention-days: 14

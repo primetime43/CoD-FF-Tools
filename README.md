@@ -35,8 +35,15 @@ The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing supp
 | FastFile Converter | Patch compatible same-layout zones or rebuild rawfile and localize assets for the target platform |
 | FastFile Extractor | Simple extract/repack utility for zone files |
 | FastFile CLI (`ffcli`) | Command-line tool for FastFile/zone operations |
+| FastFile Validator (`FastFileValidatorGUI` and `ffvalidate`) | Check unsigned WaW PS3 FastFiles and zones, script syntax and external references |
 
 **Choose Asset Tabs** opens with the source file. **Viewer** indicates a dedicated view or inspector, and **Asset list** shows pool entries for that type. Your selection controls the tabs, and the Asset Pool keeps all entries.
+
+### Validate FastFiles
+
+Open **FastFileValidatorGUI.exe** on Windows, browse for a saved file or drop one into the window, then select **Validate**. Dropping one file onto the executable starts the check immediately. The editor opens the same window from **Tools → Validate FastFile…**. Filter by error, script or asset reference, or save the complete JSON report.
+
+Run `dotnet run --project FastFileValidatorGUI` from source or use `dotnet run --project FastFileValidator -- patch_mp.ff --json` for the CLI. The checks run offline. See [validator coverage and limitations](docs/ZoneFileFormat.md#offline-fastfile-validation) for provider setup, exit codes and script coverage.
 
 ### Compare FastFiles
 
@@ -93,6 +100,7 @@ Grab the latest build from [Releases](https://github.com/primetime43/CoD-FF-Tool
 | FastFileConverterGUI | Platform conversion GUI |
 | FastFileExtractor | Extract/repack GUI (FF ⇄ zone) |
 | FastFileCLI | Command-line tool (`ffcli`) for FastFile/zone operations |
+| FastFileValidator / FastFileValidatorGUI | CLI and Windows entry points for the shared validator |
 | FastFileCLI.Tests | xUnit test suite for the CLI |
 
 ## Contributing

@@ -13,9 +13,6 @@
     <Compile Update="UI\FastFileComparisonForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Update="UI\FastFileValidationForm.cs">
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Update="UI\FileReportForm.cs">
       <SubType>Form</SubType>
     </Compile>
