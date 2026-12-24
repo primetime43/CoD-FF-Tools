@@ -7,6 +7,7 @@ internal readonly record struct WaWScriptCall(string? Path, string Function, int
 internal sealed class WaWScriptReader(string name, string source, int offset, string file)
 {
     private enum Kind { End, Identifier, Number, String, Symbol }
+    private enum OperandKind { Value, Writable, Call }
     private readonly record struct Token(Kind Kind, string Text, int Start);
     private sealed class ScriptError(int position, string message, bool unsupported = false) : Exception(message)
     {
@@ -19,11 +20,26 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     private string _function = "";
     private int _cursor;
     private int _depth;
-    private int _loops;
-    private int _switches;
+    private bool _hasAnimTree;
+    private ExitPaths? _breaks;
+    private ExitPaths? _continues;
+    private List<Token>? _updateReads;
+    private Token _previous;
     private readonly List<int> _lineStarts = [0];
     private int _scanned;
     private Token _token;
+
+    // Only locals assigned on every path reaching a join can be read after it.
+    private sealed class ExitPaths
+    {
+        public HashSet<string>? Assigned { get; private set; }
+
+        public void Add(HashSet<string> locals)
+        {
+            if (Assigned == null) Assigned = new(locals, locals.Comparer);
+            else Assigned.IntersectWith(locals);
+        }
+    }
 
     public string Name => name;
     public string Source => source;
@@ -61,10 +77,30 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         }
         int index = _lineStarts.BinarySearch(position);
         int line = index < 0 ? ~index : index + 1;
-        int column = position - _lineStarts[line - 1] + 1;
+        int start = _lineStarts[line - 1];
+        int column = position - start + 1;
+        // Keep reports bounded even for minified scripts. Columns and zone offsets
+        // refer to the original Latin-1 bytes. The caret uses the displayed snippet.
+        int left = Math.Max(start, position - 80);
+        int right = position;
+        while (right < source.Length && right - position < 80 && source[right] is not ('\r' or '\n')) right++;
+        var excerpt = new System.Text.StringBuilder();
+        if (left > start) excerpt.Append("…");
+        int caret = 0;
+        for (int i = left; i <= right; i++)
+        {
+            if (i == position) caret = excerpt.Length + 1;
+            if (i == right) break;
+            char ch = source[i];
+            if (ch == '\t') excerpt.Append(' ', 4 - excerpt.Length % 4);
+            else if (ch == '\0') excerpt.Append("\\0");
+            else excerpt.Append(char.IsControl(ch) ? ' ' : ch);
+        }
+        if (right < source.Length && source[right] is not ('\r' or '\n')) excerpt.Append("…");
         return new(code, incomplete ? WaWValidationSeverity.Incomplete : WaWValidationSeverity.Error,
             $"{Path.GetFileName(file)} / {name}({line},{column}) {message}", offset + position)
-            { ScriptName = name, Line = line, Column = column, SourceFile = file };
+            { ScriptName = name, Line = line, Column = column, SourceFile = file,
+                SourceLine = excerpt.ToString(), CaretColumn = caret, ScriptReason = message };
     }
 
     private void Parse()
@@ -95,6 +131,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                         throw Expected("an animation tree name");
                     Next();
                     Expect(")");
+                    _hasAnimTree = true;
                 }
                 else
                     throw new ScriptError(directive.Start, $"Unsupported directive #{directive.Text}.", true);
@@ -103,6 +140,8 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             }
 
             var function = Identifier();
+            if (IsBuiltinValue(function.Text) || IsStatementKeyword(function.Text))
+                throw new ScriptError(function.Start, $"Illegal function name '{function.Text}'.");
             if (Functions.ContainsKey(function.Text))
                 throw new ScriptError(function.Start, $"Duplicate function '{function.Text}'.");
             _function = function.Text;
@@ -114,8 +153,9 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 do
                 {
                     var parameter = Identifier();
-                    if (!_locals.Add(parameter.Text))
+                    if (_locals.Contains(parameter.Text))
                         throw new ScriptError(parameter.Start, $"Duplicate parameter '{parameter.Text}'.");
+                    Declare(parameter);
                 } while (Take(","));
                 Expect(")");
             }
@@ -124,24 +164,27 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         }
     }
 
-    private void Block()
+    private bool Block()
     {
         Expect("{");
+        bool fallsThrough = true;
         while (!Take("}"))
         {
             if (_token.Kind == Kind.End)
                 throw Expected("'}'");
-            Statement();
+            fallsThrough &= Statement();
         }
+        return fallsThrough;
     }
 
-    private void Statement()
+    private bool Statement()
     {
         Enter();
+        bool fallsThrough = true;
         switch (_token.Text)
         {
             case "{":
-                Block();
+                fallsThrough = Block();
                 break;
             case "if":
             case "while":
@@ -149,29 +192,22 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 string control = _token.Text;
                 Next();
                 Expect("(");
-                Expression();
+                bool always = Condition(control == "while");
                 Expect(")");
                 if (control == "switch")
-                {
-                    _switches++;
-                    Block();
-                    _switches--;
-                }
+                    fallsThrough = SwitchBody();
                 else if (control == "while")
-                    LoopBody();
+                    fallsThrough = LoopBody(always, []);
                 else
                 {
-                    // An assignment in the true branch cannot initialize the false branch.
-                    // After the conditional, avoid speculating about which path was taken.
                     var before = new HashSet<string>(_locals, _locals.Comparer);
-                    Statement();
-                    if (Take("else"))
-                    {
-                        var whenTrue = _locals;
-                        _locals = before;
-                        Statement();
-                        _locals.UnionWith(whenTrue);
-                    }
+                    bool thenContinues = Statement();
+                    var whenTrue = _locals;
+                    _locals = before;
+                    bool elseContinues = !Take("else") || Statement();
+                    if (!elseContinues) _locals = whenTrue;
+                    else if (thenContinues) _locals.IntersectWith(whenTrue);
+                    fallsThrough = thenContinues || elseContinues;
                 }
                 break;
             case "for":
@@ -179,39 +215,46 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 Expect("(");
                 if (_token.Text != ";") Operation();
                 Expect(";");
-                if (_token.Text != ";") Expression();
+                bool unconditional = _token.Text == ";" || Condition(loop: true);
                 Expect(";");
-                if (_token.Text != ")") Operation();
+                // The update is written before the body but runs after a normal
+                // iteration or a continue. Its writes cannot initialize the body.
+                var reads = new List<Token>();
+                if (_token.Text != ")")
+                {
+                    var beforeUpdate = new HashSet<string>(_locals, _locals.Comparer);
+                    _updateReads = reads;
+                    Operation();
+                    _updateReads = null;
+                    _locals = beforeUpdate;
+                }
                 Expect(")");
-                LoopBody();
+                fallsThrough = LoopBody(unconditional, reads);
                 break;
-            case "case" or "default" when _switches == 0:
-                throw new ScriptError(_token.Start, $"'{_token.Text}' outside a switch.");
-            case "case":
-                Next();
-                Expression();
-                Expect(":");
-                break;
-            case "default":
-                Next();
-                Expect(":");
-                break;
+            case "case" or "default":
+                throw new ScriptError(_token.Start, $"'{_token.Text}' outside a switch or nested inside another statement.");
             case "return":
                 Next();
                 if (_token.Text != ";") Expression();
                 Expect(";");
+                fallsThrough = false;
                 break;
             case "wait":
                 Next();
                 Expression();
                 Expect(";");
                 break;
-            case "break" when _loops == 0 && _switches == 0:
+            case "break" when _breaks == null:
                 throw new ScriptError(_token.Start, "'break' outside a loop or switch.");
-            case "continue" when _loops == 0:
+            case "continue" when _continues == null:
                 throw new ScriptError(_token.Start, "'continue' outside a loop.");
             case "break":
             case "continue":
+                (_token.Text == "break" ? _breaks : _continues)!.Add(_locals);
+                fallsThrough = false;
+                Next();
+                Expect(";");
+                break;
             case "waittillframeend":
                 Next();
                 Expect(";");
@@ -225,36 +268,137 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 break;
         }
         _depth--;
+        return fallsThrough;
     }
 
-    private void LoopBody()
+    private bool Condition(bool loop)
     {
-        _loops++;
-        Statement();
-        _loops--;
+        int start = _token.Start;
+        Expression();
+        if (!loop || _previous.Start != start) return false;
+        if (_previous.Text is "0" or "false")
+            throw new ScriptError(start, "Loop condition cannot be always false.");
+        return _previous.Text is "1" or "true";
+    }
+
+    private bool LoopBody(bool unconditional, List<Token> updateReads)
+    {
+        var outer = _breaks;
+        var outerContinues = _continues;
+        _breaks = new ExitPaths();
+        _continues = new ExitPaths();
+        if (!unconditional) _breaks.Add(_locals);
+        if (Statement()) _continues.Add(_locals);
+        if (_continues.Assigned != null)
+        {
+            _locals = _continues.Assigned;
+            foreach (var read in updateReads) ReadLocal(read);
+        }
+        _continues = outerContinues;
+        var exits = _breaks.Assigned;
+        _breaks = outer;
+        if (exits != null) _locals = exits;
+        return exits != null;
+    }
+
+    private bool SwitchBody()
+    {
+        Expect("{");
+        var outer = _breaks;
+        _breaks = new ExitPaths();
+        var before = _locals;
+        var labels = new HashSet<string>(StringComparer.Ordinal);
+        bool fallsThrough = false;
+        while (!Take("}"))
+        {
+            if (_token.Kind == Kind.End) throw Expected("'}'");
+            if (_token.Text is not ("case" or "default"))
+            {
+                if (labels.Count == 0) throw Expected("a case or default label");
+                fallsThrough &= Statement();
+                continue;
+            }
+
+            int start = _token.Start;
+            if (labels.Count >= 512) throw new ScriptError(start, "Switch exceeds 512 labels.");
+            string key = "default";
+            if (Take("case"))
+            {
+                start = _token.Start;
+                bool negative = Take("-");
+                if (_token.Kind == Kind.String && !negative)
+                    key = _token.Text;
+                else if (_token.Kind == Kind.Number && !_token.Text.Contains('.'))
+                {
+                    // BLUS30192 MP 0x4BD608 / SP 0x517B70 validate the biased array index.
+                    if (!int.TryParse(_token.Text, out int magnitude) || magnitude > (negative ? 0x7EA002 : 0x7FFFFF))
+                        throw new ScriptError(start, "Case index out of range. Use an integer from -8298498 to 8388607.");
+                    key = (negative ? -magnitude : magnitude).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                else
+                    throw new ScriptError(start, "Case expression must be an integer or string.");
+                Next();
+            }
+            else Next();
+            if (!labels.Add(key))
+                throw new ScriptError(start, key == "default" ? "Duplicate default label." : $"Duplicate case {key}.");
+            Expect(":");
+            // Every label can be entered directly, even when the previous case falls through.
+            _locals = new(before, before.Comparer);
+            fallsThrough = true;
+        }
+        if (!labels.Contains("default")) _breaks.Add(before);
+        if (fallsThrough) _breaks.Add(_locals);
+        var exits = _breaks.Assigned;
+        _breaks = outer;
+        if (exits != null) _locals = exits;
+        return exits != null;
     }
 
     private void Operation()
     {
-        bool called = Operand(out var local);
+        int start = _token.Start;
+        var kind = Operand(out var local);
+        bool assign = _token.Text is "=" or "+=" or "-=" or "*=" or "/=" or "%=" or "|=" or "&=" or "^=";
+        if ((assign || _token.Text is "++" or "--") && kind != OperandKind.Writable)
+            throw new ScriptError(start, "Invalid assignment target. Expected a variable, field or array element.");
         if (_token.Text != "=") ReadLocal(local);
-        if (_token.Text is "=" or "+=" or "-=" or "*=" or "/=" or "%=" or "|=" or "&=" or "^=")
+        if (assign)
         {
             Next();
             Expression();
             // The right side must see the old value, even for an implicit array creation.
-            if (local is Token variable) _locals.Add(variable.Text);
+            if (local is Token variable && !IsBuiltinValue(variable.Text)) Declare(variable);
         }
-        else if (!Take("++") && !Take("--") && !called)
+        else if (!Take("++") && !Take("--") && kind != OperandKind.Call)
             throw Expected("an assignment or function call");
+    }
+
+    private static bool IsBuiltinValue(string text) =>
+        text.ToLowerInvariant() is "self" or "level" or "game" or "anim" or "undefined" or "true" or "false";
+
+    private static bool IsStatementKeyword(string text) => text is
+        "if" or "else" or "for" or "while" or "switch" or "case" or "default" or "break" or
+        "continue" or "return" or "thread" or "wait" or "waittillframeend";
+
+    private void Declare(Token variable)
+    {
+        if (IsBuiltinValue(variable.Text) || IsStatementKeyword(variable.Text))
+            throw new ScriptError(variable.Start, $"'{variable.Text}' cannot be used as a local variable.");
+        if (_locals.Add(variable.Text) && _locals.Count > 64)
+            throw new ScriptError(variable.Start, $"Local variable limit of 64 exceeded in '{_function}'.");
     }
 
     private void ReadLocal(Token? local)
     {
-        if (local is not Token variable || _locals.Contains(variable.Text) ||
-            variable.Text.ToLowerInvariant() is "self" or "level" or "game" or "anim" or "undefined" or "true" or "false" ||
-            !_reportedLocals.Add(variable.Text))
+        if (local is not Token variable || _locals.Contains(variable.Text) || IsBuiltinValue(variable.Text))
             return;
+        if (_updateReads != null)
+        {
+            _updateReads.Add(variable);
+            return;
+        }
+        if (!_reportedLocals.Add(variable.Text)) return;
         Diagnostics.Add(Issue(variable.Start, "script-variable",
             $"Uninitialized variable '{variable.Text}' in '{_function}'."));
     }
@@ -275,29 +419,49 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         _depth--;
     }
 
-    private bool Operand(out Token? local)
+    private void ParenthesizedExpression()
+    {
+        if (_token.Text == ")") throw Expected("one expression or three vector components");
+        int? invalid = null;
+        bool constants = true;
+        Component();
+        if (Take(","))
+        {
+            Component();
+            if (!Take(",")) throw Expected("a third vector component after ','");
+            Component();
+            if (_token.Text == ",") throw new ScriptError(_token.Start, "A vector requires exactly three components.");
+            if (constants && invalid is int position)
+                throw new ScriptError(position, "A constant vector requires numeric components.");
+        }
+        Expect(")");
+
+        void Component()
+        {
+            var start = _token;
+            Expression();
+            if (_previous.Start != start.Start) constants = false;
+            else if (start.Kind == Kind.String || start.Text == "undefined") invalid ??= start.Start;
+            else if (start.Kind != Kind.Number) constants = false;
+        }
+    }
+
+    private OperandKind Operand(out Token? local)
     {
         local = null;
+        int start = _token.Start;
         while (_token.Text is "-" or "!" or "~" or "+")
             Next();
-        bool called = false;
+        bool unary = start != _token.Start;
+        var kind = OperandKind.Value;
         if (Take("("))
-        {
-            Expression();
-            if (Take(","))
-            {
-                Expression();
-                Expect(",");
-                Expression();
-            }
-            Expect(")");
-        }
+            ParenthesizedExpression();
         else if (Take("["))
         {
             if (!Take("]"))
             {
                 IndirectCall();
-                called = true;
+                kind = OperandKind.Call;
             }
         }
         else if (Take("&"))
@@ -307,8 +471,15 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         }
         else if (_token.Kind is Kind.Number or Kind.String)
             Next();
-        else if (Take("%") || Take("#"))
+        else if (_token.Text is "%" or "#")
+        {
+            if (!_hasAnimTree)
+                throw new ScriptError(_token.Start, "Animation reference requires a preceding #using_animtree directive.");
+            Next();
             Identifier();
+        }
+        else if (_token.Text == "$")
+            throw new ScriptError(_token.Start, "'$' can only be used in the script debugger.");
         else if (Take("::"))
         {
             var handle = Identifier();
@@ -320,7 +491,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             if (thread && Take("["))
             {
                 IndirectCall();
-                called = true;
+                kind = OperandKind.Call;
             }
             else
             {
@@ -328,12 +499,15 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 if (thread || _token.Text == "(")
                 {
                     Call(path, function, method: false);
-                    called = true;
+                    kind = OperandKind.Call;
                 }
                 else if (path != null)
                     Calls.Add(new(path, function.Text, function.Start, null, false));
                 else
+                {
                     local = function;
+                    if (!IsBuiltinValue(function.Text)) kind = OperandKind.Writable;
+                }
             }
         }
 
@@ -344,6 +518,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 ReadLocal(local);
                 local = null;
                 Identifier();
+                kind = OperandKind.Writable;
             }
             else if (Take("["))
             {
@@ -352,12 +527,13 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                     ReadLocal(local);
                     local = null;
                     IndirectCall();
-                    called = true;
+                    kind = OperandKind.Call;
                 }
                 else
                 {
                     Expression();
                     Expect("]");
+                    kind = OperandKind.Writable;
                 }
             }
             else if (_token.Kind == Kind.Identifier && _token.Text is not ("else" or "case" or "default"))
@@ -371,10 +547,10 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                     var (path, function) = FunctionName();
                     Call(path, function, method: true);
                 }
-                called = true;
+                kind = OperandKind.Call;
             }
             else
-                return called;
+                return unary ? OperandKind.Value : kind;
         }
     }
 
@@ -429,7 +605,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         do
         {
             if (capture && count > 0)
-                _locals.Add(Identifier().Text);
+                Declare(Identifier());
             else
                 Expression();
             if (++count > 256)
@@ -473,6 +649,28 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
 
     private void Next()
     {
+        _previous = _token;
+        ReadToken();
+        while (_token.Text == "/#")
+        {
+            int start = _token.Start;
+            ReadToken();
+            while (_token.Text != "#/")
+            {
+                if (_token.Kind == Kind.End) throw new ScriptError(start, "Missing '#/'.");
+                if (_token.Text == "/#") throw new ScriptError(_token.Start, "Developer sections cannot be nested.");
+                bool directive = _token.Text == "#";
+                ReadToken();
+                if (directive && _token.Text == "using_animtree")
+                    throw new ScriptError(_token.Start, "#using_animtree cannot appear inside a developer section.");
+            }
+            ReadToken();
+        }
+        if (_token.Text == "#/") throw new ScriptError(_token.Start, "'#/' has no matching '/#'.");
+    }
+
+    private void ReadToken()
+    {
         while (_cursor < source.Length)
         {
             int start = _cursor;
@@ -483,11 +681,10 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 while (_cursor < source.Length && Peek is not ('\r' or '\n')) _cursor++;
                 continue;
             }
-            if (ch == '/' && Peek is '*' or '#')
+            if (ch == '/' && Peek == '*')
             {
-                string close = Peek == '*' ? "*/" : "#/";
-                int end = source.IndexOf(close, _cursor + 1, StringComparison.Ordinal);
-                if (end < 0) throw new ScriptError(start, $"Missing '{close}'.");
+                int end = source.IndexOf("*/", _cursor + 1, StringComparison.Ordinal);
+                if (end < 0) throw new ScriptError(start, "Missing '*/'.");
                 _cursor = end + 2;
                 continue;
             }
@@ -522,7 +719,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             else
             {
                 kind = Kind.Symbol;
-                if (_cursor < source.Length && source.AsSpan(start, 2) is "::" or "++" or "--" or "==" or "!="
+                if (_cursor < source.Length && source.AsSpan(start, 2) is "/#" or "#/" or "::" or "++" or "--" or "==" or "!="
                     or "<=" or ">=" or "&&" or "||" or "<<" or ">>" or "+=" or "-=" or "*=" or "/=" or "%=" or "|=" or "&=" or "^=")
                     _cursor++;
             }

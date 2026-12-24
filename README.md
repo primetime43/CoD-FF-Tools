@@ -45,6 +45,8 @@ Open **FastFileValidatorGUI.exe** or choose **Tools → Validate FastFile…** i
 
 **Overview** shows errors, warnings, memory blocks checked and checks that remain incomplete. Select **All results** to see how much space each of the seven PS3 memory blocks requires and how much the zone header declares. **Save JSON…** exports the full report.
 
+Choose **Script checks** for GSC and CSC diagnostics or **Errors only** to focus on failures. Each source diagnostic shows the FastFile or zone, script path, line and column, reason, and a caret under the relevant source text. Filtering keeps the message and source together. These offline checks do not run the retail compiler.
+
 To resolve external assets and scripts, choose **Game folder…** or drop a folder into the validator. Each validation searches that folder and its subfolders for compatible WaW PS3 FastFiles. The standalone window and editor remember the same folder until you choose **Clear folder**. **All results** shows which files were used. A partial game folder is fine.
 
 Under **Show optional checks**, add companion files manually to supply missing files or pick between duplicate copies. You can also select the source zone to check a rebuilt FastFile against it. Both checks are optional.

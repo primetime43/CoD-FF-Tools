@@ -89,7 +89,7 @@ else
             Console.WriteLine($"{(provider.StructureVerified ? "Verified" : "Excluded")} · {provider.Path}");
     }
     foreach (var issue in report.Issues)
-        Console.WriteLine($"{issue.Severity} {issue.Code}{(issue.ZoneOffset is int offset ? $" at 0x{offset:X}" : "")}: {issue.Message}");
+        Console.WriteLine(issue.FormatDiagnostic());
     foreach (var dependency in report.Dependencies.Where(item => item.Status != WaWDependencyStatus.Resolved))
         Console.WriteLine($"{dependency.Status} {dependency.Reference.Target.Type} {dependency.Reference.Target.Name} " +
             $"(from {dependency.Reference.SourceName} at 0x{dependency.Reference.SourceOffset:X})");

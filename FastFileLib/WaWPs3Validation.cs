@@ -16,6 +16,20 @@ public sealed record WaWValidationIssue(string Code, WaWValidationSeverity Sever
     public string? SourceFile { get; init; }
     public int? Line { get; init; }
     public int? Column { get; init; }
+    public string? SourceLine { get; init; }
+    public int? CaretColumn { get; init; }
+    public string? ScriptReason { get; init; }
+
+    public string FormatDiagnostic()
+    {
+        string heading = $"{Severity} · {Code}";
+        string location = ZoneOffset is int offset ? $" · Zone offset 0x{offset:X}" : "";
+        if (SourceLine == null || CaretColumn is not int column || ScriptReason == null)
+            return $"{heading} · {Message}{location}";
+        string newline = Environment.NewLine;
+        return $"{heading} · {Path.GetFileName(SourceFile)} / {ScriptName}({Line},{Column}){location}{newline}" +
+            $"    {ScriptReason}{newline}    {SourceLine}{newline}    {new string(' ', column - 1)}^{newline}";
+    }
 }
 public sealed record WaWZoneValidation(uint DeclaredAssets, int VerifiedAssets, int AssetDataEnd,
     uint DeclaredBlock4, int VerifiedBlock4, bool UsesLegacyAllocation, IReadOnlyList<WaWValidationIssue> Issues)

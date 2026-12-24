@@ -80,7 +80,132 @@ public class PatchCommandTests
         Assert.Equal("bad.gsc", issue.ScriptName);
         Assert.Equal(3, issue.Line);
         Assert.Equal(7, issue.Column);
+        Assert.Equal("  x = ;", issue.SourceLine);
+        Assert.Equal(7, issue.CaretColumn);
+        Assert.Contains($"    x = ;{Environment.NewLine}          ^", issue.FormatDiagnostic());
         Assert.Equal((byte)';', File.ReadAllBytes(zone)[issue.ZoneOffset!.Value]);
+    }
+
+    [Theory]
+    [InlineData("42 = 7;", "Invalid assignment target")]
+    [InlineData("self = 7;", "Invalid assignment target")]
+    [InlineData("undefined++;", "Invalid assignment target")]
+    [InlineData("func() += 1;", "Invalid assignment target")]
+    [InlineData("-value = 1;", "Invalid assignment target")]
+    [InlineData("::callback = 1;", "Invalid assignment target")]
+    [InlineData("self waittill(\"event\", level);", "cannot be used as a local")]
+    [InlineData("x = (1, 2);", "third vector component")]
+    [InlineData("x = (1, 2, 3, 4);", "exactly three")]
+    [InlineData("x = (1, \"oops\", 3);", "numeric components")]
+    [InlineData("x = %walk;", "#using_animtree")]
+    [InlineData("tree = #animtree;", "#using_animtree")]
+    [InlineData("while (false) wait 1;", "always false")]
+    [InlineData("for (; 0; ) break;", "always false")]
+    [InlineData("switch(value) { case 02: case 2: break; }", "Duplicate case")]
+    [InlineData("switch(value) { case \"x\": case \"x\": break; }", "Duplicate case")]
+    [InlineData("switch(value) { default: default: break; }", "Duplicate default")]
+    [InlineData("switch(value) { case 1.25: break; }", "integer or string")]
+    [InlineData("switch(value) { case value: break; }", "integer or string")]
+    [InlineData("switch(value) { case 8388608: break; }", "index out of range")]
+    [InlineData("switch(value) { case -8298499: break; }", "index out of range")]
+    [InlineData("switch(value) { wait 1; }", "case or default")]
+    [InlineData("switch(value) { case 1: if (value) { case 2: break; } }", "nested inside")]
+    [InlineData("/# /# #/ #/", "cannot be nested")]
+    [InlineData("#/", "no matching")]
+    [InlineData("/# #using_animtree(\"test\"); #/", "developer section")]
+    [InlineData("x = $debug;", "script debugger")]
+    public void Validator_RejectsInvalidScriptStatements(string statement, string diagnostic)
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("test.gsc", $"main(value) {{\n{statement}\n}}"));
+        var report = WaWPs3Validator.Validate(zone);
+        var issue = Assert.Single(report.Issues, i => i.Code == "script-syntax");
+        Assert.Contains(diagnostic, issue.Message);
+        Assert.Equal(statement, issue.SourceLine);
+        Assert.Equal(2, issue.Line);
+        Assert.Equal(issue.Column, issue.CaretColumn);
+    }
+
+    [Theory]
+    [InlineData("if (flag) v = 1;")]
+    [InlineData("if (flag) v = 1; else wait 1;")]
+    [InlineData("while (flag) { v = 1; }")]
+    [InlineData("while (1) { if (flag) break; v = 1; break; }")]
+    [InlineData("for (i=0; i<2; i++) v = i;")]
+    [InlineData("switch(flag) { case 1: v = 1; break; }")]
+    [InlineData("switch(flag) { case 1: v = 1; break; default: break; }")]
+    public void Validator_RequiresAssignmentOnEveryContinuingPath(string statements)
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3",
+            ("main.csc", $"test(flag) {{\r{statements}\r\treturn v;\r}}"));
+        var issue = Assert.Single(WaWPs3Validator.Validate(zone).Issues, i => i.Code == "script-variable");
+        Assert.Equal(3, issue.Line);
+        Assert.Equal(9, issue.Column);
+        Assert.Equal(12, issue.CaretColumn);
+        Assert.Equal("    return v;", issue.SourceLine);
+        Assert.Contains("return v;", issue.FormatDiagnostic());
+        Assert.Equal((byte)'v', File.ReadAllBytes(zone)[issue.ZoneOffset!.Value]);
+    }
+
+    [Theory]
+    [InlineData("if (flag) v = 1; else v = 2;")]
+    [InlineData("if (flag) return; else v = 2;")]
+    [InlineData("if (flag) v = 1; else return;")]
+    [InlineData("while (1) { if (flag) continue; v = 2; break; }")]
+    [InlineData("for (;;) { v = 1; break; }")]
+    [InlineData("for (i = 0; i < 5; i += step) { step = 1; } v = i;")]
+    [InlineData("switch(flag) { case 8388607: case -8298498: v = 1; break; default: return; }")]
+    [InlineData("switch(flag) { case 1: switch(flag) { case 1: break; } v = 1; break; default: v = 2; }")]
+    [InlineData("v = %walk; self.anim = v; level.tree = #animtree;")]
+    [InlineData("v[0] = (1, 2, 3); v[0]++; game[\"key\"] = v[0];")]
+    [InlineData("/# bad(); text = \"#/\"; /* /# */ #/ v = 2;")]
+    public void Validator_AllowsValidAssignmentsAndIndependentScopes(string statements)
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3",
+            ("main.gsc", $"#using_animtree(\"test\"); test(flag) {{ {statements} return v; }}"));
+        Assert.Equal("script-compile-unverified", Assert.Single(WaWPs3Validator.Validate(zone).Issues).Code);
+    }
+
+    [Fact]
+    public void Validator_ChecksLocalAndSwitchCapacityAtTheBoundary()
+    {
+        using var dir = new TempDir();
+        string locals = string.Concat(Enumerable.Range(0, 64).Select(i => $"x{i} = 1;"));
+        string labels = string.Concat(Enumerable.Range(0, 512).Select(i => $"case {i}: "));
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3",
+            ("valid.gsc", $"test() {{ {locals} switch(x0) {{ {labels} break; }} }}"),
+            ("locals.gsc", $"test() {{ {locals} extra = 1; }}"),
+            ("labels.gsc", $"test() {{ switch(1) {{ {labels} default: break; }} }}"));
+        var report = WaWPs3Validator.Validate(zone);
+        Assert.Equal(1, report.ParsedScripts);
+        var issue = Assert.Single(report.Issues, i => i.ScriptName == "locals.gsc");
+        Assert.Contains("limit of 64", issue.Message);
+        Assert.Contains("extra", issue.SourceLine);
+        Assert.True(issue.SourceLine!.Length < 170);
+        Assert.Equal('e', issue.SourceLine[issue.CaretColumn!.Value - 1]);
+        Assert.Contains(report.Issues, i => i.ScriptName == "labels.gsc" && i.Message.Contains("512"));
+    }
+
+    [Fact]
+    public void Validator_ShowsTheOffendingProviderSourceAndOriginalOffsetInJson()
+    {
+        using var dir = new TempDir();
+        using var providers = new TempDir();
+        string input = WriteZone(dir, GameVersion.WaW, "PS3", ("main.gsc", "main() { helper::run(); }"));
+        string other = WriteZone(providers, GameVersion.WaW, "PS3",
+            ("helper.gsc", "run() {\r\n\twrongName();\r\n}"));
+        var report = WaWPs3Validator.Validate(input, [other]);
+        var issue = Assert.Single(report.Issues, i => i.Code == "script-function");
+        Assert.Equal(other, issue.SourceFile);
+        Assert.Equal("helper.gsc", issue.ScriptName);
+        Assert.Equal(2, issue.Line);
+        Assert.Equal(2, issue.Column);
+        Assert.Equal(5, issue.CaretColumn);
+        Assert.Equal((byte)'w', File.ReadAllBytes(other)[issue.ZoneOffset!.Value]);
+        Assert.Contains("\"sourceLine\": \"    wrongName();\"", report.ToJson());
+        Assert.Contains("\"caretColumn\": 5", report.ToJson());
     }
 
     [Theory]
@@ -88,6 +213,8 @@ public class PatchCommandTests
     [InlineData("main() {", "Expected '}'")]
     [InlineData("main() { x = \"oops; }", "Unterminated string")]
     [InlineData("main() {} MAIN() {}", "Duplicate function")]
+    [InlineData("while() {}", "Illegal function name")]
+    [InlineData("main(return) {}", "cannot be used as a local")]
     [InlineData("#include maps\\test;\n#include MAPS/test;", "Duplicate #include")]
     [InlineData("main() { /* unfinished", "Missing '*/'")]
     [InlineData("main() {}\0more() {}", "Early NUL")]

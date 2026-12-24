@@ -7,6 +7,7 @@ public sealed class FastFileValidationForm : Form
     private enum View { Overview, All, Errors, Scripts, References }
 
     private readonly ToolTip _tips = new() { AutoPopDelay = 12_000 };
+    private readonly Font _reportFont = new(FontFamily.GenericMonospace, 9f);
     private readonly TextBox _input = new()
     {
         ReadOnly = true, Dock = DockStyle.Fill, AccessibleName = "File to check",
@@ -35,6 +36,7 @@ public sealed class FastFileValidationForm : Form
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(700, 440);
         Size = new Size(940, 650);
+        _report.Font = _reportFont;
         _input.Text = string.IsNullOrWhiteSpace(input) ? "" : Path.GetFullPath(input);
         AllowDrop = true;
 
@@ -309,10 +311,7 @@ public sealed class FastFileValidationForm : Form
         void Render()
         {
             if (report == null) return;
-            string text = FormatReport(report, (View)view.SelectedIndex);
-            if (!string.IsNullOrWhiteSpace(search.Text))
-                text = string.Join(Environment.NewLine, text.Split(Environment.NewLine)
-                    .Where(line => line.Contains(search.Text, StringComparison.OrdinalIgnoreCase)));
+            string text = FormatReport(report, (View)view.SelectedIndex, search.Text);
             _report.Text = text.Length > 0 ? text : !string.IsNullOrWhiteSpace(search.Text)
                 ? "No matching results." : (View)view.SelectedIndex switch
                 {
@@ -385,7 +384,10 @@ public sealed class FastFileValidationForm : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
             _tips.Dispose();
+            _reportFont.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -421,15 +423,23 @@ public sealed class FastFileValidationForm : Form
         Title = title, Filter = "FastFiles and zones (*.ff;*.ffm;*.zone)|*.ff;*.ffm;*.zone|All files (*.*)|*.*"
     };
 
-    private static string FormatReport(WaWPs3ValidationReport result, View view)
+    private static string FormatReport(WaWPs3ValidationReport result, View view, string filter)
     {
         var output = new StringBuilder();
+        bool Matches(string text) => string.IsNullOrWhiteSpace(filter) ||
+            text.Contains(filter, StringComparison.OrdinalIgnoreCase);
         if (view == View.Overview)
             AppendOverview(output, result);
         else if (view == View.All)
             AppendSummary(output, result);
         else if (view == View.Scripts && result.Structure != null)
             AppendScripts(output, result);
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            var lines = output.ToString().Split(Environment.NewLine);
+            output.Clear();
+            foreach (var line in lines.Where(Matches)) output.AppendLine(line);
+        }
 
         foreach (var issue in result.Issues)
         {
@@ -439,8 +449,8 @@ public sealed class FastFileValidationForm : Form
             if (view == View.References || view == View.Errors && issue.Severity != WaWValidationSeverity.Error ||
                 view == View.Scripts && !issue.Code.StartsWith("script-", StringComparison.Ordinal))
                 continue;
-            output.AppendLine($"{issue.Severity} · {issue.Code} · {issue.Message}" +
-                (issue.ZoneOffset is int offset ? $" Zone offset 0x{offset:X}." : ""));
+            string diagnostic = issue.FormatDiagnostic();
+            if (Matches(diagnostic)) output.AppendLine(diagnostic);
         }
 
         if (view is not (View.Scripts or View.Overview))
@@ -453,8 +463,9 @@ public sealed class FastFileValidationForm : Form
                 var reference = dependency.Reference;
                 string providers = dependency.Providers.Count == 0 ? "" :
                     $" · {string.Join(", ", dependency.Providers.Select(Path.GetFileName))}";
-                output.AppendLine($"{dependency.Status} · {reference.Target.Type} {reference.Target.Name}" +
-                    $" · {reference.SourceName} · 0x{reference.SourceOffset:X}{providers}");
+                string row = $"{dependency.Status} · {reference.Target.Type} {reference.Target.Name}" +
+                    $" · {reference.SourceName} · 0x{reference.SourceOffset:X}{providers}";
+                if (Matches(row)) output.AppendLine(row);
             }
         }
         return output.ToString();
