@@ -171,7 +171,7 @@ internal ref partial struct WaWPs3AssetReader
                 return false;
             for (int field = pointers; field < end; field += 4)
             {
-                uint pointer = AssetPointer(field, CoD5AssetTypePS3.menu);
+                using var fixup = AssetPointer(field, CoD5AssetTypePS3.menu, out uint pointer);
                 WaWMenu? menu = null;
                 if (pointer >= Insert && (!ReserveAlias(pointer) || !Menu(out menu)))
                     return false;
@@ -241,7 +241,7 @@ internal ref partial struct WaWPs3AssetReader
             !MenuText(Word(header + 0x15C), out var leaveFocus) ||
             !MenuText(Word(header + 0x160), out var itemDvar) || !Strings(header, [0x164, 0x168]) ||
             !KeyHandlers(Word(header + 0x16C)) || !XString(Word(header + 0x170)) ||
-            !SoundPointer(AssetPointer(header + 0x178, CoD5AssetTypePS3.sound)) ||
+            !SoundPointer(header + 0x178) ||
             !ItemType(Word(header + 0x108), Word(header + 0x190), itemDvar, out var slider))
             return false;
         // The first item statement is visibleExp. The visible bit is in each client's dynamicFlags.
@@ -499,7 +499,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool EffectPointer(int field, out WaWEffectIdentity? target)
     {
-        uint pointer = AssetPointer(field, CoD5AssetTypePS3.fx);
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.fx, out uint pointer);
         target = null;
         if (pointer < Insert)
             return true;
@@ -644,8 +644,9 @@ internal ref partial struct WaWPs3AssetReader
             (Word(trail + 0x18) == 0 || Array(Word(trail + 0x14), 2, out _, out _));
     }
 
-    private bool SoundPointer(uint pointer)
+    private bool SoundPointer(int field)
     {
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.sound, out uint pointer);
         if (pointer < Insert)
             return true;
         return ReserveAlias(pointer) && Sound();
@@ -702,7 +703,7 @@ internal ref partial struct WaWPs3AssetReader
         byte type = _zone[file];
         if (type == 1)
         {
-            uint pointer = AssetPointer(file + 4, CoD5AssetTypePS3.loaded_sound);
+            using var fixup = AssetPointer(file + 4, CoD5AssetTypePS3.loaded_sound, out uint pointer);
             if (!LoadedSound(pointer, out var sound))
                 return false;
             if (_models != null)
@@ -963,7 +964,13 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool TakeBlock(int size, out int offset) => ReadBytes(size, out offset) && Allocate(size);
+    private bool TakeBlock(int size, out int offset)
+    {
+        if (!ReadBytes(size, out offset) || !Allocate(size))
+            return false;
+        Streams?.MapFields(offset, _block - size, size);
+        return true;
+    }
 
     // A non-null runtime pointer reserves memory, without consuming packed bytes.
     private void Runtime(int field, long count, long stride, int alignment = 4)
@@ -972,10 +979,14 @@ internal ref partial struct WaWPs3AssetReader
             Streams.AllocateRuntime(count, stride, alignment, field);
     }
 
-    private bool TakeBuffer(long size, int alignment, int block = 6)
+    private bool TakeBuffer(long size, int alignment, int block = 6, string? kind = null)
     {
-        Streams?.Allocate(block, size, alignment, _file);
-        return size <= int.MaxValue ? ReadBytes((int)size, out _) : FailedRead(size);
+        long? start = Streams?.Allocate(block, size, alignment, _file);
+        if (size > int.MaxValue) return FailedRead(size);
+        if (!ReadBytes((int)size, out _)) return false;
+        if (start.HasValue && kind != null)
+            Streams!.DefineData(start.Value, kind, size, block);
+        return true;
     }
 
     private bool FailedRead(long size)
@@ -1002,12 +1013,11 @@ internal ref partial struct WaWPs3AssetReader
     }
 
     private uint Word(int offset) => BinaryPrimitives.ReadUInt32BigEndian(_zone[offset..]);
-    private uint AssetPointer(int field, CoD5AssetTypePS3 type)
+    private WaWZoneStreams.AliasWrite? AssetPointer(int field, CoD5AssetTypePS3 type, out uint pointer)
     {
-        uint pointer = Word(field);
-        if (pointer is > 0 and < Insert)
-            Streams?.CheckAsset(_zone, pointer, field, _block, type);
-        return pointer;
+        pointer = Word(field);
+        return Streams?.BeginAlias(pointer, field, _block, _file, type.ToString());
     }
+
     private ushort HalfWord(int offset) => BinaryPrimitives.ReadUInt16BigEndian(_zone[offset..]);
 }

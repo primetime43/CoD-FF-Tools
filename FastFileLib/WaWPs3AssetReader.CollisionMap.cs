@@ -26,10 +26,9 @@ internal ref partial struct WaWPs3AssetReader
             return false;
 
         ulong visibilityBytes = (ulong)Word(map + 0xA4) * Word(map + 0xA8);
-        uint entitiesPointer = AssetPointer(map + 0xB4, CoD5AssetTypePS3.map_ents);
         if ((Word(map + 0xAC) != 0 &&
             (visibilityBytes > uint.MaxValue || !WorldArray(map + 0xAC, (uint)visibilityBytes, 1, 1))) ||
-            !MapEntitiesPointer(entitiesPointer, out var mapEntities) ||
+            !MapEntitiesAt(map + 0xB4, out uint entitiesPointer, out var mapEntities) ||
             !CollisionBoxBrush(Word(map + 0xB8)) ||
             !CollisionDynamicEntities(map + 0x110, HalfWord(map + 0x106)) ||
             !CollisionDynamicEntities(map + 0x114, HalfWord(map + 0x108)) ||
@@ -158,6 +157,12 @@ internal ref partial struct WaWPs3AssetReader
     private bool CollisionBrushSide(uint pointer) => pointer < Insert ||
         (pointer == Inline && Array(1, 0x0C, out int side, out _) && PackedOrArray(side, 1, 0x14, 4));
 
+    private bool MapEntitiesAt(int field, out uint pointer, out WaWMapEntities? entities)
+    {
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.map_ents, out pointer);
+        return MapEntitiesPointer(pointer, out entities);
+    }
+
     private bool MapEntitiesPointer(uint pointer, out WaWMapEntities? entities)
     {
         entities = null;
@@ -199,7 +204,7 @@ internal ref partial struct WaWPs3AssetReader
         {
             if (!ModelPointer(entity + 0x20) || !EffectPointer(entity + 0x28) ||
                 !CollisionModelPieces(Word(entity + 0x2C)) ||
-                !PhysicsPresetPointer(AssetPointer(entity + 0x30, CoD5AssetTypePS3.physpreset)))
+                !PhysicsPresetPointer(entity + 0x30))
                 return false;
         }
         return true;

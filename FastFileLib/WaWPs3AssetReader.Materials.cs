@@ -10,7 +10,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool MaterialPointer(int field, out WaWModelMaterial binding)
     {
-        uint pointer = AssetPointer(field, CoD5AssetTypePS3.material);
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.material, out uint pointer);
         binding = new WaWModelMaterial(pointer, null);
         if (pointer < Insert)
         {
@@ -48,9 +48,8 @@ internal ref partial struct WaWPs3AssetReader
 
         uint namePointer = Word(header);
         Runtime(header + 0xB8, 1, 0x66, 2);
-        uint techniqueSetPointer = AssetPointer(header + 0xBC, CoD5AssetTypePS3.techset);
         if (!AssetName(CoD5AssetTypePS3.material, namePointer) ||
-            !MaterialTechSet(techniqueSetPointer, out var techniqueSet) ||
+            !MaterialTechSet(header + 0xBC, out uint techniqueSetPointer, out var techniqueSet) ||
             !MaterialTextures(header, out var textures, out var colorImage, out var previewImage) ||
             !MaterialConstants(header, out var constants) ||
             !MaterialStates(header, out var states))
@@ -68,6 +67,16 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
+    private bool SharedMaterialTable<T>(int field, int count, int stride, int alignment, string kind,
+        IReadOnlyDictionary<uint, IReadOnlyList<T>>? tables)
+    {
+        uint pointer = Word(field);
+        if (pointer is > 0 and < Insert)
+            Streams?.CheckData(pointer, field, _block, kind, count * stride, alignment,
+                tables != null && tables.TryGetValue(pointer, out var entries) && count <= entries.Count);
+        return pointer != Insert;
+    }
+
     private bool MaterialTextures(int header, out WaWMaterialTable<WaWMaterialTexture> table,
         out WaWModelImage? colorImage, out WaWModelImage? previewImage)
     {
@@ -77,7 +86,7 @@ internal ref partial struct WaWPs3AssetReader
         table = new(pointer, count, []);
         const int size = 0x10;
         if (pointer != Inline)
-            return PackedOrArray(header + 0xC0, (uint)count, size, 4);
+            return SharedMaterialTable(header + 0xC0, count, size, 4, "material textures", _models?.MaterialTextures);
 
         int blockStart = (_block + 3) & ~3;
         if (!Array((uint)count, size, out int start, out int end))
@@ -131,7 +140,7 @@ internal ref partial struct WaWPs3AssetReader
         table = new(pointer, count, []);
         const int size = 0x20;
         if (pointer != Inline)
-            return PackedOrArray(header + 0xC4, (uint)count, size, 16);
+            return SharedMaterialTable(header + 0xC4, count, size, 16, "material constants", _models?.MaterialConstants);
 
         int blockStart = (_block + 15) & ~15;
         if (!Array((uint)count, size, out int start, out int end, 16))
@@ -157,7 +166,7 @@ internal ref partial struct WaWPs3AssetReader
         int count = _zone[header + 0x4D];
         table = new(pointer, count, []);
         if (pointer != Inline)
-            return PackedOrArray(header + 0xC8, (uint)count, sizeof(uint), 4);
+            return SharedMaterialTable(header + 0xC8, count, sizeof(uint), 4, "material states", _models?.MaterialStates);
 
         int blockStart = (_block + 3) & ~3;
         if (!Array((uint)count, sizeof(uint), out int start, out int end))
@@ -166,6 +175,7 @@ internal ref partial struct WaWPs3AssetReader
         for (int field = start; field < end; field += sizeof(uint))
         {
             uint state = Word(field);
+            using var fixup = Streams?.BeginAlias(state, field, _block, _file, "material state");
             WaWMaterialStateWords? words = null;
             if (state >= Insert)
             {
@@ -177,8 +187,6 @@ internal ref partial struct WaWPs3AssetReader
                 if (state == Insert && _models != null)
                     _models.MaterialStateAliases[WaWModelReadContext.Block4Pointer(aliasOffset)] = words.Value;
             }
-            else if (state != 0)
-                Streams?.CheckRange(state, field, _block, sizeof(uint), 4);
             if (entries != null)
                 entries[(field - start) / sizeof(uint)] = new WaWMaterialState(state, words);
         }
@@ -190,8 +198,9 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool MaterialTechSet(uint pointer, out WaWTechSet? set)
+    private bool MaterialTechSet(int field, out uint pointer, out WaWTechSet? set)
     {
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.techset, out pointer);
         set = null;
         if (pointer < Insert)
             return true;

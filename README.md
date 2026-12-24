@@ -43,7 +43,7 @@ The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing supp
 
 Open **FastFileValidatorGUI.exe** or choose **Tools → Validate FastFile…** in the editor. Select one saved WaW PS3 FastFile or zone and click **Validate**. The editor preselects the open file. Dropping a file onto the standalone executable starts the check immediately.
 
-**Overview** shows errors, warnings, memory blocks checked and checks that remain incomplete. Select **All results** to see how much space each of the seven PS3 memory blocks requires and how much the zone header declares. **Save JSON…** exports the full report.
+**Overview** shows errors, warnings, memory blocks checked and checks that remain incomplete. Select **All results** to see how much space each of the seven PS3 memory blocks requires and how much the zone header declares. It also shows how many pointers resolved to earlier asset records, nested definitions and shared data buffers. **Save JSON…** exports the full report.
 
 Choose **Script checks** for GSC and CSC diagnostics or **Errors only** to focus on failures. Each source diagnostic shows the FastFile or zone, script path, line and column, reason, and a caret under the relevant source text. Filtering keeps the message and source together. These offline checks do not run the retail compiler.
 

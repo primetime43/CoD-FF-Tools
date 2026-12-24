@@ -76,7 +76,7 @@ public static class WaWTechSetReader
                 if (pointer == InlineAssetWithAlias)
                     return false;
                 if (pointer != 0)
-                    streams?.CheckRange(pointer, slotField, blockCursor, TechniqueSize, 4);
+                    streams?.CheckData(pointer, slotField, blockCursor, "technique", TechniqueSize);
                 techniques[slot] = new WaWTechnique(pointer, null, 0, [], -1, -1, -1);
                 continue;
             }
@@ -95,6 +95,7 @@ public static class WaWTechSetReader
             blockCursor = techniqueBlockOffset + TechniqueSize + passBytes;
             var passes = new WaWTechSetPass[passCount];
 
+            streams?.MapFields(passStart, techniqueBlockOffset + TechniqueSize, passBytes);
             // The entire pass array is serialized before the inline payloads of its passes.
             for (int pass = passStart; pass < passStart + passBytes; pass += PassSize)
             {
@@ -107,10 +108,11 @@ public static class WaWTechSetReader
                     if (cursor > zone.Length - declarationSize)
                         return false;
                     cursor += declarationSize;
+                    streams?.DefineData(Align4(blockCursor), "vertex declaration", declarationSize);
                     blockCursor = Align4(blockCursor) + declarationSize;
                 }
                 else if (declaration != 0)
-                    streams?.CheckRange(declaration, pass, blockCursor, declarationSize, 4);
+                    streams?.CheckData(declaration, pass, blockCursor, "vertex declaration", declarationSize);
 
                 uint vertexShader = ReadWord(zone, pass + 4);
                 uint pixelShader = ReadWord(zone, pass + 8);
@@ -147,17 +149,20 @@ public static class WaWTechSetReader
                         {
                             if (value == InlineAssetWithAlias)
                                 return false;
+                            const int literalSize = 4 * sizeof(float);
                             if (value == Inline)
                             {
-                                const int literalSize = 4 * sizeof(float);
                                 if (literalSize > zone.Length - cursor)
                                     return false;
                                 literalOffset = cursor;
                                 literal = new Vector4(ReadFloat(zone, cursor), ReadFloat(zone, cursor + 4),
                                     ReadFloat(zone, cursor + 8), ReadFloat(zone, cursor + 12));
                                 cursor += literalSize;
+                                streams?.DefineData(Align4(blockCursor), "shader literal", literalSize);
                                 blockCursor = Align4(blockCursor) + literalSize;
                             }
+                            else if (value != 0)
+                                streams?.CheckData(value, arg + 4, blockCursor, "shader literal", literalSize);
                         }
                         arguments[(arg - argumentStart) / 8] = new WaWShaderArgument(arg, type, destination, value,
                             literalOffset, literal);
@@ -179,6 +184,7 @@ public static class WaWTechSetReader
 
             if (!TryReadString(zone, ReadWord(zone, start), ref cursor, ref blockCursor, out var techniqueName))
                 return false;
+            streams?.DefineData(techniqueBlockOffset, "technique", TechniqueSize);
             techniques[slot] = new WaWTechnique(pointer, techniqueName, flags, passes, start, cursor, techniqueBlockOffset);
         }
 
@@ -198,12 +204,11 @@ public static class WaWTechSetReader
         ref List<WaWTechSetStringReference>? packedShaderNames, WaWZoneStreams? streams, out WaWShaderProgram? shader)
     {
         shader = null;
+        bool vertex = headerSize == 0x0C;
+        using var shaderFixup = streams?.BeginAlias(pointer, field, blockCursor, cursor,
+            vertex ? "vertexshader" : "pixelshader");
         if (pointer < InlineAssetWithAlias)
-        {
-            if (pointer != 0)
-                streams?.CheckRange(pointer, field, blockCursor, sizeof(uint), 4);
             return true;
-        }
         if (headerSize > zone.Length - cursor)
             return false;
         using var frame = streams?.PushTemporary();
@@ -223,6 +228,8 @@ public static class WaWTechSetReader
             (shaderNames ??= []).Add(inlineName);
         else if (name != 0)
             (packedShaderNames ??= []).Add(new WaWTechSetStringReference(name, nameField));
+        using var programFixup = streams?.BeginAlias(program, nameField + 4, blockCursor, cursor,
+            vertex ? "vertex microcode" : "pixel microcode", size: programSize);
         uint? programAlias = ReserveAlias(program, ref blockCursor);
         int? programOffset = null;
         if (program >= InlineAssetWithAlias)

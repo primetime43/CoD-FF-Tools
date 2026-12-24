@@ -329,6 +329,187 @@ public class WaWAssetDependenciesTests
         Assert.Equal(invalid, issue.Pointer);
     }
 
+    [Theory]
+    [InlineData(0x80000011u, "asset-alias")] // In the first material's name
+    [InlineData(0x80000019u, "asset-alias")] // In the inline TechSet's name
+    [InlineData(0x80000016u, "pointer-layout")]
+    [InlineData(0x80000041u, "pointer-before-allocation")]
+    [InlineData(0x80000005u, "asset-alias")] // Earlier material, wrong type
+    [InlineData(0x8000000Du, "asset-alias")] // Current record
+    public void Validator_CatchesCorruptionInsideRecompressedFastFile(uint badPointer, string diagnostic)
+    {
+        using var dir = new TempDir();
+        byte[] first = Named(0xD0, "a");
+        Write(first, 0xBC, 0xFFFFFFFE);
+        byte[] second = Named(0xD0, "b");
+        // Block 4 starts with two records, "a" and padding, then the insertion slot.
+        Write(second, 0xBC, 0x80000015);
+        byte[] original = Build((CoD5AssetTypePS3.material, [.. first, .. Named(0xD4, "shared")]),
+            (CoD5AssetTypePS3.material, second));
+        int field = original.Length - second.Length + 0xBC;
+        var valid = CompressAndCheck("valid", original);
+        Assert.Equal(WaWValidationStatus.Passed, valid.Status);
+        Assert.Equal(1, valid.Structure!.VerifiedNestedAliases);
+        Assert.Equal(1, valid.VerifiedPackedPointers);
+
+        byte[] damaged = [.. original];
+        Write(damaged, field, badPointer);
+        var result = CompressAndCheck("damaged", damaged);
+        Assert.Equal(WaWValidationStatus.Failed, result.Status);
+        Assert.Equal(0, result.VerifiedPackedPointers);
+        var issue = Assert.Single(result.Issues);
+        Assert.Equal(diagnostic, issue.Code);
+        Assert.Equal(field, issue.ZoneOffset);
+        Assert.Equal(badPointer, issue.Pointer);
+        Assert.Equal(issue, Assert.Single(WaWPs3Validator.VerifyStructure(damaged).Issues));
+
+        WaWPs3ValidationReport CompressAndCheck(string name, byte[] zone)
+        {
+            string source = dir.Write(name + ".zone", zone);
+            string output = Path.Combine(dir.Path, name + ".ff");
+            FastFileSaveService.Save(source, output, GameVersion.WaW, "PS3");
+            var report = WaWPs3Validator.Validate(output);
+            Assert.True(report.VerifiedFastFileBlocks > 0);
+            return report;
+        }
+    }
+
+    [Fact]
+    public void Validator_DistinguishesMaterialStateSlotsFromTechSetInsertions()
+    {
+        byte[] material = Named(0xD0, "mat");
+        Write(material, 0xBC, 0xFFFFFFFE);
+        material[0x4D] = 3;
+        Write(material, 0xC8, uint.MaxValue);
+        // Table at 0, name at 8, TechSet slot at 12, TechSet name at 16, states at 20.
+        byte[] states = new byte[12 + 8];
+        Write(states, 0, 0xFFFFFFFE);
+        Write(states, 4, 0x80000021); // Inserted state at 32
+        Write(states, 8, 0x80000019); // Previous state field at 24
+        byte[] zone = Build((CoD5AssetTypePS3.material, [.. material, .. Named(0xD4, "set"), .. states]));
+        var valid = WaWPs3Validator.VerifyStructure(zone);
+        Assert.Empty(valid.Issues);
+        Assert.Equal(2, valid.VerifiedNestedAliases);
+
+        int field = zone.Length - states.Length + 8;
+        Write(zone, field, 0x8000000D);
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(zone).Issues);
+        Assert.Contains("expects material state", issue.Message);
+        Assert.Contains("type techset", issue.Message);
+        Assert.Equal(field, issue.ZoneOffset);
+    }
+
+    [Theory]
+    [InlineData(0x8000000Du)] // Direct technique address
+    [InlineData(0x8000001Du)] // Pixel shader
+    [InlineData(0x80000031u)] // Self
+    [InlineData(0x80000049u)] // Later pass in the same allocated array
+    [InlineData(0x80000061u)] // Shader microcode
+    public void Validator_ResolvesPassChainsOnlyThroughPreviouslyLoadedShaderSlots(uint invalid)
+    {
+        byte[] set = Named(0xD4, "set");
+        Write(set, 8, uint.MaxValue);
+        Write(set, 12, 0x8000000D); // Direct reference to the first technique
+        byte[] technique = new byte[8 + 3 * 0x18];
+        technique[7] = 3;
+        // Passes start at block offsets 20, 44 and 68. Insertions follow at 92 and 96.
+        Write(technique, 8 + 4, 0xFFFFFFFE);
+        Write(technique, 8 + 8, uint.MaxValue);
+        Write(technique, 8 + 0x18 + 4, 0x8000005D);
+        Write(technique, 8 + 0x18 + 8, 0x8000001D);
+        Write(technique, 8 + 0x30 + 4, 0x80000031);
+        byte[] shaders = new byte[0x0C + 4 + 0x14];
+        Write(shaders, 4, 0xFFFFFFFE);
+        Write(shaders, 8, 4);
+        byte[] zone = Build((CoD5AssetTypePS3.techset, [.. set, .. technique, .. shaders]));
+        var valid = WaWPs3Validator.VerifyStructure(zone);
+        Assert.Empty(valid.Issues);
+        Assert.Equal(1, valid.VerifiedDirectPointers);
+        Assert.Equal(3, valid.VerifiedNestedAliases);
+
+        int field = 0x3C + set.Length + 8 + 0x18 + 4;
+        Write(zone, field, invalid);
+        var result = WaWPs3Validator.VerifyStructure(zone);
+        Assert.Equal(1, result.VerifiedNestedAliases);
+        Assert.Contains(result.Issues, i => i.ZoneOffset == field && i.Code == "asset-alias");
+        Assert.Contains(result.Issues, i => i.ZoneOffset == field + 0x18 && i.Code == "asset-alias");
+    }
+
+    [Fact]
+    public void Validator_RejectsWrongMicrocodeSizeAndDirectPointersIntoSlots()
+    {
+        byte[] set = Named(0xD4, "set");
+        Write(set, 8, uint.MaxValue);
+        Write(set, 12, 0x8000000D);
+        byte[] technique = new byte[8 + 2 * 0x18];
+        technique[7] = 2;
+        Write(technique, 8 + 4, uint.MaxValue);
+        Write(technique, 8 + 0x18 + 4, uint.MaxValue);
+        byte[] shaders = new byte[0x0C + 4 + 0x0C];
+        Write(shaders, 4, 0xFFFFFFFE);
+        Write(shaders, 8, 4);
+        Write(shaders, 16 + 4, 0x80000045); // Insertion after pass array at 68
+        Write(shaders, 16 + 8, 4);
+        byte[] zone = Build((CoD5AssetTypePS3.techset, [.. set, .. technique, .. shaders]));
+        var valid = WaWPs3Validator.VerifyStructure(zone);
+        Assert.Empty(valid.Issues);
+        Assert.Equal(1, valid.VerifiedNestedAliases);
+        Write(zone, zone.Length - 4, 8);
+        var wrongSize = Assert.Single(WaWPs3Validator.VerifyStructure(zone).Issues);
+        Assert.Equal(zone.Length - 8, wrongSize.ZoneOffset);
+        Assert.Contains("requests 8 bytes", wrongSize.Message);
+        Write(zone, zone.Length - 4, 4);
+        Write(zone, 0x3C + 12, 0x80000019);
+        Assert.Equal("pointer-target", Assert.Single(WaWPs3Validator.VerifyStructure(zone).Issues).Code);
+    }
+
+    [Fact]
+    public void Validator_ChecksStreamedModelVerticesAgainstTheirOwnBlockSixBuffer()
+    {
+        byte[] model = Named(0xD4, "model");
+        model[6] = 3;
+        Write(model, 0x20, uint.MaxValue);
+        byte[] surfaces = new byte[3 * 0x50];
+        for (int i = 0; i < surfaces.Length; i += 0x50)
+        {
+            surfaces[i + 3] = 1;
+            Write(surfaces, i + 0x24, i == 0xA0 ? 0xC0000001 : uint.MaxValue);
+            Write(surfaces, i + 0x30, 1);
+        }
+        byte[] zone = Build((CoD5AssetTypePS3.xmodel, [.. model, .. surfaces, .. new byte[32]]));
+        Write(zone, 0x20, 32);
+        var valid = WaWPs3Validator.VerifyStructure(zone);
+        Assert.Empty(valid.Issues);
+        Assert.Equal(1, valid.VerifiedDirectPointers);
+        // The enlarged read fits block 6, but would spill into the next buffer.
+        int third = 0x3C + model.Length + 0xA0;
+        zone[third + 3] = 2;
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(zone).Issues);
+        Assert.Equal("pointer-target", issue.Code);
+        Assert.Equal(third + 0x24, issue.ZoneOffset);
+        Assert.Contains("block 6", issue.Message);
+    }
+
+    [Fact]
+    public void Validator_RejectsMaterialTableThatExtendsIntoLaterData()
+    {
+        byte[] first = Named(0xD0, "mat");
+        first[0x4D] = 1;
+        Write(first, 0xC8, uint.MaxValue);
+        byte[] second = Named(0xD0, "next");
+        second[0x4D] = 1;
+        Write(second, 0xC8, 0x80000015);
+        byte[] zone = Build((CoD5AssetTypePS3.material, [.. first, 0, 0, 0, 0]),
+            (CoD5AssetTypePS3.material, second));
+        var valid = WaWPs3Validator.VerifyStructure(zone);
+        Assert.Empty(valid.Issues);
+        Assert.Equal(1, valid.VerifiedDirectPointers);
+        zone[zone.Length - second.Length + 0x4D] = 2;
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(zone).Issues);
+        Assert.Equal("pointer-target", issue.Code);
+        Assert.Equal(zone.Length - second.Length + 0xC8, issue.ZoneOffset);
+    }
+
     [Fact]
     public void Validator_RejectsWrongTypeEvenWhenAliasIsInAnEarlierSlot()
     {

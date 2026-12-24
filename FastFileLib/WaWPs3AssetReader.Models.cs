@@ -8,7 +8,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool ModelPointer(int field, out WaWModel? model)
     {
-        uint pointer = AssetPointer(field, CoD5AssetTypePS3.xmodel);
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.xmodel, out uint pointer);
         model = null;
         if (pointer < Insert)
         {
@@ -101,9 +101,9 @@ internal ref partial struct WaWPs3AssetReader
         }
         return (Word(model + 0x88) == 0 || Array(Word(model + 0x8C), 0x24, out _, out _)) &&
             (Word(model + 0x94) == 0 || Array(bones, 0x28, out _, out _)) &&
-            PhysicsPresetPointer(AssetPointer(model + 0xC4, CoD5AssetTypePS3.physpreset)) &&
+            PhysicsPresetPointer(model + 0xC4) &&
             PackedOrGeometry(model + 0xC8) && PackedOrGeometry(model + 0xCC) &&
-            PhysicsConstraintsPointer(AssetPointer(model + 0xD0, CoD5AssetTypePS3.physconstraints));
+            PhysicsConstraintsPointer(model + 0xD0);
     }
 
     private bool ModelArray(int field, uint count, int stride, int alignment, WaWModelBufferKind kind, out int offset)
@@ -112,10 +112,11 @@ internal ref partial struct WaWPs3AssetReader
         uint pointer = Word(field);
         if (pointer != Inline)
         {
-            if (pointer is > 0 and < Insert)
-                Streams?.CheckRange(pointer, field, _block, (long)count * stride, alignment);
-            if (_models != null)
+            if (_models != null && pointer is > 0 and < Insert)
+            {
                 offset = _models.Resolve(kind, pointer, (int)count);
+                Streams?.CheckData(pointer, field, _block, kind.ToString(), (long)count * stride, alignment, offset >= 0);
+            }
             return pointer != Insert;
         }
 
@@ -139,23 +140,23 @@ internal ref partial struct WaWPs3AssetReader
 
         uint secondaryVertices = Word(surface + 0x24);
         int secondaryOffset = -1;
-        if (secondaryVertices == Inline)
+        if (_zone[surface + 1] == 0 && Word(surface + 0x30) == 1)
         {
-            // The streamed vertex buffer consumes file bytes in block 6.
-            bool streamed = _zone[surface + 1] == 0 && Word(surface + 0x30) == 1;
-            secondaryOffset = _file;
-            if (!(streamed ? TakeBuffer(vertices * 0x10, 16) : ModelArray(surface + 0x24, vertices, 0x10, 16,
-                WaWModelBufferKind.SecondaryVertices, out secondaryOffset)))
+            const string kind = "secondary vertices";
+            int bytes = (int)vertices * 0x10;
+            if (secondaryVertices == Inline)
+            {
+                secondaryOffset = _file;
+                if (!TakeBuffer(bytes, 16, kind: kind))
+                    return false;
+            }
+            else if (secondaryVertices == Insert)
                 return false;
+            else if (secondaryVertices != 0)
+                Streams?.CheckData(secondaryVertices, surface + 0x24, _block, kind, bytes, 16, block: 6);
         }
-        else if (secondaryVertices == Insert)
-        {
+        else if (!ModelArray(surface + 0x24, vertices, 0x10, 16, WaWModelBufferKind.SecondaryVertices, out secondaryOffset))
             return false;
-        }
-        else if (_models != null)
-        {
-            secondaryOffset = _models.Resolve(WaWModelBufferKind.SecondaryVertices, secondaryVertices, (int)vertices);
-        }
 
         const int rigidListSize = 0x0C;
         uint rigidPointer = Word(surface + 0x34);
@@ -180,9 +181,10 @@ internal ref partial struct WaWPs3AssetReader
         }
         else if (rigidPointer != 0 && _models != null)
         {
-            Streams?.CheckRange(rigidPointer, surface + 0x34, _block, (long)rigidCount * rigidListSize, 4);
             if (rigidCount <= int.MaxValue)
                 rigidOffset = _models.Resolve(WaWModelBufferKind.Rigid, rigidPointer, (int)rigidCount);
+            Streams?.CheckData(rigidPointer, surface + 0x34, _block, "rigid vertices",
+                (long)rigidCount * rigidListSize, 4, rigidOffset >= 0);
         }
 
         uint triangles = HalfWord(surface + 4);
@@ -200,8 +202,11 @@ internal ref partial struct WaWPs3AssetReader
         (Word(tree + 0x1C) == 0 || Array(Word(tree + 0x18), 0x10, out _, out _, 16)) &&
         (Word(tree + 0x24) == 0 || Array(Word(tree + 0x20), 2, out _, out _, 2));
 
-    private bool PhysicsPresetPointer(uint pointer) =>
-        pointer < Insert || (ReserveAlias(pointer) && PhysicsPreset());
+    private bool PhysicsPresetPointer(int field)
+    {
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.physpreset, out uint pointer);
+        return pointer < Insert || ReserveAlias(pointer) && PhysicsPreset();
+    }
 
     private bool PhysicsPreset()
     {
@@ -223,8 +228,11 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool PhysicsConstraintsPointer(uint pointer) =>
-        pointer < Insert || (ReserveAlias(pointer) && PhysicsConstraints());
+    private bool PhysicsConstraintsPointer(int field)
+    {
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.physconstraints, out uint pointer);
+        return pointer < Insert || ReserveAlias(pointer) && PhysicsConstraints();
+    }
 
     private bool PhysicsConstraints()
     {
@@ -335,7 +343,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool ImagePointer(int field, out WaWModelImage? image)
     {
-        uint pointer = AssetPointer(field, CoD5AssetTypePS3.image);
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.image, out uint pointer);
         image = null;
         if (pointer < Insert)
         {

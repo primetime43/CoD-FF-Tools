@@ -218,7 +218,7 @@ public sealed class WaWStringReferences
         int tableSize = (int)ReadWord(zone, countOffset) * ZoneAssetPool.RecordSize;
         uint blockSize = useFullBlockLimit ? BlockOffsetMask + 1 : ReadWord(zone, FastFileConstants.BlockSizeLargeOffset);
         int blockCursor = Align4(assetTableStart - headerSize) + tableSize;
-        streams?.SetAssetTable(assetTableStart, blockCursor - tableSize, tableSize);
+        streams?.SetAssetTable(blockCursor - tableSize, tableSize);
         if (blockCursor > blockSize || blockSize > BlockOffsetMask + 1)
             return strings;
 
@@ -467,6 +467,7 @@ public sealed class WaWStringReferences
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }
+            streams?.CompleteAsset(start);
             verifiedAssetCount++;
             verifiedEndOffset = fileCursor;
             verifiedEndBlockOffset = blockCursor;

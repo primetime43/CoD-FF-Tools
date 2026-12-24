@@ -68,7 +68,7 @@ else
             Console.WriteLine($"Block {block.Index} · {block.Purpose} · 0x{block.RequiredBytes:X} required / 0x{block.DeclaredBytes:X} declared" +
                 (block.Complete ? "" : " · partial read"));
         Console.WriteLine($"Verified packed pointers: {report.VerifiedPackedPointers}");
-        Console.WriteLine($"Of these, asset table aliases: {structure.VerifiedAssetAliases:N0}");
+        Console.WriteLine($"Asset table aliases: {structure.VerifiedAssetAliases:N0} · Nested aliases: {structure.VerifiedNestedAliases:N0} · Direct data pointers: {structure.VerifiedDirectPointers:N0}");
         Console.WriteLine($"Script sources parsed: {report.ParsedScripts}/{report.ScriptAssets} · Provider scripts visited: {report.ProviderScripts}");
         if (report.ScriptLinks is { } links)
         {

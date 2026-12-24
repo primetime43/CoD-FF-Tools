@@ -14,7 +14,7 @@ internal ref partial struct WaWPs3AssetReader
 
         uint outdoorLight = Word(world + 0xE8);
         if (outdoorLight == Inline && (!Array(1, 0x40, out int outdoor, out _) ||
-            !WorldLightPointer(AssetPointer(outdoor + 0x3C, CoD5AssetTypePS3.lightdef))))
+            !WorldLightPointer(outdoor + 0x3C)))
             return false;
 
         // The header interleaves serialized arrays with runtime-only visibility buffers.
@@ -284,6 +284,9 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool WorldLightPointer(uint pointer) =>
-        pointer < Insert || ReserveAlias(pointer) && LightDefinition();
+    private bool WorldLightPointer(int field)
+    {
+        using var fixup = AssetPointer(field, CoD5AssetTypePS3.lightdef, out uint pointer);
+        return pointer < Insert || ReserveAlias(pointer) && LightDefinition();
+    }
 }

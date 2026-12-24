@@ -44,7 +44,7 @@ internal ref partial struct WaWPs3AssetReader
                 return false;
 
         if (!MenuText(Word(piece + 0xC8), out var name) ||
-            !PhysicsConstraintsPointer(AssetPointer(piece + 0xE0, CoD5AssetTypePS3.physconstraints)) ||
+            !PhysicsConstraintsPointer(piece + 0xE0) ||
             !SoundAliasPointer(Word(piece + 0xE8)) ||
             !EffectPointer(piece + 0xEC) ||
             !SoundAliasPointer(Word(piece + 0xF0)))

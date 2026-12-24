@@ -15,46 +15,113 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
     private bool _invalidRuntimeSize;
     private int _record;
     private CoD5AssetTypePS3 _type;
-    private int _tableFile, _tableStart, _tableEnd;
-    public int CheckedPointers { get; private set; }
+    private int _tableStart, _tableEnd;
+    private readonly Dictionary<int, Definition> _slots = [];
+    private readonly Dictionary<(int Block, long Offset), (string Kind, long Bytes)> _direct = [];
+    private readonly List<(int File, int End, int Block)> _ranges = [];
+    public int CheckedDirectPointers { get; private set; }
+    public int CheckedTableAliases { get; private set; }
+    public int CheckedNestedAliases { get; private set; }
 
-    public void SetAssetTable(int fileOffset, int blockOffset, int bytes)
+    public void SetAssetTable(int blockOffset, int bytes)
     {
-        _tableFile = fileOffset;
         _tableStart = blockOffset;
         _tableEnd = blockOffset + bytes;
     }
 
-    public void CheckAsset(ReadOnlySpan<byte> zone, uint pointer, int field, int cursor, CoD5AssetTypePS3 expected)
-    {
-        if (!CheckRange(pointer, field, cursor, 4, 4)) return;
-        int target = (int)((pointer - 1) & 0x1FFFFFFF);
-        // Aliases into the XAsset table must refer to the pointer half of a
-        // previously loaded entry. Other aliases may be nested insertion slots.
-        if (target < _tableEnd)
-        {
-            int relative = target - _tableStart;
-            if (relative < 0 || relative % ZoneAssetPool.RecordSize != 4)
-                Fail("does not address an asset slot");
-            else
-            {
-                int index = relative / ZoneAssetPool.RecordSize;
-                var type = (CoD5AssetTypePS3)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(
-                    zone[(_tableFile + relative - 4)..]);
-                if (index + 1 >= _record)
-                    Fail($"references record {index + 1} before it has loaded");
-                else if (type != expected)
-                    Fail($"references record {index + 1} of type {type}");
-                else
-                    CheckedPointers++;
-            }
-        }
+    public void CompleteAsset(int fileOffset) =>
+        _slots[_tableStart + (_record - 1) * ZoneAssetPool.RecordSize + 4] = new(_type.ToString(), fileOffset);
 
-        void Fail(string reason) => issues.Add(new("asset-alias", WaWValidationSeverity.Error,
-            $"Record {_record} ({_type}) expects {expected} but pointer 0x{pointer:X8} {reason}.", field, pointer));
+    // Block 4 arrays are read before their children. A later child may refer to a
+    // pointer field in an earlier element, even when that field was itself an alias.
+    public void MapFields(int file, int block, int size)
+    {
+        if (size >= sizeof(uint))
+            _ranges.Add((file, file + size, block));
     }
 
-    public bool CheckRange(uint pointer, int field, int cursor, long bytes, int alignment)
+    private int FieldSlot(int field)
+    {
+        int low = 0, high = _ranges.Count - 1;
+        while (low <= high)
+        {
+            int middle = low + (high - low) / 2;
+            var range = _ranges[middle];
+            if (field < range.File) high = middle - 1;
+            else if (field >= range.End) low = middle + 1;
+            else return field <= range.End - sizeof(uint) ? range.Block + (field - range.File) : -1;
+        }
+        return -1; // Temporary header fields have no persistent address.
+    }
+
+    internal readonly record struct Definition(string Kind, int File, uint? Size = null);
+
+    // Publish both destinations on return from the child reader. A failed child
+    // aborts the walk, so no subsequent field can observe a partial definition.
+    internal readonly struct AliasWrite(WaWZoneStreams streams, Definition value, int slot, int insertion) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (slot >= 0) streams._slots[slot] = value;
+            if (insertion >= 0) streams._slots[insertion] = value;
+        }
+    }
+
+    public AliasWrite? BeginAlias(uint pointer, int field, int cursor, int file, string kind,
+        uint? size = null)
+    {
+        if (pointer == 0) return null;
+        int slot = FieldSlot(field);
+        if (pointer >= uint.MaxValue - 1)
+        {
+            int insertion = pointer == uint.MaxValue - 1 ? (cursor + 3) & ~3 : -1;
+            return new AliasWrite(this, new(kind, file, size), slot, insertion);
+        }
+
+        if (!CheckRange(pointer, field, cursor, 4, 4)) return null;
+        int target = (int)((pointer - 1) & 0x1FFFFFFF);
+        if (!_slots.TryGetValue(target, out var definition))
+        {
+            int relative = target - _tableStart;
+            if (target < _tableEnd && relative >= 0 && relative % ZoneAssetPool.RecordSize == 4)
+                Fail($"references record {relative / ZoneAssetPool.RecordSize + 1} before it has loaded");
+            else
+                Fail("does not address a populated pointer slot");
+            return null;
+        }
+        if (definition.Kind != kind || definition.Size != size)
+        {
+            Fail(definition.Kind != kind
+                ? $"references type {definition.Kind} loaded at zone offset 0x{definition.File:X}"
+                : $"requests {size} bytes from a {definition.Size}-byte definition at zone offset 0x{definition.File:X}");
+            return null;
+        }
+        if (target < _tableEnd) CheckedTableAliases++;
+        else CheckedNestedAliases++;
+        return new AliasWrite(this, definition, slot, -1);
+
+        void Fail(string reason) => issues.Add(new("asset-alias", WaWValidationSeverity.Error,
+            $"Record {_record} ({_type}) expects {kind} but pointer 0x{pointer:X8} (block 4 + 0x{target:X}) {reason}.", field, pointer));
+    }
+
+    public void DefineData(long offset, string kind, long bytes, int block = 4) =>
+        _direct[(block, offset)] = (kind, bytes);
+
+    public void CheckData(uint pointer, int field, int cursor, string kind, long bytes,
+        int alignment = 4, bool? resolved = null, int block = 4)
+    {
+        if (!CheckRange(pointer, field, cursor, bytes, alignment, block)) return;
+        int target = (int)((pointer - 1) & 0x1FFFFFFF);
+        if (bytes == 0) return;
+        if (resolved ?? (_direct.TryGetValue((block, target), out var data) && data.Kind == kind && bytes <= data.Bytes))
+            CheckedDirectPointers++;
+        else
+            issues.Add(new("pointer-target", WaWValidationSeverity.Error,
+                $"Record {_record} ({_type}) needs 0x{bytes:X} bytes of {kind} at block {block} + 0x{target:X}. No matching data has loaded there.",
+                field, pointer));
+    }
+
+    public bool CheckRange(uint pointer, int field, int cursor, long bytes, int alignment, int block = 4)
     {
         uint address = pointer - 1;
         int index = (int)(address >> 29);
@@ -64,9 +131,9 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
             issues.Add(new("pointer-before-allocation", WaWValidationSeverity.Error,
                 $"Record {_record} ({_type}) needs 0x{bytes:X} bytes at block {index} + 0x{target:X}. " +
                 $"Only 0x{limit:X} bytes have been allocated at this read.", field, pointer));
-        else if (index != 4 || target % alignment != 0)
+        else if (index != block || target % alignment != 0)
             issues.Add(new("pointer-layout", WaWValidationSeverity.Error,
-                $"Record {_record} ({_type}) expects a {alignment}-byte aligned block 4 pointer, found 0x{pointer:X8}.",
+                $"Record {_record} ({_type}) expects a {alignment}-byte aligned block {block} pointer, found 0x{pointer:X8}.",
                 field, pointer));
         else
             return true;
@@ -75,6 +142,7 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
 
     public void BeginAsset(int record, CoD5AssetTypePS3 type)
     {
+        _ranges.Clear();
         _record = record;
         _type = type;
     }
@@ -102,7 +170,7 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
         Allocate(1, count * stride, alignment, field);
     }
 
-    public void Allocate(int index, long bytes, int alignment, int zoneOffset)
+    public long Allocate(int index, long bytes, int alignment, int zoneOffset)
     {
         long cursor = index == 0 ? _temporary : _used[index];
         long start = (cursor + alignment - 1) & -(long)alignment;
@@ -116,6 +184,7 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
                 $"The allocation ends at 0x{end:X}, beyond the declared 0x{sizes[index]:X} bytes.", zoneOffset));
         }
         _used[index] = Math.Max(_used[index], end);
+        return start;
     }
 
     public IReadOnlyList<WaWBlockUsage> Finish(WaWStringReferences ranges, bool complete)

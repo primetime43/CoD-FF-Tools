@@ -38,6 +38,8 @@ public sealed record WaWZoneValidation(uint DeclaredAssets, int VerifiedAssets, 
     public WaWStreamedImageSizes? StreamedImages { get; init; }
     public IReadOnlyList<WaWBlockUsage> Blocks { get; init; } = [];
     public int VerifiedAssetAliases { get; init; }
+    public int VerifiedNestedAliases { get; init; }
+    public int VerifiedDirectPointers { get; init; }
 }
 public sealed record WaWZoneHeader(uint ZoneSize, uint ExternalSize, IReadOnlyList<uint> BlockSizes,
     uint ScriptStringCount, uint ScriptStringsPointer, uint AssetCount, uint AssetsPointer);
@@ -109,7 +111,8 @@ public static class WaWPs3Validator
 
         if (ranges != null)
         {
-            checkedPointers = structure.VerifiedAssetAliases + CheckPointers(zone, ranges, structure, issues);
+            checkedPointers = structure.VerifiedAssetAliases + structure.VerifiedNestedAliases +
+                structure.VerifiedDirectPointers + CheckStringPointers(zone, ranges, structure, issues);
             scripts.Add(path, zone, ranges, provider: false);
             var external = WaWAssetDependencies.Read(ranges).ExternalReferences;
             var providerIndex = new List<(string Path, WaWAssetDependencies Index)>();
@@ -134,7 +137,7 @@ public static class WaWPs3Validator
                 var providerStructure = Inspect(providerZone, true, out var providerRanges);
                 var providerIssues = providerStructure.Issues.ToList();
                 if (providerRanges != null)
-                    CheckPointers(providerZone, providerRanges, providerStructure, providerIssues);
+                    CheckStringPointers(providerZone, providerRanges, providerStructure, providerIssues);
                 var failure = providerIssues.Where(issue => issue.Severity != WaWValidationSeverity.Warning)
                     .MaxBy(issue => issue.Severity);
                 providerResults.Add(new(provider, failure == null, failure?.Message));
@@ -313,20 +316,19 @@ public static class WaWPs3Validator
             ranges?.VerifiedEndBlockOffset ?? 0, ranges?.HasLegacyRawAllocation ?? false, issues.AsReadOnly())
         {
             Header = header,
-            VerifiedAssetAliases = streams.CheckedPointers,
+            VerifiedAssetAliases = streams.CheckedTableAliases,
+            VerifiedNestedAliases = streams.CheckedNestedAliases,
+            VerifiedDirectPointers = streams.CheckedDirectPointers,
             StreamedImages = ranges?.VerifiedAssetCount == declared ? ranges.StreamSizes : null,
             Blocks = ranges == null ? [] : streams.Finish(ranges, ranges.VerifiedEndOffset != 0 && ranges.VerifiedAssetCount == declared)
         };
     }
 
-    private static int CheckPointers(byte[] zone, WaWStringReferences ranges, WaWZoneValidation structure,
+    private static int CheckStringPointers(byte[] zone, WaWStringReferences ranges, WaWZoneValidation structure,
         List<WaWValidationIssue> issues)
     {
         int verified = 0;
         var sizes = structure.Header!.BlockSizes;
-        // An alias that resolves in the completed zone can still be invalid at its load position.
-        var rejectedFields = structure.Issues.Where(i => i.Pointer.HasValue && i.ZoneOffset.HasValue)
-            .Select(i => i.ZoneOffset!.Value).ToHashSet();
         int assetEnd = 0;
         foreach (var asset in ranges.AssetRanges)
         {
@@ -350,29 +352,6 @@ public static class WaWPs3Validator
                     CheckString(table.Cells[index].Pointer, table.CellArrayOffset + index * sizeof(uint), "string table cell");
         }
 
-        var sets = ranges.TechSets.Values.Concat(ranges.AssetRanges
-                .SelectMany(asset => asset.MaterialDetails ?? [])
-                .Select(material => material.TechniqueSet).OfType<WaWTechSet>())
-            .DistinctBy(set => set.StartOffset).ToArray();
-        var techniques = WaWTechniqueReferences.Create(sets, ranges);
-        foreach (var set in sets)
-        {
-            for (int index = 0; index < set.Techniques.Count; index++)
-            {
-                var slot = set.Techniques[index];
-                if (IsPacked(slot.Pointer))
-                    Check(slot.Pointer, set.StartOffset + 8 + 4 * index, $"technique slot {index}", techniques.TryResolve(slot.Pointer, out _), 8);
-                foreach (var pass in slot.Passes)
-                {
-                    if (IsPacked(pass.VertexShaderPointer))
-                        Check(pass.VertexShaderPointer, pass.FileOffset + 4, "vertex shader",
-                            techniques.ResolveShader(WaWShaderStage.Vertex, pass.VertexShaderPointer, pass.VertexProgram) != null, 4);
-                    if (IsPacked(pass.PixelShaderPointer))
-                        Check(pass.PixelShaderPointer, pass.FileOffset + 8, "pixel shader",
-                            techniques.ResolveShader(WaWShaderStage.Pixel, pass.PixelShaderPointer, pass.PixelProgram) != null, 4);
-                }
-            }
-        }
         return verified;
 
         void CheckString(uint pointer, int offset, string field)
@@ -389,17 +368,16 @@ public static class WaWPs3Validator
             }
         }
 
-        void Check(uint pointer, int offset, string field, bool resolved, int width = 1)
+        void Check(uint pointer, int offset, string field, bool resolved)
         {
-            if (rejectedFields.Contains(offset)) return;
             uint address = pointer - 1;
             int index = (int)(address >> 29);
             uint target = address & 0x1FFFFFFF;
             uint size = index == 4 && structure.UsesLegacyAllocation ? (uint)structure.VerifiedBlock4 :
                 index < sizes.Count ? sizes[index] : 0;
-            if (target + width > size)
+            if (target >= size)
                 issues.Add(new("pointer-outside-block", WaWValidationSeverity.Error,
-                    $"The {field} pointer 0x{pointer:X8} needs {width} byte(s) at block {index} + 0x{target:X}. " +
+                    $"The {field} pointer 0x{pointer:X8} needs a byte at block {index} + 0x{target:X}. " +
                     (index >= sizes.Count ? "This block does not exist." : $"The block has 0x{size:X} bytes."), offset, pointer));
             else if (resolved)
                 verified++;

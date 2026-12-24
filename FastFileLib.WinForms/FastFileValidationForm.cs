@@ -551,7 +551,7 @@ public sealed class FastFileValidationForm : Form
                 output.AppendLine($"Block {block.Index} · {block.Purpose} · 0x{block.RequiredBytes:X} required / 0x{block.DeclaredBytes:X} declared" +
                     (block.Complete ? "" : " · partial read"));
             output.AppendLine($"Verified packed pointers: {result.VerifiedPackedPointers:N0}");
-            output.AppendLine($"Of these, asset table aliases: {structure.VerifiedAssetAliases:N0}");
+            output.AppendLine($"Asset table aliases: {structure.VerifiedAssetAliases:N0} · Nested aliases: {structure.VerifiedNestedAliases:N0} · Direct data pointers: {structure.VerifiedDirectPointers:N0}");
             AppendScripts(output, result);
         }
         output.AppendLine($"Companion files checked: {result.Providers.Count:N0}");
