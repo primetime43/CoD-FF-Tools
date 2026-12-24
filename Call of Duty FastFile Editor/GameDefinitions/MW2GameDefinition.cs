@@ -286,7 +286,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
             node.RawFileBytes = rawBytes;
             node.RawFileContent = Encoding.UTF8.GetString(rawBytes);
             // End position is after the data in the zone (use actual data size, not decompressed)
-            node.RawFileEndPosition = fileDataOffset + dataSize + 1; // +1 for null terminator
+            node.RawFileEndPosition = fileDataOffset + dataSize + (compressedLen == 0 ? 1 : 0);
 
             Debug.WriteLine($"[MW2] Found rawfile: '{fileName}' len={len} compressedLen={compressedLen}");
             return node;

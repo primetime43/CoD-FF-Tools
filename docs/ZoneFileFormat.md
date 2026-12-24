@@ -63,6 +63,10 @@ The **Zone Header** tab and `ffcli zoneheader` read the decompressed zone. Each 
 
 The first three outlines cover the size fields, memory block declarations and asset list header. Block allocations describe memory requirements and do not give file offsets. On WaW consoles the viewer also separates script pointers, script strings and the asset table when the table reader locates them. On WaW PS3 a complete asset walk and matching stream boundaries allow separate outlines for asset data, delayed image streams and trailing bytes. Other bytes remain grouped as **Zone data**. The viewer is unavailable for truncated headers or unsupported header layouts.
 
+**View → File Report** shows inclusive byte ranges. FastFile offsets refer to the stored file, while zone offsets refer to the decompressed buffer. MW2 PC has a 9-byte preamble after the outer header. MW2 consoles use 25 bytes plus 20 per entry. Signed MW2 files with an `IWffs100` header have two initial 8 KiB chunks before compressed data. Subsequent hash chunks remain part of the stored span. Compressed IW4 raw files occupy exactly their compressed length, while uncompressed IW4 buffers include a trailing null.
+
+**View → Zone Hex View** uses an exclusive End column so size equals end minus start. Its inspector also shows the inclusive range for comparison with the report. WaW PS3 selections use the verified pool offset and type. A pool-only selection covers the eight-byte table record. Legacy candidate headers do not establish the end of the asset body.
+
 On WaW PS3, the tab uses the [structural validator](#offline-fastfile-validation) during the asset read. It compares each allocation with the space required by this file. A partial read leaves unverified blocks marked as partial. Other layouts show declared sizes without assuming a single patch's memory requirements apply to every file. Header checks do not cover script compilation or external dependencies.
 
 ### WaW PS3 XFile structure (bytes 0x00–0x23)

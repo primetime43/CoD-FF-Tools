@@ -6,28 +6,26 @@ using System.Text;
 using System.Windows.Forms;
 using Call_of_Duty_FastFile_Editor.Models;
 using FastFileLib;
-using FastFileLib.GameDefinitions;
+using Call_of_Duty_FastFile_Editor.GameDefinitions;
 
 namespace Call_of_Duty_FastFile_Editor.UI
 {
     /// <summary>
     /// A structured report viewer that walks the FastFile + Zone byte layout and
-    /// presents each section (header, asset pool, raw files, footer, etc.) with
+    /// presents each section (header, asset pool, raw files and image streams) with
     /// parsed fields, address ranges, and a hex/ASCII dump - similar to the
     /// PS2 MET File Editor "report" view requested in issue #60.
     /// </summary>
     public partial class FileReportForm : Form
     {
         private readonly FastFile _fastFile;
-        private readonly byte[] _ffBytes;          // raw FastFile bytes from disk (may be null if loaded from .zone)
+        private readonly byte[] _ffBytes = [];
         private readonly byte[] _zoneBytes;        // decompressed zone bytes
         private readonly List<RawFileNode> _rawFiles;
         private readonly List<LocalizedEntry> _localized;
-        private readonly bool _isMW2;
         private readonly bool _isXbox360;
         private readonly bool _isPC;
 
-        private Section _selectedSection;
 
         public FileReportForm(FastFile fastFile,
                               List<RawFileNode> rawFiles,
@@ -39,7 +37,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _rawFiles = rawFiles ?? new List<RawFileNode>();
             _localized = localizedEntries ?? new List<LocalizedEntry>();
 
-            _isMW2 = fastFile.IsMW2File;
             _isXbox360 = fastFile.IsXbox360;
             _isPC = fastFile.IsPC;
 
@@ -49,9 +46,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (!_fastFile.IsFromZoneFile && File.Exists(_fastFile.FfFilePath))
                     _ffBytes = File.ReadAllBytes(_fastFile.FfFilePath);
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _ffBytes = null;
+                _ffBytes = [];
             }
 
             _zoneBytes = _fastFile.OpenedFastFileZone?.Data ?? Array.Empty<byte>();
@@ -62,11 +59,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private void PopulateTopBar()
         {
-            fileNameLabel.Text = $"File: {_fastFile.FastFileName}";
+            fileNameLabel.Text = $"File: {(_fastFile.IsFromZoneFile ? Path.GetFileName(_fastFile.ZoneFilePath) : _fastFile.FastFileName)}";
 
-            string ffSize = _ffBytes != null
+            string ffSize = _ffBytes.Length > 0
                 ? $"FF size: 0x{_ffBytes.Length:X} ({_ffBytes.Length:N0} bytes)"
-                : "FF size: (loaded from .zone)";
+                : _fastFile.IsFromZoneFile ? "Loaded from .zone" : "FF size unavailable";
             ffSizeLabel.Text = ffSize;
 
             zoneSizeLabel.Text = _zoneBytes.Length > 0
@@ -84,7 +81,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             sectionsTree.Nodes.Clear();
 
             // ----- FastFile-level sections -----
-            if (_ffBytes != null && _ffBytes.Length >= 12)
+            if (_ffBytes.Length >= 12)
             {
                 var ffRoot = new TreeNode("FastFile (compressed)")
                 {
@@ -92,18 +89,27 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 };
                 ffRoot.Nodes.Add(NewSectionNode("FastFile Header", BuildFastFileHeaderSection()));
 
-                if (_isMW2)
+                var (headerEnd, dataStart, chunked) = FastFileProcessor.GetStoredLayout(
+                    _ffBytes, _fastFile.GameVersionEnum, _isPC, _fastFile.IsSigned);
+                if (headerEnd > 12)
+                    ffRoot.Nodes.Add(NewSectionNode("MW2 Extended Header", BuildMW2ExtendedHeaderSection(headerEnd)));
+                if (dataStart > headerEnd)
                 {
-                    var mw2Ext = BuildMW2ExtendedHeaderSection();
-                    if (mw2Ext != null)
-                        ffRoot.Nodes.Add(NewSectionNode("MW2 Extended Header", mw2Ext));
+                    string name = _fastFile.IsGhostsFile ? "Index and stream metadata" :
+                        chunked ? "Authentication header and first hash chunk" : "Streaming header and hash table";
+                    string text = $"Stored metadata before compressed data at 0x{dataStart:X}.";
+                    if (!_fastFile.IsGhostsFile && !chunked)
+                        text += $"\r\nHash table at 0x{FastFileConstants.Xbox360SignedHashTableStart:X} – 0x{FastFileConstants.Xbox360SignedHashTableEnd - 1:X} inclusive." +
+                            $"\r\nAuthentication data at 0x{FastFileConstants.Xbox360SignedHashTableEnd:X} – 0x{FastFileConstants.Xbox360SignedAuthDataEnd - 1:X} inclusive.";
+                    ffRoot.Nodes.Add(NewSectionNode(name, new Section
+                    {
+                        Title = name, Data = _ffBytes, StartOffset = headerEnd, Length = dataStart.Value - headerEnd,
+                        DumpStart = headerEnd, DumpLength = Math.Min(dataStart.Value - headerEnd, 32),
+                        Fields = text, Summary = text
+                    }));
                 }
-
-                var streamHdr = BuildXbox360StreamingHeaderSection();
-                if (streamHdr != null)
-                    ffRoot.Nodes.Add(NewSectionNode("Xbox 360 Streaming Header + Hash Table", streamHdr));
-
-                ffRoot.Nodes.Add(NewSectionNode("Compressed Data", BuildCompressedDataSection()));
+                var body = BuildCompressedDataSection(dataStart ?? headerEnd, dataStart.HasValue, chunked);
+                ffRoot.Nodes.Add(NewSectionNode(body.Title, body));
                 ffRoot.Expand();
                 sectionsTree.Nodes.Add(ffRoot);
             }
@@ -119,7 +125,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     Tag = BuildZoneSummarySection(report)
                 };
                 zoneRoot.Nodes.Add(NewSectionNode("Zone Header", BuildZoneHeaderSection(report)));
-                zoneRoot.Nodes.Add(NewSectionNode("Asset Pool", BuildAssetPoolSection()));
+                zoneRoot.Nodes.Add(NewSectionNode("Asset Pool", BuildAssetPoolSection(report)));
 
                 if (_rawFiles.Count > 0)
                 {
@@ -144,7 +150,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     // Cap drilldown to a reasonable number to keep tree fast
                     foreach (var entry in _localized.Take(500))
                     {
-                        string display = string.IsNullOrEmpty(entry.Key) ? "(unnamed)" : entry.Key;
+                        string display = string.IsNullOrEmpty(entry.Key) ? $"Unresolved key at 0x{entry.StartOfFileHeader:X}" : entry.Key;
                         locRoot.Nodes.Add(NewSectionNode(display, BuildLocalizedEntrySection(entry)));
                     }
                     if (_localized.Count > 500)
@@ -154,9 +160,17 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     zoneRoot.Nodes.Add(locRoot);
                 }
 
-                var footer = BuildFooterSection();
-                if (footer != null)
-                    zoneRoot.Nodes.Add(NewSectionNode("Footer", footer));
+                // Delayed images and other assets can follow the last script or localized entry.
+                foreach (var part in report.Sections.Where(p => p.Start >= report.HeaderBytes.Length && p.Name != "Asset table"))
+                {
+                    int length = part.End - part.Start;
+                    string description = $"{part.Name} in the decompressed zone.\r\n{length:N0} bytes at 0x{part.Start:X} – 0x{part.End - 1:X} inclusive.";
+                    zoneRoot.Nodes.Add(NewSectionNode(part.Name, new Section
+                    {
+                        Title = part.Name, Data = _zoneBytes, StartOffset = part.Start, Length = length,
+                        DumpStart = part.Start, DumpLength = Math.Min(128, length), Fields = description, Summary = description
+                    }));
+                }
 
                 zoneRoot.Expand();
                 sectionsTree.Nodes.Add(zoneRoot);
@@ -174,14 +188,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
             return new TreeNode(text) { Tag = section };
         }
 
-        private void SectionsTree_AfterSelect(object sender, TreeViewEventArgs e)
+        private void SectionsTree_AfterSelect(object? sender, TreeViewEventArgs e)
         {
             if (e.Node?.Tag is Section section)
             {
-                _selectedSection = section;
                 RenderReport(section);
                 RenderSummary(section);
-                statusLabel.Text = $"{section.Title}  -  0x{section.StartOffset:X} .. 0x{section.EndOffset:X}  ({section.Length} bytes)";
+                statusLabel.Text = section.Length == 0 ? section.Title :
+                    $"{section.Title}  ·  0x{section.StartOffset:X} – 0x{section.EndOffset:X} inclusive  ·  {section.Length:N0} bytes";
             }
             else
             {
@@ -201,19 +215,19 @@ namespace Call_of_Duty_FastFile_Editor.UI
             sb.AppendLine($"FastFile: {_fastFile.FastFileName}");
             sb.AppendLine($"Full Path: {_fastFile.FfFilePath}");
             sb.AppendLine();
-            sb.AppendLine($"Game: {(_fastFile.IsCod4File ? "CoD4" : _fastFile.IsCod5File ? "WaW" : _fastFile.IsMW2File ? "MW2" : "Unknown")}");
+            sb.AppendLine($"Game: {_fastFile.GameVersionEnum}");
             sb.AppendLine($"Platform: {_fastFile.Platform}");
             sb.AppendLine($"Magic: {_fastFile.FastFileMagic}");
             sb.AppendLine($"Version: 0x{_fastFile.GameVersion:X} ({_fastFile.GameVersion})");
             sb.AppendLine($"Signed: {(_fastFile.IsSigned ? "Yes" : "No")}");
-            sb.AppendLine($"Total file size: {FastFileInfo.FormatFileSize(_fastFile.FileLength)}");
+            sb.AppendLine($"Total file size: {FastFileInfo.FormatFileSize(_ffBytes.Length)}");
 
             return new Section
             {
                 Title = "FastFile Summary",
                 Data = _ffBytes,
                 StartOffset = 0,
-                Length = _ffBytes?.Length ?? 0,
+                Length = _ffBytes.Length,
                 DumpStart = 0,
                 DumpLength = 0,   // no hex dump for summary
                 Fields = sb.ToString(),
@@ -230,9 +244,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
             fields.AppendLine($"Version (BE u32) : 0x{ReadU32BE(_ffBytes, 8):X8}");
             fields.AppendLine($"Version (LE u32) : 0x{ReadU32LE(_ffBytes, 8):X8}");
             fields.AppendLine();
-            fields.AppendLine($"Detected game    : {(_fastFile.IsCod4File ? "CoD4" : _fastFile.IsCod5File ? "WaW" : _fastFile.IsMW2File ? "MW2" : "Unknown")}");
+            fields.AppendLine($"Detected game    : {_fastFile.GameVersionEnum}");
             fields.AppendLine($"Detected platform: {_fastFile.Platform}");
-            fields.AppendLine($"Signed           : {(_fastFile.IsSigned ? "Yes (IWff0100)" : "No (IWffu100)")}");
+            fields.AppendLine($"Signed           : {(_fastFile.IsSigned ? "Yes" : "No")}");
 
             var summary = new StringBuilder();
             summary.AppendLine($"Header starts at address: 0 (0x00000000)");
@@ -254,51 +268,33 @@ namespace Call_of_Duty_FastFile_Editor.UI
             };
         }
 
-        private Section BuildMW2ExtendedHeaderSection()
+        private Section BuildMW2ExtendedHeaderSection(int headerEnd)
         {
-            if (_ffBytes == null || _ffBytes.Length < 12 + 25)
-                return null;
-
-            // Structure: allowOnlineUpdate(1) + fileCreationTime(8) + region(4) + entryCount(4) + entries(entryCount*0x14) + fileSizes(8)
-            int pos = 12;
-            byte allowOnlineUpdate = _ffBytes[pos];
-            byte[] creationTime = new byte[8];
-            Array.Copy(_ffBytes, pos + 1, creationTime, 0, 8);
-            uint region = ReadU32BE(_ffBytes, pos + 9);
-            uint entryCount = ReadU32BE(_ffBytes, pos + 13);
-
-            int entriesSize = 0;
-            if (entryCount < 10000)  // sanity check
-                entriesSize = (int)entryCount * 0x14;
-
-            int fileSizesOffset = pos + 17 + entriesSize;
-            int extHeaderLen = 17 + entriesSize + 8;
-
-            if (fileSizesOffset + 8 > _ffBytes.Length)
-                return null;
-
-            uint fileSize = ReadU32BE(_ffBytes, fileSizesOffset);
-            uint maxFileSize = ReadU32BE(_ffBytes, fileSizesOffset + 4);
-
+            const int pos = 12;
+            int extHeaderLen = headerEnd - pos;
             var fields = new StringBuilder();
-            fields.AppendLine($"allowOnlineUpdate : 0x{allowOnlineUpdate:X2}  (offset 0x{pos:X})");
-            fields.AppendLine($"fileCreationTime  : {ToHex(creationTime, 0, 8)}  (offset 0x{pos + 1:X})");
-            fields.AppendLine($"region            : 0x{region:X8} ({DecodeRegion(region)})  (offset 0x{pos + 9:X})");
-            fields.AppendLine($"entryCount        : {entryCount}  (offset 0x{pos + 13:X})");
-            if (entryCount > 0)
-                fields.AppendLine($"entries           : {entriesSize} bytes  (offset 0x{pos + 17:X})");
-            fields.AppendLine($"fileSize          : 0x{fileSize:X8} ({fileSize:N0} bytes)  (offset 0x{fileSizesOffset:X})");
-            fields.AppendLine($"maxFileSize       : 0x{maxFileSize:X8} ({maxFileSize:N0} bytes)  (offset 0x{fileSizesOffset + 4:X})");
+            fields.AppendLine($"allowOnlineUpdate : 0x{_ffBytes[pos]:X2}  (offset 0x{pos:X})");
+            fields.AppendLine($"fileCreationTime  : {ToHex(_ffBytes, pos + 1, 8)}  (offset 0x{pos + 1:X})");
+            if (!_isPC)
+            {
+                uint region = ReadU32BE(_ffBytes, pos + 9);
+                uint entryCount = ReadU32BE(_ffBytes, pos + 13);
+                int sizes = headerEnd - 8;
+                uint fileSize = ReadU32BE(_ffBytes, sizes);
+                uint maxFileSize = ReadU32BE(_ffBytes, sizes + 4);
+                fields.AppendLine($"region            : 0x{region:X8} ({DecodeRegion(region)})  (offset 0x{pos + 9:X})");
+                fields.AppendLine($"entryCount        : {entryCount}  (offset 0x{pos + 13:X})");
+                if (entryCount > 0)
+                    fields.AppendLine($"entries           : {sizes - pos - 17} bytes  (offset 0x{pos + 17:X})");
+                fields.AppendLine($"fileSize          : 0x{fileSize:X8} ({fileSize:N0} bytes)  (offset 0x{sizes:X})");
+                fields.AppendLine($"maxFileSize       : 0x{maxFileSize:X8} ({maxFileSize:N0} bytes)  (offset 0x{sizes + 4:X})");
+            }
 
             var summary = new StringBuilder();
             summary.AppendLine($"Extended header starts at: 0x{pos:X}");
             summary.AppendLine($"Extended header ends at  : 0x{pos + extHeaderLen - 1:X}");
             summary.AppendLine($"Length                   : {extHeaderLen} (0x{extHeaderLen:X})");
-            summary.AppendLine($"Entry count              : {entryCount}");
-            summary.AppendLine($"Stored fileSize          : 0x{fileSize:X} bytes");
             summary.AppendLine($"Actual FF size on disk   : 0x{_ffBytes.Length:X} bytes");
-            if (fileSize != _ffBytes.Length && fileSize != 0)
-                summary.AppendLine("WARNING: stored fileSize does not match actual FF size on disk.");
 
             return new Section
             {
@@ -313,87 +309,30 @@ namespace Call_of_Duty_FastFile_Editor.UI
             };
         }
 
-        private Section BuildXbox360StreamingHeaderSection()
+        private Section BuildCompressedDataSection(int start, bool known, bool chunked)
         {
-            if (_ffBytes == null || _ffBytes.Length < FastFileConstants.Xbox360SignedZlibStart)
-                return null;
-
-            // Check IWffs100 magic at 0x0C
-            string innerMagic = Encoding.ASCII.GetString(_ffBytes, 0x0C, 8);
-            if (innerMagic != FastFileConstants.StreamingHeader)
-                return null;
-
-            int hashStart = FastFileConstants.Xbox360SignedHashTableStart;
-            int hashEnd = FastFileConstants.Xbox360SignedHashTableEnd;
-            int authEnd = FastFileConstants.Xbox360SignedAuthDataEnd;
-            int streamStart = FastFileConstants.Xbox360SignedZlibStart;
-            int totalLen = streamStart - 0x0C;
-
+            string title = !known ? "Stored data (layout unknown)" :
+                chunked ? "Compressed data and interleaved metadata" : "Compressed Data";
+            int len = _ffBytes.Length - start;
             var fields = new StringBuilder();
-            fields.AppendLine($"Streaming magic   : '{innerMagic}'  (offset 0x0C, 8 bytes)");
-            fields.AppendLine($"Hash table        : 0x{hashStart:X} .. 0x{hashEnd:X}  ({hashEnd - hashStart} bytes, SHA-1 chunk hashes)");
-            fields.AppendLine($"Auth data         : 0x{hashEnd:X} .. 0x{authEnd:X}  ({authEnd - hashEnd} bytes)");
-            fields.AppendLine($"Compressed stream : starts at 0x{streamStart:X}");
-
-            var summary = new StringBuilder();
-            summary.AppendLine($"Xbox 360 signed streaming layout detected.");
-            summary.AppendLine($"Inner streaming magic at: 0x0C");
-            summary.AppendLine($"Hash + auth blob       : 0x14 .. 0x400C ({authEnd - hashStart} bytes)");
-            summary.AppendLine($"Compressed stream start: 0x{streamStart:X}");
-
-            return new Section
-            {
-                Title = "Xbox 360 Streaming Header + Hash Table",
-                Data = _ffBytes,
-                StartOffset = 0x0C,
-                Length = totalLen,
-                DumpStart = 0x0C,
-                DumpLength = 32,  // show streaming magic + first few hash bytes
-                Fields = fields.ToString(),
-                Summary = summary.ToString()
-            };
-        }
-
-        private Section BuildCompressedDataSection()
-        {
-            int start;
-            if (_isMW2 && _ffBytes.Length > 12 + 25)
-                start = 12 + 25;  // approximate (varies with entryCount)
-            else if (_isXbox360 && _ffBytes.Length > FastFileConstants.Xbox360SignedZlibStart
-                     && Encoding.ASCII.GetString(_ffBytes, 0x0C, 8) == FastFileConstants.StreamingHeader)
-                start = FastFileConstants.Xbox360SignedZlibStart;
+            if (known)
+                fields.AppendLine($"First compressed data at 0x{start:X}.");
             else
-                start = 12;
-
-            int len = Math.Max(0, _ffBytes.Length - start);
-
-            var fields = new StringBuilder();
-            fields.AppendLine($"Compressed stream starts at: 0x{start:X}");
-            fields.AppendLine($"Compressed stream length    : {len:N0} bytes (0x{len:X})");
+                fields.AppendLine("The compressed stream offset could not be confirmed.");
+            fields.AppendLine($"Stored length including framing: {len:N0} bytes (0x{len:X})");
+            if (chunked) fields.AppendLine("MW2 chunk groups can include additional hash chunks.");
             if (_zoneBytes.Length > 0 && len > 0)
             {
-                double ratio = (double)len / _zoneBytes.Length;
-                fields.AppendLine($"Decompressed (zone) size    : {_zoneBytes.Length:N0} bytes (0x{_zoneBytes.Length:X})");
-                fields.AppendLine($"Compression ratio           : {ratio * 100:0.0}%");
+                fields.AppendLine($"Current zone size: {_zoneBytes.Length:N0} bytes");
+                fields.AppendLine($"Stored length / zone size: {(double)len / _zoneBytes.Length:P1}");
             }
-            // Check end marker for block-format files
-            if (_ffBytes.Length >= 2)
-            {
-                byte b0 = _ffBytes[_ffBytes.Length - 2];
-                byte b1 = _ffBytes[_ffBytes.Length - 1];
-                fields.AppendLine($"Last two bytes              : 0x{b0:X2} 0x{b1:X2} {(b0 == 0x00 && b1 == 0x01 ? "(block-format end marker)" : "")}");
-            }
+            if (len >= 2) fields.AppendLine($"Last two bytes: {ToHex(_ffBytes, _ffBytes.Length - 2, 2)}");
 
             return new Section
             {
-                Title = "Compressed Data",
-                Data = _ffBytes,
-                StartOffset = start,
-                Length = len,
-                DumpStart = start,
-                DumpLength = Math.Min(len, 48),
-                Fields = fields.ToString(),
-                Summary = fields.ToString()
+                Title = title, Data = _ffBytes, StartOffset = start, Length = len,
+                DumpStart = start, DumpLength = Math.Min(len, 48),
+                Fields = fields.ToString(), Summary = fields.ToString()
             };
         }
 
@@ -402,9 +341,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var zone = _fastFile.OpenedFastFileZone;
             var sb = new StringBuilder();
             sb.AppendLine($"Zone size      : {_zoneBytes.Length:N0} bytes (0x{_zoneBytes.Length:X})");
-            sb.AppendLine($"Asset count    : {zone.AssetCount}");
-            sb.AppendLine($"Raw files      : {_rawFiles.Count}");
-            sb.AppendLine($"Localized      : {_localized.Count}");
+            if (!report.HeaderBytes.IsEmpty)
+                sb.AppendLine($"Declared assets: {zone.AssetCount:N0}");
+            sb.AppendLine($"Pool records   : {zone.ZoneFileAssets?.ZoneAssetRecords?.Count ?? 0:N0}");
+            sb.AppendLine($"Raw files read : {_rawFiles.Count}");
+            sb.AppendLine($"Localized read : {_localized.Count}");
             sb.AppendLine();
             foreach (var field in report.Fields.Where(f => f.Name.StartsWith("BlockSize", StringComparison.Ordinal)))
                 sb.AppendLine($"{field.DisplayName,-25} {field.Hex}  ({field.Value})");
@@ -424,7 +365,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private Section BuildZoneHeaderSection(ZoneHeaderReport report)
         {
-            int hdrSize = report.Fields.Count(f => f.Severity != ZoneFieldSeverity.Section) * sizeof(uint);
+            int hdrSize = report.HeaderBytes.Length;
             var fields = new StringBuilder();
             foreach (var f in report.Fields)
             {
@@ -485,69 +426,57 @@ namespace Call_of_Duty_FastFile_Editor.UI
             };
         }
 
-        private Section BuildAssetPoolSection()
+        private Section BuildAssetPoolSection(ZoneHeaderReport report)
         {
             var zone = _fastFile.OpenedFastFileZone;
-            int start = zone.AssetPoolStartOffset;
-            int end = zone.AssetPoolEndOffset;
-            int len = Math.Max(0, end - start);
+            var table = report.Sections.FirstOrDefault(s => s.Name == "Asset table");
+            int start = table?.Start ?? zone.AssetPoolStartOffset;
+            int end = table?.End ?? zone.AssetPoolEndOffset;
+            if (start < 0 || end <= start || end > _zoneBytes.Length)
+                return new Section { Title = "Asset Pool", Data = _zoneBytes,
+                    Fields = "No asset table range available.", Summary = $"Declared assets: {zone.AssetCount:N0}" };
 
+            var game = _isXbox360 ? GameDefinitionFactory.GetDefinition(_fastFile, FastFilePlatform.Xbox360)
+                : GameDefinitionFactory.GetDefinition(_fastFile);
+            int len = end - start;
+            var types = new Dictionary<uint, int>();
+            var layouts = new HashSet<AssetRecordOrder>();
+            int invalid = 0;
+            for (int offset = start; offset <= end - ZoneAssetPool.RecordSize; offset += ZoneAssetPool.RecordSize)
+            {
+                uint type;
+                AssetRecordOrder order;
+                if (_fastFile.IsGhostsFile && GhostsZoneLayout.IsPoolEntry(_zoneBytes, offset))
+                {
+                    type = _zoneBytes[offset + 7];
+                    order = AssetRecordOrder.PointerFirst;
+                }
+                else if (!ZoneAssetPool.TryReadRecord(_zoneBytes, offset, _isPC, out type, out order))
+                {
+                    invalid++;
+                    continue;
+                }
+                layouts.Add(order);
+                types[type] = types.GetValueOrDefault(type) + 1;
+            }
             var fields = new StringBuilder();
-            fields.AppendLine($"Asset pool starts: 0x{start:X}");
-            fields.AppendLine($"Asset pool ends  : 0x{end:X}");
-            fields.AppendLine($"Asset count      : {zone.AssetCount}  ({len / 8} entries x 8 bytes)");
+            fields.AppendLine($"Asset pool range (inclusive): 0x{start:X} – 0x{end - 1:X}");
+            if (!report.HeaderBytes.IsEmpty) fields.AppendLine($"Declared assets: {zone.AssetCount:N0}");
+            fields.AppendLine($"Records read: {types.Values.Sum():N0} of {len / ZoneAssetPool.RecordSize:N0}");
+            if (invalid != 0 || len % ZoneAssetPool.RecordSize != 0)
+                fields.AppendLine($"Unrecognized records: {invalid:N0}. Extra bytes: {len % ZoneAssetPool.RecordSize}.");
+            fields.AppendLine($"Record order: {string.Join(", ", layouts)}  ·  {(_isPC ? "little" : "big")}-endian");
+            string summary = fields.ToString();
             fields.AppendLine();
-
-            // Asset entries are 8 bytes. Two layouts exist in the wild:
-            //   [type][ptr]  = 00 00 00 XX FF FF FF FF  (CoD4/WaW, MW2 retail)  -> type at +3
-            //   [ptr][type]  = FF FF FF FF 00 00 00 XX  (MW2 PS3 mod files)     -> type at +7
-            // Pick the layout by looking at the first entry: whichever side holds 0xFF FF FF FF
-            // is the pointer half, so the other side holds the type byte.
-            int safeLen = Math.Min(len, _zoneBytes.Length - start);
-            int typeOffsetInEntry = 3; // default
-            if (safeLen >= 8)
-            {
-                bool leftIsPtr = _zoneBytes[start] == 0xFF && _zoneBytes[start + 1] == 0xFF
-                              && _zoneBytes[start + 2] == 0xFF && _zoneBytes[start + 3] == 0xFF;
-                bool rightIsPtr = _zoneBytes[start + 4] == 0xFF && _zoneBytes[start + 5] == 0xFF
-                               && _zoneBytes[start + 6] == 0xFF && _zoneBytes[start + 7] == 0xFF;
-                if (leftIsPtr && !rightIsPtr)
-                    typeOffsetInEntry = 7;
-                else if (!leftIsPtr && rightIsPtr)
-                    typeOffsetInEntry = 3;
-            }
-
-            var typeCounts = new Dictionary<byte, int>();
-            for (int i = 0; i + 8 <= safeLen; i += 8)
-            {
-                byte t = _zoneBytes[start + i + typeOffsetInEntry];
-                if (!typeCounts.ContainsKey(t)) typeCounts[t] = 0;
-                typeCounts[t]++;
-            }
-            fields.AppendLine($"Entry layout: {(typeOffsetInEntry == 3 ? "[type][ptr]" : "[ptr][type]")}  (type byte at +{typeOffsetInEntry})");
-            fields.AppendLine();
-            fields.AppendLine("Type ID counts:");
-            foreach (var kv in typeCounts.OrderByDescending(kv => kv.Value))
-            {
-                string name = ResolveAssetTypeName(kv.Key);
-                fields.AppendLine($"  0x{kv.Key:X2}  {name,-18}  {kv.Value}");
-            }
-
-            var summary = new StringBuilder();
-            summary.AppendLine($"Asset pool range : 0x{start:X} .. 0x{end:X}");
-            summary.AppendLine($"Total entries    : {len / 8}");
-            summary.AppendLine($"Total bytes      : {len:N0} (0x{len:X})");
+            fields.AppendLine("Type ID counts");
+            foreach (var (id, count) in types.OrderByDescending(pair => pair.Value))
+                fields.AppendLine($"  0x{id:X2}  {game.GetAssetTypeName((int)id),-18}  {count:N0}");
 
             return new Section
             {
-                Title = "Asset Pool",
-                Data = _zoneBytes,
-                StartOffset = start,
-                Length = len,
-                DumpStart = start,
-                DumpLength = Math.Min(len, 16 * 8),  // up to 16 entries
-                Fields = fields.ToString(),
-                Summary = summary.ToString()
+                Title = "Asset Pool", Data = _zoneBytes, StartOffset = start, Length = len,
+                DumpStart = start, DumpLength = Math.Min(len, 16 * ZoneAssetPool.RecordSize),
+                Fields = fields.ToString(), Summary = summary
             };
         }
 
@@ -557,10 +486,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
             sb.AppendLine($"Total raw files: {_rawFiles.Count}");
             sb.AppendLine();
             long totalBytes = _rawFiles.Sum(r => (long)r.MaxSize);
-            sb.AppendLine($"Combined size  : {totalBytes:N0} bytes (0x{totalBytes:X})");
+            sb.AppendLine($"Decoded size   : {totalBytes:N0} bytes (0x{totalBytes:X})");
             int firstOffset = _rawFiles.Count > 0 ? _rawFiles.Min(r => r.StartOfFileHeader) : 0;
             int lastEnd = _rawFiles.Count > 0 ? _rawFiles.Max(r => r.RawFileEndPosition) : 0;
-            sb.AppendLine($"Spans          : 0x{firstOffset:X} .. 0x{lastEnd:X}");
+            sb.AppendLine($"Span (inclusive): 0x{firstOffset:X} .. 0x{lastEnd - 1:X}");
             sb.AppendLine();
             sb.AppendLine("Largest files:");
             foreach (var rf in _rawFiles.OrderByDescending(r => r.MaxSize).Take(10))
@@ -589,11 +518,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
             fields.AppendLine($"  Length         : {rf.EndOfFileHeader - rf.StartOfFileHeader + 1} bytes (0x{rf.EndOfFileHeader - rf.StartOfFileHeader + 1:X})");
             fields.AppendLine($"  Header size    : {rf.HeaderSize} bytes");
             fields.AppendLine();
+            int stored = rf.IsCompressed ? rf.CompressedSize : rf.MaxSize;
             fields.AppendLine("FILE DATA");
-            fields.AppendLine($"  Location       : 0x{rf.CodeStartPosition:X} - 0x{rf.CodeEndPosition:X}");
-            fields.AppendLine($"  Size           : {rf.MaxSize} bytes (0x{rf.MaxSize:X})");
-            if (rf.IsCompressed)
-                fields.AppendLine($"  Compressed size: {rf.CompressedSize} bytes (zlib)");
+            fields.AppendLine($"  Start          : 0x{rf.CodeStartPosition:X}");
+            if (stored > 0) fields.AppendLine($"  Last data byte : 0x{rf.CodeStartPosition + stored - 1:X}");
+            fields.AppendLine($"  Stored size    : {stored:N0} bytes");
+            fields.AppendLine($"  Decoded size   : {rf.MaxSize:N0} bytes");
 
             var summary = new StringBuilder();
             summary.AppendLine($"Header starts at address: {rf.StartOfFileHeader} (0x{rf.StartOfFileHeader:X})");
@@ -603,7 +533,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             summary.AppendLine($"Path: {rf.FileName}");
             summary.AppendLine($"Offset: {rf.CodeStartPosition} (0x{rf.CodeStartPosition:X})");
             summary.AppendLine($"Size: {rf.MaxSize} (0x{rf.MaxSize:X})");
-            summary.AppendLine($"Data spans from 0x{rf.CodeStartPosition:X} to 0x{rf.CodeEndPosition:X}");
+            summary.AppendLine($"Stored size: {stored:N0} bytes");
 
             // Show header bytes + first slice of data
             int dumpStart = rf.StartOfFileHeader;
@@ -628,7 +558,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             sb.AppendLine($"Total localized entries: {_localized.Count}");
             int firstOffset = _localized.Count > 0 ? _localized.Min(l => l.StartOfFileHeader) : 0;
             int lastEnd = _localized.Count > 0 ? _localized.Max(l => l.EndOfFileHeader) : 0;
-            sb.AppendLine($"Spans: 0x{firstOffset:X} .. 0x{lastEnd:X}");
+            sb.AppendLine($"Span (inclusive): 0x{firstOffset:X} .. 0x{lastEnd - 1:X}");
             return new Section
             {
                 Title = "Localized Strings Summary",
@@ -648,72 +578,31 @@ namespace Call_of_Duty_FastFile_Editor.UI
             fields.AppendLine($"Key            : {entry.Key}");
             fields.AppendLine($"Localized text : {entry.DisplayText}");
             fields.AppendLine();
-            fields.AppendLine($"Header location: 0x{entry.StartOfFileHeader:X} - 0x{entry.EndOfFileHeader:X}");
-            fields.AppendLine($"Data location  : 0x{entry.StartOfFileData:X} - 0x{entry.EndOfFileData:X}");
+            fields.AppendLine($"Entry (inclusive): 0x{entry.StartOfFileHeader:X} - 0x{entry.EndOfFileHeader - 1:X}");
+            if (entry.KeyStartOffset > 0)
+                fields.AppendLine($"Key offset     : 0x{entry.KeyStartOffset:X}");
+            if (entry.SharedTextPointer is uint pointer)
+                fields.AppendLine($"Shared text    : 0x{pointer:X8}" +
+                    (entry.SharedTextOffset is int offset ? $" at zone offset 0x{offset:X}" : " (unresolved)"));
 
             var summary = new StringBuilder();
             summary.AppendLine($"Key: {entry.Key}");
             summary.AppendLine($"Length of value: {entry.TextBytes.Length} (0x{entry.TextBytes.Length:X})");
             summary.AppendLine($"Length of key  : {entry.KeyBytes.Length} (0x{entry.KeyBytes.Length:X})");
             summary.AppendLine($"Entry starts at: 0x{entry.StartOfFileHeader:X}");
-            summary.AppendLine($"Entry ends at  : 0x{entry.EndOfFileHeader:X}");
+            summary.AppendLine($"Last entry byte: 0x{entry.EndOfFileHeader - 1:X}");
 
             int dumpStart = entry.StartOfFileHeader;
-            int dumpLen = Math.Min(entry.EndOfFileHeader - entry.StartOfFileHeader + 1, 128);
+            int dumpLen = Math.Min(entry.EndOfFileHeader - entry.StartOfFileHeader, 128);
 
             return new Section
             {
                 Title = $"Localized: {entry.Key}",
                 Data = _zoneBytes,
                 StartOffset = entry.StartOfFileHeader,
-                Length = entry.EndOfFileHeader - entry.StartOfFileHeader + 1,
+                Length = entry.EndOfFileHeader - entry.StartOfFileHeader,
                 DumpStart = dumpStart,
                 DumpLength = dumpLen,
-                Fields = fields.ToString(),
-                Summary = summary.ToString()
-            };
-        }
-
-        private Section BuildFooterSection()
-        {
-            // The footer is after the last raw file/localize entry. We look from the end
-            // of the largest known asset position to the zone padding.
-            int lastAssetEnd = 0;
-            if (_rawFiles.Count > 0)
-                lastAssetEnd = Math.Max(lastAssetEnd, _rawFiles.Max(r => r.RawFileEndPosition));
-            if (_localized.Count > 0)
-                lastAssetEnd = Math.Max(lastAssetEnd, _localized.Max(l => l.EndOfFileHeader + 1));
-
-            if (lastAssetEnd <= 0 || lastAssetEnd >= _zoneBytes.Length)
-                return null;
-
-            // Trim trailing zero padding to find the footer's actual end
-            int searchEnd = _zoneBytes.Length;
-            while (searchEnd > lastAssetEnd && _zoneBytes[searchEnd - 1] == 0)
-                searchEnd--;
-
-            int footerLen = Math.Max(0, searchEnd - lastAssetEnd);
-            if (footerLen <= 0)
-                return null;
-
-            var fields = new StringBuilder();
-            fields.AppendLine($"Footer location: 0x{lastAssetEnd:X} - 0x{searchEnd:X}");
-            fields.AppendLine($"Footer length  : {footerLen} bytes (0x{footerLen:X})");
-            fields.AppendLine($"Padding after  : {_zoneBytes.Length - searchEnd} bytes (zero-fill to 64KB boundary)");
-
-            var summary = new StringBuilder();
-            summary.AppendLine($"Footer starts at: 0x{lastAssetEnd:X}");
-            summary.AppendLine($"Footer ends at  : 0x{searchEnd:X}");
-            summary.AppendLine($"Zone total size : 0x{_zoneBytes.Length:X}");
-
-            return new Section
-            {
-                Title = "Footer",
-                Data = _zoneBytes,
-                StartOffset = lastAssetEnd,
-                Length = footerLen,
-                DumpStart = lastAssetEnd,
-                DumpLength = Math.Min(footerLen, 64),
                 Fields = fields.ToString(),
                 Summary = summary.ToString()
             };
@@ -730,7 +619,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
             // Title banner
             AppendCentered(section.Title.ToUpperInvariant());
-            AppendLine($"  Location: 0x{section.StartOffset:X} - 0x{section.EndOffset:X}");
+            if (section.Length > 0) AppendLine($"  Location (inclusive): 0x{section.StartOffset:X} - 0x{section.EndOffset:X}");
             AppendLine($"  Size: {section.Length:N0} bytes (0x{section.Length:X})");
             AppendLine();
 
@@ -789,7 +678,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private static string BuildHexDump(byte[] data, int start, int length)
         {
-            if (data == null || start >= data.Length)
+            if (data == null || start < 0 || start >= data.Length)
                 return string.Empty;
 
             length = Math.Min(length, data.Length - start);
@@ -871,52 +760,19 @@ namespace Call_of_Duty_FastFile_Editor.UI
             };
         }
 
-        private string ResolveAssetTypeName(byte typeId)
-        {
-            // Resolve based on detected game + platform
-            if (_fastFile.IsCod4File)
-            {
-                if (_isPC && Enum.IsDefined(typeof(CoD4AssetTypePC), (int)typeId))
-                    return ((CoD4AssetTypePC)typeId).ToString();
-                if (_isXbox360 && Enum.IsDefined(typeof(CoD4AssetTypeXbox360), (int)typeId))
-                    return ((CoD4AssetTypeXbox360)typeId).ToString();
-                if (Enum.IsDefined(typeof(CoD4AssetTypePS3), (int)typeId))
-                    return ((CoD4AssetTypePS3)typeId).ToString();
-            }
-            else if (_fastFile.IsCod5File)
-            {
-                if (_isPC && Enum.IsDefined(typeof(CoD5AssetTypePC), (int)typeId))
-                    return ((CoD5AssetTypePC)typeId).ToString();
-                if (_isXbox360 && Enum.IsDefined(typeof(CoD5AssetTypeXbox360), (int)typeId))
-                    return ((CoD5AssetTypeXbox360)typeId).ToString();
-                if (Enum.IsDefined(typeof(CoD5AssetTypePS3), (int)typeId))
-                    return ((CoD5AssetTypePS3)typeId).ToString();
-            }
-            else if (_fastFile.IsMW2File)
-            {
-                if (_isPC && Enum.IsDefined(typeof(MW2AssetTypePC), (int)typeId))
-                    return ((MW2AssetTypePC)typeId).ToString();
-                if (_isXbox360 && Enum.IsDefined(typeof(MW2AssetTypeXbox360), (int)typeId))
-                    return ((MW2AssetTypeXbox360)typeId).ToString();
-                if (Enum.IsDefined(typeof(MW2AssetTypePS3), (int)typeId))
-                    return ((MW2AssetTypePS3)typeId).ToString();
-            }
-            return "(unknown)";
-        }
-
         /// <summary>
         /// Represents a logical section of the file for the report view.
         /// </summary>
         private class Section
         {
-            public string Title { get; set; }
-            public byte[] Data { get; set; }
+            public string Title { get; set; } = "";
+            public byte[] Data { get; set; } = [];
             public int StartOffset { get; set; }
             public int Length { get; set; }
             public int DumpStart { get; set; }
             public int DumpLength { get; set; }
-            public string Fields { get; set; }
-            public string Summary { get; set; }
+            public string Fields { get; set; } = "";
+            public string Summary { get; set; } = "";
 
             public int EndOffset => Length > 0 ? StartOffset + Length - 1 : StartOffset;
         }

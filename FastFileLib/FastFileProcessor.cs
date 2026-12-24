@@ -10,6 +10,45 @@ public static class FastFileProcessor
 {
     private const int BlockSize = 0x10000; // 64KB blocks
 
+    /// <summary>Offsets in the outer file. A null data offset means the wrapper is unrecognized.
+    /// MW2 authenticated payloads contain interleaved metadata after the first data chunk.</summary>
+    public static (int HeaderEnd, int? DataStart, bool Chunked) GetStoredLayout(
+        byte[] file, GameVersion game, bool pc, bool signed)
+    {
+        const int basic = 12;
+        if (file.Length < basic) return (file.Length, null, false);
+        if (game == GameVersion.Ghosts)
+        {
+            int inner = FindGhostsInnerMagic(file);
+            int blocks = inner + GameDefinitions.GhostsDefinition.DeflateBlockStartOffsetFromInnerMagic;
+            return (basic, inner >= basic && blocks < file.Length ? blocks : null, false);
+        }
+
+        int header = basic;
+        if (game == GameVersion.MW2)
+        {
+            if (IsDevBuildVersion(FastFileConstants.ReadUInt32(file, 8, littleEndian: false)))
+                return (basic, null, false);
+            if (pc) header += 9;
+            else
+            {
+                if (file.Length < basic + 25) return (basic, null, false);
+                uint entries = FastFileConstants.ReadUInt32(file, basic + 13, littleEndian: false);
+                long end = basic + 25 + entries * 0x14L;
+                if (end > file.Length) return (basic, null, false);
+                header = (int)end;
+            }
+        }
+        if (header >= file.Length) return (basic, null, false);
+        if (file.AsSpan(header).StartsWith(FastFileConstants.StreamingHeaderBytes))
+        {
+            bool chunked = game == GameVersion.MW2;
+            int skip = chunked ? 2 * Mw2AuthedChunkSize : FastFileConstants.Xbox360SignedZlibStart - basic;
+            return (header, file.Length - header > skip ? header + skip : null, chunked);
+        }
+        return (header, signed ? null : header, false);
+    }
+
     /// <summary>
     /// Non-throwing wrapper around <see cref="Decompress"/>. Returns false and writes a
     /// human-readable explanation to <paramref name="errorMessage"/> on any decompression

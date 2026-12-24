@@ -299,7 +299,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 CodeStartPosition = rf.DataOffset,
                 RawFileBytes = data,
                 RawFileContent = Encoding.UTF8.GetString(data),
-                RawFileEndPosition = rf.DataOffset + rf.OnDiskSize + 1, // +1 trailing null
+                RawFileEndPosition = rf.DataOffset + rf.OnDiskSize + (rf.CompressedLen == 0 ? 1 : 0),
                 PatternIndexPosition = rf.Offset,
                 AdditionalData = "IW4 pointer-walk",
             };
@@ -319,9 +319,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
             int keyOffset = keyInline ? le.NamePtr!.SourceOffset : -1;
 
             if (valueInline && valueOffset >= 0)
-                end = Math.Max(end, valueOffset + Encoding.UTF8.GetByteCount(le.Value ?? string.Empty) + 1);
+                end = Math.Max(end, valueOffset + Encoding.Latin1.GetByteCount(le.Value ?? string.Empty) + 1);
             if (keyInline && keyOffset >= 0)
-                end = Math.Max(end, keyOffset + Encoding.ASCII.GetByteCount(le.Name ?? string.Empty) + 1);
+                end = Math.Max(end, keyOffset + Encoding.Latin1.GetByteCount(le.Name ?? string.Empty) + 1);
 
             return new LocalizedEntry
             {

@@ -6281,7 +6281,8 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Pass all parsed asset collections so hex view can build name lookups
             var hexForm = new ZoneHexViewForm(zoneData, assetRecords, zone,
-                _rawFileNodes, _localizedEntries, _stringTables, _weapons, _xanims, _images, _techSets, _menuLists);
+                _rawFileNodes, _localizedEntries, _stringTables, _weapons, _xanims, _images, _techSets, _menuLists,
+                IsWaWPs3Open ? _processResult?.WaWAssetRanges ?? [] : null);
             hexForm.Show();
         }
 

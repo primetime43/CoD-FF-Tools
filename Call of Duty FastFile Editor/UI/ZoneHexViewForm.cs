@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using Be.Windows.Forms;
+using FastFileLib;
 using Call_of_Duty_FastFile_Editor.GameDefinitions;
 using Call_of_Duty_FastFile_Editor.Models;
 
@@ -13,13 +14,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
     {
         private readonly List<ZoneAssetRecord> _assetRecords;
         private readonly ZoneFile? _zoneFile;
-        private readonly bool _isCod4;
-        private readonly bool _isCod5;
-        private readonly bool _isMW2;
-        private readonly bool _isGhosts;
-        private readonly bool _isXbox360;
-        private readonly bool _isPC;
-        private readonly bool _isWii;
+        private readonly IReadOnlyList<WaWAssetRange>? _verified;
+        private readonly List<AssetDisplayInfo> _assets = [];
 
         // Parsed asset collections for name lookups
         private readonly List<RawFileNode> _rawFiles;
@@ -73,7 +69,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
             List<RawFileNode>? rawFiles = null, List<LocalizedEntry>? localizedEntries = null,
             List<StringTable>? stringTables = null, List<WeaponAsset>? weapons = null,
             List<XAnimParts>? xanims = null, List<ImageAsset>? images = null,
-            List<TechSetAsset>? techSets = null, List<MenuList>? menuLists = null)
+            List<TechSetAsset>? techSets = null, List<MenuList>? menuLists = null,
+            IReadOnlyList<WaWAssetRange>? verified = null)
         {
             InitializeComponent();
 
@@ -90,21 +87,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _techSets = techSets ?? new List<TechSetAsset>();
             _menuLists = menuLists ?? new List<MenuList>();
 
-            // Detect game version and platform
-            if (_zoneFile?.ParentFastFile != null)
-            {
-                _isCod4 = _zoneFile.ParentFastFile.IsCod4File;
-                _isCod5 = _zoneFile.ParentFastFile.IsCod5File;
-                _isMW2 = _zoneFile.ParentFastFile.IsMW2File;
-                _isGhosts = _zoneFile.ParentFastFile.IsGhostsFile;
-                _isXbox360 = _zoneFile.ParentFastFile.IsXbox360;
-                _isPC = _zoneFile.ParentFastFile.IsPC;
-                _isWii = _zoneFile.ParentFastFile.IsWii;
-            }
-
-            // Default to big-endian
-            bigEndianItem.Checked = true;
-            littleEndianItem.Checked = false;
+            _verified = verified;
+            littleEndianItem.Checked = zoneFile?.ParentFastFile?.IsPC == true;
+            bigEndianItem.Checked = !littleEndianItem.Checked;
+            assetEndColumn.Text = "End (exclusive)";
+            assetEndColumn.Width = 106;
+            assetListView.ShowItemToolTips = true;
 
             // Configure HexBox
             var dp = new DynamicByteProvider(data);
@@ -116,9 +104,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
             hexBox.BytesPerLine = 16;
             hexBox.GroupSize = 4;
 
-            // Update status on click or key
-            hexBox.MouseClick += (s, e) => RefreshStatus();
-            hexBox.KeyUp += (s, e) => RefreshStatus();
+            hexBox.SelectionStartChanged += (_, _) => RefreshStatus();
+            hexBox.SelectionLengthChanged += (_, _) => RefreshStatus();
 
             // File menu actions
             saveAsToolStripMenuItem.Click += SaveAs;
@@ -167,27 +154,24 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 this.Text = $"Zone File Hex Viewer - {_assetRecords.Count} Assets";
             }
 
-            // Set splitter distance after form is loaded
-            this.Load += (s, e) =>
+            Load += (_, _) =>
             {
-                // Set splitter to show ~70% hex view, ~30% asset panel
-                if (mainSplitContainer.Width > 500)
-                {
-                    mainSplitContainer.SplitterDistance = mainSplitContainer.Width - 300;
-                }
+                // Leave room for both offsets beside the hex and ASCII columns.
+                int panelWidth = assetListView.Columns.Cast<ColumnHeader>().Sum(c => c.Width)
+                    + SystemInformation.VerticalScrollBarWidth + LogicalToDeviceUnits(12);
+                Width = Math.Min(Screen.FromControl(this).WorkingArea.Width, LogicalToDeviceUnits(740) + panelWidth);
+                mainSplitContainer.SplitterDistance = mainSplitContainer.Width - Math.Min(panelWidth, mainSplitContainer.Width / 2);
             };
 
             RefreshStatus();
         }
-
-        private bool BigEndianSelected => bigEndianItem.Checked;
 
         private void PopulateAssetList()
         {
             assetListView.Items.Clear();
             assetListView.BeginUpdate();
 
-            // Index counters for matching parsed assets (same as MainWindowForm)
+            // Legacy layouts use the typed lists when no verified asset walk exists.
             int rawFileIndex = 0;
             int localizeIndex = 0;
             int menuIndex = 0;
@@ -197,24 +181,56 @@ namespace Call_of_Duty_FastFile_Editor.UI
             int weaponIndex = 0;
             int imageIndex = 0;
 
-            // Get game definition for asset type checking
-            IGameDefinition gameDefinition = null;
-            if (_zoneFile?.ParentFastFile != null)
+            // Legacy weapon discovery can return a second candidate inside the first
+            // candidate's fixed header. Neither can be assigned a reliable body range.
+            var conflicts = new HashSet<int>();
+            WeaponAsset? previous = null;
+            if (_verified == null)
             {
-                gameDefinition = GameDefinitionFactory.GetDefinition(_zoneFile.ParentFastFile);
+                foreach (var candidate in _weapons.OrderBy(w => w.StartOffset))
+                {
+                    if (previous != null && candidate.StartOffset < previous.StartOffset + previous.HeaderSize)
+                    {
+                        conflicts.Add(previous.StartOffset);
+                        conflicts.Add(candidate.StartOffset);
+                    }
+                    previous = candidate;
+                }
             }
 
-            foreach (var record in _assetRecords)
+            // Get game definition for asset type checking
+            IGameDefinition? gameDefinition = null;
+            if (_zoneFile?.ParentFastFile != null)
             {
-                string typeName = GetAssetTypeName(record);
+                gameDefinition = _zoneFile.ParentFastFile.IsXbox360
+                    ? GameDefinitionFactory.GetDefinition(_zoneFile.ParentFastFile, FastFilePlatform.Xbox360)
+                    : GameDefinitionFactory.GetDefinition(_zoneFile.ParentFastFile);
+            }
+
+            for (int i = 0; i < _assetRecords.Count; i++)
+            {
+                var record = _assetRecords[i];
+                int type = _zoneFile?.ParentFastFile is { } file ? MainWindowForm.GetAssetTypeValue(file, record) : 0;
+                string typeName = gameDefinition?.GetAssetTypeName(type) ?? "unknown";
                 string name = "(unnamed)";
                 int startOffset = 0;
                 int endOffset = 0;
 
-                // Get name and offsets from parsed collections using index-based matching
-                if (gameDefinition != null)
+                if (_verified != null)
                 {
-                    int assetTypeValue = GetAssetTypeValue(record);
+                    // A partial walk may stop before the end of the pool. Never shift a later
+                    // parsed item into an unresolved slot just because it has the same type.
+                    var range = i < _verified.Count ? _verified[i] : default;
+                    if (range.PoolOffset == record.AssetPoolRecordOffset && range.TypeId == (uint)type)
+                    {
+                        startOffset = range.StartOffset;
+                        endOffset = range.EndOffset;
+                        name = range.Name ?? record.Name;
+                    }
+                }
+                else if (gameDefinition != null && _zoneFile?.ParentFastFile?.IsGhostsFile != true)
+                {
+                    int assetTypeValue = type;
                     bool isRawFile = gameDefinition.IsRawFileType(assetTypeValue);
                     bool isLocalize = gameDefinition.IsLocalizeType(assetTypeValue);
                     bool isMenuFile = gameDefinition.IsMenuFileType(assetTypeValue);
@@ -242,8 +258,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     {
                         var menu = _menuLists[menuIndex++];
                         name = menu.Name ?? "(unnamed)";
-                        startOffset = menu.DataStartOffset;
-                        endOffset = menu.DataEndOffset;
+                        startOffset = menu.StartOfFileHeader;
+                        if (menu.HasVerifiedRanges || menu.EndOfFileHeader <= startOffset)
+                            endOffset = menu.DataEndOffset;
+                        else
+                        {
+                            endOffset = menu.EndOfFileHeader;
+                            name += " (header only)";
+                        }
                     }
                     else if (isTechSet && techSetIndex < _techSets.Count)
                     {
@@ -271,26 +293,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         var weapon = _weapons[weaponIndex++];
                         name = weapon.InternalName ?? "(unnamed)";
                         startOffset = weapon.StartOffset;
-                        // Use header size + reasonable inline data estimate to avoid overlap
-                        // The EndOffset from parser can overshoot into next weapon
-                        int conservativeEnd = weapon.StartOffset + weapon.HeaderSize + 256; // Header + inline strings
-                        // Check if next weapon exists and would overlap
-                        if (weaponIndex < _weapons.Count)
+                        if (weapon.HasVerifiedOffset) endOffset = weapon.EndOffset;
+                        else if (weapon.HeaderSize > 0 && !conflicts.Contains(startOffset))
                         {
-                            int nextWeaponStart = _weapons[weaponIndex].StartOffset;
-                            if (weapon.EndOffset > nextWeaponStart)
-                            {
-                                // EndOffset overshoots, use next weapon's start as boundary
-                                endOffset = nextWeaponStart;
-                            }
-                            else
-                            {
-                                endOffset = weapon.EndOffset;
-                            }
-                        }
-                        else
-                        {
-                            endOffset = weapon.EndOffset;
+                            endOffset = startOffset + weapon.HeaderSize;
+                            name += " (candidate header)";
                         }
                     }
                     else if (isImage && imageIndex < _images.Count)
@@ -302,31 +309,27 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     }
                 }
 
-                // Fallback to record data if not matched by parsed collections
-                if (startOffset == 0)
+                if (_verified == null && startOffset == 0 && record.HeaderStartOffset > 0)
                 {
-                    // Use record offsets if available, otherwise fall back to asset pool offset
-                    startOffset = record.HeaderStartOffset > 0 ? record.HeaderStartOffset : record.AssetPoolRecordOffset;
-                    endOffset = record.AssetRecordEndOffset > 0 ? record.AssetRecordEndOffset :
-                               (record.AssetDataEndOffset > 0 ? record.AssetDataEndOffset : startOffset + 8);
-
-                    if (!string.IsNullOrEmpty(record.Name))
-                        name = record.Name;
+                    startOffset = record.HeaderStartOffset;
+                    endOffset = record.AssetRecordEndOffset > startOffset ? record.AssetRecordEndOffset : record.AssetDataEndOffset;
+                    name = record.Name;
                 }
 
-                var item = new ListViewItem(typeName);
+                bool poolOnly = startOffset <= 0 || endOffset <= startOffset || endOffset > hexBox.ByteProvider.Length;
+                if (poolOnly)
+                {
+                    startOffset = record.AssetPoolRecordOffset;
+                    endOffset = startOffset + ZoneAssetPool.RecordSize;
+                    name = "Pool record only";
+                }
+                if (string.IsNullOrEmpty(name)) name = "(unnamed)";
+                var info = new AssetDisplayInfo(typeName, name, startOffset, endOffset);
+                _assets.Add(info);
+                var item = new ListViewItem(typeName) { Tag = info, ToolTipText = name };
                 item.SubItems.Add(name);
                 item.SubItems.Add($"0x{startOffset:X}");
                 item.SubItems.Add($"0x{endOffset:X}");
-
-                // Store both record and computed offsets in tag
-                item.Tag = new AssetDisplayInfo
-                {
-                    Record = record,
-                    Name = name,
-                    StartOffset = startOffset,
-                    EndOffset = endOffset
-                };
 
                 // Apply color coding
                 Color typeColor = GetAssetColor(typeName);
@@ -351,7 +354,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         /// <summary>
         /// Filters the asset list based on search text.
         /// </summary>
-        private void AssetSearchTextBox_TextChanged(object sender, EventArgs e)
+        private void AssetSearchTextBox_TextChanged(object? sender, EventArgs e)
         {
             string searchText = assetSearchTextBox.Text.Trim().ToLowerInvariant();
 
@@ -409,58 +412,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
         }
 
-        private int GetAssetTypeValue(ZoneAssetRecord record)
-        {
-            if (_isCod4 && _isPC)
-                return (int)record.AssetType_COD4_PC;
-            // CoD4 Wii uses the Xbox 360 enum (rawfile=0x20 etc).
-            if (_isCod4 && (_isXbox360 || _isWii))
-                return (int)record.AssetType_COD4_Xbox360;
-            if (_isCod4)
-                return (int)record.AssetType_COD4;
-            // Wii uses PC enum even though it's big-endian
-            if (_isCod5 && (_isPC || _isWii))
-                return (int)record.AssetType_COD5_PC;
-            if (_isCod5 && _isXbox360)
-                return (int)record.AssetType_COD5_Xbox360;
-            if (_isCod5)
-                return (int)record.AssetType_COD5;
-            if (_isMW2)
-                return (int)record.AssetType_MW2;
-            if (_isGhosts)
-                return (int)record.AssetType_Ghosts;
-            return 0;
-        }
-
-        // Helper class to store display info with computed offsets
-        private class AssetDisplayInfo
-        {
-            public ZoneAssetRecord Record { get; set; }
-            public string Name { get; set; }
-            public int StartOffset { get; set; }
-            public int EndOffset { get; set; }
-        }
-
-        private string GetAssetTypeName(ZoneAssetRecord record)
-        {
-            if (_isCod4 && _isPC)
-                return record.AssetType_COD4_PC.ToString();
-            else if (_isCod4 && (_isXbox360 || _isWii))
-                return record.AssetType_COD4_Xbox360.ToString();
-            else if (_isCod4)
-                return record.AssetType_COD4.ToString();
-            else if (_isCod5 && (_isPC || _isWii))
-                return record.AssetType_COD5_PC.ToString();
-            else if (_isCod5 && _isXbox360)
-                return record.AssetType_COD5_Xbox360.ToString();
-            else if (_isCod5)
-                return record.AssetType_COD5.ToString();
-            else if (_isMW2)
-                return record.AssetType_MW2.ToString();
-            else if (_isGhosts)
-                return record.AssetType_Ghosts.ToString();
-            return "unknown";
-        }
+        private sealed record AssetDisplayInfo(string Type, string Name, int StartOffset, int EndOffset);
 
         private Color GetAssetColor(string typeName)
         {
@@ -470,7 +422,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             return DefaultAssetColor;
         }
 
-        private void AssetListView_SelectedIndexChanged(object sender, EventArgs e)
+        private void AssetListView_SelectedIndexChanged(object? sender, EventArgs e)
         {
             if (assetListView.SelectedItems.Count == 0)
                 return;
@@ -478,10 +430,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var selectedItem = assetListView.SelectedItems[0];
             var info = selectedItem.Tag as AssetDisplayInfo;
             if (info == null) return;
-
-            // Update status bar with asset info
-            string typeName = GetAssetTypeName(info.Record);
-            assetStatusLabel.Text = $"Asset: {typeName} - {info.Name}";
 
             // Auto-highlight the asset region in the hex view when selected
             if (highlightAssetsMenuItem.Checked)
@@ -492,36 +440,21 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private void HighlightAssetRegion(AssetDisplayInfo info)
         {
-            int startOffset = info.StartOffset;
-            int endOffset = info.EndOffset;
-
-            // Ensure we have valid offsets
-            if (startOffset <= 0)
-            {
-                startOffset = info.Record.AssetPoolRecordOffset;
-                endOffset = startOffset + 8;
-            }
-
-            // Calculate selection length
-            long selectionLength = endOffset - startOffset;
-            if (selectionLength <= 0) selectionLength = 8;
-            if (selectionLength > 0x10000) selectionLength = 0x10000; // Cap at 64KB
-
-            // Select the region and scroll to it
-            hexBox.SelectionStart = startOffset;
-            hexBox.SelectionLength = selectionLength;
-            hexBox.ScrollByteIntoView(startOffset);
-
-            // Update inspector with asset info
-            inspectorTextBox.Text = $"Asset: {info.Name}\r\nStart: 0x{startOffset:X}\r\nEnd: 0x{endOffset:X}\r\nSize: {selectionLength} bytes";
+            int length = info.EndOffset - info.StartOffset;
+            if (info.StartOffset < 0 || length <= 0 || info.EndOffset > hexBox.ByteProvider.Length) return;
+            hexBox.Select(info.StartOffset, length);
+            // Fit short ranges in the viewport. For larger ones leave the start visible.
+            hexBox.ScrollByteIntoView(info.EndOffset - 1);
+            hexBox.ScrollByteIntoView(info.StartOffset);
+            RefreshStatus();
         }
 
-        private void AssetListView_DoubleClick(object sender, EventArgs e)
+        private void AssetListView_DoubleClick(object? sender, EventArgs e)
         {
             JumpToSelectedAsset();
         }
 
-        private void JumpToAssetButton_Click(object sender, EventArgs e)
+        private void JumpToAssetButton_Click(object? sender, EventArgs e)
         {
             JumpToSelectedAsset();
         }
@@ -541,7 +474,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
             // Use the pre-computed offsets
             HighlightAssetRegion(info);
-            RefreshStatus();
         }
 
 
@@ -553,89 +485,33 @@ namespace Call_of_Duty_FastFile_Editor.UI
             offsetStatusLabel.Text = $"Offset: 0x{pos:X}";
             selStatusLabel.Text = $"Sel: {len} bytes";
 
-            // Single-byte value
-            if (len == 1)
-            {
-                byte b = ((DynamicByteProvider)hexBox.ByteProvider).Bytes[(int)pos];
-                valueStatusLabel.Text = $"Value: 0x{b:X2}";
-            }
-            else
-            {
-                valueStatusLabel.Text = "Value: --";
-            }
+            var provider = hexBox.ByteProvider;
+            bool valid = pos >= 0 && pos < provider.Length && len >= 0 && len <= provider.Length - pos;
+            valueStatusLabel.Text = valid && len == 1 ? $"Value: 0x{provider.ReadByte(pos):X2}" : "Value: --";
+            var asset = valid ? _assets.FirstOrDefault(a => pos >= a.StartOffset && pos < a.EndOffset) : null;
+            assetStatusLabel.Text = asset == null ? "Asset: --" : $"Asset: {asset.Type} - {asset.Name}";
 
-            // 4-byte inspector
-            if (len == 4)
+            if (asset != null && pos == asset.StartOffset && len == asset.EndOffset - pos)
             {
-                var buf = ((DynamicByteProvider)hexBox.ByteProvider)
-                              .Bytes
-                              .Skip((int)pos)
-                              .Take(4)
-                              .ToArray();
-
-                if (BigEndianSelected)
-                    Array.Reverse(buf);
-
-                inspectorTextBox.Text =
-                    $"UInt32: {BitConverter.ToUInt32(buf, 0)}\r\n" +
-                    $"Int32 : {BitConverter.ToInt32(buf, 0)}\r\n" +
-                    $"Float : {BitConverter.ToSingle(buf, 0):F6}";
+                inspectorTextBox.Text = $"{assetStatusLabel.Text}\r\n" +
+                    $"Range: 0x{pos:X} – 0x{asset.EndOffset - 1:X} inclusive\r\n" +
+                    $"End (exclusive): 0x{asset.EndOffset:X}    Size: {len:N0} bytes";
             }
-            else if (len > 0 && len <= 8)
+            else if (valid && len is > 0 and <= 8)
             {
-                var buf = ((DynamicByteProvider)hexBox.ByteProvider)
-                              .Bytes
-                              .Skip((int)pos)
-                              .Take((int)len)
-                              .ToArray();
-
-                if (BigEndianSelected)
-                    Array.Reverse(buf);
-
-                // Show hex bytes
-                string hexStr = BitConverter.ToString(buf).Replace("-", " ");
-                inspectorTextBox.Text = $"Hex: {hexStr}";
+                var bytes = new byte[len];
+                for (int i = 0; i < len; i++) bytes[i] = provider.ReadByte(pos + i);
+                inspectorTextBox.Text = $"Hex: {BitConverter.ToString(bytes).Replace('-', ' ')}";
+                if (len == 4)
+                {
+                    uint word = FastFileConstants.ReadUInt32(bytes, 0, littleEndian: littleEndianItem.Checked);
+                    inspectorTextBox.Text += $"\r\nUInt32: {word}\r\nInt32: {unchecked((int)word)}\r\nFloat: {BitConverter.UInt32BitsToSingle(word):G9}";
+                }
             }
-            else
-            {
-                inspectorTextBox.Clear();
-            }
-
-            // Find which asset contains the current offset
-            var assetAtOffset = FindAssetAtOffset((int)pos);
-            if (assetAtOffset.HasValue)
-            {
-                var record = assetAtOffset.Value;
-                string typeName = GetAssetTypeName(record);
-                assetStatusLabel.Text = $"Asset: {typeName} - {record.Name}";
-            }
-            else
-            {
-                assetStatusLabel.Text = "Asset: --";
-            }
+            else inspectorTextBox.Clear();
         }
 
-        private ZoneAssetRecord? FindAssetAtOffset(int offset)
-        {
-            foreach (var record in _assetRecords)
-            {
-                int start = record.AssetDataStartPosition > 0 ? record.AssetDataStartPosition :
-                            record.HeaderStartOffset > 0 ? record.HeaderStartOffset :
-                            record.AssetPoolRecordOffset;
-
-                int end = record.AssetDataEndOffset > 0 ? record.AssetDataEndOffset :
-                          record.AssetRecordEndOffset > 0 ? record.AssetRecordEndOffset :
-                          start + record.Size;
-
-                if (end <= start) end = start + 8;
-
-                if (offset >= start && offset < end)
-                    return record;
-            }
-            return null;
-        }
-
-        private void SaveAs(object sender, EventArgs e)
+        private void SaveAs(object? sender, EventArgs e)
         {
             using (var sfd = new SaveFileDialog { Filter = "Binary|*.*", Title = "Save Zone As" })
             {

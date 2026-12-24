@@ -7,6 +7,34 @@ namespace FastFileCLI.Tests;
 
 public class ReportTests
 {
+    [Theory]
+    [InlineData(GameVersion.WaW, false, 12)]
+    [InlineData(GameVersion.CoD4, false, 12)]
+    [InlineData(GameVersion.MW2, true, 21)]
+    [InlineData(GameVersion.MW2, false, 37)]
+    public void ReportDistinguishesStreamingMetadataFromStoredData(GameVersion game, bool pc, int header)
+    {
+        var file = new byte[header + 0x4000 + 32];
+        Assert.Equal((header, (int?)header, false), FastFileProcessor.GetStoredLayout(file, game, pc, false));
+        FastFileConstants.StreamingHeaderBytes.CopyTo(file, header);
+        var layout = FastFileProcessor.GetStoredLayout(file, game, pc, true);
+        Assert.Equal(header, layout.HeaderEnd);
+        Assert.Equal(header + 0x4000, layout.DataStart);
+        Assert.Equal(game == GameVersion.MW2, layout.Chunked);
+        Assert.Null(FastFileProcessor.GetStoredLayout(file[..(header + 8)], game, pc, true).DataStart);
+    }
+
+    [Fact]
+    public void ReportUsesMw2EntryCountAndRejectsTruncatedOrOverflowingLayouts()
+    {
+        byte[] file = new byte[128];
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(25), 2);
+        Assert.Equal(77, FastFileProcessor.GetStoredLayout(file, GameVersion.MW2, false, false).DataStart);
+        Assert.Null(FastFileProcessor.GetStoredLayout(file[..60], GameVersion.MW2, false, false).DataStart);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(25), uint.MaxValue);
+        Assert.Null(FastFileProcessor.GetStoredLayout(file, GameVersion.MW2, false, false).DataStart);
+    }
+
     [Fact]
     public void Report_OnMissingFile_ExitsOne()
     {
