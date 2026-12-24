@@ -159,7 +159,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>
         /// Stores all asset pool items for filtering.
         /// </summary>
-        private List<ListViewItem> _allAssetPoolItems = new List<ListViewItem>();
+        private readonly List<(FastFileLib.ZoneAssetEntry Entry, ListViewItem Row)> _allAssetPoolItems = [];
 
         public MainWindowForm(IRawFileService rawFileService)
         {
@@ -666,6 +666,7 @@ namespace Call_of_Duty_FastFile_Editor
             // Set these so it's shorter/easier to use them later
             _assetPoolStartOffset = zone.AssetPoolStartOffset;
             _assetPoolEndOffset = zone.AssetPoolEndOffset;
+            FastFileLib.Iw4.Iw4ZoneReadResult? iw4Walk = null;
 
             // Ghosts: walk the (already inflated) zone using the pool's type IDs as a
             // schedule, striding from one header to the next with a byte-scan fallback.
@@ -680,7 +681,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                 if (_zoneAssetRecords != null && _zoneAssetRecords.Count > 0)
                 {
-                    var walk = GhostsAssetWalker.Walk(zone.Data, _zoneAssetRecords, scanStart: _assetPoolEndOffset);
+                    var walk = GhostsAssetWalker.Walk(zone.Data, _zoneAssetRecords.ToList(), scanStart: _assetPoolEndOffset);
                     _rawFileNodes = walk.RawFileNodes;
                 }
                 else
@@ -697,6 +698,8 @@ namespace Call_of_Duty_FastFile_Editor
                 _structuredDataDefs = new List<StructuredDataDefAsset>();
                 _materials = new List<MaterialAsset>();
                 _hasUnsupportedAssets = true;       // IW6 has many types we don't parse
+                _assetCatalog = FastFileLib.ZoneAssetCatalog.Read(zone.Data, _assetPoolStartOffset,
+                    _zoneAssetRecords?.Count ?? 0, _openedFastFile.GameVersionEnum);
                 _originalLocalizeCount = 0;
                 _hasUnsavedChanges = false;
                 _localizeNeedsRebuild = false;
@@ -726,14 +729,14 @@ namespace Call_of_Duty_FastFile_Editor
 
             // MW2 PS3: prefer the IW4 pointer-following reader over pattern matching for every asset
             // type it walks (rawfile, localize, stringtable, weapon, techset), but only when the full
-            // IW4 walk succeeds (a partial walk would miss assets). The walk returns assets in pool
-            // order, so each list lines up with the asset-pool records of that type.
+            // IW4 walk succeeds (a partial walk would miss assets). The catalog can also use a verified prefix.
             // The IW4 reader classifies .csv files as stringtables rather than rawfiles, so any scanner
             // rawfile the IW4 walk didn't produce (e.g. the .csv tables) is kept from the scanner so it
             // stays editable in the Raw Files tab.
             if (_openedFastFile.IsMW2File && !_openedFastFile.IsPC && !_openedFastFile.IsXbox360)
             {
                 var iw4 = Iw4AssetBridge.TryRead(zone);
+                iw4Walk = iw4?.Walk;
                 if (iw4 != null)
                 {
                     if (iw4.Complete)
@@ -781,6 +784,9 @@ namespace Call_of_Duty_FastFile_Editor
 
             // also store updated records
             _zoneAssetRecords = _processResult.UpdatedRecords;
+            _assetCatalog = _processResult.WaWStructure?.Catalog ?? FastFileLib.ZoneAssetCatalog.FromTable(
+                zone.Data, _assetPoolStartOffset, _zoneAssetRecords.Count, _openedFastFile.GameVersionEnum,
+                _openedFastFile.IsXbox360, _openedFastFile.IsPC, _openedFastFile.IsWii, iw4Walk);
         }
 
         /// <summary>
@@ -5185,7 +5191,7 @@ namespace Call_of_Duty_FastFile_Editor
         }
 
         /// <summary>
-        /// Populates the Zone Asset Pool list view from the _zoneAssetRecords.
+        /// Populates the Asset Pool from the same catalog as the hex viewer and file report.
         /// Shows ALL assets from the asset pool, with parsed data where available.
         /// </summary>
         private void LoadAssetPoolIntoListView()
@@ -5208,14 +5214,7 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.GridLines = true;
             assetPoolListView.ShowItemToolTips = true;
 
-            // Get game definition for asset type names
-            var gameDefinition = GameDefinitions.GameDefinitionFactory.GetDefinition(_openedFastFile);
-
-            // Count total parsed assets
-            int totalParsed = (_rawFileNodes?.Count ?? 0) + (_localizedEntries?.Count ?? 0) +
-                              (_menuLists?.Count ?? 0) + (_techSets?.Count ?? 0) + (_xanims?.Count ?? 0) +
-                              (_stringTables?.Count ?? 0);
-            int totalAssets = _zoneAssetRecords.Count;
+            int totalAssets = _assetCatalog.Total.Total;
             var verifiedRanges = _processResult?.WaWAssetRanges ?? [];
             int verifiedEnd = _processResult?.WaWVerifiedEndOffset ?? 0;
             bool hasWaWRangeVerification = IsWaWPs3Open;
@@ -5225,24 +5224,24 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.Columns.Add("Asset Type", 120);
             assetPoolListView.Columns.Add("Pool Offset", 90);
             assetPoolListView.Columns.Add("Data Start", 90);
-            assetPoolListView.Columns.Add(hasWaWRangeVerification ? "End Offset (Exclusive)" : "Data End", 90);
+            assetPoolListView.Columns.Add("End (exclusive)", 100);
             assetPoolListView.Columns.Add("Size", 70);
             assetPoolListView.Columns.Add("Name", 250);
             assetPoolListView.Columns.Add("Status", 200);
+            assetPoolListView.Columns.Add("Coverage", 100);
+            assetPoolListView.Columns.Add("Editable", 70);
 
             // Place the asset pool header info at the top
             var pool = new ListViewItem("--");
             pool.SubItems.Add("ASSET POOL");
             pool.SubItems.Add($"0x{_assetPoolStartOffset:X}");
-            pool.SubItems.Add($"0x{_assetPoolEndOffset:X}");
             pool.SubItems.Add("");
+            pool.SubItems.Add($"0x{_assetPoolEndOffset:X}");
             pool.SubItems.Add($"0x{(_assetPoolEndOffset - _assetPoolStartOffset):X}");
             uint declaredAssets = _openedFastFile.OpenedFastFileZone.AssetCount;
-            _assetPoolSummary = !hasWaWRangeVerification
-                ? $"Total: {totalAssets} assets, {totalParsed} parsed"
-                : declaredAssets != totalAssets
-                    ? $"Could not verify the asset table ({declaredAssets:N0} declared)"
-                    : $"{verifiedRanges.Count:N0} of {totalAssets:N0} asset ranges verified";
+            _assetPoolSummary = declaredAssets != totalAssets
+                ? $"{totalAssets:N0} records read of {declaredAssets:N0} declared"
+                : $"{_assetCatalog.Total.Verified:N0} of {totalAssets:N0} asset ranges verified";
             pool.SubItems.Add(_assetPoolSummary);
             uint declaredBlockSize = _openedFastFile.OpenedFastFileZone.BlockSizeLarge;
             int blockCursor = _processResult?.WaWVerifiedEndBlockOffset ?? 0;
@@ -5254,335 +5253,40 @@ namespace Call_of_Duty_FastFile_Editor
             pool.Font = new System.Drawing.Font(assetPoolListView.Font, System.Drawing.FontStyle.Bold);
             assetPoolListView.Items.Add(pool);
 
-            // Create lookup sets for quick matching against parsed data
-            int rawFileIndex = 0;
-            int localizeIndex = 0;
-            int menuIndex = 0;
-            int techSetIndex = 0;
-            int xanimIndex = 0;
-            int stringTableIndex = 0;
-            int structDataIndex = 0;
-            int weaponIndex = 0;
-            int imageIndex = 0;
-            int materialIndex = 0;
-
-            // Iterate through ALL asset records from the asset pool
-            for (int i = 0; i < _zoneAssetRecords.Count; i++)
+            _allAssetPoolItems.Clear();
+            var byOffset = verifiedRanges.ToDictionary(range => range.PoolOffset);
+            foreach (var asset in _assetCatalog.Entries)
             {
-                var record = _zoneAssetRecords[i];
-
-                // Get the asset type based on game
-                int assetTypeValue = GetAssetTypeValue(_openedFastFile, record);
-                string assetTypeName = gameDefinition.GetAssetTypeName(assetTypeValue);
-                bool isRawFile = gameDefinition.IsRawFileType(assetTypeValue);
-                bool isLocalize = gameDefinition.IsLocalizeType(assetTypeValue);
-                bool isMenuFile = gameDefinition.IsMenuFileType(assetTypeValue);
-                bool isTechSet = gameDefinition.IsTechSetType(assetTypeValue);
-                bool isXAnim = gameDefinition.IsXAnimType(assetTypeValue);
-                bool isStringTable = gameDefinition.IsStringTableType(assetTypeValue);
-                bool isWeapon = gameDefinition.IsWeaponType(assetTypeValue);
-                bool isImage = gameDefinition.IsImageType(assetTypeValue);
-                bool isMaterial = gameDefinition.IsMaterialType(assetTypeValue);
-                bool isStructuredData = gameDefinition.IsStructuredDataDefType(assetTypeValue);
-
-                var lvi = new ListViewItem((i + 1).ToString());
-                lvi.SubItems.Add(assetTypeName);
-                lvi.SubItems.Add($"0x{record.AssetPoolRecordOffset:X}");
-
-                // Check if this record has been parsed by matching against parsed lists
-                bool isParsed = false;
-                string name = "-";
-                string dataStart = "-";
-                string dataEnd = "-";
-                string size = "-";
-                // Determine appropriate status message based on asset type.
-                // For Ghosts (IW6), the older games' "External reference (data in
-                // another zone)" default is misleading: tracing patch_ui_mp.ff
-                // showed 472/510 image-typed entries have FFFFFFFF pointer
-                // placeholders, meaning the engine expects their bodies inline
-                // in *this* zone — they're flat-binary GfxImage structs +
-                // texture data, not external references. We just don't have a
-                // parser for the IW6 image struct yet.
-                string status;
-                bool isSupportedType = isRawFile || isLocalize || isMenuFile || isTechSet || isXAnim || isStringTable || isWeapon || isImage || isMaterial || isStructuredData;
-                bool isGhosts = _openedFastFile.IsGhostsFile;
-                if (isGhosts && isImage)
+                var body = asset.Body;
+                var lvi = new ListViewItem(new[]
                 {
-                    status = "Flat-binary GfxImage (IW6 image parser not implemented)";
-                }
-                else if (isGhosts && isSupportedType)
+                    (asset.Index + 1).ToString(), asset.TypeName, $"0x{asset.PoolOffset:X}",
+                    body == null ? "—" : $"0x{body.StartOffset:X}",
+                    body == null ? "—" : $"0x{body.EndOffset:X}",
+                    body == null ? "—" : $"0x{body.EndOffset - body.StartOffset:X}",
+                    asset.DisplayName, asset.Detail, asset.Level.ToString(), asset.Editable ? "Yes" : "—"
+                })
                 {
-                    status = "Flat-binary asset (IW6 content parser not implemented)";
-                }
-                else if (isSupportedType)
+                    Tag = body?.Name,
+                    ToolTipText = $"{body?.Name ?? asset.TypeName}\n{asset.Detail}"
+                };
+                if (body == null)
+                    lvi.ForeColor = SystemColors.GrayText;
+                else if (byOffset.TryGetValue(asset.PoolOffset, out var range) && range.TypeId == asset.TypeId)
                 {
-                    status = "External reference (data in another zone)";
+                    lvi.Tag = range;
+                    if (range.CollisionMap.HasValue || range.Model != null || range.Effect != null ||
+                        range.ImpactEffects != null || range.Font != null || range.Sound != null ||
+                        range.Destructible != null || range.TopLevelPhysics != null ||
+                        range.Material is { Details: not null } || range.Animation != null)
+                        lvi.ToolTipText += "\nDouble-click or press Enter to inspect.";
                 }
-                else
-                {
-                    status = "Not parsed (unsupported type)";
-                }
-
-                if (hasWaWRangeVerification)
-                {
-                    name = "Name not read";
-                    status = i == verifiedRanges.Count ? "Range verification stopped here" : "Range unverified";
-                    if (i == verifiedRanges.Count && verifiedEnd > 0)
-                        dataStart = $"0x{verifiedEnd:X}";
-                }
-                else if (isRawFile && _rawFileNodes != null && rawFileIndex < _rawFileNodes.Count)
-                {
-                    var node = _rawFileNodes[rawFileIndex];
-                    isParsed = true;
-                    name = node.FileName ?? "-";
-                    dataStart = $"0x{node.CodeStartPosition:X}";
-                    dataEnd = $"0x{node.CodeEndPosition:X}";
-                    size = $"0x{node.MaxSize:X}";
-                    status = node.AdditionalData ?? "Parsed";
-                    rawFileIndex++;
-                }
-                else if (isLocalize && _localizedEntries != null && localizeIndex < _localizedEntries.Count)
-                {
-                    var entry = _localizedEntries[localizeIndex];
-                    isParsed = true;
-                    name = entry.Key ?? "-";
-                    dataStart = $"0x{entry.StartOfFileHeader:X}";
-                    dataEnd = $"0x{entry.EndOfFileHeader:X}";
-                    int entrySize = entry.EndOfFileHeader - entry.StartOfFileHeader;
-                    size = $"0x{entrySize:X}";
-                    status = !string.IsNullOrEmpty(entry.AdditionalData) ? entry.AdditionalData : "Parsed";
-                    localizeIndex++;
-                }
-                else if (isMenuFile && _menuLists != null && menuIndex < _menuLists.Count)
-                {
-                    var menu = _menuLists[menuIndex];
-                    isParsed = true;
-                    name = menu.Name ?? "-";
-                    dataStart = $"0x{menu.DataStartOffset:X}";
-                    dataEnd = $"0x{menu.DataEndOffset:X}";
-                    int menuSize = menu.DataEndOffset - menu.DataStartOffset;
-                    size = $"0x{menuSize:X}";
-                    string parseMethod = !string.IsNullOrEmpty(menu.AdditionalData) ? menu.AdditionalData : "Parsed";
-                    status = $"{parseMethod} ({menu.MenuCount} menus)";
-                    menuIndex++;
-                }
-                else if (isTechSet && _techSets != null && techSetIndex < _techSets.Count)
-                {
-                    var techSet = _techSets[techSetIndex];
-                    isParsed = true;
-                    name = techSet.Name ?? "-";
-                    dataStart = $"0x{techSet.StartOffset:X}";
-                    dataEnd = $"0x{techSet.EndOffset:X}";
-                    int techSetSize = techSet.EndOffset - techSet.StartOffset;
-                    size = $"0x{techSetSize:X}";
-                    string parseMethod = !string.IsNullOrEmpty(techSet.AdditionalData) ? techSet.AdditionalData : "Parsed";
-                    status = $"{parseMethod} ({techSet.ActiveTechniqueCount} techniques)";
-                    techSetIndex++;
-                }
-                else if (isXAnim && _xanims != null && xanimIndex < _xanims.Count)
-                {
-                    var xanim = _xanims[xanimIndex];
-                    isParsed = true;
-                    name = xanim.Name ?? "-";
-                    dataStart = $"0x{xanim.StartOffset:X}";
-                    dataEnd = $"0x{xanim.EndOffset:X}";
-                    int xanimSize = xanim.EndOffset - xanim.StartOffset;
-                    size = $"0x{xanimSize:X}";
-                    string parseMethod = !string.IsNullOrEmpty(xanim.AdditionalData) ? xanim.AdditionalData : "Parsed";
-                    status = $"{parseMethod} ({xanim.GetSummary()})";
-                    xanimIndex++;
-                }
-                else if (isStringTable && _stringTables != null && stringTableIndex < _stringTables.Count)
-                {
-                    var stringTable = _stringTables[stringTableIndex];
-                    isParsed = true;
-                    name = stringTable.TableName ?? "-";
-                    dataStart = $"0x{stringTable.StartOfFileHeader:X}";
-                    dataEnd = $"0x{stringTable.DataEndPosition:X}";
-                    int tableSize = stringTable.DataEndPosition - stringTable.StartOfFileHeader;
-                    size = $"0x{tableSize:X}";
-                    string parseMethod = !string.IsNullOrEmpty(stringTable.AdditionalData) ? stringTable.AdditionalData : "Parsed";
-                    status = $"{parseMethod} ({stringTable.RowCount}x{stringTable.ColumnCount}, {stringTable.CellCount} cells)";
-                    stringTableIndex++;
-                }
-                else if (isWeapon && _weapons != null && weaponIndex < _weapons.Count)
-                {
-                    var weapon = _weapons[weaponIndex];
-                    isParsed = true;
-                    name = weapon.InternalName ?? "-";
-                    dataStart = $"0x{weapon.StartOffset:X}";
-                    dataEnd = $"0x{weapon.EndOffset:X}";
-                    int weaponSize = weapon.EndOffset - weapon.StartOffset;
-                    size = $"0x{weaponSize:X}";
-                    string parseMethod = !string.IsNullOrEmpty(weapon.AdditionalData) ? weapon.AdditionalData : "Parsed";
-                    status = $"{parseMethod} ({weapon.DisplayName})";
-                    weaponIndex++;
-                }
-                else if (isImage && _images != null && imageIndex < _images.Count)
-                {
-                    var image = _images[imageIndex];
-                    isParsed = true;
-                    name = image.Name ?? "-";
-                    dataStart = $"0x{image.StartOffset:X}";
-                    dataEnd = $"0x{image.EndOffset:X}";
-                    int imageSize = image.EndOffset - image.StartOffset;
-                    size = $"0x{imageSize:X}";
-                    string parseMethod = !string.IsNullOrEmpty(image.AdditionalData) ? image.AdditionalData : "Parsed";
-                    status = $"{parseMethod} ({image.Resolution}, {image.FormattedSize})";
-                    imageIndex++;
-                }
-                else if (isStructuredData && _structuredDataDefs != null && structDataIndex < _structuredDataDefs.Count)
-                {
-                    var sdd = _structuredDataDefs[structDataIndex];
-                    isParsed = true;
-                    name = string.IsNullOrEmpty(sdd.Name) ? "-" : sdd.Name;
-                    dataStart = $"0x{sdd.Offset:X}";
-                    status = $"IW4 pointer-walk ({sdd.DefCount} defs, {sdd.EnumCount} enums, {sdd.StructCount} structs)";
-                    structDataIndex++;
-                }
-                else if (isMaterial && _materials != null && materialIndex < _materials.Count)
-                {
-                    // Materials parsed in pool order (IW4 walk for MW2 PS3, MaterialParser scan otherwise).
-                    var mat = _materials[materialIndex];
-                    isParsed = true;
-                    name = string.IsNullOrEmpty(mat.Name) ? "-" : mat.Name;
-                    dataStart = $"0x{mat.StartOfFileHeader:X}";
-                    string parseMethod = !string.IsNullOrEmpty(mat.AdditionalData) ? mat.AdditionalData : "Parsed";
-                    status = mat.IsStructuredView
-                        ? $"{parseMethod} (tex {mat.TextureCount}, const {mat.ConstantCount}, techset {(string.IsNullOrEmpty(mat.TechniqueSetName) ? "—" : mat.TechniqueSetName)})"
-                        : parseMethod;
-                    materialIndex++;
-                }
-
-                // Generic fallback: if no typed parser claimed this record but the
-                // walker resolved its name + body offsets (Ghosts non-rawfile types
-                // land here), surface them directly from the ZoneAssetRecord. The
-                // walker sets AdditionalData to a descriptive string ("GfxImage
-                // 256×256 (color / 2D)" etc.) — use it verbatim as the status.
-                if (!hasWaWRangeVerification && !isParsed && !string.IsNullOrEmpty(record.Name) && record.HeaderStartOffset > 0)
-                {
-                    isParsed = true;
-                    name = record.Name;
-                    dataStart = $"0x{record.AssetDataStartPosition:X}";
-                    dataEnd = $"0x{record.AssetDataEndOffset:X}";
-                    size = $"0x{record.Size:X}";
-                    status = !string.IsNullOrEmpty(record.AdditionalData)
-                        ? record.AdditionalData
-                        : "Located";
-                }
-
-                if (hasWaWRangeVerification && i < verifiedRanges.Count)
-                {
-                    var range = verifiedRanges[i];
-                    if (range.PoolOffset == record.AssetPoolRecordOffset && range.TypeId == (uint)assetTypeValue)
-                    {
-                        isParsed = true;
-                        dataStart = $"0x{range.StartOffset:X}";
-                        dataEnd = $"0x{range.EndOffset:X}";
-                        size = $"0x{range.EndOffset - range.StartOffset:X}";
-                        status = "Range verified";
-                        if (range.Name is { Length: > 0 } storedName)
-                        {
-                            bool isReference = !isLocalize && storedName.Length > 1 && storedName[0] == ',';
-                            name = isReference ? storedName[1..] : storedName;
-                            if (isReference)
-                                status = "Range verified (named reference)";
-                            if (range.TypeId == (uint)FastFileLib.GameDefinitions.CoD5AssetTypePS3.fx)
-                            {
-                                int separator = name.LastIndexOfAny(['/', '\\']);
-                                if (separator >= 0 && separator < name.Length - 1)
-                                    name = name[(separator + 1)..];
-                            }
-                            if (name != storedName)
-                            {
-                                lvi.Tag = storedName;
-                                lvi.ToolTipText = isReference ? $"Reference to {storedName[1..]}" : storedName;
-                            }
-                        }
-                        else
-                        {
-                            name = range.UnresolvedNamePointer is uint pointer
-                                ? $"Unresolved name (0x{pointer:X8})"
-                                : "Unnamed asset";
-                        }
-
-                        if (range.CollisionMap.HasValue)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = "Double-click or press Enter to view the collision map.";
-                            status = "Range verified (collision preview)";
-                        }
-                        else if (range.Model != null)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = "Double-click or press Enter to view the XModel.";
-                        }
-                        else if (range.Effect != null)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = $"{lvi.ToolTipText}\nDouble-click or press Enter to inspect the effect.".TrimStart();
-                        }
-                        else if (range.ImpactEffects != null)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = "Double-click or press Enter to inspect impact effects.";
-                        }
-                        else if (range.Font != null)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = "Double-click or press Enter to inspect the font.";
-                        }
-                        else if (range.Sound != null)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = $"{lvi.ToolTipText}\nDouble-click or press Enter to inspect sound aliases.".TrimStart();
-                        }
-                        else if (range.Destructible != null)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = "Double-click or press Enter to inspect destructible pieces.";
-                        }
-                        else if (range.TopLevelPhysics != null)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = "Double-click or press Enter to inspect this physics asset.";
-                        }
-                        else if (range.Material is { Details: not null })
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = "Double-click or press Enter to inspect this material.";
-                        }
-                        else if (range.Animation != null)
-                        {
-                            lvi.Tag = range;
-                            lvi.ToolTipText = "Double-click or press Enter to inspect this animation.";
-                        }
-                    }
-                }
-
-                lvi.SubItems.Add(dataStart);
-                lvi.SubItems.Add(dataEnd);
-                lvi.SubItems.Add(size);
-                lvi.SubItems.Add(name);
-                lvi.SubItems.Add(status);
-
-                if (!isParsed)
-                {
-                    lvi.ForeColor = System.Drawing.Color.Gray;
-                }
-
+                _allAssetPoolItems.Add((asset, lvi));
                 assetPoolListView.Items.Add(lvi);
             }
 
             // Auto-resize columns to fit header size or content
             assetPoolListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
-
-            // Store all items for filtering (skip the header row)
-            _allAssetPoolItems.Clear();
-            for (int i = 1; i < assetPoolListView.Items.Count; i++)
-            {
-                _allAssetPoolItems.Add((ListViewItem)assetPoolListView.Items[i].Clone());
-            }
 
             ResetAssetPoolFilters();
         }
@@ -5600,7 +5304,7 @@ namespace Call_of_Duty_FastFile_Editor
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone, OpenWaWMaterialInspector) :
                 range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
-                range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Tag)
+                range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Row.Tag)
                     .OfType<WaWAssetRange>(), GetSoundPreviewSource(zone)) :
                 range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
                     _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone)) :
@@ -5639,8 +5343,8 @@ namespace Call_of_Duty_FastFile_Editor
             string searchText = assetPoolSearchTextBox.Text.Trim();
             string? type = (_assetPoolTypeFilter.SelectedItem as AssetPoolTypeChoice)?.Type;
 
-            // If no items stored or no listview items, skip
-            if (_allAssetPoolItems == null || _allAssetPoolItems.Count == 0)
+            // During reset there are no rows to filter.
+            if (_allAssetPoolItems.Count == 0)
                 return;
 
             assetPoolListView.BeginUpdate();
@@ -5662,50 +5366,19 @@ namespace Call_of_Duty_FastFile_Editor
                 }
 
                 var matches = _allAssetPoolItems.Where(item =>
-                        (type == null || string.Equals(type, item.SubItems[1].Text, StringComparison.OrdinalIgnoreCase)) &&
-                        MatchesAssetPoolRow(item, searchText))
-                    .Select(item => (ListViewItem)item.Clone()).ToArray();
+                        MatchesCoverage(item.Entry) &&
+                        (type == null || string.Equals(type, item.Entry.TypeName, StringComparison.OrdinalIgnoreCase)) &&
+                        MatchesAssetPoolRow(item.Row, searchText))
+                    .Select(item => item.Row).ToArray();
                 assetPoolListView.Items.AddRange(matches);
                 if (headerItem != null)
-                    headerItem.SubItems[6].Text = type == null && searchText.Length == 0 ? _assetPoolSummary :
+                    headerItem.SubItems[6].Text = type == null && searchText.Length == 0 && _coverageFilter.SelectedIndex == 0 ? _assetPoolSummary :
                         $"Showing {matches.Length:N0} of {_allAssetPoolItems.Count:N0} assets";
             }
             finally
             {
                 assetPoolListView.EndUpdate();
             }
-        }
-
-        /// <summary>
-        /// Gets the asset type value from a record based on the current game.
-        /// </summary>
-        internal static int GetAssetTypeValue(FastFile fastFile, Models.ZoneAssetRecord record)
-        {
-            if (fastFile.IsCod4File && fastFile.IsPC)
-                return (int)record.AssetType_COD4_PC;
-            // CoD4 Wii uses the Xbox 360 enum (rawfile=0x20 etc), verified against
-            // retail Reflex zones. Asymmetric vs CoD5 Wii which uses the PC enum.
-            if (fastFile.IsCod4File && (fastFile.IsXbox360 || fastFile.IsWii))
-                return (int)record.AssetType_COD4_Xbox360;
-            if (fastFile.IsCod4File)
-                return (int)record.AssetType_COD4;
-            // Wii uses the PC enum (no shader asset slots) - the type byte lives in
-            // AssetType_COD5_PC even though Wii is big-endian.
-            if (fastFile.IsCod5File && (fastFile.IsPC || fastFile.IsWii))
-                return (int)record.AssetType_COD5_PC;
-            if (fastFile.IsCod5File && fastFile.IsXbox360)
-                return (int)record.AssetType_COD5_Xbox360;
-            if (fastFile.IsCod5File)
-                return (int)record.AssetType_COD5;
-            if (fastFile.IsMW2File && fastFile.IsPC)
-                return (int)record.AssetType_MW2_PC;
-            if (fastFile.IsMW2File && fastFile.IsXbox360)
-                return (int)record.AssetType_MW2_Xbox360;
-            if (fastFile.IsMW2File)
-                return (int)record.AssetType_MW2;
-            if (fastFile.IsGhostsFile)
-                return (int)record.AssetType_Ghosts;
-            return 0;
         }
 
         /// <summary>
@@ -5788,6 +5461,7 @@ namespace Call_of_Duty_FastFile_Editor
             filesTreeView.Nodes.Clear();
             assetPoolListView.Items.Clear();
             assetPoolListView.Columns.Clear();
+            _assetCatalog = FastFileLib.ZoneAssetCatalog.Empty;
             _allAssetPoolItems.Clear();
             ClearAssetTabs();
             ClearDependencyGraph();
@@ -6276,13 +5950,7 @@ namespace Call_of_Duty_FastFile_Editor
             var zone = _openedFastFile.OpenedFastFileZone;
             var zoneData = zone.Data;
 
-            // Use the updated records from processing (has names), fall back to original if not available
-            var assetRecords = _zoneAssetRecords ?? zone.ZoneFileAssets?.ZoneAssetRecords;
-
-            // Pass all parsed asset collections so hex view can build name lookups
-            var hexForm = new ZoneHexViewForm(zoneData, assetRecords, zone,
-                _rawFileNodes, _localizedEntries, _stringTables, _weapons, _xanims, _images, _techSets, _menuLists,
-                IsWaWPs3Open ? _processResult?.WaWAssetRanges ?? [] : null);
+            var hexForm = new ZoneHexViewForm(zoneData, _assetCatalog, _openedFastFile.IsPC);
             hexForm.Show();
         }
 
@@ -6294,7 +5962,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            var reportForm = new FileReportForm(_openedFastFile, _rawFileNodes, _localizedEntries);
+            var reportForm = new FileReportForm(_openedFastFile, _rawFileNodes, _localizedEntries, _assetCatalog, _processResult?.WaWStructure);
             reportForm.Show();
         }
 

@@ -181,7 +181,7 @@ class Program
                 Console.WriteLine("  - Compressed data stream start/length/end-marker");
                 Console.WriteLine("  - Zone header (if decompression succeeds), with MemAlloc validation");
                 Console.WriteLine("  - Asset pool type counts");
-                Console.WriteLine("  - WaW PS3 asset range verification (--asset-ranges lists each verified range)");
+                Console.WriteLine("  - Asset coverage by type (--asset-ranges lists each verified range)");
                 Console.WriteLine("  - Detected format issues");
                 Console.WriteLine();
                 Console.WriteLine("Designed to be pasted into bug reports - it tells you everything a maintainer");
@@ -715,55 +715,45 @@ class Program
                     issues.Add($"Zone BlockSizeTemp 0x{blockTemp:X} != expected 0x{expected:X} for {info.GameName} {info.Platform}");
             }
 
-            // --- Asset pool type counts ---
-            int poolStart = hdrSize;
-            bool isWaWConsole = gv == GameVersion.WaW && !isPC && !isWii;
-            bool poolLocated = true;
-            if (isWaWConsole && (!isXbox360 || scriptCount > 0))
+            bool wawConsole = gv == GameVersion.WaW && !isPC && !isWii;
+            bool located = ZoneAssetPool.TryLocate(zone, gv, isXbox360, isPC, isWii, out _, out int poolStart);
+            if (gv == GameVersion.Ghosts)
             {
-                poolLocated = WaWZoneAssetList.TryLocate(zone, isXbox360, out _, out poolStart);
-                if (!poolLocated)
-                    issues.Add("Could not locate the WaW asset table from the inline script-string list.");
+                assetCount = (uint)GhostsZoneLayout.ParsePool(zone, out poolStart, out _).Count;
+                located = poolStart >= 0;
             }
-
-            if (poolLocated && assetCount > 0 && assetCount <= 100_000 &&
+            if (!located && assetCount != 0)
+                issues.Add(wawConsole ? "Could not locate the WaW asset table from the inline script-string list." :
+                    "Could not locate the asset table after the script strings.");
+            else if (located && assetCount > 0 && assetCount <= 100_000 &&
                 assetCount <= (zone.Length - poolStart) / ZoneAssetPool.RecordSize)
             {
+                WaWStringReferences? references = null;
+                var catalog = wawConsole && !isXbox360
+                    ? WaWPs3Validator.VerifyStructure(zone, out references).Catalog
+                    : ZoneAssetCatalog.FromTable(zone, poolStart, (int)assetCount, gv, isXbox360, isPC, isWii);
+
                 int poolEnd = poolStart + (int)assetCount * ZoneAssetPool.RecordSize;
                 Console.WriteLine();
                 Console.WriteLine("== Asset Pool ==");
                 Console.WriteLine($"  Range:    0x{poolStart:X} .. 0x{poolEnd:X}");
                 Console.WriteLine($"  Entries:  {assetCount}");
-
-                // Detect entry layout via the shared primitive: each 8-byte entry is a 4-byte
-                // type word + a 4-byte FFFFFFFF pointer; offset 0 = [type][ptr], 4 = [ptr][type].
-                // Type bytes are little-endian on PC, big-endian on console.
-                int typeFieldOff = ZoneAssetPool.DetectTypeFieldOffset(zone, poolStart);
-                Console.WriteLine($"  Layout:   {(typeFieldOff == 0 ? "[type][ptr]" : "[ptr][type]")}");
-
-                var counts = new Dictionary<byte, int>();
-                for (int i = 0; i + 8 <= poolEnd - poolStart; i += 8)
+                var layouts = catalog.Entries.Select(entry => entry.Order).Distinct().Select(order => order switch
                 {
-                    uint typeWord = isPC
-                        ? ReadU32LE(zone, poolStart + i + typeFieldOff)
-                        : ReadU32BE(zone, poolStart + i + typeFieldOff);
-                    byte t = (byte)(typeWord & 0xFF);
-                    counts[t] = counts.GetValueOrDefault(t) + 1;
-                }
-                Console.WriteLine($"  Type counts:");
-                foreach (var kv in counts.OrderByDescending(kv => kv.Value))
-                {
-                    string? name = isWaWConsole
-                        ? isXbox360
-                            ? Enum.GetName((FastFileLib.GameDefinitions.CoD5AssetTypeXbox360)kv.Key)
-                            : Enum.GetName((FastFileLib.GameDefinitions.CoD5AssetTypePS3)kv.Key)
-                        : null;
-                    string typeLabel = name == null ? "" : $"  {name}";
-                    Console.WriteLine($"    0x{kv.Key:X2}  count={kv.Value}{typeLabel}");
-                }
-
-                if (isWaWConsole && !isXbox360)
-                    PrintWaWPs3AssetRanges(zone, poolStart, assetCount, blockLarge, showAssetRanges);
+                    AssetRecordOrder.TypeFirst => "[type][ptr]",
+                    AssetRecordOrder.PointerFirst => "[ptr][type]",
+                    _ => "invalid"
+                });
+                Console.WriteLine($"  Layout:   {string.Join(", ", layouts)}");
+                Console.WriteLine("  Type counts:");
+                foreach (var group in catalog.Entries.GroupBy(row => row.TypeId).OrderByDescending(g => g.Count()))
+                    Console.WriteLine($"    0x{group.Key:X2}  count={group.Count()}  {group.First().TypeName}");
+                Console.WriteLine();
+                Console.WriteLine(catalog.FormatCoverage());
+                if (references != null)
+                    PrintWaWPs3AssetRanges(zone, poolStart, assetCount, blockLarge, references);
+                if (showAssetRanges && catalog.Total.Verified > 0)
+                    PrintAssetRanges(catalog);
             }
         }
 
@@ -774,10 +764,8 @@ class Program
         }
     }
 
-    static void PrintWaWPs3AssetRanges(byte[] zone, int poolStart, uint assetCount, uint blockLarge, bool showAssetRanges)
+    static void PrintWaWPs3AssetRanges(byte[] zone, int poolStart, uint assetCount, uint blockLarge, WaWStringReferences references)
     {
-        var references = WaWStringReferences.Create(zone, isXbox360: false, [], collectTechSets: true,
-            collectAssetRanges: showAssetRanges);
         Console.WriteLine();
         Console.WriteLine("== WaW PS3 Asset Range Verification ==");
         if (references.VerifiedEndOffset == 0)
@@ -801,20 +789,18 @@ class Program
             Console.WriteLine($"  Stopped before record {index + 1} ({assetType}, type 0x{type:X2}).");
         }
 
-        if (showAssetRanges && references.AssetRanges.Count > 0)
+    }
+
+    static void PrintAssetRanges(ZoneAssetCatalog catalog)
+    {
+        Console.WriteLine();
+        Console.WriteLine("  Record  Type                      Pool offset  Start        End (excl.)  Size        Name");
+        foreach (var entry in catalog.Entries)
         {
-            Console.WriteLine();
-            Console.WriteLine("  Record  Type                      Pool offset  Start        End (excl.)  Size        Name");
-            for (int i = 0; i < references.AssetRanges.Count; i++)
-            {
-                var range = references.AssetRanges[i];
-                var type = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)range.TypeId;
-                string size = $"0x{range.EndOffset - range.StartOffset:X}";
-                string name = range.Name is { Length: > 0 } storedName
-                    ? storedName.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t")
-                    : range.UnresolvedNamePointer is uint pointer ? $"Unresolved name (0x{pointer:X8})" : "Unnamed asset";
-                Console.WriteLine($"  {i + 1,6}  {type,-24}  0x{range.PoolOffset:X8}   0x{range.StartOffset:X8}   0x{range.EndOffset:X8}   {size,-10}  {name}");
-            }
+            if (entry.Body is not { Verified: true } range) continue;
+            string size = $"0x{range.EndOffset - range.StartOffset:X}";
+            string name = (range.Name ?? entry.DisplayName).Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+            Console.WriteLine($"  {entry.Index + 1,6}  {entry.TypeName,-24}  0x{entry.PoolOffset:X8}   0x{range.StartOffset:X8}   0x{range.EndOffset:X8}   {size,-10}  {name}");
         }
     }
 

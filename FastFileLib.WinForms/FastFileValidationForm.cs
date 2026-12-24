@@ -483,6 +483,8 @@ public sealed class FastFileValidationForm : Form
         if (result.Structure is { } structure)
         {
             output.AppendLine($"Asset records read: {structure.VerifiedAssets:N0}/{structure.DeclaredAssets:N0}");
+            if (structure.Coverage is { Total: > 0 } coverage)
+                output.AppendLine($"Editor coverage  ·  {coverage.Full:N0} fully parsed  ·  {coverage.Partial:N0} partial  ·  {coverage.Unsupported:N0} pool only  ·  {coverage.Editable:N0} editable");
             if (structure.Blocks.Count != 0)
             {
                 int overflows = structure.Blocks.Count(b => b.RequiredBytes > b.DeclaredBytes &&
@@ -547,6 +549,8 @@ public sealed class FastFileValidationForm : Form
             if (structure.Header is { } header)
                 output.AppendLine($"XFile size: 0x{header.ZoneSize:X} · XAssetList script strings: {header.ScriptStringCount:N0}");
             output.AppendLine($"Asset records read: {structure.VerifiedAssets:N0}/{structure.DeclaredAssets:N0}");
+            if (structure.Coverage is { Total: > 0 } coverage)
+                output.AppendLine($"Editor coverage  ·  {coverage.Full:N0} fully parsed  ·  {coverage.Partial:N0} partial  ·  {coverage.Unsupported:N0} pool only  ·  {coverage.Editable:N0} editable");
             foreach (var block in structure.Blocks)
                 output.AppendLine($"Block {block.Index} · {block.Purpose} · 0x{block.RequiredBytes:X} required / 0x{block.DeclaredBytes:X} declared" +
                     (block.Complete ? "" : " · partial read"));

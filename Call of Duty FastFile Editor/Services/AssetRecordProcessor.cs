@@ -643,21 +643,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                 if (remainingStringTables > 0 && gameDefinition is not CoD5GameDefinition)
                 {
-                    // Get indices of unparsed stringtable asset records
-                    // Search from index 0 because StringTables may appear before the index where parsing stopped
-                    var stringTableIndices = new List<int>();
-                    for (int i = 0; i < zoneAssetRecords.Count; i++)
-                    {
-                        int assetType = GetAssetTypeValue(openedFastFile, zoneAssetRecords[i]);
-                        if (gameDefinition.IsStringTableType(assetType) &&
-                            string.IsNullOrEmpty(zoneAssetRecords[i].Name))
-                        {
-                            stringTableIndices.Add(i);
-                            Debug.WriteLine($"[AssetRecordProcessor] Found unparsed stringtable at index {i}");
-                        }
-                    }
-                    Debug.WriteLine($"[AssetRecordProcessor] Found {stringTableIndices.Count} unparsed stringtable records in asset pool");
-
                     // Use pattern matching to find stringtables
                     int stringTableSearchOffset = searchStartOffset;
                     int stringTablesParsed = 0;
@@ -681,28 +666,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                         stringTable.AdditionalData = "Pattern matching";
                         result.StringTables.Add(stringTable);
 
-                        // Update the corresponding asset record if we have one
-                        if (stringTablesParsed < stringTableIndices.Count)
-                        {
-                            int recordIndex = stringTableIndices[stringTablesParsed];
-                            Debug.WriteLine($"[AssetRecordProcessor] Updating asset record at index {recordIndex} with stringtable '{stringTable.TableName}'");
-                            var assetRecord = zoneAssetRecords[recordIndex];
-                            assetRecord.AssetRecordEndOffset = stringTable.DataEndPosition;
-                            assetRecord.Name = stringTable.TableName;
-                            assetRecord.Content = $"{stringTable.RowCount}x{stringTable.ColumnCount} ({stringTable.Cells?.Count ?? 0} cells)";
-                            assetRecord.AdditionalData = "Pattern matching";
-                            assetRecord.HeaderStartOffset = stringTable.StartOfFileHeader;
-                            assetRecord.HeaderEndOffset = stringTable.EndOfFileHeader;
-                            assetRecord.AssetDataStartPosition = stringTable.DataStartPosition;
-                            assetRecord.AssetDataEndOffset = stringTable.DataEndPosition;
-                            zoneAssetRecords[recordIndex] = assetRecord;
-                            Debug.WriteLine($"[AssetRecordProcessor] Asset record {recordIndex} updated: Name='{assetRecord.Name}', AdditionalData='{assetRecord.AdditionalData}'");
-                        }
-                        else
-                        {
-                            Debug.WriteLine($"[AssetRecordProcessor] No asset record to update for stringtable '{stringTable.TableName}' (stringTablesParsed={stringTablesParsed}, indices count={stringTableIndices.Count})");
-                        }
-
                         stringTablesParsed++;
                         Debug.WriteLine($"[AssetRecordProcessor] Pattern matched stringtable #{stringTablesParsed}: '{stringTable.TableName}' at 0x{stringTable.StartOfFileHeader:X}");
 
@@ -723,20 +686,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                 if (remainingWeapons > 0)
                 {
-                    // Get indices of unparsed weapon asset records
-                    var weaponIndices = new List<int>();
-                    for (int i = 0; i < zoneAssetRecords.Count; i++)
-                    {
-                        int assetType = GetAssetTypeValue(openedFastFile, zoneAssetRecords[i]);
-                        if (gameDefinition.IsWeaponType(assetType) &&
-                            string.IsNullOrEmpty(zoneAssetRecords[i].Name))
-                        {
-                            weaponIndices.Add(i);
-                            Debug.WriteLine($"[AssetRecordProcessor] Found unparsed weapon at index {i}");
-                        }
-                    }
-                    Debug.WriteLine($"[AssetRecordProcessor] Found {weaponIndices.Count} unparsed weapon records in asset pool");
-
                     // Use pattern matching to find weapons
                     // Search the entire zone in large chunks
                     // Start from AssetPoolEndOffset to ensure we find all weapons, not searchStartOffset
@@ -765,23 +714,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                             foundWeaponNames.Add(weapon.InternalName);
                             weapon.AdditionalData = "Pattern matching";
                             result.Weapons.Add(weapon);
-
-                            // Update the corresponding asset record if we have one
-                            if (weaponsParsed < weaponIndices.Count)
-                            {
-                                int recordIndex = weaponIndices[weaponsParsed];
-                                Debug.WriteLine($"[AssetRecordProcessor] Updating asset record at index {recordIndex} with weapon '{weapon.InternalName}'");
-                                var assetRecord = zoneAssetRecords[recordIndex];
-                                assetRecord.AssetRecordEndOffset = weapon.EndOffset;
-                                assetRecord.Name = weapon.InternalName;
-                                assetRecord.Content = weapon.GetSummary();
-                                assetRecord.AdditionalData = "Pattern matching";
-                                assetRecord.HeaderStartOffset = weapon.StartOffset;
-                                assetRecord.HeaderEndOffset = weapon.StartOffset + weapon.HeaderSize;
-                                assetRecord.AssetDataStartPosition = weapon.StartOffset;
-                                assetRecord.AssetDataEndOffset = weapon.EndOffset;
-                                zoneAssetRecords[recordIndex] = assetRecord;
-                            }
 
                             weaponsParsed++;
                             Debug.WriteLine($"[AssetRecordProcessor] Pattern matched weapon #{weaponsParsed}: '{weapon.InternalName}' at 0x{weapon.StartOffset:X}, EndOffset=0x{weapon.EndOffset:X}");
@@ -825,20 +757,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                 if (remainingImages > 0)
                 {
-                    // Get indices of unparsed image asset records
-                    var imageIndices = new List<int>();
-                    for (int i = 0; i < zoneAssetRecords.Count; i++)
-                    {
-                        int assetType = GetAssetTypeValue(openedFastFile, zoneAssetRecords[i]);
-                        if (gameDefinition.IsImageType(assetType) &&
-                            string.IsNullOrEmpty(zoneAssetRecords[i].Name))
-                        {
-                            imageIndices.Add(i);
-                            Debug.WriteLine($"[AssetRecordProcessor] Found unparsed image at index {i}");
-                        }
-                    }
-                    Debug.WriteLine($"[AssetRecordProcessor] Found {imageIndices.Count} unparsed image records in asset pool");
-
                     // Use pattern matching to find images
                     int imageSearchOffset = openedFastFile.OpenedFastFileZone.AssetPoolEndOffset;
                     int imagesParsed = 0;
@@ -864,23 +782,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                             foundImageNames.Add(image.Name);
                             image.AdditionalData = "Pattern matching";
                             result.Images.Add(image);
-
-                            // Update the corresponding asset record if we have one
-                            if (imagesParsed < imageIndices.Count)
-                            {
-                                int recordIndex = imageIndices[imagesParsed];
-                                Debug.WriteLine($"[AssetRecordProcessor] Updating asset record at index {recordIndex} with image '{image.Name}'");
-                                var assetRecord = zoneAssetRecords[recordIndex];
-                                assetRecord.AssetRecordEndOffset = image.EndOffset;
-                                assetRecord.Name = image.Name;
-                                assetRecord.Content = $"{image.Resolution}, {image.FormattedSize}";
-                                assetRecord.AdditionalData = "Pattern matching";
-                                assetRecord.HeaderStartOffset = image.StartOffset;
-                                assetRecord.HeaderEndOffset = image.EndOffset;
-                                assetRecord.AssetDataStartPosition = image.StartOffset;
-                                assetRecord.AssetDataEndOffset = image.EndOffset;
-                                zoneAssetRecords[recordIndex] = assetRecord;
-                            }
 
                             imagesParsed++;
                             Debug.WriteLine($"[AssetRecordProcessor] Pattern matched image #{imagesParsed}: '{image.Name}' ({image.Resolution}) at 0x{image.StartOffset:X}");
@@ -1126,7 +1027,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
         /// <summary>
         /// Gets the asset type value from the record based on the game type.
         /// </summary>
-        private static int GetAssetTypeValue(FastFile fastFile, ZoneAssetRecord record)
+        internal static int GetAssetTypeValue(FastFile fastFile, ZoneAssetRecord record)
         {
             if (fastFile.IsCod4File && fastFile.IsPC)
                 return (int)record.AssetType_COD4_PC;

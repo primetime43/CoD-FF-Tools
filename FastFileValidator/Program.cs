@@ -64,6 +64,8 @@ else
         if (structure.Header is { } header)
             Console.WriteLine($"XFile size: 0x{header.ZoneSize:X} · XAssetList script strings: {header.ScriptStringCount:N0}");
         Console.WriteLine($"Asset records read: {structure.VerifiedAssets}/{structure.DeclaredAssets}");
+        if (structure.Coverage.Total > 0)
+            Console.WriteLine(structure.Catalog.FormatCoverage());
         foreach (var block in structure.Blocks)
             Console.WriteLine($"Block {block.Index} · {block.Purpose} · 0x{block.RequiredBytes:X} required / 0x{block.DeclaredBytes:X} declared" +
                 (block.Complete ? "" : " · partial read"));

@@ -83,6 +83,7 @@ public class XAssetList
 
 public class XAsset
 {
+    public int PoolOffset { get; init; }
     public XAssetType Type { get; set; }
     public ZonePointer<BaseAsset>? XAssetPtr { get; set; }
 }

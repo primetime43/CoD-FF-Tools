@@ -133,6 +133,10 @@ public class WaWStringTableTests
 
         var map = WaWStringReferences.Create(zone, isXbox360, [], prefix.Length + owner.Length, collectAssetRanges: true);
 
+        var catalog = ZoneAssetCatalog.FromTable(zone, 0x34, 2, GameVersion.WaW, isXbox360, false, false);
+        Assert.Equal(2, catalog.Total.Full);
+        Assert.Equal(0, catalog.Total.Editable); // Both the shared pointer and its source are read-only.
+
         Assert.True(map.TryResolve(0x80000011, out int offset, out var bytes));
         Assert.Equal(0x4C, offset);
         Assert.True(bytes.Span.SequenceEqual("shared text"u8));

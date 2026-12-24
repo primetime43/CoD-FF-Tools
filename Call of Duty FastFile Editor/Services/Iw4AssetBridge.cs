@@ -20,6 +20,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
         /// <summary>True when the IW4 walk read every asset body (no stop / no error).</summary>
         public bool Complete { get; set; }
+        public required FastFileLib.Iw4.Iw4ZoneReadResult Walk { get; init; }
 
         /// <summary>Number of localize-typed pool entries the zone declares (resolved or not).</summary>
         public int DeclaredLocalizeCount { get; set; }
@@ -45,9 +46,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
     /// top-level reader registry covers rawfile/localize/stringtable/menufile/structureddatadef/
     /// techset/weapon; image/material/xmodel are only sub-assets (the walk stops at a top-level image),
     /// so any zone whose full walk completes contains none of those as pool entries — menus and images
-    /// stay on the existing processor path. Because the walk returns assets in pool order, the Nth
-    /// weapon/stringtable/techset here lines up with the Nth pool record of that type, which is how the
-    /// Asset Pool view matches names.
+    /// stay on the existing processor path. Pool identities come from the original IW4 pointer slots.
     /// </summary>
     public static class Iw4AssetBridge
     {
@@ -74,6 +73,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
             // un-ported type) is still usable for any asset type it read IN FULL — see the caller.
             var result = new Iw4BridgeResult
             {
+                Walk = walk,
                 Complete = walk.Error == null && walk.StoppedAtType == null,
                 DeclaredLocalizeCount = walk.AssetList.Assets.Count(a => a.Type == FastFileLib.Iw4.XAssetType.Localize),
                 DeclaredMaterialCount = walk.AssetList.Assets.Count(a => a.Type == FastFileLib.Iw4.XAssetType.Material),

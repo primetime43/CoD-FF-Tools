@@ -161,6 +161,59 @@ public sealed class WaWStringReferences
         return TryResolve(text.Pointer, out _, out var bytes) ? Encoding.Latin1.GetString(bytes.Span) : null;
     }
 
+    // A complete byte range alone says nothing about how much of the body was decoded.
+    internal IEnumerable<ZoneAssetBody> DescribeBodies(bool xbox = false)
+    {
+        uint localize = FastFileConstants.GetLocalizeAssetType(GameVersion.WaW, xbox, false);
+        uint rawfile = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, xbox, false);
+        var sharedText = new HashSet<int>();
+        foreach (var range in AssetRanges)
+        {
+            if (range.TypeId == localize &&
+                TryResolve(ReadWord(_zone, range.StartOffset), out int text, out _))
+                sharedText.Add(text);
+            if (range.StringTable is { } table)
+                foreach (var cell in table.Cells)
+                    if (cell.IsUnresolved && TryResolve(cell.Pointer, out int offset, out _))
+                        sharedText.Add(offset);
+        }
+
+        foreach (var range in AssetRanges)
+        {
+            bool reference = range.TypeId != localize && range.Name?.StartsWith(',') == true;
+            bool full = false;
+            bool editable = false;
+            string detail = "Range verified";
+            if (reference)
+                detail = "Range verified (named reference)";
+            else if (range.UnresolvedNamePointer is uint pointer)
+                detail = $"Range verified (unresolved name 0x{pointer:X8})";
+            else if (!string.IsNullOrEmpty(range.Name))
+            {
+                if (range.TypeId == rawfile)
+                    full = editable = RawFileScanner.LooksLikeValidName(range.Name);
+                else if (range.TypeId == localize)
+                {
+                    uint value = ReadWord(_zone, range.StartOffset);
+                    full = value == InlinePointer || TryResolve(value, out _, out _);
+                    editable = value == InlinePointer && !sharedText.Contains(range.StartOffset + 8)
+                        && ReadWord(_zone, range.StartOffset + 4) == InlinePointer;
+                    if (!editable) detail = full ? "Range verified (shared text or key)" : "Range verified (unresolved text)";
+                }
+                else if (range.StringTable is { } table)
+                    full = table.Cells.All(cell => !cell.IsUnresolved || TryResolve(cell.Pointer, out _, out _));
+                else
+                    editable = range.WeaponPreview != null || range.PrimaryLights?.Count > 0 ||
+                        range.Navigation?.CanEditLinks == true ||
+                        range.MenuList?.Slots.Any(slot => slot.Menu is { Items.Count: > 0 }) == true ||
+                        (range.MapEntities ?? range.CollisionMap?.MapEntities) is { TextLength: > 0 } entities &&
+                            entities.TextOffset >= range.StartOffset && entities.TextOffset < range.EndOffset;
+            }
+            yield return new(range.PoolOffset, range.TypeId, range.StartOffset, range.EndOffset,
+                range.Name, true, full, editable, detail);
+        }
+    }
+
     public string? ReadPs3LocalizedText(WaWAssetRange asset)
     {
         if (asset.TypeId != (uint)CoD5AssetTypePS3.localize || asset.StartOffset < 0 ||

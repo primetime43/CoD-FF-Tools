@@ -439,7 +439,7 @@ public static class RawFileScanner
                (data[offset + 3] << 24);
     }
 
-    private static bool LooksLikeValidName(string name)
+    internal static bool LooksLikeValidName(string name)
     {
         if (string.IsNullOrEmpty(name) || name.Length < 3 || name.Length > 256) return false;
 

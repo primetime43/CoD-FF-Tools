@@ -34,8 +34,9 @@ public partial class AssetSelectionDialog : Form
         signedLabel.Text = $"Signed: {(fastFile.FastFileMagic == FastFileLib.FastFileInfo.SignedMagic ? "Yes" : "No")}";
         sizeLabel.Text = $"Size: {FastFileLib.FastFileInfo.FormatFileSize(fastFile.FileLength)}";
 
-        var groups = (records ?? []).GroupBy(record => definition.GetAssetTypeName(
-            MainWindowForm.GetAssetTypeValue(fastFile, record)), StringComparer.OrdinalIgnoreCase).ToArray();
+        var groups = (records ?? []).GroupBy(record => FastFileLib.ZoneAssetCatalog.TypeName(
+            (uint)Services.AssetRecordProcessor.GetAssetTypeValue(fastFile, record), fastFile.GameVersionEnum,
+            fastFile.IsXbox360, fastFile.IsPC, fastFile.IsWii), StringComparer.OrdinalIgnoreCase).ToArray();
         var choices = new List<AssetChoice>();
         bool wawPs3 = fastFile.IsCod5File && fastFile.Platform == "PS3";
         if (fastFile.IsGhostsFile)

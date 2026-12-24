@@ -34,6 +34,9 @@ public sealed record WaWValidationIssue(string Code, WaWValidationSeverity Sever
 public sealed record WaWZoneValidation(uint DeclaredAssets, int VerifiedAssets, int AssetDataEnd,
     uint DeclaredBlock4, int VerifiedBlock4, bool UsesLegacyAllocation, IReadOnlyList<WaWValidationIssue> Issues)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ZoneAssetCatalog Catalog { get; init; } = ZoneAssetCatalog.Empty;
+    public AssetCoverage Coverage => Catalog.Total;
     public WaWZoneHeader? Header { get; init; }
     public WaWStreamedImageSizes? StreamedImages { get; init; }
     public IReadOnlyList<WaWBlockUsage> Blocks { get; init; } = [];
@@ -239,9 +242,10 @@ public static class WaWPs3Validator
                 issues.Add(new("block-size", WaWValidationSeverity.Error,
                     $"XFile block {index} declares 0x{sizes[index]:X} bytes, beyond the 29-bit stream offset space.",
                     8 + index * sizeof(uint)));
+        int pool = 0;
         if (FastFileInfo.IsZoneDataPC(zone) || FastFileInfo.IsZoneDataWii(zone) || FastFileInfo.IsZoneDataXbox360(zone))
             issues.Add(new("platform", WaWValidationSeverity.Error, "Expected a World at War PS3 zone."));
-        else if (!WaWZoneAssetList.TryLocate(zone, false, out _, out int pool))
+        else if (!WaWZoneAssetList.TryLocate(zone, false, out _, out pool))
             issues.Add(new("asset-table", WaWValidationSeverity.Error, "Could not read the PS3 script strings and asset table."));
         else
         {
@@ -319,6 +323,8 @@ public static class WaWPs3Validator
         return new(declared, ranges?.VerifiedAssetCount ?? 0, ranges?.VerifiedEndOffset ?? 0, block,
             ranges?.VerifiedEndBlockOffset ?? 0, ranges?.HasLegacyRawAllocation ?? false, issues.AsReadOnly())
         {
+            Catalog = ranges == null ? ZoneAssetCatalog.Empty :
+                ZoneAssetCatalog.Read(zone, pool, (int)declared, GameVersion.WaW, bodies: ranges.DescribeBodies()),
             Header = header,
             VerifiedAssetAliases = streams.CheckedTableAliases,
             VerifiedNestedAliases = streams.CheckedNestedAliases,

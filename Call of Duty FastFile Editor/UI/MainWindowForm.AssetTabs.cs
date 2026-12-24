@@ -13,6 +13,13 @@ public partial class MainWindowForm
     {
         DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, DropDownWidth = 210, AccessibleName = "Asset type"
     };
+    private ZoneAssetCatalog _assetCatalog = ZoneAssetCatalog.Empty;
+    private readonly ComboBox _coverageFilter = new()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList, Width = 145, AccessibleName = "Coverage filter",
+        Items = { "All coverage", "Verified ranges", "Fully parsed", "Partially parsed", "Unsupported", "Editable" }
+    };
+    private readonly Button _coverageButton = new() { Text = "Coverage…", AutoSize = true, Anchor = AnchorStyles.Left };
     private string _assetPoolSummary = string.Empty;
     private IReadOnlySet<string>? _selectedAssetTypes;
 
@@ -38,10 +45,12 @@ public partial class MainWindowForm
 
     private void InitializeAssetPoolFilters()
     {
-        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Padding = new Padding(3, 0, 3, 0) };
+        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Padding = new Padding(3, 0, 3, 0) };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         assetPoolSearchPanel.Height = Math.Max(30, _assetPoolTypeFilter.PreferredHeight + 8);
         assetPoolSearchLabel.Text = "Search";
         assetPoolSearchLabel.Anchor = AnchorStyles.Left;
@@ -53,15 +62,22 @@ public partial class MainWindowForm
         bar.Controls.Add(_assetPoolTypeFilter, 0, 0);
         bar.Controls.Add(assetPoolSearchLabel, 1, 0);
         bar.Controls.Add(assetPoolSearchTextBox, 2, 0);
+        bar.Controls.Add(_coverageFilter, 3, 0);
+        bar.Controls.Add(_coverageButton, 4, 0);
+        _coverageButton.Click += (_, _) => ShowAssetCoverage();
         assetPoolSearchPanel.Controls.Add(bar);
         ResetAssetPoolFilters();
     }
 
     private void ResetAssetPoolFilters()
     {
-        var types = _allAssetPoolItems.Select(row => row.SubItems[1].Text).Distinct(StringComparer.OrdinalIgnoreCase)
+        var types = _assetCatalog.ByType.Select(group => group.TypeName)
             .Select(type => new AssetPoolTypeChoice(type, AssetTypeFilterLabel(type)))
             .OrderBy(choice => choice.Label, StringComparer.OrdinalIgnoreCase).ToArray();
+        _coverageFilter.SelectedIndexChanged -= AssetPoolFilterChanged;
+        _coverageFilter.SelectedIndex = 0;
+        _coverageFilter.Enabled = _coverageButton.Enabled = types.Length > 0;
+        _coverageFilter.SelectedIndexChanged += AssetPoolFilterChanged;
         _assetPoolTypeFilter.SelectedIndexChanged -= AssetPoolFilterChanged;
         assetPoolSearchTextBox.TextChanged -= AssetPoolFilterChanged;
         _assetPoolTypeFilter.Items.Clear();
@@ -72,6 +88,100 @@ public partial class MainWindowForm
         assetPoolSearchTextBox.Clear();
         _assetPoolTypeFilter.SelectedIndexChanged += AssetPoolFilterChanged;
         assetPoolSearchTextBox.TextChanged += AssetPoolFilterChanged;
+    }
+
+    private bool MatchesCoverage(ZoneAssetEntry entry) => _coverageFilter.SelectedIndex switch
+    {
+        1 => entry.Verified,
+        2 => entry.Level == AssetParseLevel.Full,
+        3 => entry.Level == AssetParseLevel.Partial,
+        4 => entry.Level == AssetParseLevel.Unsupported,
+        5 => entry.Editable,
+        _ => true
+    };
+
+    private void ShowAssetCoverage()
+    {
+        using var dialog = new Form
+        {
+            Text = "Asset coverage", StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false,
+            ClientSize = new Size(820, 530), MinimumSize = new Size(680, 380), Padding = new Padding(12),
+            Font = Font, MinimizeBox = false
+        };
+        var total = _assetCatalog.Total;
+        var summary = new Label
+        {
+            Dock = DockStyle.Top, Height = 54,
+            Text = $"{total.Total:N0} pool records    •    {total.Verified:N0} verified ranges    •    {total.Editable:N0} editable\n" +
+                "Double-click a count or press Enter to show those assets in the pool. This replaces the current filters."
+        };
+        var legend = new Label
+        {
+            Dock = DockStyle.Bottom, Height = 72, Padding = new Padding(0, 8, 0, 0),
+            Text = "Full means the reader decoded the contents. Partial includes named references and limited previews.\n" +
+                "Unsupported means only the pool record is available. This can happen when an earlier asset stops the reader.\n" +
+                "Verified measures byte ranges. Editable means at least one field or payload can be changed."
+        };
+        var grid = new DataGridView
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, RowHeadersVisible = false, MultiSelect = false,
+            AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window,
+            SelectionMode = DataGridViewSelectionMode.CellSelect, BorderStyle = BorderStyle.FixedSingle,
+            CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, GridColor = SystemColors.ControlLight,
+            ColumnHeadersHeight = 32, RowTemplate = { Height = 27 }, AccessibleName = "Asset coverage by type"
+        };
+        foreach (string title in new[] { "Asset type", "Total", "Verified", "Full", "Partial", "Unsupported", "Editable" })
+        {
+            var column = new DataGridViewTextBoxColumn
+            {
+                HeaderText = title, SortMode = DataGridViewColumnSortMode.NotSortable,
+                FillWeight = title == "Asset type" ? 190 : title == "Unsupported" ? 125 : 85
+            };
+            if (grid.Columns.Count > 0)
+            {
+                column.DefaultCellStyle.Alignment = column.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight;
+                column.DefaultCellStyle.Format = "N0";
+                column.DefaultCellStyle.Padding = new Padding(0, 0, 8, 0);
+            }
+            grid.Columns.Add(column);
+        }
+        foreach (var counts in _assetCatalog.ByType.Prepend(total))
+        {
+            int i = grid.Rows.Add(counts.TypeName, counts.Total, counts.Verified, counts.Full, counts.Partial,
+                counts.Unsupported, counts.Editable);
+            var row = grid.Rows[i];
+            row.Tag = counts;
+            if (i == 0)
+            {
+                row.Frozen = true;
+                row.DefaultCellStyle.BackColor = Color.FromArgb(226, 238, 250);
+            }
+            else if (i % 2 == 0) row.DefaultCellStyle.BackColor = Color.FromArgb(246, 248, 250);
+            foreach (DataGridViewCell cell in row.Cells)
+                if (cell.Value is 0) cell.Style.ForeColor = SystemColors.GrayText;
+        }
+        grid.CellDoubleClick += (_, e) => DrillDown(e.RowIndex, e.ColumnIndex);
+        grid.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter || grid.CurrentCell == null) return;
+            e.SuppressKeyPress = true;
+            DrillDown(grid.CurrentCell.RowIndex, grid.CurrentCell.ColumnIndex);
+        };
+        dialog.Controls.AddRange([grid, legend, summary]);
+        dialog.KeyPreview = true;
+        dialog.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) dialog.Close(); };
+        dialog.ShowDialog(this);
+
+        void DrillDown(int row, int column)
+        {
+            if (row < 0 || column < 0 || grid[column, row].Value is 0) return;
+            string? type = row == 0 ? null : ((AssetCoverage)grid.Rows[row].Tag!).TypeName;
+            assetPoolSearchTextBox.Clear();
+            _assetPoolTypeFilter.SelectedItem = _assetPoolTypeFilter.Items.Cast<AssetPoolTypeChoice>().First(c => c.Type == type);
+            _coverageFilter.SelectedIndex = Math.Max(0, column - 1);
+            dialog.Close();
+        }
     }
 
     internal static string AssetTypeFilterLabel(string type) => type.ToLowerInvariant() switch
@@ -126,7 +236,7 @@ public partial class MainWindowForm
             return;
 
         ApplyAssetTabSelection();
-        var types = _allAssetPoolItems.GroupBy(row => row.SubItems[1].Text, StringComparer.OrdinalIgnoreCase)
+        var types = _allAssetPoolItems.GroupBy(item => item.Entry.TypeName, item => item.Row, StringComparer.OrdinalIgnoreCase)
             .Where(group => ShowAssetType(group.Key))
             .OrderBy(group => AssetTypeFilterLabel(group.Key), StringComparer.OrdinalIgnoreCase).ToArray();
         bool hasMenuFiles = types.Any(group => string.Equals(group.Key, "menufile", StringComparison.OrdinalIgnoreCase));

@@ -5,27 +5,13 @@ using System.Linq;
 using System.Windows.Forms;
 using Be.Windows.Forms;
 using FastFileLib;
-using Call_of_Duty_FastFile_Editor.GameDefinitions;
-using Call_of_Duty_FastFile_Editor.Models;
 
 namespace Call_of_Duty_FastFile_Editor.UI
 {
     public partial class ZoneHexViewForm : Form
     {
-        private readonly List<ZoneAssetRecord> _assetRecords;
-        private readonly ZoneFile? _zoneFile;
-        private readonly IReadOnlyList<WaWAssetRange>? _verified;
+        private readonly ZoneAssetCatalog _catalog;
         private readonly List<AssetDisplayInfo> _assets = [];
-
-        // Parsed asset collections for name lookups
-        private readonly List<RawFileNode> _rawFiles;
-        private readonly List<LocalizedEntry> _localizedEntries;
-        private readonly List<StringTable> _stringTables;
-        private readonly List<WeaponAsset> _weapons;
-        private readonly List<XAnimParts> _xanims;
-        private readonly List<ImageAsset> _images;
-        private readonly List<TechSetAsset> _techSets;
-        private readonly List<MenuList> _menuLists;
 
         // Store all asset items for filtering
         private List<ListViewItem> _allAssetItems = new List<ListViewItem>();
@@ -58,37 +44,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
         /// <summary>
         /// Creates a new ZoneHexViewForm with just raw data (legacy support).
         /// </summary>
-        public ZoneHexViewForm(byte[] data) : this(data, null, null, null, null, null, null, null, null, null, null)
-        {
-        }
+        public ZoneHexViewForm(byte[] data) : this(data, ZoneAssetCatalog.Empty, false) { }
 
-        /// <summary>
-        /// Creates a new ZoneHexViewForm with zone data, asset records, and zone file reference.
-        /// </summary>
-        public ZoneHexViewForm(byte[] data, List<ZoneAssetRecord>? assetRecords, ZoneFile? zoneFile,
-            List<RawFileNode>? rawFiles = null, List<LocalizedEntry>? localizedEntries = null,
-            List<StringTable>? stringTables = null, List<WeaponAsset>? weapons = null,
-            List<XAnimParts>? xanims = null, List<ImageAsset>? images = null,
-            List<TechSetAsset>? techSets = null, List<MenuList>? menuLists = null,
-            IReadOnlyList<WaWAssetRange>? verified = null)
+        public ZoneHexViewForm(byte[] data, ZoneAssetCatalog catalog, bool littleEndian)
         {
             InitializeComponent();
-
-            _assetRecords = assetRecords ?? new List<ZoneAssetRecord>();
-            _zoneFile = zoneFile;
-
-            // Store parsed asset collections
-            _rawFiles = rawFiles ?? new List<RawFileNode>();
-            _localizedEntries = localizedEntries ?? new List<LocalizedEntry>();
-            _stringTables = stringTables ?? new List<StringTable>();
-            _weapons = weapons ?? new List<WeaponAsset>();
-            _xanims = xanims ?? new List<XAnimParts>();
-            _images = images ?? new List<ImageAsset>();
-            _techSets = techSets ?? new List<TechSetAsset>();
-            _menuLists = menuLists ?? new List<MenuList>();
-
-            _verified = verified;
-            littleEndianItem.Checked = zoneFile?.ParentFastFile?.IsPC == true;
+            _catalog = catalog;
+            littleEndianItem.Checked = littleEndian;
             bigEndianItem.Checked = !littleEndianItem.Checked;
             assetEndColumn.Text = "End (exclusive)";
             assetEndColumn.Width = 106;
@@ -149,9 +111,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
             PopulateAssetList();
 
             // Update title with asset count
-            if (_assetRecords.Count > 0)
+            if (_catalog.Entries.Count > 0)
             {
-                this.Text = $"Zone File Hex Viewer - {_assetRecords.Count} Assets";
+                this.Text = $"Zone File Hex Viewer - {_catalog.Entries.Count} Assets";
             }
 
             Load += (_, _) =>
@@ -171,162 +133,15 @@ namespace Call_of_Duty_FastFile_Editor.UI
             assetListView.Items.Clear();
             assetListView.BeginUpdate();
 
-            // Legacy layouts use the typed lists when no verified asset walk exists.
-            int rawFileIndex = 0;
-            int localizeIndex = 0;
-            int menuIndex = 0;
-            int techSetIndex = 0;
-            int xanimIndex = 0;
-            int stringTableIndex = 0;
-            int weaponIndex = 0;
-            int imageIndex = 0;
-
-            // Legacy weapon discovery can return a second candidate inside the first
-            // candidate's fixed header. Neither can be assigned a reliable body range.
-            var conflicts = new HashSet<int>();
-            WeaponAsset? previous = null;
-            if (_verified == null)
+            foreach (var asset in _catalog.Entries)
             {
-                foreach (var candidate in _weapons.OrderBy(w => w.StartOffset))
-                {
-                    if (previous != null && candidate.StartOffset < previous.StartOffset + previous.HeaderSize)
-                    {
-                        conflicts.Add(previous.StartOffset);
-                        conflicts.Add(candidate.StartOffset);
-                    }
-                    previous = candidate;
-                }
-            }
-
-            // Get game definition for asset type checking
-            IGameDefinition? gameDefinition = null;
-            if (_zoneFile?.ParentFastFile != null)
-            {
-                gameDefinition = _zoneFile.ParentFastFile.IsXbox360
-                    ? GameDefinitionFactory.GetDefinition(_zoneFile.ParentFastFile, FastFilePlatform.Xbox360)
-                    : GameDefinitionFactory.GetDefinition(_zoneFile.ParentFastFile);
-            }
-
-            for (int i = 0; i < _assetRecords.Count; i++)
-            {
-                var record = _assetRecords[i];
-                int type = _zoneFile?.ParentFastFile is { } file ? MainWindowForm.GetAssetTypeValue(file, record) : 0;
-                string typeName = gameDefinition?.GetAssetTypeName(type) ?? "unknown";
-                string name = "(unnamed)";
-                int startOffset = 0;
-                int endOffset = 0;
-
-                if (_verified != null)
-                {
-                    // A partial walk may stop before the end of the pool. Never shift a later
-                    // parsed item into an unresolved slot just because it has the same type.
-                    var range = i < _verified.Count ? _verified[i] : default;
-                    if (range.PoolOffset == record.AssetPoolRecordOffset && range.TypeId == (uint)type)
-                    {
-                        startOffset = range.StartOffset;
-                        endOffset = range.EndOffset;
-                        name = range.Name ?? record.Name;
-                    }
-                }
-                else if (gameDefinition != null && _zoneFile?.ParentFastFile?.IsGhostsFile != true)
-                {
-                    int assetTypeValue = type;
-                    bool isRawFile = gameDefinition.IsRawFileType(assetTypeValue);
-                    bool isLocalize = gameDefinition.IsLocalizeType(assetTypeValue);
-                    bool isMenuFile = gameDefinition.IsMenuFileType(assetTypeValue);
-                    bool isTechSet = gameDefinition.IsTechSetType(assetTypeValue);
-                    bool isXAnim = gameDefinition.IsXAnimType(assetTypeValue);
-                    bool isStringTable = gameDefinition.IsStringTableType(assetTypeValue);
-                    bool isWeapon = gameDefinition.IsWeaponType(assetTypeValue);
-                    bool isImage = gameDefinition.IsImageType(assetTypeValue);
-
-                    if (isRawFile && rawFileIndex < _rawFiles.Count)
-                    {
-                        var node = _rawFiles[rawFileIndex++];
-                        name = node.FileName ?? "(unnamed)";
-                        startOffset = node.StartOfFileHeader;
-                        endOffset = node.RawFileEndPosition;
-                    }
-                    else if (isLocalize && localizeIndex < _localizedEntries.Count)
-                    {
-                        var entry = _localizedEntries[localizeIndex++];
-                        name = entry.Key ?? "(unnamed)";
-                        startOffset = entry.StartOfFileHeader;
-                        endOffset = entry.EndOfFileHeader;
-                    }
-                    else if (isMenuFile && menuIndex < _menuLists.Count)
-                    {
-                        var menu = _menuLists[menuIndex++];
-                        name = menu.Name ?? "(unnamed)";
-                        startOffset = menu.StartOfFileHeader;
-                        if (menu.HasVerifiedRanges || menu.EndOfFileHeader <= startOffset)
-                            endOffset = menu.DataEndOffset;
-                        else
-                        {
-                            endOffset = menu.EndOfFileHeader;
-                            name += " (header only)";
-                        }
-                    }
-                    else if (isTechSet && techSetIndex < _techSets.Count)
-                    {
-                        var techSet = _techSets[techSetIndex++];
-                        name = techSet.Name ?? "(unnamed)";
-                        startOffset = techSet.StartOffset;
-                        endOffset = techSet.EndOffset;
-                    }
-                    else if (isXAnim && xanimIndex < _xanims.Count)
-                    {
-                        var xanim = _xanims[xanimIndex++];
-                        name = xanim.Name ?? "(unnamed)";
-                        startOffset = xanim.StartOffset;
-                        endOffset = xanim.EndOffset;
-                    }
-                    else if (isStringTable && stringTableIndex < _stringTables.Count)
-                    {
-                        var table = _stringTables[stringTableIndex++];
-                        name = table.TableName ?? "(unnamed)";
-                        startOffset = table.StartOfFileHeader;
-                        endOffset = table.DataEndPosition;
-                    }
-                    else if (isWeapon && weaponIndex < _weapons.Count)
-                    {
-                        var weapon = _weapons[weaponIndex++];
-                        name = weapon.InternalName ?? "(unnamed)";
-                        startOffset = weapon.StartOffset;
-                        if (weapon.HasVerifiedOffset) endOffset = weapon.EndOffset;
-                        else if (weapon.HeaderSize > 0 && !conflicts.Contains(startOffset))
-                        {
-                            endOffset = startOffset + weapon.HeaderSize;
-                            name += " (candidate header)";
-                        }
-                    }
-                    else if (isImage && imageIndex < _images.Count)
-                    {
-                        var image = _images[imageIndex++];
-                        name = image.Name ?? "(unnamed)";
-                        startOffset = image.StartOffset;
-                        endOffset = image.EndOffset;
-                    }
-                }
-
-                if (_verified == null && startOffset == 0 && record.HeaderStartOffset > 0)
-                {
-                    startOffset = record.HeaderStartOffset;
-                    endOffset = record.AssetRecordEndOffset > startOffset ? record.AssetRecordEndOffset : record.AssetDataEndOffset;
-                    name = record.Name;
-                }
-
-                bool poolOnly = startOffset <= 0 || endOffset <= startOffset || endOffset > hexBox.ByteProvider.Length;
-                if (poolOnly)
-                {
-                    startOffset = record.AssetPoolRecordOffset;
-                    endOffset = startOffset + ZoneAssetPool.RecordSize;
-                    name = "Pool record only";
-                }
-                if (string.IsNullOrEmpty(name)) name = "(unnamed)";
+                int startOffset = asset.Body?.StartOffset ?? asset.PoolOffset;
+                int endOffset = asset.Body?.EndOffset ?? asset.PoolOffset + ZoneAssetPool.RecordSize;
+                string name = asset.Body?.Name ?? asset.DisplayName;
+                string typeName = asset.TypeName;
                 var info = new AssetDisplayInfo(typeName, name, startOffset, endOffset);
                 _assets.Add(info);
-                var item = new ListViewItem(typeName) { Tag = info, ToolTipText = name };
+                var item = new ListViewItem(typeName) { Tag = info, ToolTipText = $"{name}\n{asset.Detail}" };
                 item.SubItems.Add(name);
                 item.SubItems.Add($"0x{startOffset:X}");
                 item.SubItems.Add($"0x{endOffset:X}");
@@ -348,7 +163,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
 
             // Update panel label with count
-            assetPanelLabel.Text = $"Asset Pool ({_assetRecords.Count})";
+            assetPanelLabel.Text = $"Asset Pool ({_catalog.Entries.Count})";
         }
 
         /// <summary>

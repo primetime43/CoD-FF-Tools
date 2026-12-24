@@ -15,6 +15,7 @@ namespace FastFileLib.Iw4;
 public sealed class Iw4ZoneReadResult
 {
     public XFile Header { get; init; } = new();
+    public int EndOffset { get; init; }
     public XAssetList AssetList { get; init; } = new();
     public ZoneBlockLayout? Layout { get; init; }
     /// <summary>First asset type that halted the body walk (no body reader ported); null if the walk completed.</summary>
@@ -53,6 +54,7 @@ public sealed class Iw4ZoneReader
         {
             Header = header,
             AssetList = assetList,
+            EndOffset = _position,
             Layout = new ZoneBlockLayout(header.Size, header.BlockSize),
             StoppedAtType = stoppedType,
             StoppedAtIndex = stoppedIndex,
@@ -167,7 +169,9 @@ public sealed class Iw4ZoneReader
 
     private static ZonePointer<string?>[] ReadScriptStringPointers(ref ZoneReadContext context, int count)
     {
-        var pointers = new ZonePointer<string?>[Math.Max(0, count)];
+        if (count < 0 || count > (context.Span.Length - context.Position) / sizeof(uint))
+            throw new InvalidDataException("Script string table exceeds the zone.");
+        var pointers = new ZonePointer<string?>[count];
         for (var i = 0; i < pointers.Length; i++)
             pointers[i] = context.ReadPointer<string?>();
         return pointers;
@@ -175,7 +179,9 @@ public sealed class Iw4ZoneReader
 
     private static XAsset[] ReadAssets(ref ZoneReadContext context, int count)
     {
-        var assets = new XAsset[Math.Max(0, count)];
+        if (count < 0 || count > (context.Span.Length - context.Position) / ZoneAssetPool.RecordSize)
+            throw new InvalidDataException("Asset table exceeds the zone.");
+        var assets = new XAsset[count];
         for (var i = 0; i < assets.Length; i++)
             assets[i] = ReadAsset(ref context, i);
         return assets;
@@ -183,8 +189,9 @@ public sealed class Iw4ZoneReader
 
     private static XAsset ReadAsset(ref ZoneReadContext context, int index)
     {
+        int poolOffset = context.Position;
         var type = (XAssetType)context.ReadInt32();
-        var asset = new XAsset { Type = type };
+        var asset = new XAsset { Type = type, PoolOffset = poolOffset };
 
         asset.XAssetPtr = context.ReadPointer<BaseAsset>(
             (ref ZoneReadContext pointerContext, ZonePointer<BaseAsset> pointer) =>

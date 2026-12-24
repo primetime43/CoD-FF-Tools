@@ -163,8 +163,7 @@ public static class ZoneHeaderInspector
         }
 
         Section("Asset list", headerSize);
-        int table = 0, strings = 0;
-        bool located = wawConsole && WaWZoneAssetList.TryLocate(zoneData, isXbox360, out strings, out table);
+        bool located = ZoneAssetPool.TryLocate(zoneData, gv, isXbox360, isPC, isWii, out int strings, out int table);
         if (located)
         {
             RangeTo("Script string pointers", strings);

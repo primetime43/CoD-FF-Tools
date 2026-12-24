@@ -6,7 +6,6 @@ using System.Text;
 using System.Windows.Forms;
 using Call_of_Duty_FastFile_Editor.Models;
 using FastFileLib;
-using Call_of_Duty_FastFile_Editor.GameDefinitions;
 
 namespace Call_of_Duty_FastFile_Editor.UI
 {
@@ -19,6 +18,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
     public partial class FileReportForm : Form
     {
         private readonly FastFile _fastFile;
+        private readonly ZoneAssetCatalog _catalog;
+        private readonly WaWZoneValidation? _structure;
+        private readonly Dictionary<(int Start, string Type), ZoneAssetEntry> _byStart;
         private readonly byte[] _ffBytes = [];
         private readonly byte[] _zoneBytes;        // decompressed zone bytes
         private readonly List<RawFileNode> _rawFiles;
@@ -29,10 +31,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         public FileReportForm(FastFile fastFile,
                               List<RawFileNode> rawFiles,
-                              List<LocalizedEntry> localizedEntries)
+                              List<LocalizedEntry> localizedEntries, ZoneAssetCatalog catalog,
+                              WaWZoneValidation? structure)
         {
             InitializeComponent();
 
+            _catalog = catalog;
+            _structure = structure;
+            _byStart = catalog.Entries.Where(e => e.Verified).ToDictionary(e => (e.Body!.StartOffset, e.TypeName));
             _fastFile = fastFile ?? throw new ArgumentNullException(nameof(fastFile));
             _rawFiles = rawFiles ?? new List<RawFileNode>();
             _localized = localizedEntries ?? new List<LocalizedEntry>();
@@ -119,7 +125,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 var report = ZoneHeaderInspector.Build(_zoneBytes, _fastFile.GameVersionEnum, _isXbox360, _isPC,
                     _fastFile.IsWii, _fastFile.IsGhostsFile, _zoneBytes.LongLength,
-                    _fastFile.OpenedFastFileZone?.ZoneFileAssets?.ZoneAssetRecords?.Count);
+                    _catalog.Entries.Count, _structure);
                 var zoneRoot = new TreeNode("Zone (decompressed)")
                 {
                     Tag = BuildZoneSummarySection(report)
@@ -436,41 +442,24 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 return new Section { Title = "Asset Pool", Data = _zoneBytes,
                     Fields = "No asset table range available.", Summary = $"Declared assets: {zone.AssetCount:N0}" };
 
-            var game = _isXbox360 ? GameDefinitionFactory.GetDefinition(_fastFile, FastFilePlatform.Xbox360)
-                : GameDefinitionFactory.GetDefinition(_fastFile);
             int len = end - start;
-            var types = new Dictionary<uint, int>();
-            var layouts = new HashSet<AssetRecordOrder>();
-            int invalid = 0;
-            for (int offset = start; offset <= end - ZoneAssetPool.RecordSize; offset += ZoneAssetPool.RecordSize)
-            {
-                uint type;
-                AssetRecordOrder order;
-                if (_fastFile.IsGhostsFile && GhostsZoneLayout.IsPoolEntry(_zoneBytes, offset))
-                {
-                    type = _zoneBytes[offset + 7];
-                    order = AssetRecordOrder.PointerFirst;
-                }
-                else if (!ZoneAssetPool.TryReadRecord(_zoneBytes, offset, _isPC, out type, out order))
-                {
-                    invalid++;
-                    continue;
-                }
-                layouts.Add(order);
-                types[type] = types.GetValueOrDefault(type) + 1;
-            }
+            var records = _catalog.Entries.Where(row => row.TypeId.HasValue).ToArray();
+            var layouts = records.Select(row => row.Order).Distinct();
+            int invalid = len / ZoneAssetPool.RecordSize - records.Length;
             var fields = new StringBuilder();
             fields.AppendLine($"Asset pool range (inclusive): 0x{start:X} – 0x{end - 1:X}");
             if (!report.HeaderBytes.IsEmpty) fields.AppendLine($"Declared assets: {zone.AssetCount:N0}");
-            fields.AppendLine($"Records read: {types.Values.Sum():N0} of {len / ZoneAssetPool.RecordSize:N0}");
+            fields.AppendLine($"Records read: {records.Length:N0} of {len / ZoneAssetPool.RecordSize:N0}");
             if (invalid != 0 || len % ZoneAssetPool.RecordSize != 0)
                 fields.AppendLine($"Unrecognized records: {invalid:N0}. Extra bytes: {len % ZoneAssetPool.RecordSize}.");
             fields.AppendLine($"Record order: {string.Join(", ", layouts)}  ·  {(_isPC ? "little" : "big")}-endian");
             string summary = fields.ToString();
             fields.AppendLine();
             fields.AppendLine("Type ID counts");
-            foreach (var (id, count) in types.OrderByDescending(pair => pair.Value))
-                fields.AppendLine($"  0x{id:X2}  {game.GetAssetTypeName((int)id),-18}  {count:N0}");
+            foreach (var group in records.GroupBy(row => row.TypeId).OrderByDescending(g => g.Count()))
+                fields.AppendLine($"  0x{group.Key:X2}  {group.First().TypeName,-18}  {group.Count():N0}");
+            fields.AppendLine();
+            fields.AppendLine(_catalog.FormatCoverage());
 
             return new Section
             {
@@ -478,6 +467,17 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 DumpStart = start, DumpLength = Math.Min(len, 16 * ZoneAssetPool.RecordSize),
                 Fields = fields.ToString(), Summary = summary
             };
+        }
+
+        private int EntryEnd(int start, string type, int fallback, StringBuilder? fields = null)
+        {
+            if (!_byStart.TryGetValue((start, type), out var entry))
+            {
+                fields?.AppendLine("No verified pool association. Showing the individual reader's range.");
+                return fallback;
+            }
+            fields?.AppendLine($"Pool record {entry.Index + 1} at 0x{entry.PoolOffset:X}  ·  {entry.Level}  ·  {(entry.Editable ? "Editable" : "Read-only")}");
+            return entry.Body!.EndOffset;
         }
 
         private Section BuildRawFilesSummarySection()
@@ -488,7 +488,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             long totalBytes = _rawFiles.Sum(r => (long)r.MaxSize);
             sb.AppendLine($"Decoded size   : {totalBytes:N0} bytes (0x{totalBytes:X})");
             int firstOffset = _rawFiles.Count > 0 ? _rawFiles.Min(r => r.StartOfFileHeader) : 0;
-            int lastEnd = _rawFiles.Count > 0 ? _rawFiles.Max(r => r.RawFileEndPosition) : 0;
+            int lastEnd = _rawFiles.Count > 0 ? _rawFiles.Max(r => EntryEnd(r.StartOfFileHeader, "rawfile", r.RawFileEndPosition)) : 0;
             sb.AppendLine($"Span (inclusive): 0x{firstOffset:X} .. 0x{lastEnd - 1:X}");
             sb.AppendLine();
             sb.AppendLine("Largest files:");
@@ -511,6 +511,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private Section BuildRawFileSection(RawFileNode rf)
         {
             var fields = new StringBuilder();
+            int end = EntryEnd(rf.StartOfFileHeader, "rawfile", rf.RawFileEndPosition, fields);
             fields.AppendLine($"File             : {rf.FileName}");
             fields.AppendLine();
             fields.AppendLine("FILE ENTRY HEADER");
@@ -537,14 +538,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
             // Show header bytes + first slice of data
             int dumpStart = rf.StartOfFileHeader;
-            int dumpLen = Math.Min(rf.RawFileEndPosition - rf.StartOfFileHeader, 128);
+            int dumpLen = Math.Min(end - rf.StartOfFileHeader, 128);
 
             return new Section
             {
                 Title = $"Raw File: {rf.FileName}",
                 Data = _zoneBytes,
                 StartOffset = rf.StartOfFileHeader,
-                Length = rf.RawFileEndPosition - rf.StartOfFileHeader,
+                Length = end - rf.StartOfFileHeader,
                 DumpStart = dumpStart,
                 DumpLength = dumpLen,
                 Fields = fields.ToString(),
@@ -557,7 +558,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var sb = new StringBuilder();
             sb.AppendLine($"Total localized entries: {_localized.Count}");
             int firstOffset = _localized.Count > 0 ? _localized.Min(l => l.StartOfFileHeader) : 0;
-            int lastEnd = _localized.Count > 0 ? _localized.Max(l => l.EndOfFileHeader) : 0;
+            int lastEnd = _localized.Count > 0 ? _localized.Max(l => EntryEnd(l.StartOfFileHeader, "localize", l.EndOfFileHeader)) : 0;
             sb.AppendLine($"Span (inclusive): 0x{firstOffset:X} .. 0x{lastEnd - 1:X}");
             return new Section
             {
@@ -575,10 +576,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private Section BuildLocalizedEntrySection(LocalizedEntry entry)
         {
             var fields = new StringBuilder();
+            int end = EntryEnd(entry.StartOfFileHeader, "localize", entry.EndOfFileHeader, fields);
             fields.AppendLine($"Key            : {entry.Key}");
             fields.AppendLine($"Localized text : {entry.DisplayText}");
             fields.AppendLine();
-            fields.AppendLine($"Entry (inclusive): 0x{entry.StartOfFileHeader:X} - 0x{entry.EndOfFileHeader - 1:X}");
+            fields.AppendLine($"Entry (inclusive): 0x{entry.StartOfFileHeader:X} - 0x{end - 1:X}");
             if (entry.KeyStartOffset > 0)
                 fields.AppendLine($"Key offset     : 0x{entry.KeyStartOffset:X}");
             if (entry.SharedTextPointer is uint pointer)
@@ -590,17 +592,17 @@ namespace Call_of_Duty_FastFile_Editor.UI
             summary.AppendLine($"Length of value: {entry.TextBytes.Length} (0x{entry.TextBytes.Length:X})");
             summary.AppendLine($"Length of key  : {entry.KeyBytes.Length} (0x{entry.KeyBytes.Length:X})");
             summary.AppendLine($"Entry starts at: 0x{entry.StartOfFileHeader:X}");
-            summary.AppendLine($"Last entry byte: 0x{entry.EndOfFileHeader - 1:X}");
+            summary.AppendLine($"Last entry byte: 0x{end - 1:X}");
 
             int dumpStart = entry.StartOfFileHeader;
-            int dumpLen = Math.Min(entry.EndOfFileHeader - entry.StartOfFileHeader, 128);
+            int dumpLen = Math.Min(end - entry.StartOfFileHeader, 128);
 
             return new Section
             {
                 Title = $"Localized: {entry.Key}",
                 Data = _zoneBytes,
                 StartOffset = entry.StartOfFileHeader,
-                Length = entry.EndOfFileHeader - entry.StartOfFileHeader,
+                Length = end - entry.StartOfFileHeader,
                 DumpStart = dumpStart,
                 DumpLength = dumpLen,
                 Fields = fields.ToString(),

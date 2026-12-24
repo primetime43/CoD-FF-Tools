@@ -153,6 +153,26 @@ Each asset entry is 8 bytes:
 [4 bytes]  Pointer marker: 0xFF 0xFF 0xFF 0xFF
 ```
 
+### Pool identity and coverage
+
+[ZoneAssetPool](../FastFileLib/ZoneAssetPool.cs) locates the table after the script-string pointer array and its inline strings. A null first slot followed by an inline slot can resemble a type-zero asset. The declared slot count determines where the pointer array ends. The table can start on an unaligned byte. PC type words are little-endian. Some tables put the pointer first. MW2 code_post_gfx tables can contain a stored pointer in a `snddriverglobals` slot. This slot retains its type and position without claiming an inline body.
+
+[ZoneAssetCatalog](../FastFileLib/ZoneAssetCatalog.cs) joins body information by decompressed pool offset and platform type ID. The pool index is zero-based internally and displayed from 1. Body ends are exclusive. Duplicate assignments, overlapping bodies and out-of-bounds ranges lose their body association. The hex viewer selects the eight bytes of the pool record for an unassociated slot. An asset found independently by a recovery reader can still appear in its dedicated tab. Its position in that tab never establishes a pool association.
+
+Open **Asset Pool → Coverage** and double-click a count to filter the pool by type and coverage. The totals include hidden tabs. **View → File Report** and `ffcli report file.ff` use the same catalog. Add `--asset-ranges` for the verified body list. For WaW PS3, the validator also exposes coverage separately from its load checks.
+
+| Count | Meaning |
+|---|---|
+| Full | Verified body with decoded content. Examples include inline raw files, resolved localized strings and WaW string tables with all cell values accounted for. |
+| Partial | A known body with limited decoding, a named reference, or unresolved data. Structured previews such as models and weapons belong here. |
+| Unsupported | Only the pool slot is available. This includes entries after an interrupted walk and unassociated recovered data. |
+| Verified | The reader established the byte range. This count overlaps Full and Partial. |
+| Editable | The editor supports at least one field or payload edit. For example, a weapon can expose editable fields while its full structure remains partial. |
+
+Full, Partial and Unsupported sum to the number of cataloged pool slots. Coverage describes the readers' capabilities for this file. It cannot establish that the game will load the zone or that an external dependency exists.
+
+The WaW PS3 catalog consumes the validator's stream walk. The WaW Xbox 360 reader follows supported string-bearing assets. MW2 PS3 uses the IW4 pointer walk, including queued children up to the next top-level inline body or the successful end of the walk. The fixed root structure alone can exclude strings and other child data. Other legacy formats follow consecutive inline raw files and localized strings until a boundary cannot be established. Ghosts pool slots remain unverified because the separate header recovery pass can only infer pairings.
+
 ### Asset Type IDs
 
 | Game / platform | RawFile Type | Localize Type |
