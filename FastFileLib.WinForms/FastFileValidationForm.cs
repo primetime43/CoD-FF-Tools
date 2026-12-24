@@ -4,10 +4,14 @@ namespace FastFileLib.WinForms;
 
 public sealed class FastFileValidationForm : Form
 {
-    private enum View { All, Errors, Scripts, References }
+    private enum View { Overview, All, Errors, Scripts, References }
 
     private readonly ToolTip _tips = new() { AutoPopDelay = 12_000 };
-    private readonly TextBox _input = new() { ReadOnly = true, Dock = DockStyle.Fill, AccessibleName = "Input file" };
+    private readonly TextBox _input = new()
+    {
+        ReadOnly = true, Dock = DockStyle.Fill, AccessibleName = "File to check",
+        PlaceholderText = "Browse or drop a saved .ff, .ffm or .zone file here"
+    };
     private readonly Label _summary = new() { AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(0, 5, 0, 8) };
     private readonly TextBox _report = new()
     {
@@ -16,7 +20,7 @@ public sealed class FastFileValidationForm : Form
     };
     private readonly CheckBox _complete = new()
     {
-        AutoSize = true, Text = "My provider list is complete", Enabled = false
+        AutoSize = true, Text = "Fail on missing references (I added every companion file)", Enabled = false
     };
     private string[] _providers = [];
     private string? _expected;
@@ -31,36 +35,62 @@ public sealed class FastFileValidationForm : Form
         AllowDrop = true;
 
         var browse = new Button { AutoSize = true, Text = "Browse…" };
-        var providers = new Button { AutoSize = true, Text = "Add provider files…" };
-        var clear = new Button { AutoSize = true, Text = "Clear providers", Enabled = false };
-        var count = new Label { AutoSize = true, Text = "0 providers", Margin = new Padding(8, 7, 4, 0) };
+        var toggle = new Button { AutoSize = true, Text = "Show optional checks", Enabled = _input.TextLength > 0 };
+        var selection = new Label { AutoSize = true, Margin = new Padding(8, 7, 4, 0) };
+        var providers = new Button { AutoSize = true, Text = "Add companion files…" };
+        var clear = new Button { AutoSize = true, Text = "Clear files", Enabled = false };
         var validate = new Button { AutoSize = true, Text = "Validate", Enabled = _input.TextLength > 0 };
-        var expected = new Button { AutoSize = true, Text = "Compare to zone…" };
+        var expected = new Button { AutoSize = true, Text = "Choose source zone…" };
         var clearExpected = new Button { AutoSize = true, Text = "Clear comparison", Enabled = false };
-        var expectedName = new Label { AutoSize = true, Margin = new Padding(8, 7, 4, 0) };
 
         var inputRow = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4 };
         inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        inputRow.Controls.Add(new Label { Text = "Input", AutoSize = true, Margin = new Padding(4, 7, 8, 0) });
+        inputRow.Controls.Add(new Label { Text = "File to check", AutoSize = true, Margin = new Padding(4, 7, 8, 0) });
         inputRow.Controls.Add(_input);
         inputRow.Controls.Add(browse);
         inputRow.Controls.Add(validate);
 
-        var options = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        options.Controls.AddRange([providers, clear, count, _complete]);
+        var optionalRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        optionalRow.Controls.AddRange([toggle, selection]);
+        var options = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, Visible = false,
+            Padding = new Padding(8, 0, 8, 0)
+        };
+        var companions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        companions.Controls.AddRange([providers, clear, _complete]);
+        var compareHelp = new Label { AutoSize = true };
         var comparison = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        comparison.Controls.AddRange([expected, clearExpected, expectedName]);
+        comparison.Controls.AddRange([expected, clearExpected]);
+        options.Controls.Add(new Label
+        {
+            AutoSize = true, Text = "Check external references using other FastFiles or zones the game loads with this file."
+        });
+        options.Controls.Add(companions);
+        options.Controls.Add(compareHelp);
+        options.Controls.Add(comparison);
+        toggle.Click += (_, _) =>
+        {
+            options.Visible = !options.Visible;
+            toggle.Text = options.Visible ? "Hide optional checks" : "Show optional checks";
+        };
         WaWPs3ValidationReport? report = null;
         var view = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Results to show", Width = 166 };
-        view.Items.AddRange(["All results", "Errors only", "Script checks", "Asset references"]);
+        view.Items.AddRange(["Overview", "All results", "Errors only", "Script checks", "Asset references"]);
         view.SelectedIndex = 0;
         var search = new TextBox { Width = 245, PlaceholderText = "Filter by name, message or offset", AccessibleName = "Filter results" };
         var export = new Button { AutoSize = true, Text = "Save JSON…" };
-        var results = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Enabled = false };
+        var results = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Visible = false };
         results.Controls.AddRange([view, search, export]);
+        var prompt = new Label
+        {
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, BorderStyle = BorderStyle.FixedSingle
+        };
+        var content = new Panel { Dock = DockStyle.Fill };
+        content.Controls.AddRange([prompt, _report]);
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), ColumnCount = 1, RowCount = 6 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -68,27 +98,27 @@ public sealed class FastFileValidationForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.Controls.Add(inputRow);
-        layout.Controls.Add(options);
-        layout.Controls.Add(comparison);
-        layout.Controls.Add(_summary);
-        layout.Controls.Add(results);
-        layout.Controls.Add(_report);
+        layout.Controls.Add(inputRow, 0, 0);
+        layout.Controls.Add(optionalRow, 0, 1);
+        layout.Controls.Add(options, 0, 2);
+        layout.Controls.Add(_summary, 0, 3);
+        layout.Controls.Add(results, 0, 4);
+        layout.Controls.Add(content, 0, 5);
         Controls.Add(layout);
         AcceptButton = validate;
         layout.SizeChanged += (_, _) => _summary.MaximumSize = new Size(Math.Max(1, layout.ClientSize.Width - 24), 0);
 
         Describe(_input, "Browse or drop a saved World at War PS3 FastFile (.ff) or decompressed zone (.zone) here.");
         Describe(browse, "Choose a different FastFile or zone to validate.");
-        Describe(providers, "Add base or patch FastFiles the game loads alongside this file. The validator looks for assets they supply.");
-        Describe(clear, "Remove all provider files from this check.");
+        Describe(toggle, "Only one file is required. Expand to check external references or compare a build with its source zone.");
+        Describe(providers, "Add base or patch FastFiles the game loads alongside this file to look up referenced assets and scripts.");
+        Describe(clear, "Remove all companion files from this check.");
         Describe(_complete, "Check this only when you supplied every companion FastFile for this build and mode. " +
             "Then an unresolved reference is reported as missing from the supplied set.");
         Describe(validate, "Read the zone in asset order and check allocations and pointers. Check GSC and CSC syntax, local variables, arguments, includes and function references. The retail compiler is unavailable offline.");
-        Describe(expected, "Choose the exact .zone file used to compile this FastFile. The validator compares every decompressed byte.");
         Describe(clearExpected, "Run the checks without comparing the input to another zone.");
         Describe(_report, "Details for each check. Dependency rows show the asset being looked up, the asset that uses it, and its zone offset.");
-        Describe(view, "Isolate failures, script diagnostics or asset references. The references view includes resolved providers.");
+        Describe(view, "Overview groups unverified references. All results lists individual issues. Asset references also shows resolved references.");
         Describe(export, "Save the complete report in the same JSON format as ffvalidate --json. Filters only affect the display.");
         view.SelectedIndexChanged += (_, _) => Render();
         search.TextChanged += (_, _) => Render();
@@ -116,7 +146,6 @@ public sealed class FastFileValidationForm : Form
             }
         };
         _complete.CheckedChanged += (_, _) => ResetReport();
-        UpdateProviders();
         ResetReport();
 
         DragEnter += (_, e) =>
@@ -138,7 +167,7 @@ public sealed class FastFileValidationForm : Form
         };
         providers.Click += (_, _) =>
         {
-            using var dialog = FilePicker("Choose FastFiles loaded alongside the input");
+            using var dialog = FilePicker("Choose other FastFiles or zones loaded with this file");
             dialog.Multiselect = true;
             if (dialog.ShowDialog(this) == DialogResult.OK)
             {
@@ -146,7 +175,6 @@ public sealed class FastFileValidationForm : Form
                     .Where(path => !string.Equals(path, _input.Text, StringComparison.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 _complete.Checked = false;
-                UpdateProviders();
                 ResetReport();
             }
         };
@@ -154,24 +182,29 @@ public sealed class FastFileValidationForm : Form
         {
             _providers = [];
             _complete.Checked = false;
-            UpdateProviders();
             ResetReport();
         };
         expected.Click += (_, _) =>
         {
             using var dialog = new OpenFileDialog
             {
-                Title = "Choose the zone used to compile the FastFile", Filter = "Zone files (*.zone)|*.zone"
+                Title = expected.Text.TrimEnd('…'), Filter = "Zone files (*.zone)|*.zone"
             };
-            if (dialog.ShowDialog(this) == DialogResult.OK)
-                SetComparison(dialog.FileName);
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (string.Equals(dialog.FileName, _input.Text, StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(this, "Choose a different zone for comparison.", "Compare zones");
+                return;
+            }
+            SetComparison(dialog.FileName);
         };
         clearExpected.Click += (_, _) => SetComparison(null);
         validate.Click += async (_, _) =>
         {
-            inputRow.Enabled = options.Enabled = comparison.Enabled = false;
+            inputRow.Enabled = options.Enabled = optionalRow.Enabled = false;
             ResetReport();
             _summary.Text = "Validating the saved file…";
+            prompt.Text = $"Checking {Path.GetFileName(_input.Text)}…";
             string path = _input.Text;
             string[] sources = _providers;
             string? expectedZone = _expected;
@@ -183,7 +216,9 @@ public sealed class FastFileValidationForm : Form
                 {
                     _summary.Text = Summarize(result);
                     report = result;
-                    results.Enabled = true;
+                    prompt.Visible = false;
+                    _report.Visible = true;
+                    results.Visible = true;
                     Render();
                 }
             }
@@ -192,34 +227,34 @@ public sealed class FastFileValidationForm : Form
                 if (!IsDisposed)
                 {
                     _summary.Text = "Validation could not finish. See the details below.";
+                    prompt.Visible = false;
+                    _report.Visible = true;
                     _report.Text = ex.Message;
                 }
             }
             finally
             {
                 if (!IsDisposed)
-                    inputRow.Enabled = options.Enabled = comparison.Enabled = true;
+                    inputRow.Enabled = options.Enabled = optionalRow.Enabled = true;
             }
         };
 
         void SelectInput(string path)
         {
             if (!string.Equals(path, _input.Text, StringComparison.OrdinalIgnoreCase))
-                SetComparison(null);
+            {
+                _expected = null;
+                _providers = [];
+                _complete.Checked = false;
+            }
             _input.Text = path;
-            _providers = _providers.Where(p => !string.Equals(p, path, StringComparison.OrdinalIgnoreCase)).ToArray();
-            _complete.Checked = false;
-            UpdateProviders();
-            validate.Enabled = true;
+            toggle.Enabled = validate.Enabled = true;
             ResetReport();
         }
 
         void SetComparison(string? path)
         {
             _expected = path;
-            expectedName.Text = Path.GetFileName(path) ?? "";
-            Describe(expectedName, path ?? "");
-            clearExpected.Enabled = path != null;
             ResetReport();
         }
 
@@ -230,29 +265,53 @@ public sealed class FastFileValidationForm : Form
             if (!string.IsNullOrWhiteSpace(search.Text))
                 text = string.Join(Environment.NewLine, text.Split(Environment.NewLine)
                     .Where(line => line.Contains(search.Text, StringComparison.OrdinalIgnoreCase)));
-            _report.Text = text.Length == 0 ? "No matching results." : text;
+            _report.Text = text.Length > 0 ? text : !string.IsNullOrWhiteSpace(search.Text)
+                ? "No matching results." : (View)view.SelectedIndex switch
+                {
+                    View.Errors => "No errors found.",
+                    View.References => "No external asset references were reported.",
+                    _ => "No matching results."
+                };
         }
 
-        void UpdateProviders()
+        void UpdateOptions()
         {
-            count.Text = _providers.Length == 1 ? "1 provider file" : $"{_providers.Length:N0} provider files";
+            bool zone = Path.GetExtension(_input.Text).Equals(".zone", StringComparison.OrdinalIgnoreCase);
+            expected.Text = zone ? "Choose comparison zone…" : "Choose source zone…";
+            compareHelp.Text = zone
+                ? "Compare this zone byte for byte with another saved zone."
+                : "If you rebuilt this FastFile, compare its decompressed bytes with the exact .zone you built it from.";
+            Describe(expected, compareHelp.Text);
+            clearExpected.Enabled = _expected != null;
             clear.Enabled = _complete.Enabled = _providers.Length > 0;
-            Describe(count, _providers.Length == 0
-                ? "Without provider files, external references remain unverified."
-                : string.Join(Environment.NewLine, _providers.Take(8).Select(Path.GetFileName)) +
-                  (_providers.Length > 8 ? $"{Environment.NewLine}and {_providers.Length - 8:N0} more" : ""));
+            var active = new List<string>();
+            if (_providers.Length > 0)
+                active.Add((_providers.Length == 1 ? "1 companion file" : $"{_providers.Length:N0} companion files") +
+                    (_complete.Checked ? " (complete set)" : ""));
+            if (_expected != null)
+                active.Add($"Compare with {Path.GetFileName(_expected)}");
+            selection.Text = active.Count == 0 ? "Only one file is required." : string.Join("  ·  ", active);
+            Describe(selection, string.Join(Environment.NewLine, _providers.Take(8)) +
+                (_providers.Length > 8 ? $"{Environment.NewLine}and {_providers.Length - 8:N0} more" : "") +
+                (_expected == null ? "" : $"{Environment.NewLine}Compare with {_expected}"));
         }
 
         void ResetReport()
         {
             report = null;
-            results.Enabled = false;
+            UpdateOptions();
+            results.Visible = false;
+            _report.Visible = false;
+            prompt.Visible = true;
+            prompt.Text = _input.TextLength == 0
+                ? "Drop one WaW PS3 FastFile or zone here\n\n.ff   ·   .ffm   ·   .zone"
+                : $"Ready to check {Path.GetFileName(_input.Text)}\n\nSelect Validate or press Enter.";
             view.SelectedIndex = 0;
             search.Clear();
             _report.Clear();
             _summary.Text = _input.TextLength == 0
-                ? "Browse or drop a WaW PS3 FastFile or zone here, then select Validate."
-                : "Select Validate to check zone reads and script syntax. Add companion files to resolve references. Comparing bytes is optional.";
+                ? "Select Browse or drop a file below, then select Validate."
+                : "Validation checks the saved file’s structure, asset reads and scripts.";
         }
     }
 
@@ -274,7 +333,7 @@ public sealed class FastFileValidationForm : Form
         if (result.Issues.FirstOrDefault(issue => issue.Severity == WaWValidationSeverity.Error) is { } error)
             return (error.ScriptName != null ? "Script error — " : "Validation error — ") + error.Message;
         if (result.Status == WaWValidationStatus.Failed)
-            return "Validation found a failure. Check the details below for the failed check or missing reference.";
+            return "The supplied companion files are missing required assets. Select Errors only to see them.";
         if (result.Status == WaWValidationStatus.Passed)
             return "The offline checks passed. Script compilation and in-game behavior remain unchecked.";
         if (result.Issues.All(issue => issue.Severity == WaWValidationSeverity.Warning ||
@@ -282,9 +341,7 @@ public sealed class FastFileValidationForm : Form
             (result.Dependencies.Any(dependency => dependency.Status == WaWDependencyStatus.Unverified) ||
              result.Issues.Any(issue => issue.Code == "script-dependency")))
         {
-            return result.Providers.Count == 0
-                ? "File structure verified. Add the FastFiles loaded alongside this file to check its external references."
-                : "File structure verified. Some external references remain unverified. Add any other FastFiles loaded alongside this file.";
+            return "File structure verified. Some references need other game files to check. Unverified references do not count as errors.";
         }
         if (result.ScriptAssets > 0 && result.Issues.All(issue => issue.Severity == WaWValidationSeverity.Warning ||
             issue.Code == "script-compile-unverified"))
@@ -300,13 +357,18 @@ public sealed class FastFileValidationForm : Form
     private static string FormatReport(WaWPs3ValidationReport result, View view)
     {
         var output = new StringBuilder();
-        if (view == View.All)
+        if (view == View.Overview)
+            AppendOverview(output, result);
+        else if (view == View.All)
             AppendSummary(output, result);
         else if (view == View.Scripts && result.Structure != null)
             AppendScripts(output, result);
 
         foreach (var issue in result.Issues)
         {
+            if (view == View.Overview && issue.Severity == WaWValidationSeverity.Incomplete &&
+                issue.Code is "script-dependency" or "script-function-unverified" or "script-compile-unverified")
+                continue;
             if (view == View.References || view == View.Errors && issue.Severity != WaWValidationSeverity.Error ||
                 view == View.Scripts && !issue.Code.StartsWith("script-", StringComparison.Ordinal))
                 continue;
@@ -314,7 +376,7 @@ public sealed class FastFileValidationForm : Form
                 (issue.ZoneOffset is int offset ? $" Zone offset 0x{offset:X}." : ""));
         }
 
-        if (view != View.Scripts)
+        if (view is not (View.Scripts or View.Overview))
         {
             foreach (var dependency in result.Dependencies)
             {
@@ -329,6 +391,38 @@ public sealed class FastFileValidationForm : Form
             }
         }
         return output.ToString();
+    }
+
+    private static void AppendOverview(StringBuilder output, WaWPs3ValidationReport result)
+    {
+        int missing = result.Dependencies.Count(d => d.Status == WaWDependencyStatus.Missing);
+        int errors = result.Issues.Count(i => i.Severity == WaWValidationSeverity.Error) + missing;
+        int warnings = result.Issues.Count(i => i.Severity == WaWValidationSeverity.Warning);
+        output.AppendLine($"{Path.GetFileName(result.Input)}  ·  {result.Status}  ·  Errors: {errors:N0}  ·  Warnings: {warnings:N0}");
+        output.AppendLine();
+        if (result.VerifiedFastFileBlocks is int blocks)
+            output.AppendLine($"FastFile header and {blocks:N0} data blocks verified.");
+        if (result.Structure is { } structure)
+            output.AppendLine($"Asset records read: {structure.VerifiedAssets:N0}/{structure.DeclaredAssets:N0}");
+        if (result.ScriptAssets > 0)
+            output.AppendLine($"Script sources parsed: {result.ParsedScripts:N0}/{result.ScriptAssets:N0}. The game compiler was not run.");
+        if (result.MatchesExpectedZone is bool matches)
+            output.AppendLine(matches ? "Source zone comparison passed. All bytes match." : "Source zone comparison failed. The bytes differ.");
+        if (result.Providers.Count > 0)
+            output.AppendLine($"Companion files checked: {result.Providers.Count:N0}");
+        if (missing > 0)
+            output.AppendLine($"Missing assets: {missing:N0}. Select Errors only for the list.");
+        int unverified = result.Dependencies.Count(d => d.Status == WaWDependencyStatus.Unverified);
+        int scripts = result.Issues.Count(i => i.Code == "script-dependency" && i.Severity == WaWValidationSeverity.Incomplete);
+        if (unverified > 0 || scripts > 0)
+        {
+            output.AppendLine();
+            output.AppendLine($"Unverified references to other files  ·  Assets: {unverified:N0}  ·  Scripts: {scripts:N0}");
+            output.AppendLine("Use Optional checks to add companion files if you have them.");
+        }
+        if (result.ScriptLinks is { Unresolved: > 0 } links)
+            output.AppendLine($"Unresolved function references: {links.Unresolved:N0}. See Script checks for details.");
+        output.AppendLine();
     }
 
     private static void AppendScripts(StringBuilder output, WaWPs3ValidationReport result)
@@ -360,7 +454,7 @@ public sealed class FastFileValidationForm : Form
             output.AppendLine($"Verified packed pointers: {result.VerifiedPackedPointers:N0}");
             AppendScripts(output, result);
         }
-        output.AppendLine($"Providers checked: {result.Providers.Count:N0}");
+        output.AppendLine($"Companion files checked: {result.Providers.Count:N0}");
         if (result.MatchesExpectedZone is bool matches)
             output.AppendLine($"Expected zone bytes: {(matches ? "match" : "differ")}");
         foreach (var provider in result.Providers)

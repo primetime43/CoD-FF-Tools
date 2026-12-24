@@ -3,7 +3,12 @@ using FastFileLib;
 const string usage = """
     ffvalidate <file.ff|file.zone> [--expect-zone <file.zone>] [--provider <file.ff|file.zone>]...
                [--complete-load-set] [--json]
-    Checks World at War PS3 zone reads and GSC/CSC source offline. Retail compilation remains unverified.
+    Check one saved World at War PS3 file with ffvalidate patch_mp.ff
+    Only the file to check is required. Zone reads and GSC/CSC checks run offline.
+    --provider adds a companion file to look up external assets and scripts.
+    --complete-load-set treats missing references as errors. Use only with all companion files available.
+    --expect-zone compares the decompressed bytes with the zone used to build the FastFile.
+    Retail compilation remains unverified.
     Exit codes: 0 passed, 1 failed, 2 usage error, 3 incomplete.
     """;
 

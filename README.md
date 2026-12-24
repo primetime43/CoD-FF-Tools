@@ -41,7 +41,9 @@ The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing supp
 
 ### Validate FastFiles
 
-Open **FastFileValidatorGUI.exe** on Windows, browse for a saved file or drop one into the window, then select **Validate**. Dropping one file onto the executable starts the check immediately. The editor opens the same window from **Tools → Validate FastFile…**. Filter by error, script or asset reference, or save the complete JSON report.
+Open **FastFileValidatorGUI.exe** or choose **Tools → Validate FastFile…** in the editor. Select one saved WaW PS3 FastFile or zone and click **Validate**. The editor preselects the open file. Dropping a file onto the standalone executable starts the check immediately.
+
+**Overview** shows errors, warnings and checks that remain incomplete. Under **Show optional checks**, add companion files to look up external references or select the source zone to check a rebuilt FastFile against it. You can skip both. Select **All results** for the full diagnostic list or **Save JSON…** to export the report.
 
 Run `dotnet run --project FastFileValidatorGUI` from source or use `dotnet run --project FastFileValidator -- patch_mp.ff --json` for the CLI. The checks run offline. See [validator coverage and limitations](docs/ZoneFileFormat.md#offline-fastfile-validation) for provider setup, exit codes and script coverage.
 
