@@ -20,10 +20,14 @@ public sealed class FastFileValidationForm : Form
     };
     private readonly CheckBox _complete = new()
     {
-        AutoSize = true, Text = "Fail on missing references (I added every companion file)", Enabled = false
+        AutoSize = true, Text = "Fail on missing references (complete load set)", Enabled = false
     };
     private string[] _providers = [];
     private string? _expected;
+    private static readonly string FolderPreference = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "CoD-FF-Tools", "validator-game-folder.txt");
+    private string? _gameFolder = ReadGameFolder();
 
     public FastFileValidationForm(string? input = null)
     {
@@ -36,6 +40,8 @@ public sealed class FastFileValidationForm : Form
 
         var browse = new Button { AutoSize = true, Text = "Browse…" };
         var toggle = new Button { AutoSize = true, Text = "Show optional checks", Enabled = _input.TextLength > 0 };
+        var folder = new Button { AutoSize = true, Text = "Game folder…" };
+        var clearFolder = new Button { AutoSize = true, Text = "Clear folder" };
         var selection = new Label { AutoSize = true, Margin = new Padding(8, 7, 4, 0) };
         var providers = new Button { AutoSize = true, Text = "Add companion files…" };
         var clear = new Button { AutoSize = true, Text = "Clear files", Enabled = false };
@@ -54,7 +60,7 @@ public sealed class FastFileValidationForm : Form
         inputRow.Controls.Add(validate);
 
         var optionalRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        optionalRow.Controls.AddRange([toggle, selection]);
+        optionalRow.Controls.AddRange([folder, clearFolder, toggle, selection]);
         var options = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, Visible = false,
@@ -67,7 +73,7 @@ public sealed class FastFileValidationForm : Form
         comparison.Controls.AddRange([expected, clearExpected]);
         options.Controls.Add(new Label
         {
-            AutoSize = true, Text = "Check external references using other FastFiles or zones the game loads with this file."
+            AutoSize = true, Text = "Add files manually to supplement the game folder or choose a specific copy."
         });
         options.Controls.Add(companions);
         options.Controls.Add(compareHelp);
@@ -110,9 +116,11 @@ public sealed class FastFileValidationForm : Form
 
         Describe(_input, "Browse or drop a saved World at War PS3 FastFile (.ff) or decompressed zone (.zone) here.");
         Describe(browse, "Choose a different FastFile or zone to validate.");
+        Describe(folder, "Choose or drop a WaW folder once. Each validation searches its subfolders for matching PS3 FastFiles. The editor and standalone validator share this setting.");
+        Describe(clearFolder, "Forget the folder and stop automatic searches. Manually added files stay selected.");
         Describe(toggle, "Only one file is required. Expand to check external references or compare a build with its source zone.");
         Describe(providers, "Add base or patch FastFiles the game loads alongside this file to look up referenced assets and scripts.");
-        Describe(clear, "Remove all companion files from this check.");
+        Describe(clear, "Remove manually added files. The game folder will still be searched.");
         Describe(_complete, "Check this only when you supplied every companion FastFile for this build and mode. " +
             "Then an unresolved reference is reported as missing from the supplied set.");
         Describe(validate, "Read assets in load order and check all seven memory blocks, pointers and scripts. Select All results for the memory breakdown. The retail compiler is unavailable offline.");
@@ -148,15 +156,32 @@ public sealed class FastFileValidationForm : Form
         _complete.CheckedChanged += (_, _) => ResetReport();
         ResetReport();
 
+        folder.Click += (_, _) =>
+        {
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = "Choose a WaW game folder or a folder of PS3 FastFiles. Subfolders are included.",
+                UseDescriptionForTitle = true, ShowNewFolderButton = false,
+                InitialDirectory = _gameFolder ?? Path.GetDirectoryName(_input.Text) ?? ""
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                SetGameFolder(dialog.SelectedPath);
+        };
+        clearFolder.Click += (_, _) => SetGameFolder(null);
+
         DragEnter += (_, e) =>
         {
             if (inputRow.Enabled && e.Data?.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files &&
-                Path.GetExtension(files[0]).ToLowerInvariant() is ".ff" or ".ffm" or ".zone")
+                (Path.GetExtension(files[0]).ToLowerInvariant() is ".ff" or ".ffm" or ".zone" || Directory.Exists(files[0])))
                 e.Effect = DragDropEffects.Copy;
         };
         DragDrop += (_, e) =>
         {
-            if (inputRow.Enabled && e.Data?.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files)
+            if (!inputRow.Enabled || e.Data?.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } files)
+                return;
+            if (Directory.Exists(files[0]))
+                SetGameFolder(files[0]);
+            else
                 SelectInput(files[0]);
         };
         browse.Click += (_, _) =>
@@ -203,7 +228,8 @@ public sealed class FastFileValidationForm : Form
         {
             inputRow.Enabled = options.Enabled = optionalRow.Enabled = false;
             ResetReport();
-            _summary.Text = "Validating the saved file…";
+            string? gameFolder = _gameFolder;
+            _summary.Text = gameFolder == null ? "Validating the saved file…" : "Validating and checking companion FastFiles…";
             prompt.Text = $"Checking {Path.GetFileName(_input.Text)}…";
             string path = _input.Text;
             string[] sources = _providers;
@@ -211,7 +237,7 @@ public sealed class FastFileValidationForm : Form
             bool complete = _complete.Checked;
             try
             {
-                var result = await Task.Run(() => WaWPs3Validator.Validate(path, sources, expectedZone, complete));
+                var result = await Task.Run(() => WaWPs3Validator.Validate(path, sources, expectedZone, complete, gameFolder));
                 if (!IsDisposed)
                 {
                     _summary.Text = Summarize(result);
@@ -238,6 +264,28 @@ public sealed class FastFileValidationForm : Form
                     inputRow.Enabled = options.Enabled = optionalRow.Enabled = true;
             }
         };
+
+        void SetGameFolder(string? path)
+        {
+            _gameFolder = path;
+            _complete.Checked = false;
+            ResetReport();
+            try
+            {
+                if (path == null)
+                    File.Delete(FolderPreference);
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(FolderPreference)!);
+                    File.WriteAllText(FolderPreference, path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                MessageBox.Show(this, $"This folder choice applies only to this window. {ex.Message}",
+                    "Could not save folder preference", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
 
         void SelectInput(string path)
         {
@@ -283,15 +331,20 @@ public sealed class FastFileValidationForm : Form
                 : "If you rebuilt this FastFile, compare its decompressed bytes with the exact .zone you built it from.";
             Describe(expected, compareHelp.Text);
             clearExpected.Enabled = _expected != null;
-            clear.Enabled = _complete.Enabled = _providers.Length > 0;
+            clear.Enabled = _providers.Length > 0;
+            _complete.Enabled = _providers.Length > 0 || _gameFolder != null;
+            clearFolder.Visible = _gameFolder != null;
             var active = new List<string>();
+            if (_gameFolder != null)
+                active.Add($"Search {new DirectoryInfo(_gameFolder).Name}");
             if (_providers.Length > 0)
-                active.Add((_providers.Length == 1 ? "1 companion file" : $"{_providers.Length:N0} companion files") +
-                    (_complete.Checked ? " (complete set)" : ""));
+                active.Add(_providers.Length == 1 ? "1 manual file" : $"{_providers.Length:N0} manual files");
+            if (_complete.Checked) active.Add("Complete set");
             if (_expected != null)
                 active.Add($"Compare with {Path.GetFileName(_expected)}");
             selection.Text = active.Count == 0 ? "Only one file is required." : string.Join("  ·  ", active);
-            Describe(selection, string.Join(Environment.NewLine, _providers.Take(8)) +
+            Describe(selection, (_gameFolder == null ? "" : $"Search {_gameFolder} and subfolders\n") +
+                string.Join(Environment.NewLine, _providers.Take(8)) +
                 (_providers.Length > 8 ? $"{Environment.NewLine}and {_providers.Length - 8:N0} more" : "") +
                 (_expected == null ? "" : $"{Environment.NewLine}Compare with {_expected}"));
         }
@@ -312,6 +365,20 @@ public sealed class FastFileValidationForm : Form
             _summary.Text = _input.TextLength == 0
                 ? "Select Browse or drop a file below, then select Validate."
                 : "Validation checks the saved file’s structure, asset reads and scripts.";
+        }
+    }
+
+    private static string? ReadGameFolder()
+    {
+        try
+        {
+            if (!File.Exists(FolderPreference)) return null;
+            string path = File.ReadAllText(FolderPreference).Trim();
+            return Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
         }
     }
 
@@ -418,8 +485,20 @@ public sealed class FastFileValidationForm : Form
             output.AppendLine($"Script sources parsed: {result.ParsedScripts:N0}/{result.ScriptAssets:N0}. The game compiler was not run.");
         if (result.MatchesExpectedZone is bool matches)
             output.AppendLine(matches ? "Source zone comparison passed. All bytes match." : "Source zone comparison failed. The bytes differ.");
+        if (result.CompanionSearch is { } search)
+        {
+            output.AppendLine($"Game folder · {search.Folder}");
+            if (search.Profile != null)
+                output.AppendLine($"{search.Profile} · {search.Selected.Count} selected automatically" +
+                    (search.Incompatible.Count == 0 ? "" : $" · {search.Incompatible.Count} incompatible files skipped"));
+            if (search.NotFound.Count > 0)
+                output.AppendLine($"No compatible copy found for {string.Join(", ", search.NotFound)}.");
+        }
         if (result.Providers.Count > 0)
-            output.AppendLine($"Companion files checked: {result.Providers.Count:N0}");
+        {
+            output.AppendLine($"Companion files verified: {result.Providers.Count(p => p.StructureVerified)}/{result.Providers.Count}");
+            output.AppendLine($"External asset references resolved: {result.Dependencies.Count(d => d.Status == WaWDependencyStatus.Resolved):N0}/{result.Dependencies.Count:N0}  ·  Companion scripts read: {result.ProviderScripts:N0}");
+        }
         if (missing > 0)
             output.AppendLine($"Missing assets: {missing:N0}. Select Errors only for the list.");
         int unverified = result.Dependencies.Count(d => d.Status == WaWDependencyStatus.Unverified);
@@ -428,7 +507,9 @@ public sealed class FastFileValidationForm : Form
         {
             output.AppendLine();
             output.AppendLine($"Unverified references to other files  ·  Assets: {unverified:N0}  ·  Scripts: {scripts:N0}");
-            output.AppendLine("Use Optional checks to add companion files if you have them.");
+            output.AppendLine(result.CompanionSearch == null
+                ? "Choose Game folder to search for companion FastFiles, or add files under Optional checks."
+                : "See All results for file paths. Add more files under Optional checks if available.");
         }
         if (result.ScriptLinks is { Unresolved: > 0 } links)
             output.AppendLine($"Unresolved function references: {links.Unresolved:N0}. See Script checks for details.");
@@ -463,10 +544,19 @@ public sealed class FastFileValidationForm : Form
             AppendScripts(output, result);
         }
         output.AppendLine($"Companion files checked: {result.Providers.Count:N0}");
+        if (result.CompanionSearch is { } search)
+        {
+            output.AppendLine($"Game folder · {search.Folder} · {search.Profile ?? "Unknown mode"}");
+            foreach (string name in search.NotFound)
+                output.AppendLine($"  No compatible copy found · {name}");
+            foreach (string path in search.Incompatible)
+                output.AppendLine($"  Skipped incompatible file · {path}");
+        }
         if (result.MatchesExpectedZone is bool matches)
             output.AppendLine($"Expected zone bytes: {(matches ? "match" : "differ")}");
         foreach (var provider in result.Providers)
-            output.AppendLine($"  {Path.GetFileName(provider.Path)} · {(provider.StructureVerified ? "Verified" : "Excluded")}");
+            output.AppendLine($"  {(provider.StructureVerified ? "Verified" : "Excluded")} · " +
+                $"{(result.CompanionSearch?.Selected.Contains(provider.Path) == true ? "Automatic" : "Manual")} · {provider.Path}");
         foreach (var group in result.Dependencies.GroupBy(dependency => dependency.Status).OrderBy(group => group.Key))
             output.AppendLine($"{group.Key} dependencies: {group.Count():N0}");
         output.AppendLine();

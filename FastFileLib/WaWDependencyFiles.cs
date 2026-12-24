@@ -89,7 +89,7 @@ public static class WaWDependencyFiles
         }
     }
 
-    private static string FastFileName(string path) =>
+    internal static string FastFileName(string path) =>
         CopySuffix.Replace(Path.GetFileNameWithoutExtension(path), "").ToLowerInvariant();
 
     private static string? InstallRoot(string path)

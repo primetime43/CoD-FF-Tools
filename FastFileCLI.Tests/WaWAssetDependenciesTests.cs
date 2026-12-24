@@ -63,6 +63,83 @@ public class WaWAssetDependenciesTests
     }
 
     [Fact]
+    public void GameFolder_ResolvesOnlyCompatibleMultiplayerCompanionsAndExcludesCopiesOfTheInput()
+    {
+        using var dir = new TempDir();
+        string input = dir.Write("patch_mp (1).zone", Build((CoD5AssetTypePS3.techset, Named(0xD4, ",shared"))));
+        string definition = dir.Write("definition.zone", Build((CoD5AssetTypePS3.techset, Named(0xD4, "shared"))));
+        string content = Directory.CreateDirectory(Path.Combine(dir.Path, "USRDIR", "english")).FullName;
+        string provider = Path.Combine(content, "common_mp.ff");
+        FastFileSaveService.Save(definition, provider, GameVersion.WaW, "PS3");
+        foreach (string other in new[] { "common.ff", "mp_other.ff", "patch_mp.ff", "patch_mp (2).ff", "custom_patch_mp.ff" })
+            File.Copy(provider, Path.Combine(dir.Path, other));
+        string wrongGame = dir.Write("ui_mp.ff", []);
+        FastFileSaveService.Save(definition, wrongGame, GameVersion.CoD4, "PS3");
+
+        var result = WaWPs3Validator.Validate(input, gameFolder: dir.Path);
+        Assert.Equal(WaWValidationStatus.Passed, result.Status);
+        Assert.Equal("Multiplayer", result.CompanionSearch!.Profile);
+        Assert.Equal(provider, Assert.Single(result.CompanionSearch.Selected));
+        Assert.Equal(wrongGame, Assert.Single(result.CompanionSearch.Incompatible));
+        Assert.Equal(provider, Assert.Single(Assert.Single(result.Dependencies).Providers));
+        Assert.Equal(WaWDependencyStatus.Resolved, result.Dependencies[0].Status);
+        Assert.Contains("ui_mp.ff", result.CompanionSearch.NotFound);
+        Assert.Contains("companionSearch", result.ToJson());
+    }
+
+    [Fact]
+    public void GameFolder_RequiresManualChoiceWhenThereAreCompetingCopies()
+    {
+        using var dir = new TempDir();
+        string input = dir.Write("patch.zone", Build((CoD5AssetTypePS3.techset, Named(0xD4, ",shared"))));
+        string zone = dir.Write("a.zone", Build((CoD5AssetTypePS3.techset, Named(0xD4, "shared"))));
+        string good = dir.Write("common.ff", []);
+        FastFileSaveService.Save(zone, good, GameVersion.WaW, "PS3");
+        FastFileSaveService.Save(input, dir.Write("common (2).ff", []), GameVersion.WaW, "PS3");
+
+        var ambiguous = WaWPs3Validator.Validate(input, completeLoadSet: true, gameFolder: dir.Path);
+        Assert.Empty(ambiguous.Providers);
+        Assert.Equal("companion-ambiguous", Assert.Single(ambiguous.Issues).Code);
+        Assert.Equal(WaWDependencyStatus.Unverified, Assert.Single(ambiguous.Dependencies).Status);
+
+        var manual = WaWPs3Validator.Validate(input, [good, good], gameFolder: dir.Path);
+        Assert.Equal(WaWValidationStatus.Passed, manual.Status);
+        Assert.Empty(manual.CompanionSearch!.Selected);
+        Assert.Equal(good, Assert.Single(manual.Providers).Path);
+    }
+
+    [Theory]
+    [InlineData("mp_island", "common_mp", "common")]
+    [InlineData("nazi_zombie_island", "common", "common_mp")]
+    public void GameFolder_RestrictsMapCompanionsToTheCurrentLevelAndMode(string level, string shared, string other)
+    {
+        using var dir = new TempDir();
+        string input = dir.Write(level + "_patch.zone", Build((CoD5AssetTypePS3.techset, Named(0xD4, ",shared"))));
+        foreach (string name in new[] { shared, other, level, level + "_load", level + "_patch", "mp_elsewhere", "ui_mp", "ui" })
+            FastFileSaveService.Save(input, dir.Write(name + ".ff", []), GameVersion.WaW, "PS3");
+        var result = WaWPs3Validator.Validate(input, gameFolder: dir.Path);
+        Assert.Equal(new[] { shared, level + "_load", level },
+            result.Providers.Select(p => Path.GetFileNameWithoutExtension(p.Path)));
+        Assert.Equal(WaWDependencyStatus.Unverified, Assert.Single(result.Dependencies).Status);
+    }
+
+    [Fact]
+    public void GameFolder_ReportsUnavailableDirectoriesUnknownProfilesAndTruncatedFiles()
+    {
+        using var dir = new TempDir();
+        byte[] data = Build((CoD5AssetTypePS3.techset, Named(0xD4, ",shared")));
+        string input = dir.Write("ui.zone", data);
+        dir.Write("common.ff", [1, 2, 3]);
+        var unreadable = WaWPs3Validator.Validate(input, gameFolder: dir.Path);
+        Assert.Equal("companion-read", Assert.Single(unreadable.Issues).Code);
+        var absent = WaWPs3Validator.Validate(input, gameFolder: Path.Combine(dir.Path, "absent"));
+        Assert.Equal("game-folder", Assert.Single(absent.Issues).Code);
+        var unknown = WaWPs3Validator.Validate(dir.Write("unknown.zone", data), gameFolder: dir.Path);
+        Assert.Equal("game-profile", Assert.Single(unknown.Issues).Code);
+        Assert.Empty(unknown.Providers);
+    }
+
+    [Fact]
     public void Validator_DoesNotDeclareAnAssetMissingWhenTheInputWalkStoppedEarly()
     {
         using var dir = new TempDir();

@@ -286,15 +286,30 @@ The editor writes the candidate to a temporary file, decompresses it, compares e
 
 Open **FastFileValidatorGUI.exe**, choose **Tools → Validate FastFile…** in the editor, or use the standalone `ffvalidate` CLI. All three run the same `FastFileLib.WaWPs3Validator` checks. Choose one saved World at War PS3 FastFile or zone and select **Validate**, or run `ffvalidate patch_mp.ff`. This checks the file structure, asset ranges, seven memory blocks, known packed pointers and script sources.
 
-**Show optional checks** offers two independent checks. **Add companion files…** looks for external assets and scripts in files loaded alongside the selected file. **Choose source zone…** checks a rebuilt FastFile against the exact decompressed bytes used to build it. For a zone input, **Choose comparison zone…** compares two saved zones. Collapsing the options keeps the selections active. Choosing a different file to validate clears them.
+**Game folder…** selects a directory to search recursively on each validation. You can also drop the folder into the window. Both Windows interfaces remember the folder in `%LOCALAPPDATA%\CoD-FF-Tools\validator-game-folder.txt`. **Clear folder** forgets it. The CLI only searches a folder supplied with `--game-folder`.
+
+**Show optional checks** offers two independent checks. **Add companion files…** supplies additional FastFiles or zones. **Choose source zone…** checks a rebuilt FastFile against the exact decompressed bytes used to build it. For a zone input, **Choose comparison zone…** compares two saved zones. Collapsing the options keeps the selections active. Changing the input clears manual selections and the complete-set flag while keeping the game folder.
 
 The standalone GUI accepts one file path at startup. In either window, **Overview** groups unverified references. **All results** lists individual issues. **Errors only** includes missing assets in a complete load set. **Script checks** shows source diagnostics. **Asset references** includes the providers of resolved assets. **Save JSON…** always exports the complete report using the CLI schema, regardless of the current filter.
 
 The unsigned PS3 container check requires `IWffu100`, big-endian version `0x183`, valid length-prefixed zlib or stored frames, and a `0x0001` end marker followed by optional zero padding. It reads frames in order and fails at the first broken frame. In the zone, `DB_AllocZoneMemoryBlocks` consumes seven block sizes from the 36-byte XFile header before the loader walks the 16-byte XAssetList. `ZoneSize + 0x24` must reach the end of the asset bodies and streamed data. Older tool-built rawfile zones that excluded the full 52-byte header produce a legacy-size warning. New WaW PS3 builds include the XAssetList in `ZoneSize`. These checks run independently of the optional zone comparison.
 
 ```powershell
+ffvalidate patch_mp.ff --game-folder "D:\WaW\USRDIR"
 dotnet run --project FastFileValidator -- "patch_mp.ff" --expect-zone "patch_mp.zone" --provider "common_mp.ff" --json
 ```
+
+**Automatic selection.** The validator uses two BLUS30192 startup request tables documented in WaW Online Research. See `ghidra/reports/mp/map-asset-override-boundary.md` at `0x008627C4` and `ghidra/reports/sp/bone-resource-loading-lifecycle-20261028.md` at `0x008A3D3C`.
+
+| Input | Candidate FastFiles, excluding the input |
+|---|---|
+| Multiplayer startup file | `code_post_gfx_mp`, `patch_mp`, `common_mp`, `patch_ui_mp`, `ui_mp` |
+| Single-player startup file | `code_post_gfx`, `patch`, `common`, `patch_ui`, `ui` |
+| Recognized map, map patch or loading screen | First three startup files for the mode and the same map's `_load`, `_patch` and base files |
+
+The map rules use `mp_` for multiplayer and `nazi_zombie_` for Zombies. Campaign names require a matching world definition. Map selection omits UI files because they can be released at a level transition. The lists describe possible providers. They cannot establish which files a running game loaded or which conflicting definition won.
+
+Only `.ff` candidates under the selected folder are considered automatically. Matching ignores case and Windows copy suffixes such as ` (1)`. A manual selection overrides discovery for that zone name. If multiple compatible copies remain, choose one manually. For an unrecognized input name, add companions manually and clear the folder to skip discovery. **All results** and JSON `report.companionSearch` show selected paths, names with no compatible copy and incompatible files skipped. An unavailable candidate such as an optional map patch does not by itself fail validation. Folder selection never asserts that the load set is complete.
 
 Repeat `--provider` for each base or patch file loaded alongside the input. With a partial set, references without a matching provider are **unverified**. Set `--complete-load-set` only when the supplied files cover the intended load set. References still absent from the verified provider definitions are then **missing**. A provider must pass the same structure and known packed pointer checks as the input to supply definitions. If a provider fails these checks or the input asset walk stops early, unresolved references remain **unverified**.
 

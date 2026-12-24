@@ -45,7 +45,11 @@ Open **FastFileValidatorGUI.exe** or choose **Tools → Validate FastFile…** i
 
 **Overview** shows errors, warnings, memory blocks checked and checks that remain incomplete. Select **All results** to see how much space each of the seven PS3 memory blocks requires and how much the zone header declares. **Save JSON…** exports the full report.
 
-Under **Show optional checks**, add companion files to look up external references or select the source zone to check a rebuilt FastFile against it. You can skip both.
+To resolve external assets and scripts, choose **Game folder…** or drop a folder into the validator. Each validation searches that folder and its subfolders for compatible WaW PS3 FastFiles. The standalone window and editor remember the same folder until you choose **Clear folder**. **All results** shows which files were used. A partial game folder is fine.
+
+Under **Show optional checks**, add companion files manually to supply missing files or pick between duplicate copies. You can also select the source zone to check a rebuilt FastFile against it. Both checks are optional.
+
+The CLI accepts a folder per run, for example `ffvalidate patch_mp.ff --game-folder "D:\WaW\USRDIR" --json`.
 
 Run `dotnet run --project FastFileValidatorGUI` from source or use `dotnet run --project FastFileValidator -- patch_mp.ff --json` for the CLI. The checks run offline. See [validator coverage and limitations](docs/ZoneFileFormat.md#offline-fastfile-validation) for provider setup, exit codes and script coverage.
 

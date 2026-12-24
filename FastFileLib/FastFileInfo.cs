@@ -202,6 +202,8 @@ public class FastFileInfo
         info.Magic = Encoding.ASCII.GetString(magicBytes);
 
         byte[] versionBytes = br.ReadBytes(4);
+        if (versionBytes.Length != 4)
+            throw new EndOfStreamException("The FastFile header is shorter than 12 bytes.");
 
         // Try big-endian first (console format)
         uint versionBE = (uint)((versionBytes[0] << 24) | (versionBytes[1] << 16) |

@@ -39,6 +39,7 @@ public sealed record WaWPs3ValidationReport(string Input, WaWValidationStatus St
 {
     /// <summary>Present for FastFiles with a verified container, absent for raw zones.</summary>
     public int? VerifiedFastFileBlocks { get; init; }
+    public WaWCompanionSearch? CompanionSearch { get; init; }
     public int ParsedScripts { get; init; }
     public int ProviderScripts { get; init; }
     public WaWScriptLinkSummary? ScriptLinks { get; init; }
@@ -57,7 +58,7 @@ public sealed record WaWPs3ValidationReport(string Input, WaWValidationStatus St
 public static class WaWPs3Validator
 {
     public static WaWPs3ValidationReport Validate(string path, IEnumerable<string>? providers = null,
-        string? expectedZone = null, bool completeLoadSet = false)
+        string? expectedZone = null, bool completeLoadSet = false, string? gameFolder = null)
     {
         var issues = new List<WaWValidationIssue>();
         var providerResults = new List<WaWValidationProvider>();
@@ -65,6 +66,7 @@ public static class WaWPs3Validator
         bool? matches = null;
         int checkedPointers = 0;
         var scripts = new WaWScriptLoad();
+        WaWCompanionSearch? search = null;
         int? fastFileBlocks = null;
         var (zone, error, blocks) = ReadInput(path);
         if (zone == null)
@@ -98,11 +100,15 @@ public static class WaWPs3Validator
             var external = WaWAssetDependencies.Read(ranges).ExternalReferences;
             var providerIndex = new List<(string Path, WaWAssetDependencies Index)>();
             var input = Path.GetFullPath(path);
-            foreach (string provider in (providers ?? []).Select(p => Path.GetFullPath(p))
-                         .Distinct(StringComparer.OrdinalIgnoreCase))
+            var manual = (providers ?? []).Select(Path.GetFullPath)
+                .Where(p => !StringComparer.OrdinalIgnoreCase.Equals(p, input))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            int beforeSearch = issues.Count;
+            if (gameFolder != null)
+                search = WaWValidationCompanions.Find(gameFolder, input, ranges.AssetRanges, manual, issues);
+            bool searchFailed = issues.Skip(beforeSearch).Any(i => i.Severity != WaWValidationSeverity.Warning);
+            foreach (string provider in manual.Concat(search?.Selected ?? []))
             {
-                if (StringComparer.OrdinalIgnoreCase.Equals(provider, input))
-                    continue;
                 var (providerZone, readError, _) = ReadInput(provider);
                 if (providerZone == null)
                 {
@@ -128,7 +134,7 @@ public static class WaWPs3Validator
                 }
             }
 
-            bool complete = completeLoadSet && structure.VerifiedAssets == structure.DeclaredAssets &&
+            bool complete = completeLoadSet && !searchFailed && structure.VerifiedAssets == structure.DeclaredAssets &&
                 providerResults.All(provider => provider.StructureVerified);
             scripts.Check(complete, issues);
             foreach (var reference in external)
@@ -154,6 +160,7 @@ public static class WaWPs3Validator
                 dependencies.AsReadOnly(), scripts.Count, false, issues.OrderByDescending(issue => issue.Severity).ToArray())
             {
                 VerifiedFastFileBlocks = fastFileBlocks,
+                CompanionSearch = search,
                 ParsedScripts = scripts.Parsed,
                 ProviderScripts = scripts.ProviderScripts,
                 ScriptLinks = scripts.Count == 0 ? null : new(scripts.Linked, scripts.Builtins, scripts.Unresolved, scripts.Indirect)

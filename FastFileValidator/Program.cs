@@ -2,10 +2,11 @@ using FastFileLib;
 
 const string usage = """
     ffvalidate <file.ff|file.zone> [--expect-zone <file.zone>] [--provider <file.ff|file.zone>]...
-               [--complete-load-set] [--json]
+               [--game-folder <directory>] [--complete-load-set] [--json]
     Check one saved World at War PS3 file with ffvalidate patch_mp.ff
     Only the file to check is required. Zone reads and GSC/CSC checks run offline.
-    --provider adds a companion file to look up external assets and scripts.
+    --game-folder searches subfolders for matching WaW PS3 FastFiles to resolve assets and scripts.
+    --provider adds a companion file and overrides automatic selection for the same zone name.
     --complete-load-set treats missing references as errors. Use only with all companion files available.
     --expect-zone compares the decompressed bytes with the zone used to build the FastFile.
     Retail compilation remains unverified.
@@ -21,6 +22,7 @@ if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
     return UsageError("Supply an input FastFile or zone.");
 
 string? expected = null;
+string? gameFolder = null;
 var providers = new List<string>();
 bool complete = false, json = false;
 for (int index = 1; index < args.Length; index++)
@@ -39,12 +41,15 @@ for (int index = 1; index < args.Length; index++)
         case "--provider" when HasValue(index):
             providers.Add(args[++index]);
             break;
+        case "--game-folder" when gameFolder == null && HasValue(index):
+            gameFolder = args[++index];
+            break;
         default:
             return UsageError($"Invalid argument: {args[index]}");
     }
 }
 
-var report = WaWPs3Validator.Validate(args[0], providers, expected, complete);
+var report = WaWPs3Validator.Validate(args[0], providers, expected, complete, gameFolder);
 if (json)
 {
     Console.WriteLine(report.ToJson());
@@ -73,6 +78,16 @@ else
     }
     if (report.MatchesExpectedZone is bool matches)
         Console.WriteLine($"Expected zone bytes: {(matches ? "match" : "differ")}");
+    if (report.CompanionSearch is { } search)
+    {
+        Console.WriteLine($"Game folder: {search.Folder} · {search.Profile ?? "Unknown mode"} · {search.Selected.Count} selected automatically");
+        if (search.NotFound.Count > 0)
+            Console.WriteLine($"No compatible copy found: {string.Join(", ", search.NotFound)}");
+        foreach (var skipped in search.Incompatible)
+            Console.WriteLine($"Skipped incompatible file · {skipped}");
+        foreach (var provider in report.Providers)
+            Console.WriteLine($"{(provider.StructureVerified ? "Verified" : "Excluded")} · {provider.Path}");
+    }
     foreach (var issue in report.Issues)
         Console.WriteLine($"{issue.Severity} {issue.Code}{(issue.ZoneOffset is int offset ? $" at 0x{offset:X}" : "")}: {issue.Message}");
     foreach (var dependency in report.Dependencies.Where(item => item.Status != WaWDependencyStatus.Resolved))

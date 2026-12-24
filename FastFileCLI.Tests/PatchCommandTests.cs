@@ -132,6 +132,24 @@ public class PatchCommandTests
     }
 
     [Fact]
+    public void Validator_FollowsScriptIncludesAcrossAutomaticallyDiscoveredFastFiles()
+    {
+        using var dir = new TempDir();
+        string input = dir.Write("patch_mp.ff", []);
+        FastFileSaveService.Save(WriteZone(dir, GameVersion.WaW, "PS3",
+            ("main.gsc", @"#include maps\helper; main() { go(); }")), input, GameVersion.WaW, "PS3");
+        FastFileSaveService.Save(WriteZone(dir, GameVersion.WaW, "PS3",
+            ("maps/helper.gsc", "go() { next::run(); }")), dir.Write("common_mp.ff", []), GameVersion.WaW, "PS3");
+        FastFileSaveService.Save(WriteZone(dir, GameVersion.WaW, "PS3",
+            ("next.gsc", "run() {}"), ("unused.gsc", "broken(")), dir.Write("code_post_gfx_mp.ff", []), GameVersion.WaW, "PS3");
+        var result = WaWPs3Validator.Validate(input, gameFolder: dir.Path);
+        Assert.Equal(2, result.ProviderScripts);
+        Assert.Equal(2, result.ScriptLinks!.ScriptTargets);
+        Assert.Equal(0, result.ScriptLinks.Unresolved);
+        Assert.Equal("script-compile-unverified", Assert.Single(result.Issues).Code);
+    }
+
+    [Fact]
     public void Validator_LeavesAmbiguousAndUnsupportedSourceIncomplete()
     {
         using var dir = new TempDir();
