@@ -1,0 +1,104 @@
+using System.Buffers.Binary;
+using FastFileLib.GameDefinitions;
+
+namespace FastFileLib;
+
+/// <summary>Independent expectations for an editor save, in the original zone's coordinates.</summary>
+public sealed class WaWPs3SavePlan
+{
+    private readonly byte[] _expected;
+    private readonly ZoneAssetCatalog _original;
+    private readonly IReadOnlyDictionary<int, byte[]> _rawFiles;
+
+    public WaWPs3SavePlan(string originalZonePath, ZoneAssetCatalog original, IReadOnlyDictionary<int, byte[]> rawFiles)
+    {
+        _expected = File.ReadAllBytes(originalZonePath);
+        _original = original;
+        _rawFiles = rawFiles;
+    }
+
+    public void ExpectBytes(int offset, ReadOnlySpan<byte> bytes)
+    {
+        var asset = _original.Entries.FirstOrDefault(a => a.Body is { Verified: true } body &&
+            offset >= body.StartOffset && offset < body.EndOffset);
+        if (asset?.Body is not { } range || bytes.Length > range.EndOffset - offset ||
+            range.TypeId == (uint)CoD5AssetTypePS3.rawfile || offset > _expected.Length - bytes.Length)
+            throw new InvalidDataException($"Edit at 0x{offset:X} must fit in one verified, non-raw asset.");
+        bytes.CopyTo(_expected.AsSpan(offset));
+    }
+
+    internal void Verify(byte[] saved, WaWZoneValidation structure)
+    {
+        var entries = structure.Catalog.Entries;
+        if (entries.Count != _original.Entries.Count || _expected.Length < FastFileConstants.ZoneHeaderSize_PS3)
+            throw new InvalidDataException("The original zone header or asset count changed.");
+
+        // Resizes can change only these two allocation words before the first asset.
+        int delta = saved.Length - _expected.Length;
+        int block4 = FastFileConstants.BlockSizeLargeOffset;
+        if (_rawFiles.Count > 0)
+        {
+            long expectedSize = (long)BinaryPrimitives.ReadUInt32BigEndian(_expected) + delta;
+            if (BinaryPrimitives.ReadUInt32BigEndian(saved) != expectedSize)
+                throw new InvalidDataException("The saved zone size does not reflect the requested raw file edits.");
+            Check(_expected.AsSpan(4, block4 - 4), saved.AsSpan(4, block4 - 4), 4, "zone header");
+            if (structure.DeclaredBlock4 != structure.VerifiedBlock4 &&
+                !saved.AsSpan(block4, 4).SequenceEqual(_expected.AsSpan(block4, 4)))
+                throw new InvalidDataException("Unexpected block 4 allocation after saving.");
+        }
+
+        int source = _rawFiles.Count == 0 ? 0 : block4 + 4;
+        int destination = source;
+        int edits = 0;
+        foreach (var old in _original.Entries)
+        {
+            var current = entries[old.Index];
+            string name = $"asset #{old.Index + 1} ({old.TypeName} {old.DisplayName})";
+            if (old.PoolOffset != current.PoolOffset || old.TypeId != current.TypeId ||
+                old.Body is not { Verified: true } before || current.Body is not { Verified: true } after ||
+                before.EndOffset > _expected.Length || before.StartOffset < source || after.StartOffset < destination)
+                throw new InvalidDataException($"Could not match the original {name} to a verified saved range.");
+
+            Check(_expected.AsSpan(source, before.StartOffset - source),
+                saved.AsSpan(destination, after.StartOffset - destination), destination, $"data before {name}");
+            if (_rawFiles.TryGetValue(before.StartOffset, out var content))
+            {
+                CheckRawFile(saved, before, after, content, name);
+                edits++;
+            }
+            else
+            {
+                Check(_expected.AsSpan(before.StartOffset, before.EndOffset - before.StartOffset),
+                    saved.AsSpan(after.StartOffset, after.EndOffset - after.StartOffset), after.StartOffset, name);
+            }
+            source = before.EndOffset;
+            destination = after.EndOffset;
+        }
+        if (edits != _rawFiles.Count)
+            throw new InvalidDataException("A requested raw file edit has no verified original asset.");
+        Check(_expected.AsSpan(source), saved.AsSpan(destination), destination, "trailing zone data");
+    }
+
+    private void CheckRawFile(byte[] saved, ZoneAssetBody before, ZoneAssetBody after, byte[] content, string name)
+    {
+        int old = before.StartOffset, current = after.StartOffset;
+        if (before.TypeId != (uint)CoD5AssetTypePS3.rawfile || before.Name != after.Name ||
+            !RawFileScanner.TryReadWaWRawFile(_expected, old, out _, out int oldData, out int oldSize) ||
+            !RawFileScanner.TryReadWaWRawFile(saved, current, out _, out int data, out int size) ||
+            oldData + oldSize > before.EndOffset || data + size > after.EndOffset)
+            throw new InvalidDataException($"Could not reopen the edited {name}.");
+
+        // The length word at +4 and the payload are the only changeable parts.
+        Check(_expected.AsSpan(old, 4), saved.AsSpan(current, 4), current, name);
+        Check(_expected.AsSpan(old + 8, oldData - old - 8), saved.AsSpan(current + 8, data - current - 8), current + 8, name);
+        Check(content, saved.AsSpan(data, size), data, name);
+        Check(_expected.AsSpan(oldData + oldSize, before.EndOffset - oldData - oldSize),
+            saved.AsSpan(data + size, after.EndOffset - data - size), data + size, name);
+    }
+
+    private static void Check(ReadOnlySpan<byte> expected, ReadOnlySpan<byte> saved, int offset, string label)
+    {
+        if (!expected.SequenceEqual(saved))
+            throw new InvalidDataException($"Save verification failed for {label} at zone offset 0x{offset + expected.CommonPrefixLength(saved):X}.");
+    }
+}

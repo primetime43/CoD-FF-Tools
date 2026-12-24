@@ -11,7 +11,17 @@ public partial class MainWindowForm
     private readonly HashSet<LocalizedEntry> _pendingWaWLocalize = [];
     private readonly Dictionary<RawFileNode, int> _pendingWaWRawSizes = [];
 
-    private bool HasPendingWaWSave => HasPendingMapEdits || _pendingWaWLocalize.Count != 0 || _pendingWaWRawSizes.Count != 0 ||
+    private readonly Dictionary<int, byte[]> _pendingWaWValues = [];
+
+    private void TrackWaWWeaponEdit(WeaponAsset weapon)
+    {
+        if (!IsWaWPs3Open) return;
+        _pendingWaWValues[weapon.StartOffset] =
+            _openedFastFile.OpenedFastFileZone.Data[weapon.StartOffset..weapon.EndOffset];
+        UpdateWaWSaveState();
+    }
+
+    private bool HasPendingWaWSave => _pendingWaWValues.Count != 0 || HasPendingMapEdits || _pendingWaWLocalize.Count != 0 || _pendingWaWRawSizes.Count != 0 ||
         _directZoneValueEdits != 0 || _rawFileNodes?.Any(file => file.HasUnsavedChanges) == true ||
         _menuLists?.Any(list => list.Menus.Any(menu => menu.HasUnsavedChanges)) == true;
 
@@ -127,6 +137,16 @@ public partial class MainWindowForm
             rawFiles.Add(node.StartOfFileHeader, content);
         }
 
+        var plan = new WaWPs3SavePlan(file.ZoneFilePath, _assetCatalog, rawFiles);
+        foreach (var (offset, bytes) in _pendingWaWValues)
+            plan.ExpectBytes(offset, bytes);
+
+        void ApplyPatch(int offset, byte[] bytes)
+        {
+            plan.ExpectBytes(offset, bytes);
+            bytes.CopyTo(data, offset);
+        }
+
         foreach (var entry in _pendingWaWLocalize)
         {
             int start = entry.StartOfFileHeader + 8;
@@ -134,9 +154,10 @@ public partial class MainWindowForm
             if (entry.StartOfFileHeader <= 0 || size < 0 || entry.TextBytes.Length > size ||
                 entry.TextBytes.AsSpan().Contains((byte)0))
                 throw new InvalidDataException($"Localize entry '{entry.Key}' must fit within its original text allocation.");
-            var text = data.AsSpan(start, size);
-            text.Fill((byte)' ');
-            entry.TextBytes.CopyTo(text);
+            byte[] text = new byte[size];
+            Array.Fill(text, (byte)' ');
+            entry.TextBytes.CopyTo(text, 0);
+            ApplyPatch(start, text);
         }
         foreach (var (offset, pending) in _pendingEntityMoves)
         {
@@ -144,16 +165,16 @@ public partial class MainWindowForm
             if (!string.Equals(Encoding.Latin1.GetString(original).TrimEnd('\0'), pending.Source.RawText,
                     StringComparison.Ordinal))
                 throw new InvalidDataException("The entity text changed after the map was opened. Export the moved entities before reloading.");
-            WaWMapEntityOriginEditor.Replace(original, pending.Positions).CopyTo(original);
+            ApplyPatch(offset, WaWMapEntityOriginEditor.Replace(original, pending.Positions));
         }
         foreach (var (offset, patch) in _pendingLightEdits)
-            patch.CopyTo(data, offset);
+            ApplyPatch(offset, patch);
         foreach (var (offset, pending) in _pendingNavigationEdits)
-            WaWNavigationLinkEditor.CreatePatch(data, pending.Graph, pending.Links).CopyTo(data, offset);
+            ApplyPatch(offset, WaWNavigationLinkEditor.CreatePatch(data, pending.Graph, pending.Links));
 
         int menus = _menuLists?.Sum(list => list.Menus.Count(menu => menu.HasUnsavedChanges)) ?? 0;
         if (menus != 0)
-            ApplyMenuFileChangesToZone(data);
+            ApplyMenuFileChangesToZone(data, plan);
         if (rawFiles.Count != 0)
             data = WaWPs3RawFileEditor.Replace(data, rawFiles);
 
@@ -163,13 +184,14 @@ public partial class MainWindowForm
         Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");
         Add(_pendingLightEdits.Count, "lights");
         Add(_pendingNavigationEdits.Values.Sum(edit => edit.Links.Count), "navigation links");
-        Add(menus + _directZoneValueEdits, "menu edits");
+        Add(menus + _pendingWaWValues.Count, "menu or weapon edits");
 
-        int verified = WaWPs3VerifiedSave.Save(data, zonePath, target);
+        int verified = WaWPs3VerifiedSave.Save(data, zonePath, target, plan);
 
         if (changeFile)
             _openedFastFile = new FastFile(target!, zonePath);
         ClearPendingMapEdits();
+        _pendingWaWValues.Clear();
         _pendingWaWLocalize.Clear();
         _pendingWaWRawSizes.Clear();
         _hasUnsavedChanges = false;

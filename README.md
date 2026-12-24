@@ -6,25 +6,19 @@ Tools for extracting, editing, and building Call of Duty FastFile (.ff) archives
 
 The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing support varies by game, platform and asset type. See [Supported Formats](docs/SupportedFormats.md) for the current matrix and the [WaW zone map](docs/ZoneFileFormat.md#waw-ps3-and-xbox-360-asset-scan) for console asset scanning and script-string indexes.
 
-## Asset Support
+## Asset support and saving
 
-| Support Level | Asset Types | What You Can Do |
-|---------------|-------------|-----------------|
-| **Full** | `rawfile`, `localize`, `weapon` | Parse, view, edit, and save changes |
-| **Partial** | `menufile` (MenuList) | Preview supported menu layouts and edit fixed fields such as rectangles and colors. |
-| **View Only** | `stringtable`, `xanim`, `material`, `techset`, `image`, `col_map_sp`, `col_map_mp` | Parse and view content, but cannot edit |
-| **Detected** | All others (xmodel, sound, fx, etc.) | Shows in asset pool list, no parsing/editing |
+Check **Asset Pool → Coverage** or run `ffcli report file.ff` to see what the reader decoded for a particular file. The [coverage definitions](docs/ZoneFileFormat.md#pool-identity-and-coverage) apply per pool entry.
 
-> **Note**: Full asset list per game available in [docs/SupportedFormats.md](docs/SupportedFormats.md)
+| Coverage | Meaning |
+|---|---|
+| Full | The reader verified the range and decoded the content. |
+| Partial | A body is known, but some data is unresolved or the entry is a reference. Models and weapons can have detailed previews here. |
+| Unsupported | Only the table record is associated with the entry. |
 
-### What Each Level Means
+**Verified** counts established byte ranges. **Editable** counts entries with at least one supported edit. Both overlap the coverage categories. A weapon may expose editable values while its body remains partially decoded. A fully decoded string table may be read-only.
 
-- **Full**: These assets can be fully modified. RawFiles include GSC scripts, vision files, configs, etc. Localize entries are the in-game text strings.
-- **Partial**: The editor parses and displays the asset, exposing select fields for editing, but the asset cannot be reconstructed from scratch on save.
-- **View Only**: The editor can parse and display these, but saving changes isn't supported yet.
-- **Detected**: The editor recognizes these asset types and shows them in the asset pool, but cannot parse their internal structure.
-
-> When a zone is rebuilt (e.g. after a raw file size change), only `rawfile` and `localize` assets are preserved — all other types are lost. The editor warns before rebuild if unsupported types are present.
+The [shared save service](FastFileLib/FastFileSaveService.cs) reopens the staged FastFile and compares every decompressed byte with the supplied zone before replacing the destination. [WaW PS3 editor saves](docs/ZoneFileFormat.md#saving-waw-ps3-edits-in-the-editor) also check requested edits and unrelated assets against the original working zone. Other rebuilds can omit assets before compression, especially when creating a new zone from raw files and localized strings. Keep the original when rebuilding.
 
 ## Tools
 

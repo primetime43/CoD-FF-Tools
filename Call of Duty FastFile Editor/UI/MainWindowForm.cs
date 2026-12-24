@@ -779,6 +779,7 @@ namespace Call_of_Duty_FastFile_Editor
             _hasUnsupportedAssets = !ZoneFileBuilder.ContainsOnlySupportedAssets(zone, _openedFastFile);
             _originalLocalizeCount = _localizedEntries?.Count ?? 0;
             _hasUnsavedChanges = false; // Reset - no changes made yet
+            _pendingWaWValues.Clear();
             _directZoneValueEdits = 0;  // Reset - no in-place value edits yet
             _localizeNeedsRebuild = false; // Reset - no rebuild needed yet
 
@@ -1242,7 +1243,8 @@ namespace Call_of_Duty_FastFile_Editor
 
                 string savedPath = _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
                 MessageBox.Show($"Saved to:\n\n{savedPath}\n\n" +
-                                $"Patched {string.Join(" and ", changes)} in place. All assets preserved.",
+                                $"Saved {string.Join(" and ", changes)}." +
+                                (_openedFastFile.IsFromZoneFile ? "" : "\nReopened FastFile matches the prepared zone."),
                                 "Saved",
                                 MessageBoxButtons.OK,
                                 MessageBoxIcon.Asterisk);
@@ -1301,7 +1303,7 @@ namespace Call_of_Duty_FastFile_Editor
                         if (!result.Success)
                             return; // Error was already shown by helper
 
-                        SaveAppliedChanges(result, writeFastFile: true, copyTo: newFilePath);
+                        SaveAppliedChanges(result, writeFastFile: true, destination: newFilePath);
 
                         // Build save message
                         var changes = new List<string>();
@@ -1314,7 +1316,7 @@ namespace Call_of_Duty_FastFile_Editor
                             ? $"Patched {string.Join(" and ", changes)}."
                             : "No changes to save.";
 
-                        MessageBox.Show($"Fast File saved to:\n\n{newFilePath}\n\n{saveMessage}",
+                        MessageBox.Show($"Fast File saved to:\n\n{newFilePath}\n\n{saveMessage}\nReopened FastFile matches the prepared zone.",
                                         "Saved",
                                         MessageBoxButtons.OK,
                                         MessageBoxIcon.Asterisk);
@@ -1362,15 +1364,18 @@ namespace Call_of_Duty_FastFile_Editor
         // save. These are already patched into zone.Data; the save just needs to write + recompress.
         private int _directZoneValueEdits;
 
-        private void SaveAppliedChanges(ApplyChangesResult result, bool writeFastFile, string? copyTo = null)
+        private void SaveAppliedChanges(ApplyChangesResult result, bool writeFastFile, string? destination = null)
         {
             var file = _openedFastFile;
             var zone = file.OpenedFastFileZone;
+            destination ??= file.FfFilePath;
+            if (writeFastFile && SamePath(file.ZoneFilePath, destination))
+                throw new InvalidOperationException("Choose a FastFile destination other than the open zone.");
             if (result.EntityTextPatches.Count == 0 && result.MapBinaryPatches.Count == 0)
             {
                 File.WriteAllBytes(file.ZoneFilePath, zone.Data);
                 if (writeFastFile)
-                    FastFileSave.Save(file.ZoneFilePath, file.FfFilePath, file);
+                    FastFileSave.Save(file.ZoneFilePath, destination, file);
             }
             else
             {
@@ -1387,16 +1392,13 @@ namespace Call_of_Duty_FastFile_Editor
                     if (!prior.Select(Bounds).SequenceEqual(verified.Select(Bounds)))
                         throw new InvalidDataException("The edited map did not preserve the verified zone ranges.");
                 }
-                SaveWaWZoneData(data, writeFastFile);
+                WaWPs3VerifiedSave.Save(data, file.ZoneFilePath, writeFastFile ? destination : null);
                 zone.Data = data;
                 if (verified != null)
                     _processResult.WaWAssetRanges = verified;
                 ClearPendingMapEdits();
                 PopulateCollision_Map_Asset_StringData();
             }
-
-            if (copyTo != null && !string.Equals(Path.GetFullPath(file.FfFilePath), Path.GetFullPath(copyTo), StringComparison.OrdinalIgnoreCase))
-                File.Copy(file.FfFilePath, copyTo, overwrite: true);
 
             static (int, uint, int, int, int, int) Bounds(WaWAssetRange range) =>
                 (range.PoolOffset, range.TypeId, range.StartOffset, range.EndOffset, range.BlockStartOffset, range.BlockEndOffset);
@@ -1822,7 +1824,8 @@ namespace Call_of_Duty_FastFile_Editor
                                     if (rawFileContent.Length < existingNode.MaxSize)
                                         Array.Resize(ref rawFileContent, existingNode.MaxSize);
                                     SaveWaWRawResize(WaWPs3RawFileEditor.Replace(_openedFastFile.OpenedFastFileZone.Data,
-                                        existingNode.StartOfFileHeader, rawFileContent));
+                                        existingNode.StartOfFileHeader, rawFileContent),
+                                        new Dictionary<int, byte[]> { [existingNode.StartOfFileHeader] = rawFileContent });
                                 }
                                 return;
                             }
@@ -2502,6 +2505,8 @@ namespace Call_of_Duty_FastFile_Editor
                     _openedFastFile.OpenedFastFileZone.Data, new List<MenuValue> { mv }, !_openedFastFile.IsPC);
                 _hasUnsavedChanges = true;
                 _directZoneValueEdits++;
+                if (IsWaWPs3Open)
+                    _pendingWaWValues[mv.Offset] = _openedFastFile.OpenedFastFileZone.Data.AsSpan(mv.Offset, mv.Size).ToArray();
                 UpdateWaWSaveState();
 
                 // Re-display canonical formatting + refresh the color swatch.
@@ -2594,7 +2599,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// Modified strings are written back to their original offsets.
         /// Parses the formatted text to match strings regardless of formatting.
         /// </summary>
-        private void ApplyMenuFileChangesToZone(byte[]? stagedData = null)
+        private void ApplyMenuFileChangesToZone(byte[]? stagedData = null, WaWPs3SavePlan? plan = null)
         {
             if (_menuLists == null || _openedFastFile?.OpenedFastFileZone?.Data == null)
                 return;
@@ -2629,6 +2634,9 @@ namespace Call_of_Duty_FastFile_Editor
 
                         // Apply the float/color/rect changes to zone data
                         ZoneParsers.MenuDecompiler.ApplyMenuValueChanges(zoneData, modifiedValues, isBigEndian);
+                        if (plan != null)
+                            foreach (var value in modifiedValues.Where(v => v.IsModified && v.Type != MenuValueType.String))
+                                plan.ExpectBytes(value.Offset, zoneData.AsSpan(value.Offset, value.Size));
                     }
 
                     // Parse and apply string changes
@@ -2651,6 +2659,7 @@ namespace Call_of_Duty_FastFile_Editor
                                 : newValue.Substring(0, maxLength);
 
                             byte[] newBytes = Encoding.ASCII.GetBytes(valueToWrite);
+                            plan?.ExpectBytes(original.Offset, newBytes);
 
                             // Copy the new string bytes to the zone data
                             for (int j = 0; j < maxLength && original.Offset + j < zoneData.Length; j++)
@@ -3165,6 +3174,7 @@ namespace Call_of_Duty_FastFile_Editor
                         weapon.MaxAmmo = updatedWeapon.MaxAmmo;
                     }
 
+                    TrackWaWWeaponEdit(weapon);
                     UpdateWeaponListViewItem(selectedItem, weapon);
 
                     // Mark as modified
@@ -3229,6 +3239,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (editorForm.ShowDialog(this) == DialogResult.OK && editorForm.ChangesSaved)
                 {
                     // Update the ListView item with new values
+                    TrackWaWWeaponEdit(weapon);
                     UpdateWeaponListViewItem(selectedItem, weapon);
 
                     // Mark as modified
@@ -5490,6 +5501,7 @@ namespace Call_of_Duty_FastFile_Editor
             _selectedMenuList = null;
             _selectedMenuDef = null;
             _previousSelectedNode = null;
+            _pendingWaWValues.Clear();
             _pendingWaWLocalize.Clear();
             _pendingWaWRawSizes.Clear();
             ClearPendingMapEdits();
@@ -5628,21 +5640,17 @@ namespace Call_of_Duty_FastFile_Editor
             return false;
         }
 
-        private void SaveWaWRawResize(byte[] data)
+        private void SaveWaWRawResize(byte[] data, IReadOnlyDictionary<int, byte[]> replacements)
         {
-            int verified = SaveWaWZoneData(data, writeFastFile: !_openedFastFile.IsFromZoneFile);
+            var file = _openedFastFile;
+            var plan = new WaWPs3SavePlan(file.ZoneFilePath, _assetCatalog, replacements);
+            int verified = WaWPs3VerifiedSave.Save(data, file.ZoneFilePath, file.IsFromZoneFile ? null : file.FfFilePath, plan);
             RefreshZoneData();
             EnableUI_Elements();
             this.SetProgramTitle(_openedFastFile.IsFromZoneFile
                 ? $"{_openedFastFile.ZoneFilePath} (Zone File)" : _openedFastFile.FfFilePath);
             _saveState.Text = $"Saved and verified · {verified:N0} asset ranges";
             _saveState.Visible = true;
-        }
-
-        private int SaveWaWZoneData(byte[] data, bool writeFastFile)
-        {
-            var file = _openedFastFile;
-            return WaWPs3VerifiedSave.Save(data, file.ZoneFilePath, writeFastFile ? file.FfFilePath : null);
         }
 
         private void increaseFileSizeToolStripMenuItem_Click(object sender, EventArgs e)
@@ -5781,8 +5789,9 @@ namespace Call_of_Duty_FastFile_Editor
                         int bytesToTransfer = transferForm.BytesToTransfer;
                         if (verifiedTransfer)
                         {
-                            SaveWaWRawResize(WaWPs3RawFileEditor.Transfer(_openedFastFile.OpenedFastFileZone.Data,
-                                donor.StartOfFileHeader, recipient.StartOfFileHeader, bytesToTransfer));
+                            byte[] transferred = WaWPs3RawFileEditor.Transfer(_openedFastFile.OpenedFastFileZone.Data,
+                                donor.StartOfFileHeader, recipient.StartOfFileHeader, bytesToTransfer, out var replacements);
+                            SaveWaWRawResize(transferred, replacements);
                             return;
                         }
                         bool useInPlace = transferForm.UseInPlaceTransfer;

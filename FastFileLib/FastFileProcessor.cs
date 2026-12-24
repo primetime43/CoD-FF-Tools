@@ -138,6 +138,21 @@ public static class FastFileProcessor
             br.BaseStream.Position = 12;
         }
 
+        // Unsigned MW2 Xbox 360 writes one zlib stream immediately after DB_Header.
+        // A PS3 block length can resemble a zlib header, so retain the block fallback.
+        if (info.GameVersion == GameVersion.MW2 && !info.IsPC && !info.IsSigned)
+        {
+            long start = br.BaseStream.Position;
+            bool zlib = FastFileConstants.HasZlibHeader(br.ReadBytes(2));
+            br.BaseStream.Position = start;
+            if (zlib)
+            {
+                int blocks = TryDecompressMW2Authed(br, bw, isSigned: false, mw2StreamStart: (int)start);
+                if (blocks > 0 && bw.BaseStream.Position > 0) return blocks;
+                br.BaseStream.Position = start;
+            }
+        }
+
         // MW2 Xbox 360 signed: same authed-chunks family as MW2 PC, but the full 25-byte
         // DB_Header pushes IWffs100 to 0x25 (vs PC's 0x15). The generic Xbox 360 streaming
         // path below only checks 0x0C, and the block decoder chokes on the auth data, so
@@ -1321,6 +1336,17 @@ public static class FastFileProcessor
         {
             byte[] chunk = br.ReadBytes(BlockSize);
             byte[] compressedChunk = CompressBlock(chunk);
+            if (compressedChunk.Length > ushort.MaxValue)
+            {
+                // WaW PS3 reserves length zero for a complete uncompressed block.
+                if (chunk.Length != BlockSize || gameVersion != GameVersion.WaW ||
+                    !string.Equals(platform, "PS3", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Compressed block {blockCount + 1} exceeds the 16-bit frame size.");
+                bw.Write((ushort)0);
+                bw.Write(chunk);
+                blockCount++;
+                continue;
+            }
 
             // Write length as 2-byte big-endian
             int compressedLength = compressedChunk.Length;
@@ -1402,7 +1428,7 @@ public static class FastFileProcessor
             return;
         }
 
-        if (info.GameVersion == GameVersion.MW2)
+        if (info.GameVersion == GameVersion.MW2 && !info.IsPC)
         {
             // MW2 extended header structure:
             // allowOnlineUpdate (1 byte)
@@ -1580,56 +1606,8 @@ public static class FastFileProcessor
     /// <param name="versionBytes">Version bytes (4 bytes, big-endian)</param>
     /// <param name="isXbox360">True for Xbox 360, false for PS3</param>
     /// <returns>Number of blocks compressed (1 for Xbox 360 single stream)</returns>
-    public static int CompressMW2(string inputPath, string outputPath, byte[] versionBytes, bool isXbox360)
-    {
-        using var br = new BinaryReader(new FileStream(inputPath, FileMode.Open, FileAccess.Read), Encoding.Default);
-        using var bw = new BinaryWriter(new FileStream(outputPath, FileMode.Create, FileAccess.Write), Encoding.Default);
-
-        // Write unsigned header (IWffu100)
-        bw.Write(FastFileConstants.UnsignedHeaderBytes);
-
-        // Write version bytes
-        bw.Write(versionBytes);
-
-        // Write MW2 extended header
-        WriteMW2ExtendedHeader(bw);
-
-        if (isXbox360)
-        {
-            // Xbox 360: Single zlib stream compression (no block structure)
-            // Based on ZoneTool: compress_zlib(false) = standard single stream
-            byte[] zoneData = br.ReadBytes((int)br.BaseStream.Length);
-            byte[] compressedData = CompressFullZlib(zoneData);
-            bw.Write(compressedData);
-            // No end marker for single stream format
-            return 1;
-        }
-        else
-        {
-            // PS3: Block-based compression with 2-byte length markers
-            // Based on ZoneTool: compress_zlib(true) = block mode for PS3
-            int blockCount = 0;
-            while (br.BaseStream.Position < br.BaseStream.Length)
-            {
-                byte[] chunk = br.ReadBytes(BlockSize);
-                byte[] compressedChunk = CompressBlockMW2(chunk);
-
-                int compressedLength = compressedChunk.Length;
-                // Write length as 2-byte big-endian
-                bw.Write((byte)(compressedLength >> 8));
-                bw.Write((byte)(compressedLength & 0xFF));
-
-                bw.Write(compressedChunk);
-                blockCount++;
-            }
-
-            // Write end marker for block format
-            bw.Write((byte)0x00);
-            bw.Write((byte)0x01);
-
-            return blockCount;
-        }
-    }
+    public static int CompressMW2(string inputPath, string outputPath, byte[] versionBytes, bool isXbox360) =>
+        CompressMW2(inputPath, outputPath, versionBytes, isXbox360, originalFfPath: null);
 
     /// <summary>
     /// Compresses a zone file to MW2 FastFile format, preserving the extended header from the original FF.
@@ -1694,6 +1672,8 @@ public static class FastFileProcessor
                 byte[] compressedChunk = CompressBlockMW2(chunk);
 
                 int compressedLength = compressedChunk.Length;
+                if (compressedLength > ushort.MaxValue)
+                    throw new InvalidDataException($"Compressed block {blockCount + 1} exceeds the 16-bit frame size.");
                 // Write length as 2-byte big-endian
                 bw.Write((byte)(compressedLength >> 8));
                 bw.Write((byte)(compressedLength & 0xFF));

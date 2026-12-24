@@ -1,15 +1,17 @@
 # Supported Formats
 
-This document lists what the FastFile Tools can currently parse, edit, and rebuild.
+## FastFile containers
 
-## Supported Games & Platforms
+**Read/write** means the tools can unpack the container and recompress a supplied zone. **Read only** means extraction is available. A dash means there is no supported path listed. Asset decoding, editing and in-game compatibility are separate questions.
 
 | Game | PS3 | Xbox 360 | PC | Wii |
 |------|-----|----------|-----|-----|
-| CoD4: Modern Warfare | ✅ Full | ✅ Full | 🟡 Partial | 🟡 Partial ✅ |
-| WaW: World at War | ✅ Full | ✅ Full | 🟡 Partial + menus | 🟡 Partial ✅ |
-| MW2: Modern Warfare 2 | ✅ Full | 🔬 Full (unverified) | 🟡 Partial | ➖ |
-| Ghosts | 🟡 Partial+lua | ❓ Untested | ❓ Untested | ➖ |
+| CoD4 | Read/write | Read/write | Read/write | Read/write |
+| World at War | Read/write | Read/write | Read/write | Read/write |
+| Modern Warfare 2 | Read/write | Read/write | Read/write | — |
+| Ghosts | Read only | — | — | — |
+
+This matrix describes implemented paths, including formats covered with synthetic tests. It does not certify every retail variant. Signed inputs may produce unsigned output or retain original metadata that no longer authenticates modified content.
 
 ### Version IDs
 
@@ -19,17 +21,6 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 | WaW | `0x00000183` | `0x00000183` | `0x0000019B` |
 | MW2 | `0x0000010D` | `0x00000114` | ➖ |
 | Ghosts | `0x0000022E` | — | ➖ |
-
-### Legend
-- ✅ **Full** - Decompress, edit supported assets, and recompress
-- 🟡 **Partial** - Decompress, parse + edit rawfile/localize, recompress (round-trip verified). Other asset types currently skipped.
-- 🟡 **Partial ✅** - Same scope as Partial, **plus in-game load verified on real hardware**.
-- 🟡 **Partial+lua** (Ghosts PS3) - Decompress + zone walk + name resolution for rawfile / scriptfile / luafile; no recompress.
-- 📖 **Read-only** - Decompress, parse rawfile/localize, but **no recompress yet**. Opens both unsigned and signed retail files.
-- 🔬 **Full (unverified)** - Implementation feature-parity with the verified platform; no hardware load test yet
-- ⚠️ **Extract** - Decompress to zone file only (no asset editing/recompress)
-- ❓ **Untested** - No samples available; format may or may not match the verified platform
-- ➖ **Not Available** - Game not released on this platform
 
 ### WaW Notes
 
@@ -65,16 +56,15 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 - See `docs/Ghosts_FastFile_Format.md` for the format reference and `docs/Ghosts_Extraction_Howto.md` for the extraction algorithm.
 
 ### Xbox 360 Notes
-- Xbox 360 requires a **patched XEX** to load modified FastFiles
-- Original signed FastFiles are converted to unsigned format when saving
-- The editor preserves hash tables from original files but cannot regenerate RSA signatures
+
+CoD4 and WaW can preserve original streaming metadata on the signed save path. Recompression does not produce a new signature. Standard unsigned saves use blocks, while a WaW single-stream update retains its framing when the original file is supplied.
 
 ### MW2 Xbox 360 Notes
 - Shares the same `MW2GameDefinition` as MW2 PS3 — rawfile / localize / weapon / partial menu support all wired up.
 - **Decompress**: handles both formats — unsigned (single zlib stream after 25-byte `DB_Header`) and signed (IW4 authed-chunks at `0x25`, same format as MW2 PC signed but with the full 25-byte `DB_Header` instead of the 9-byte PC preamble).
 - **Save**: writes the unsigned single-zlib variant. Signed input → unsigned output (no IW RSA-2048 private key).
 - **Zone layout**: 48-byte zone header (drops `BlockSizeVertex`), `MW2AssetTypeXbox360` enum (no `vertexshader`, IDs ≥ `0x07` shift −1 from PS3).
-- **Status**: code path complete; round-trip not yet verified on real Xbox 360 hardware. The implementation parallels MW2 PS3 — the same parsing/editing pipeline runs above the platform-specific FF I/O layer in `FastFileLib`.
+- The unsigned stream has an automated compression and reopening test. Hardware loading remains unverified.
 
 ---
 
@@ -104,36 +94,40 @@ This document lists what the FastFile Tools can currently parse, edit, and rebui
 
 ---
 
-## Asset Support Summary
+## Asset coverage
 
-| Support Level | Asset Types | Capabilities |
-|---------------|-------------|--------------|
-| ✅ **Full** | `rawfile`, `localize`, `weapon` | Parse, view, edit, save |
-| 🟡 **Partial** | `menufile` (MenuList) | View parsed menus and edit supported fields in place. See [Menu Parsing](Menu_Parsing.md). |
-| 👁️ **View Only** | `stringtable`, `xanim`, `material`, `techset`, `image`, `col_map_sp`, `col_map_mp` | Parse and display, no editing |
-| 📋 **Detected** | All others | Shows in asset pool, no parsing |
+Check **Asset Pool → Coverage** or `ffcli report file.ff` for the open file. **Full**, **Partial** and **Unsupported** count mutually exclusive pool entries. **Verified** means the byte range is established. **Editable** means at least one supported edit is available. See [pool identity and coverage](ZoneFileFormat.md#pool-identity-and-coverage) for how these overlap.
 
----
+| Reader | What establishes a body range |
+|---|---|
+| WaW PS3 | The validator walks supported assets in stream order. A verified range can contain a partially understood model, weapon or named reference. |
+| WaW Xbox 360 | The console reader follows supported string-bearing assets. |
+| MW2 PS3 | The IW4 pointer reader follows inline bodies and children up to a known boundary. |
+| Other CoD4, WaW and MW2 layouts | The catalog follows consecutive supported inline raw files and localized strings until a boundary is unknown. |
+| Ghosts PS3 | Pool entries and separately recovered files are available. The catalog does not infer body ownership from their order. |
 
-## Asset Type IDs (Full/View Support)
+A dedicated tab may show recovered content even if its pool entry is unsupported. Hiding a tab does not remove its pool records. External references can require another FastFile for previews.
 
-All assets in the zone pool are automatically detected and displayed. The tables below show only assets with parsing/editing support.
+## Selected asset type IDs
 
-### Call of Duty 4: Modern Warfare
+These tables identify pool records. A type ID alone cannot establish whether a particular entry can be viewed or edited. See the [game definitions](../FastFileLib/GameDefinitions/) for additional types.
 
-| Asset Type | ID | Support |
-|------------|-----|---------|
-| xanim | `0x02` | 👁️ View |
-| material | `0x04` | 👁️ View |
-| techset | `0x07` | 👁️ View |
-| image | `0x08` | 👁️ View |
-| col_map_sp | `0x0C` | 👁️ View |
-| col_map_mp | `0x0D` | 👁️ View |
-| menufile | `0x16` | 🟡 Partial |
-| localize | `0x18` | ✅ Full |
-| weapon | `0x19` | ✅ Full |
-| rawfile | `0x21` | ✅ Full |
-| stringtable | `0x22` | 👁️ View |
+### Call of Duty 4
+
+| Asset type | PS3 | Xbox 360 | PC |
+|---|---|---|---|
+| xanim | `0x02` | `0x02` | `0x02` |
+| material | `0x04` | `0x04` | `0x04` |
+| techset | `0x07` | `0x06` | `0x05` |
+| image | `0x08` | `0x07` | `0x06` |
+| col_map_sp | `0x0C` | `0x0B` | `0x0A` |
+| col_map_mp | `0x0D` | `0x0C` | `0x0B` |
+| menufile | `0x16` | `0x15` | `0x14` |
+| menu | `0x17` | `0x16` | `0x15` |
+| localize | `0x18` | `0x17` | `0x16` |
+| weapon | `0x19` | `0x18` | `0x17` |
+| rawfile | `0x21` | `0x20` | `0x1F` |
+| stringtable | `0x22` | `0x21` | `0x20` |
 
 ### Call of Duty: World at War
 
@@ -142,7 +136,13 @@ All assets in the zone pool are automatically detected and displayed. The tables
 | physpreset | `0x01` | `0x01` | `0x01` | View top-level and inline settings on PS3 |
 | physconstraints | `0x02` | `0x02` | `0x02` | View top-level and inline constraint slots on PS3 |
 | destructibledef | `0x03` | `0x03` | `0x03` | View pieces and stages on PS3 |
-| xanim | `0x04` | `0x04` | `0x04` | View on PS3 / Xbox 360 |
+| xanim | `0x04` | `0x04` | `0x04` | Inspect tracks. PS3 playback needs a compatible model. |
+| xmodel | `0x05` | `0x05` | `0x05` | Preview supported PS3 meshes, bones and textures |
+| sound | `0x0B` | `0x0A` | `0x09` | Inspect aliases and preview or export available audio on PS3 |
+| com_map | `0x0F` | `0x0E` | `0x0D` | Inspect and edit supported PS3 primary lights |
+| game_map_mp | `0x11` | `0x10` | `0x0F` | Inspect supported PS3 navigation links and remove or restore paths |
+| gfx_map | `0x13` | `0x12` | `0x11` | Preview supported PS3 world geometry |
+| fx | `0x1C` | `0x1B` | `0x1A` | Inspect supported PS3 effects |
 | material | `0x06` | `0x06` | `0x06` | Inspect texture bindings, constants, and states on PS3. List support on Xbox 360. |
 | techset | `0x09` | `0x08` | `0x07` | View on PS3 / Xbox 360 |
 | image | `0x0A` | `0x09` | `0x08` | View on PS3 / Xbox 360 |
@@ -156,50 +156,24 @@ All assets in the zone pool are automatically detected and displayed. The tables
 | rawfile | `0x22` | `0x21` | `0x20` | Edit on all four platforms |
 | stringtable | `0x23` | `0x22` | `0x21` | View on PS3 / Xbox 360 |
 
-### Call of Duty: Modern Warfare 2 (PS3)
+### Modern Warfare 2
 
-| Asset Type | ID | Support |
-|------------|-----|---------|
-| xanim | `0x02` | 👁️ View |
-| material | `0x05` | 👁️ View |
-| techset | `0x09` | 👁️ View |
-| image | `0x0A` | 👁️ View |
-| col_map_sp | `0x0E` | 👁️ View |
-| col_map_mp | `0x0F` | 👁️ View |
-| menufile | `0x19` | 🟡 Partial |
-| localize | `0x1A` | ✅ Full |
-| weapon | `0x1B` | ✅ Full |
-| rawfile | `0x23` | ✅ Full |
-| stringtable | `0x24` | 👁️ View |
+The PS3 reader exposes selected weapon fields and supported menu values. PC has limited asset readers. Console viewers that require big-endian data cannot interpret those little-endian bodies. MW2 PC and Xbox 360 saves produce unsigned FastFiles.
 
-### Call of Duty: Modern Warfare 2 (Xbox 360)
-
-IDs shift **−1** from PS3 for types ≥ `0x07` because Xbox 360 lacks `vertexshader`.
-
-| Asset Type | ID | Support |
-|------------|-----|---------|
-| menufile | `0x17` | 🟡 Partial |
-| menu | `0x18` | 📋 Detected |
-| localize | `0x19` | ✅ Full |
-| weapon | `0x1A` | ✅ Full |
-| rawfile | `0x22` | ✅ Full |
-| stringtable | `0x23` | 👁️ View |
-
-### Call of Duty: Modern Warfare 2 (PC)
-
-IDs shift **+1** from PS3 for types ≥ `0x09` because PC has both `vertexshader` (`0x07`) and `vertexdecl` (`0x08`).
-
-| Asset Type | ID | Support |
-|------------|-----|---------|
-| menufile | `0x19` | 📖 Read |
-| localize | `0x1B` | 🟡 Partial |
-| weapon | `0x1C` | 📖 Read (pattern-matched; alignment may be off) |
-| rawfile | `0x24` | 🟡 Partial |
-| stringtable | `0x25` | 👁️ Detected (not parsed) |
-
-Other MW2 PC asset types (`techset`, `xanim`, `material`, `image`) are listed in the asset pool but the parsers are BE-only and produce no output. Recompress writes the unsigned MW2 PC format (`FastFileProcessor.CompressMW2PC`); signed inputs round-trip to unsigned outputs.
-
----
+| Asset type | PS3 | Xbox 360 | PC |
+|---|---|---|---|
+| xanim | `0x02` | `0x02` | `0x02` |
+| material | `0x05` | `0x05` | `0x05` |
+| techset | `0x08` | `0x07` | `0x09` |
+| image | `0x09` | `0x08` | `0x0A` |
+| col_map_sp | `0x0D` | `0x0C` | `0x0E` |
+| col_map_mp | `0x0E` | `0x0D` | `0x0F` |
+| menufile | `0x18` | `0x17` | `0x19` |
+| menu | `0x19` | `0x18` | `0x1A` |
+| localize | `0x1A` | `0x19` | `0x1B` |
+| weapon | `0x1B` | `0x1A` | `0x1C` |
+| rawfile | `0x23` | `0x22` | `0x24` |
+| stringtable | `0x24` | `0x23` | `0x25` |
 
 ## Feature Capabilities
 
@@ -220,43 +194,22 @@ For WaW PS3, the Raw Files tab and CLI use verified rawfile records, including e
 
 The **Menus** tab lists menu files and their named windows. Supported readers expose item layouts and properties. Supported menu fields such as rectangles and colors can be edited in place. See [Menu Parsing](Menu_Parsing.md) for platform coverage and edit limits.
 
-### Localize Operations
-| Feature | Status | Description |
-|---------|--------|-------------|
-| View | ✅ | Display all localized strings with keys |
-| Edit | ✅ | Modify individual string values (double-click) |
-| In-place Patch | ✅ | Save changes without rebuild (if text size ≤ original) |
-| Zone Rebuild | ✅ | Automatically rebuild zone when text size increases |
-| Export | ✅ | Export all entries to tab-separated TXT file |
-| Import | ✅ | Import entries from TXT file (triggers zone rebuild) |
+### Localize operations
 
-### Zone Operations
-| Feature | Status | Description |
-|---------|--------|-------------|
-| Decompress | ✅ | Extract .zone from .ff file |
-| Recompress | ✅ | Rebuild .ff from modified .zone |
-| Fresh Zone Build | ✅ | Create new zone with supported assets only |
-| View Hex | ✅ | View raw zone data in hex viewer |
-| Asset Pool View | ✅ | Display all assets in zone |
+Inline text can be edited where the reader knows its allocation. WaW PS3 requires Latin-1 text that fits the current allocation. Shared strings and known sources of shared strings can be read-only. Imports can skip entries. Other editor paths can require a rebuild for longer text.
 
----
+## Save verification and rebuild limits
 
-## Limitations
+| Operation | What is checked |
+|---|---|
+| Shared FastFile save, including `ffcli compress` | The staged output reopens and its entire decompressed zone matches the supplied input. Failure leaves the destination FastFile unchanged. |
+| [WaW PS3 editor Save and Save As](ZoneFileFormat.md#saving-waw-ps3-edits-in-the-editor) | The editor also checks the structure, original pool entries, planned edits and unrelated bytes. |
+| New zone built from selected sources | Only supplied assets are included. A rawfile/localize rebuild can drop other asset types before compression. The input-zone check cannot detect those omissions. |
 
-### Zone Rebuild Behavior
-When a zone is rebuilt (due to size changes or import):
-
-| Asset Type | Preserved? |
-|------------|------------|
-| rawfile | ✅ Yes |
-| localize | ✅ Yes |
-| All other types | ❌ **Lost** |
-
-**Warning**: Zones containing unsupported asset types will show a warning before rebuild.
+Verification requires temporary disk space. It does not compile scripts, supply missing dependencies, renew signatures or guarantee an in-game load. Use the [offline validator](ZoneFileFormat.md#offline-fastfile-validation) for additional WaW PS3 checks.
 
 ### Known Limitations
-- Xbox 360 requires patched XEX to load modified FastFiles
-- Cannot edit binary assets (models, textures, sounds, etc.)
+- Model, texture and sound previews do not provide general asset replacement.
 - CoD4 PC: rawfile and localize editing supported
 - **MW2 PC**: rawfile and localize editing supported. Saves always produce the unsigned variant — signed retail files (multiplayer, patch) round-trip to unsigned outputs since RSA re-signing requires Infinity Ward's private key. See `docs/MW2_PC_FastFile_Format.md`.
 - Some edge cases in localize parsing for unusual character encodings

@@ -48,22 +48,68 @@ public static class FastFileSaveService
         if (ffFilePath is null) throw new ArgumentNullException(nameof(ffFilePath));
         if (platform is null) throw new ArgumentNullException(nameof(platform));
 
-        LogSave("Save", ffFilePath, gameVersion, platform, signed);
+        if (string.Equals(Path.GetFullPath(zoneFilePath), Path.GetFullPath(ffFilePath), StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The zone and FastFile need separate paths.", nameof(ffFilePath));
 
-        FastFileProcessor.Recompress(
-            zoneFilePath,
-            ffFilePath,
-            gameVersion,
-            platform,
-            signed,
-            originalFfPath);
+        string staged = ffFilePath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using var expected = File.OpenRead(zoneFilePath);
+            WriteStaged(zoneFilePath, staged, gameVersion, platform, signed, originalFfPath);
+            Verify(staged, expected);
+            File.Move(staged, ffFilePath, overwrite: true);
+            LogSave("Verified", ffFilePath, gameVersion, platform, signed);
+        }
+        finally { CleanUp(staged); }
+    }
+
+    // The paired WaW save has its own strict reader and commits the zone and FF together.
+    internal static void WriteStaged(string zone, string staged, GameVersion game, string platform,
+        bool signed = false, string? originalFfPath = null) =>
+        FastFileProcessor.Recompress(zone, staged, game, platform, signed, originalFfPath);
+
+    /// <summary>Reopen the container and compare the entire decompressed stream against the input zone.</summary>
+    private static void Verify(string staged, Stream expected)
+    {
+        string reopened = Path.GetTempFileName();
+        try
+        {
+            FastFileProcessor.Decompress(staged, reopened);
+            using var actual = File.OpenRead(reopened);
+            if (expected.Length != actual.Length)
+                throw new InvalidDataException($"Expected {expected.Length:N0} zone bytes, reopened {actual.Length:N0}.");
+
+            byte[] source = new byte[65536], saved = new byte[source.Length];
+            while (expected.Position < expected.Length)
+            {
+                long offset = expected.Position;
+                int count = (int)Math.Min(source.Length, expected.Length - offset);
+                expected.ReadExactly(source, 0, count);
+                actual.ReadExactly(saved, 0, count);
+                int match = source.AsSpan(0, count).CommonPrefixLength(saved.AsSpan(0, count));
+                if (match != count)
+                    throw new InvalidDataException($"Zone mismatch at 0x{offset + match:X}. Expected 0x{source[match]:X2}, reopened 0x{saved[match]:X2}.");
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            throw new InvalidDataException($"FastFile verification failed. The destination was left unchanged. {ex.Message}", ex);
+        }
+        finally { CleanUp(reopened); }
+    }
+
+    internal static void CleanUp(string? path)
+    {
+        if (path == null) return;
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>
     /// Detects game + platform from zone bytes. Detection chain: PC (LE) → Wii
     /// (BE + 56-byte layout) → Xbox 360 (BE + WaW magic MemAlloc1) → PS3 fallback.
-    /// PS3 and unsigned Xbox 360 produce byte-identical FF output, so the PS3
-    /// default is correct for unsigned 360 zones that fall through.
+    /// Ambiguous console zones default to PS3. Use Save with the known platform for MW2 Xbox 360.
     /// </summary>
     /// <param name="fallbackGame">Used if game detection returns Unknown
     /// (e.g. a custom mod zone with non-magic MemAlloc).</param>
@@ -99,8 +145,13 @@ public static class FastFileSaveService
         if (ffFilePath is null) throw new ArgumentNullException(nameof(ffFilePath));
 
         var (gameVersion, platform) = DetectFromZone(zoneData, fallbackGame);
-        LogSave("SaveDetectingFromZone", ffFilePath, gameVersion, platform, signed: false);
-        new Compiler(gameVersion, platform).CompileToFile(zoneData, ffFilePath, saveZone: false);
+        string zone = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(zone, zoneData);
+            Save(zone, ffFilePath, gameVersion, platform);
+        }
+        finally { CleanUp(zone); }
     }
 
     /// <summary>
@@ -114,10 +165,11 @@ public static class FastFileSaveService
         GameVersion fallbackGame = GameVersion.WaW)
     {
         if (zoneFilePath is null) throw new ArgumentNullException(nameof(zoneFilePath));
-        SaveDetectingFromZone(File.ReadAllBytes(zoneFilePath), ffFilePath, fallbackGame);
+        var (game, platform) = DetectFromZone(File.ReadAllBytes(zoneFilePath), fallbackGame);
+        Save(zoneFilePath, ffFilePath, game, platform);
     }
 
-    private static void LogSave(string source, string ffFilePath, GameVersion game, string platform, bool signed)
+    internal static void LogSave(string source, string ffFilePath, GameVersion game, string platform, bool signed)
     {
         LogService.Info("Save",
             $"src={source} file='{Path.GetFileName(ffFilePath)}' game={game} platform={platform} signed={signed}");

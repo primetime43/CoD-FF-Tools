@@ -931,6 +931,7 @@ class Program
         // for PC/Wii and WaW Xbox 360 updates, console block framing, and MW2 headers).
         // Editor uses the same call.
         FastFileSaveService.Save(inputPath, outputPath, gameVersion, platform, signed, originalFf);
+        Console.WriteLine("  Verified all reopened bytes against the input zone.");
 
         Console.WriteLine($"  Output: {outputPath}");
         Console.WriteLine($"  FF size: {FastFileInfo.FormatFileSize(new FileInfo(outputPath).Length)}");

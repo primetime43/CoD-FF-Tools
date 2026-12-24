@@ -16,7 +16,11 @@ public static class WaWPs3RawFileEditor
             RawFileScanner.ReadWaWPs3RawFiles(zone, before));
     }
 
-    public static byte[] Transfer(byte[] zone, int donorOffset, int recipientOffset, int count)
+    public static byte[] Transfer(byte[] zone, int donorOffset, int recipientOffset, int count) =>
+        Transfer(zone, donorOffset, recipientOffset, count, out _);
+
+    public static byte[] Transfer(byte[] zone, int donorOffset, int recipientOffset, int count,
+        out IReadOnlyDictionary<int, byte[]> replacements)
     {
         if (count <= 0 || donorOffset == recipientOffset)
             throw new InvalidDataException("A transfer needs two different raw files and a positive size.");
@@ -33,11 +37,12 @@ public static class WaWPs3RawFileEditor
 
         byte[] grown = new byte[recipient.DataSize + count];
         recipient.Data.CopyTo(grown, 0);
-        return Apply(zone, new Dictionary<int, byte[]>
+        replacements = new Dictionary<int, byte[]>
         {
             [donorOffset] = donor.Data[..(donor.DataSize - count)],
             [recipientOffset] = grown
-        }, before, rawFiles);
+        };
+        return Apply(zone, replacements, before, rawFiles);
     }
 
     private static byte[] Apply(byte[] zone, IReadOnlyDictionary<int, byte[]> replacements,

@@ -320,11 +320,13 @@ The [shared-name rawfile samples](#waw-ps3-rawfile-with-a-shared-name) also veri
 
 #### Saving WaW PS3 edits in the editor
 
-Raw file text and allocation changes, supported menu and localization edits, and map entity, light, and navigation edits stay pending until **Save** or **Save As**. **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
+Raw file text and allocation changes, supported weapon, menu and localization edits, and map entity, light, and navigation edits stay pending until **Save** or **Save As**. **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
 
 **Save** preserves a raw file's existing allocation when the edited text fits. Larger text requests a verified resize automatically. Use **Resize Raw File** to set a specific allocation or reclaim trailing padding. The editor checks the combined raw file replacements against the block 4 layout. A resize that would relocate a non-raw asset or invalidate a packed reference is refused.
 
-The editor writes the candidate to a temporary file, decompresses it, compares every zone byte with the prepared edits, and checks the asset ranges and block 4 allocation before replacing the destination. The status bar reports the verified range count and the changes saved. A validation failure keeps the pending edits available for retry.
+The shared save service stages FastFiles alongside their destination and reopens them before replacement. It compares the complete decompressed stream to the supplied zone. For tools starting with a rebuilt zone, this check begins after asset selection and cannot find omissions from the rebuild.
+
+WaW PS3 editor saves additionally use the strict frame reader and check the asset ranges and block allocations. The editor starts with the original working zone, records expected fixed edits and checks each reopened raw file replacement against its requested allocation and content. It pairs records by pool offset and type so a resized payload can shift later data without hiding unintended changes. Other asset bytes, the table and trailing data must stay intact. The status bar reports the verified range count and the changes saved. A validation failure keeps the pending edits available for retry.
 
 #### Offline FastFile validation
 

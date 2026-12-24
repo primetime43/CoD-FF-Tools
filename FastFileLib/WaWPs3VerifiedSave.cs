@@ -3,7 +3,7 @@ namespace FastFileLib;
 public static class WaWPs3VerifiedSave
 {
     /// <summary>Stages a PS3 zone and verifies the reopened output before committing it.</summary>
-    public static int Save(byte[] data, string zonePath, string? fastFilePath)
+    public static int Save(byte[] data, string zonePath, string? fastFilePath, WaWPs3SavePlan? plan = null)
     {
         if (fastFilePath != null && string.Equals(Path.GetFullPath(zonePath), Path.GetFullPath(fastFilePath),
                 StringComparison.OrdinalIgnoreCase))
@@ -17,7 +17,7 @@ public static class WaWPs3VerifiedSave
         {
             File.WriteAllBytes(stagedZone, data);
             if (stagedFastFile != null)
-                FastFileSaveService.Save(stagedZone, stagedFastFile, GameVersion.WaW, "PS3");
+                FastFileSaveService.WriteStaged(stagedZone, stagedFastFile, GameVersion.WaW, "PS3");
 
             byte[] reopened = stagedFastFile == null ? File.ReadAllBytes(stagedZone) :
                 WaWPs3FastFileReader.ReadZone(stagedFastFile, out _);
@@ -27,6 +27,7 @@ public static class WaWPs3VerifiedSave
             var structure = WaWPs3Validator.VerifyStructure(reopened);
             if (structure.Issues.FirstOrDefault(issue => issue.Severity != WaWValidationSeverity.Warning) is { } failure)
                 throw new InvalidDataException(failure.Message);
+            plan?.Verify(reopened, structure);
             int count = structure.VerifiedAssets;
             if (stagedFastFile == null)
             {
@@ -51,22 +52,14 @@ public static class WaWPs3VerifiedSave
                     File.Delete(zonePath);
                 throw;
             }
-            CleanUp(rollbackZone);
+            FastFileSaveService.CleanUp(rollbackZone);
+            FastFileSaveService.LogSave("Verified", fastFilePath!, GameVersion.WaW, "PS3", signed: false);
             return count;
         }
         finally
         {
-            CleanUp(stagedZone);
-            CleanUp(stagedFastFile);
+            FastFileSaveService.CleanUp(stagedZone);
+            FastFileSaveService.CleanUp(stagedFastFile);
         }
-    }
-
-    private static void CleanUp(string? path)
-    {
-        if (path == null)
-            return;
-        try { File.Delete(path); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 }
