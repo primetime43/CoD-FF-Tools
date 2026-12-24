@@ -435,8 +435,7 @@ class Program
 
     /// <summary>
     /// Decompresses (if needed), detects game/platform, and runs the shared
-    /// <see cref="ZoneHeaderInspector"/>. parsedAssetCount is null because the CLI has no
-    /// independent pool walker — AssetCount is reported as declared-only, not cross-checked.
+    /// <see cref="ZoneHeaderInspector"/> with per-file measurements for WaW PS3.
     /// </summary>
     static ZoneHeaderReport BuildZoneHeaderReport(string path)
     {
@@ -487,7 +486,7 @@ class Program
                 Console.WriteLine(f.Name);
                 continue;
             }
-            string line = $"  {SeverityMarker(f.Severity)} {f.Offset,-5} {f.Name,-18} {f.Hex,-12} {f.Decimal,15}";
+            string line = $"  {SeverityMarker(f.Severity)} {f.Offset,-5} {f.DisplayName,-25} {f.Hex,-12} {f.Decimal,15}";
             if (!string.IsNullOrWhiteSpace(f.Status))
                 line += $"  {f.Status}";
             Console.WriteLine(line);
@@ -505,6 +504,8 @@ class Program
             .Select(f => new
             {
                 name = f.Name,
+                label = f.DisplayName,
+                value = f.Value,
                 hex = f.Hex,
                 dec = f.Decimal,
                 offset = f.Offset,

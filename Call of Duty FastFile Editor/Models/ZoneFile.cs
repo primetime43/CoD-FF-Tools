@@ -73,6 +73,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public uint BlockSizeLarge { get; private set; }
         public uint BlockSizeCallback { get; private set; }
         public uint BlockSizeVertex { get; private set; }
+        public uint BlockSizeIndex { get; private set; }
 
         // XAssetList structure properties
         public uint ScriptStringCount { get; private set; }
@@ -104,25 +105,20 @@ namespace Call_of_Duty_FastFile_Editor.Models
             bool isWii = ParentFastFile?.IsWii ?? false;
             var gameVersion = ParentFastFile?.GameVersionEnum ?? GameVersion.Unknown;
 
-            return new Dictionary<string, int>
+            int list = FastFileConstants.GetScriptStringCountOffset(gameVersion, isXbox360, isPC, isWii);
+            int assets = FastFileConstants.GetAssetCountOffset(gameVersion, isXbox360, isPC, isWii);
+            var offsets = new Dictionary<string, int>
             {
-                // XFile structure (common to all platforms)
-                { "ZoneSize",          FastFileConstants.ZoneSizeOffset },
-                { "ExternalSize",      FastFileConstants.ExternalSizeOffset },
-                { "BlockSizeTemp",     FastFileConstants.BlockSizeTempOffset },
-                { "BlockSizePhysical", FastFileConstants.BlockSizePhysicalOffset },
-                { "BlockSizeRuntime",  FastFileConstants.BlockSizeRuntimeOffset },
-                { "BlockSizeVirtual",  FastFileConstants.BlockSizeVirtualOffset },
-                { "BlockSizeLarge",    FastFileConstants.BlockSizeLargeOffset },
-                { "BlockSizeCallback", FastFileConstants.BlockSizeCallbackOffset },
-                { "BlockSizeVertex",   FastFileConstants.BlockSizeVertexOffset },
-
-                // XAssetList — dispatched per (game, platform) via library
-                { "ScriptStringCount", FastFileConstants.GetScriptStringCountOffset(gameVersion, isXbox360, isPC, isWii) },
-                { "ScriptStringsPtr",  FastFileConstants.GetScriptStringCountOffset(gameVersion, isXbox360, isPC, isWii) + 4 },
-                { "AssetCount",        FastFileConstants.GetAssetCountOffset(gameVersion, isXbox360, isPC, isWii) },
-                { "AssetsPtr",         FastFileConstants.GetAssetCountOffset(gameVersion, isXbox360, isPC, isWii) + 4 },
+                [nameof(ZoneSize)] = FastFileConstants.ZoneSizeOffset,
+                [nameof(ExternalSize)] = FastFileConstants.ExternalSizeOffset
             };
+            for (int offset = 8, index = 0; offset < list; offset += 4, index++)
+                offsets.Add("BlockSize" + (ZoneStreamBlock)index, offset);
+            offsets.Add(nameof(ScriptStringCount), list);
+            offsets.Add(nameof(ScriptStringsPtr), list + 4);
+            offsets.Add(nameof(AssetCount), assets);
+            offsets.Add(nameof(AssetsPtr), assets + 4);
+            return offsets;
         }
 
         /// <summary>Reloads Data from disk.</summary>
@@ -190,7 +186,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
             BlockSizeVirtual = HeaderFieldValues[nameof(BlockSizeVirtual)];
             BlockSizeLarge = HeaderFieldValues[nameof(BlockSizeLarge)];
             BlockSizeCallback = HeaderFieldValues[nameof(BlockSizeCallback)];
-            BlockSizeVertex = HeaderFieldValues[nameof(BlockSizeVertex)];
+            BlockSizeVertex = HeaderFieldValues.GetValueOrDefault(nameof(BlockSizeVertex));
+            BlockSizeIndex = HeaderFieldValues.GetValueOrDefault(nameof(BlockSizeIndex));
 
             // Populate XAssetList structure properties
             ScriptStringCount = HeaderFieldValues[nameof(ScriptStringCount)];

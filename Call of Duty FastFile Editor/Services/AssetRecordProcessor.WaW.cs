@@ -10,11 +10,14 @@ public static partial class AssetRecordProcessor
 {
     private static AssetRecordCollection ReadWaWPs3Assets(byte[] zone, List<ZoneAssetRecord> records)
     {
-        var references = WaWStringReferences.Create(zone, false, [], collectTechSets: true, collectAssetRanges: true,
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        // Keep the editor's partial view available if validation stopped before the asset list.
+        references ??= WaWStringReferences.Create(zone, false, [], collectTechSets: true, collectAssetRanges: true,
             collectNamedAssets: true);
         var result = new AssetRecordCollection
         {
             UpdatedRecords = records,
+            WaWStructure = structure,
             WaWAssetRanges = references.AssetRanges,
             WaWExternalReferences = WaWAssetDependencies.Read(references).ExternalReferences,
             WaWVerifiedEndOffset = references.VerifiedEndOffset,

@@ -204,6 +204,10 @@ public static class WaWPs3Validator
 
     public static WaWZoneValidation VerifyStructure(byte[] zone) => Inspect(zone, false, out _);
 
+    /// <summary>Collect asset metadata and the matching memory measurements in one walk.</summary>
+    public static WaWZoneValidation VerifyStructure(byte[] zone, out WaWStringReferences? references) =>
+        Inspect(zone, true, out references);
+
     private static WaWZoneValidation Inspect(byte[] zone, bool metadata, out WaWStringReferences? ranges)
     {
         const int xFileSize = 0x24;

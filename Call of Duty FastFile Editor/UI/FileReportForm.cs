@@ -111,11 +111,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
             // ----- Zone-level sections -----
             if (_zoneBytes.Length > 0)
             {
+                var report = ZoneHeaderInspector.Build(_zoneBytes, _fastFile.GameVersionEnum, _isXbox360, _isPC,
+                    _fastFile.IsWii, _fastFile.IsGhostsFile, _zoneBytes.LongLength,
+                    _fastFile.OpenedFastFileZone?.ZoneFileAssets?.ZoneAssetRecords?.Count);
                 var zoneRoot = new TreeNode("Zone (decompressed)")
                 {
-                    Tag = BuildZoneSummarySection()
+                    Tag = BuildZoneSummarySection(report)
                 };
-                zoneRoot.Nodes.Add(NewSectionNode("Zone Header", BuildZoneHeaderSection()));
+                zoneRoot.Nodes.Add(NewSectionNode("Zone Header", BuildZoneHeaderSection(report)));
                 zoneRoot.Nodes.Add(NewSectionNode("Asset Pool", BuildAssetPoolSection()));
 
                 if (_rawFiles.Count > 0)
@@ -394,7 +397,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             };
         }
 
-        private Section BuildZoneSummarySection()
+        private Section BuildZoneSummarySection(ZoneHeaderReport report)
         {
             var zone = _fastFile.OpenedFastFileZone;
             var sb = new StringBuilder();
@@ -403,9 +406,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
             sb.AppendLine($"Raw files      : {_rawFiles.Count}");
             sb.AppendLine($"Localized      : {_localized.Count}");
             sb.AppendLine();
-            sb.AppendLine($"BlockSizeTemp  : 0x{zone.BlockSizeTemp:X8}");
-            sb.AppendLine($"BlockSizeVertex: 0x{zone.BlockSizeVertex:X8}");
-            sb.AppendLine($"BlockSizeLarge : 0x{zone.BlockSizeLarge:X8}");
+            foreach (var field in report.Fields.Where(f => f.Name.StartsWith("BlockSize", StringComparison.Ordinal)))
+                sb.AppendLine($"{field.DisplayName,-25} {field.Hex}  ({field.Value})");
 
             return new Section
             {
@@ -420,21 +422,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
             };
         }
 
-        private Section BuildZoneHeaderSection()
+        private Section BuildZoneHeaderSection(ZoneHeaderReport report)
         {
-            var zone = _fastFile.OpenedFastFileZone;
-            int hdrSize = FastFileConstants.GetZoneHeaderSize(
-                _fastFile.GameVersionEnum, _isXbox360, _isPC, _fastFile.IsWii);
-
-            int parsedAssetCount = zone?.ZoneFileAssets?.ZoneAssetRecords?.Count ?? 0;
-            var report = ZoneHeaderInspector.Build(
-                _zoneBytes,
-                _fastFile.GameVersionEnum,
-                _isXbox360, _isPC, _fastFile.IsWii, _fastFile.IsGhostsFile,
-                _zoneBytes.LongLength,
-                parsedAssetCount);
-
-            // One validated line per field, e.g. "[CRIT] 0x08  BlockSizeTemp : 0x.. (12,345) — expected 0x.."
+            int hdrSize = report.Fields.Count(f => f.Severity != ZoneFieldSeverity.Section) * sizeof(uint);
             var fields = new StringBuilder();
             foreach (var f in report.Fields)
             {
@@ -452,7 +442,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     ZoneFieldSeverity.Critical => "[CRIT]",
                     _ => "      "
                 };
-                fields.Append($"  {marker} {f.Offset,-5} {f.Name,-18}: {f.Hex} ({f.Decimal})");
+                fields.Append($"  {marker} {f.Offset,-5} {f.DisplayName,-25}: {f.Hex} ({f.Decimal})");
                 if (!string.IsNullOrWhiteSpace(f.Status))
                     fields.Append($"  — {f.Status}");
                 fields.AppendLine();
@@ -479,7 +469,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 summary.AppendLine();
                 summary.AppendLine("Issues:");
                 foreach (var f in flagged)
-                    summary.AppendLine($"  - {f.Name}: {f.Status}");
+                    summary.AppendLine($"  - {f.DisplayName}: {f.Status}");
             }
 
             return new Section

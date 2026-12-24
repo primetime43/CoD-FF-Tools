@@ -45,23 +45,37 @@ This example uses a 52-byte header and rawfile/localize asset bodies. Retail zon
 [N bytes]    Padding (to 64KB boundary)
 ```
 
-## Zone Header (52 bytes)
+<a id="zone-header-52-bytes"></a>
 
-The zone header consists of two structures: **XFile** (memory block allocation) and **XAssetList** (asset metadata).
+## Zone header layouts
 
-### XFile Structure (Bytes 0x00-0x23)
+The **Zone Header** tab and `ffcli zoneheader` read the decompressed zone. Each four-byte field is little-endian on PC and big-endian on the supported consoles. The header contains an **XFile** allocation table followed by a 16-byte **XAssetList**. The number of memory blocks determines where the asset list begins.
+
+| Layout | Platforms | Memory blocks | Script string count | Asset count |
+|---|---|---|---|---|
+| 48 bytes | MW2 Xbox 360 | 0–5 | `0x20` | `0x28` |
+| 52 bytes | CoD4 and WaW on PS3, Xbox 360 and PC, plus MW2 PS3 | 0–6 | `0x24` | `0x2C` |
+| 56 bytes | CoD4 and WaW on Wii, plus MW2 PC | 0–7 | `0x28` | `0x30` |
+
+**Show raw values** switches between readable values and the exact unsigned decimal and hexadecimal words. Hover over a cell for both representations. **Copy report** includes the offsets, values, explanations and check results. The CLI JSON keeps the historical field names as keys in `name` and provides the layout-specific `label` and formatted `value`.
+
+On WaW PS3, the tab uses the [structural validator](#offline-fastfile-validation) during the asset read. It compares each allocation with the space required by this file. A partial read leaves unverified blocks marked as partial. Other layouts show declared sizes without assuming a single patch's memory requirements apply to every file. Header checks do not cover script compilation or external dependencies.
+
+### WaW PS3 XFile structure (bytes 0x00–0x23)
+
+The block names below describe what the WaW PS3 loader puts in each stream. The same offsets can serve different purposes on other platforms.
 
 | Offset | Size | Field | Description |
 |--------|------|-------|-------------|
-| 0x00 | 4 | ZoneSize | Declared zone size. The asset scan uses the actual decompressed byte length for bounds. |
-| 0x04 | 4 | ExternalSize | External resource allocation (usually 0x00000000) |
-| 0x08 | 4 | BlockSizeTemp | XFILE_BLOCK_TEMP allocation (big-endian) |
-| 0x0C | 4 | BlockSizePhysical | XFILE_BLOCK_PHYSICAL allocation (usually 0x00000000) |
-| 0x10 | 4 | BlockSizeRuntime | XFILE_BLOCK_RUNTIME allocation (usually 0x00000000) |
-| 0x14 | 4 | BlockSizeVirtual | XFILE_BLOCK_VIRTUAL allocation (usually 0x00000000) |
-| 0x18 | 4 | BlockSizeLarge | XFILE_BLOCK_LARGE allocation (big-endian) |
-| 0x1C | 4 | BlockSizeCallback | XFILE_BLOCK_CALLBACK allocation (usually 0x00000000) |
-| 0x20 | 4 | BlockSizeVertex | XFILE_BLOCK_VERTEX allocation in the 52-byte layout |
+| 0x00 | 4 | ZoneSize | Bytes after the 36-byte XFile header, including the 16-byte XAssetList. The declared end is `0x24 + ZoneSize`. The reader recognizes zero padding up to the next 64 KiB boundary and reports other trailing bytes separately. |
+| 0x04 | 4 | ExternalSize | External resource allocation |
+| 0x08 | 4 | Block 0 | Peak temporary storage for headers and nested reads |
+| 0x0C | 4 | Block 1 | Runtime allocations |
+| 0x10 | 4 | Block 2 | First delayed image stream |
+| 0x14 | 4 | Block 3 | Second delayed image stream |
+| 0x18 | 4 | Block 4 | Asset table, strings, arrays and pointer slots |
+| 0x1C | 4 | Block 5 | Immediate image data |
+| 0x20 | 4 | Block 6 | Buffers and images, including streamed model vertices and audio |
 
 ### XAssetList Structure (Bytes 0x24-0x33)
 

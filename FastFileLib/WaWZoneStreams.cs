@@ -8,7 +8,7 @@ public sealed record WaWBlockUsage(int Index, string Purpose, uint DeclaredBytes
 /// <summary>Tracks PS3 allocations during the asset walk without allocating the declared memory.</summary>
 internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issues)
 {
-    private static readonly string[] Purposes =
+    internal static IReadOnlyList<string> Purposes { get; } =
         ["Temporary", "Runtime", "Delayed images", "Delayed images", "Assets and strings", "Image data", "Buffers and images"];
     private readonly long[] _used = new long[7];
     private long _temporary;

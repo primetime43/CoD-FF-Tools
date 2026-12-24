@@ -1,270 +1,246 @@
-using FastFileLib.GameDefinitions;
+namespace FastFileLib;
 
-namespace FastFileLib
+public enum ZoneFieldSeverity { Section, Normal, Good, Warning, Critical }
+
+public sealed class ZoneHeaderField
 {
-    /// <summary>
-    /// Severity used to colour Zone Header rows and to drive the overall health banner.
-    /// </summary>
-    public enum ZoneFieldSeverity
-    {
-        /// <summary>A non-data section divider row.</summary>
-        Section,
-        /// <summary>Informational field with no pass/fail meaning.</summary>
-        Normal,
-        /// <summary>A validated field whose value is correct.</summary>
-        Good,
-        /// <summary>Suspicious but not guaranteed fatal.</summary>
-        Warning,
-        /// <summary>Wrong value that can black-screen / fail to load.</summary>
-        Critical
-    }
+    // Name preserves the field keys used by ffcli zoneheader --json.
+    public string Name { get; init; } = "";
+    public string DisplayName { get; init; } = "";
+    public string Value { get; init; } = "";
+    public string Decimal { get; init; } = "";
+    public string Hex { get; init; } = "";
+    public string Offset { get; init; } = "";
+    public string Meaning { get; init; } = "";
+    public string Status { get; init; } = "";
+    public ZoneFieldSeverity Severity { get; init; }
+}
 
-    /// <summary>A single rendered row in a zone header report.</summary>
-    public sealed class ZoneHeaderField
-    {
-        public string Name { get; init; } = "";
-        public string Decimal { get; init; } = "";
-        public string Hex { get; init; } = "";
-        public string Offset { get; init; } = "";
-        public string Meaning { get; init; } = "";
-        public string Status { get; init; } = "";
-        public ZoneFieldSeverity Severity { get; init; }
-    }
+public sealed class ZoneHeaderReport
+{
+    public string Headline { get; set; } = "";
+    public string Health { get; set; } = "";
+    public ZoneFieldSeverity OverallSeverity { get; set; } = ZoneFieldSeverity.Normal;
+    public List<ZoneHeaderField> Fields { get; } = [];
+}
 
-    /// <summary>The full result of inspecting a zone header: a summary banner plus annotated rows.</summary>
-    public sealed class ZoneHeaderReport
-    {
-        public string Headline { get; set; } = "";
-        public string Health { get; set; } = "";
-        public ZoneFieldSeverity OverallSeverity { get; set; } = ZoneFieldSeverity.Normal;
-        public List<ZoneHeaderField> Fields { get; } = new();
-    }
+/// <summary>Reads XFile and XAssetList words from the decompressed zone for the editor and CLI.</summary>
+public static class ZoneHeaderInspector
+{
+    private static readonly string[] BlockDescriptions =
+    [
+        "Temporary workspace while loading assets.",
+        "Memory reserved for the physical data pool.",
+        "Space reserved for data created at load time.",
+        "Memory reserved for the virtual data pool.",
+        "Large allocations for asset data.",
+        "Space reserved for callback and streaming data.",
+        "Vertex buffer allocation.",
+        "Index buffer allocation."
+    ];
 
-    /// <summary>
-    /// Turns a loaded zone's XFile / XAssetList header into a human-readable, validated report.
-    /// Shared by the editor's Zone Header tab, the File Report form, and the CLI so the same
-    /// validation rules apply everywhere. The validation focuses on the fields that black-screen
-    /// the game when wrong: the MemAlloc magic values (BlockSizeTemp / BlockSizeVertex), the asset
-    /// count, and the asset/script pointer placeholders. Everything else is informational context.
-    ///
-    /// Header fields are read straight from the zone bytes using <see cref="FastFileConstants"/>
-    /// offsets, so callers only need the decompressed zone and its game/platform flags.
-    /// </summary>
-    public static class ZoneHeaderInspector
-    {
-        private const uint NullPointer = 0xFFFFFFFF;
+    private static readonly string[] WaWDescriptions =
+    [
+        "Peak space for asset headers and other temporary data.",
+        "Space reserved for arrays the game builds while loading.",
+        "First image stream, loaded after the asset data.",
+        "Second image stream, loaded after the asset data.",
+        "Asset table, names, strings, arrays and shared pointer slots.",
+        "Image data read alongside the asset that uses it.",
+        "Model vertices, world layers, audio buffers and some images."
+    ];
 
-        /// <param name="zoneData">Decompressed .zone bytes.</param>
-        /// <param name="zoneFileLength">Length of the decompressed zone (for the size banner / sanity check). Pass <c>zoneData.LongLength</c> when unknown.</param>
-        /// <param name="parsedAssetCount">
-        /// Independently parsed asset count, if the caller has walked the pool. When supplied, the
-        /// header's AssetCount is validated against it (a mismatch is the classic infinite-load bug).
-        /// When null, AssetCount is shown as declared-only (not independently verified).
-        /// </param>
-        public static ZoneHeaderReport Build(
-            byte[]? zoneData,
-            GameVersion gv,
-            bool isXbox360,
-            bool isPC,
-            bool isWii,
-            bool isGhosts,
-            long zoneFileLength,
-            int? parsedAssetCount = null)
+    /// <summary>Accepts the result of an existing WaW PS3 asset walk to avoid reading assets twice.</summary>
+    public static ZoneHeaderReport Build(byte[]? zoneData, GameVersion gv, bool isXbox360, bool isPC,
+        bool isWii, bool isGhosts, long zoneFileLength, int? parsedAssetCount = null, WaWZoneValidation? structure = null)
+    {
+        var report = new ZoneHeaderReport();
+        string game = (isGhosts ? GameVersion.Ghosts : gv) switch
         {
-            var report = new ZoneHeaderReport();
-
-            int hdrSize = FastFileConstants.GetZoneHeaderSize(gv, isXbox360, isPC, isWii);
-            string gameName = gv switch
-            {
-                GameVersion.CoD4 => "Call of Duty 4",
-                GameVersion.WaW => "World at War",
-                GameVersion.MW2 => "Modern Warfare 2",
-                GameVersion.Ghosts => "Ghosts",
-                _ => "Unknown game"
-            };
-            string platform = isPC ? "PC" : isWii ? "Wii" : isGhosts ? "PS3" : isXbox360 ? "Xbox 360" : "PS3";
-            string endian = isPC ? "little-endian" : "big-endian";
-
-            string assetsLabel = parsedAssetCount.HasValue ? $"{parsedAssetCount.Value:N0} assets  |  " : "";
-            report.Headline =
-                $"{gameName}  |  {platform} ({endian})  |  {hdrSize}-byte header  |  " +
-                $"{assetsLabel}zone {FastFileInfo.FormatFileSize(zoneFileLength)}";
-
-            // Ghosts uses a different XFile layout; its header fields aren't at these offsets.
-            if (isGhosts || zoneData == null || zoneData.Length < hdrSize)
-            {
-                report.Health = isGhosts
-                    ? "Ghosts (IW6) uses a different XFile layout - individual header fields aren't parsed."
-                    : "Zone is too small / truncated to contain a full header.";
-                report.OverallSeverity = ZoneFieldSeverity.Normal;
-                return report;
-            }
-
-            uint Read(int offset) =>
-                (offset >= 0 && zoneData.Length >= offset + 4)
-                    ? FastFileConstants.ReadUInt32(zoneData, offset, littleEndian: isPC)
-                    : 0;
-
-            int scriptCountOff = FastFileConstants.GetScriptStringCountOffset(gv, isXbox360, isPC, isWii);
-            int assetCountOff = FastFileConstants.GetAssetCountOffset(gv, isXbox360, isPC, isWii);
-
-            int critical = 0, warnings = 0;
-
-            void Add(string name, uint value, int offset, string meaning, string status, ZoneFieldSeverity sev)
-            {
-                if (sev == ZoneFieldSeverity.Critical) critical++;
-                else if (sev == ZoneFieldSeverity.Warning) warnings++;
-                report.Fields.Add(new ZoneHeaderField
-                {
-                    Name = name,
-                    Decimal = value.ToString("N0"),
-                    Hex = "0x" + value.ToString("X8"),
-                    Offset = $"0x{offset:X2}",
-                    Meaning = meaning,
-                    Status = status,
-                    Severity = sev
-                });
-            }
-
-            void Section(string title) =>
-                report.Fields.Add(new ZoneHeaderField { Name = title, Severity = ZoneFieldSeverity.Section });
-
-            var (expTemp, expVertex, fixedMemAlloc) = GetExpectedMemAlloc(gv, isXbox360, isPC, isWii);
-
-            // ---- Memory allocation (XFile header) ----
-            Section("MEMORY ALLOCATION  (XFile header)");
-
-            uint zoneSize = Read(FastFileConstants.ZoneSizeOffset);
-            ZoneFieldSeverity zoneSev;
-            string zoneStatus;
-            if (zoneSize == 0) { zoneSev = ZoneFieldSeverity.Critical; zoneStatus = "zero - zone is empty/corrupt"; }
-            else if (zoneFileLength > 0 && zoneSize > zoneFileLength) { zoneSev = ZoneFieldSeverity.Warning; zoneStatus = $"larger than the {FastFileInfo.FormatFileSize(zoneFileLength)} zone on disk"; }
-            else { zoneSev = ZoneFieldSeverity.Normal; zoneStatus = $"zone on disk is {FastFileInfo.FormatFileSize(zoneFileLength)}"; }
-            Add("ZoneSize", zoneSize, FastFileConstants.ZoneSizeOffset, "Decompressed zone payload size.", zoneStatus, zoneSev);
-
-            uint ext = Read(FastFileConstants.ExternalSizeOffset);
-            Add("ExternalSize", ext, FastFileConstants.ExternalSizeOffset, "External / streamed data size (normally 0).",
-                ext == 0 ? "" : "non-zero - unusual for this game", ext == 0 ? ZoneFieldSeverity.Normal : ZoneFieldSeverity.Warning);
-
-            uint temp = Read(FastFileConstants.BlockSizeTempOffset);
-            AddMemAlloc(Add, "BlockSizeTemp", temp, FastFileConstants.BlockSizeTempOffset, expTemp, fixedMemAlloc,
-                "Temp memory pool size (MemAlloc1).");
-
-            Add("BlockSizePhysical", Read(FastFileConstants.BlockSizePhysicalOffset), FastFileConstants.BlockSizePhysicalOffset, "Physical memory pool size (computed per zone).", "", ZoneFieldSeverity.Normal);
-            Add("BlockSizeRuntime", Read(FastFileConstants.BlockSizeRuntimeOffset), FastFileConstants.BlockSizeRuntimeOffset, "Runtime memory pool size (computed per zone).", "", ZoneFieldSeverity.Normal);
-            Add("BlockSizeVirtual", Read(FastFileConstants.BlockSizeVirtualOffset), FastFileConstants.BlockSizeVirtualOffset, "Virtual memory pool size (computed per zone).", "", ZoneFieldSeverity.Normal);
-            Add("BlockSizeLarge", Read(FastFileConstants.BlockSizeLargeOffset), FastFileConstants.BlockSizeLargeOffset, "Large-allocation pool size (computed per zone).", "", ZoneFieldSeverity.Normal);
-            Add("BlockSizeCallback", Read(FastFileConstants.BlockSizeCallbackOffset), FastFileConstants.BlockSizeCallbackOffset, "Callback / streamed pool size (computed per zone).", "", ZoneFieldSeverity.Normal);
-
-            // BlockSizeVertex = MemAlloc2 - crash-critical (absent in MW2 Xbox 360's 48-byte layout).
-            if (gv == GameVersion.MW2 && isXbox360)
-            {
-                Add("BlockSizeVertex", Read(FastFileConstants.BlockSizeVertexOffset), FastFileConstants.BlockSizeVertexOffset,
-                    "Not present in MW2 Xbox 360's 48-byte layout (this slot overlaps the asset list).", "n/a", ZoneFieldSeverity.Normal);
-            }
-            else
-            {
-                uint vertex = Read(FastFileConstants.BlockSizeVertexOffset);
-                AddMemAlloc(Add, "BlockSizeVertex", vertex, FastFileConstants.BlockSizeVertexOffset, expVertex, fixedMemAlloc,
-                    "Vertex memory pool size (MemAlloc2).");
-            }
-
-            // ---- Asset list (XAssetList) ----
-            Section("ASSET LIST  (XAssetList)");
-
-            uint scriptCount = Read(scriptCountOff);
-            Add("ScriptStringCount", scriptCount, scriptCountOff, "Number of script / tag strings declared.", "", ZoneFieldSeverity.Normal);
-
-            uint scriptPtr = Read(scriptCountOff + 4);
-            bool scriptPtrOk = scriptPtr == NullPointer || (scriptCount == 0 && scriptPtr == 0);
-            Add("ScriptStringsPtr", scriptPtr, scriptCountOff + 4, "Script-strings pointer placeholder.",
-                scriptPtrOk ? "valid placeholder" : "expected 0xFFFFFFFF",
-                scriptPtrOk ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Warning);
-
-            uint assetCount = Read(assetCountOff);
-            if (parsedAssetCount.HasValue)
-            {
-                bool assetOk = assetCount == (uint)parsedAssetCount.Value;
-                Add("AssetCount", assetCount, assetCountOff,
-                    "Total assets in the pool - must match the entries that follow.",
-                    assetOk ? $"matches {parsedAssetCount.Value:N0} parsed assets"
-                            : $"parser found {parsedAssetCount.Value:N0} - a mismatch causes infinite load / black screen",
-                    assetOk ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Critical);
-            }
-            else
-            {
-                Add("AssetCount", assetCount, assetCountOff,
-                    "Total assets in the pool - must match the entries that follow.",
-                    "declared in header (not independently verified)", ZoneFieldSeverity.Normal);
-            }
-
-            uint assetsPtr = Read(assetCountOff + 4);
-            bool assetsPtrOk = assetsPtr == NullPointer;
-            Add("AssetsPtr", assetsPtr, assetCountOff + 4, "Asset-list pointer placeholder.",
-                assetsPtrOk ? "valid placeholder" : "expected 0xFFFFFFFF",
-                assetsPtrOk ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Warning);
-
-            // ---- Health banner ----
-            // Health carries no status glyph/marker - each renderer prefixes its own
-            // (the editor uses ✓/⚠/✕, the CLI uses [OK]/[WARN]/[CRIT]).
-            if (critical > 0)
-            {
-                report.OverallSeverity = ZoneFieldSeverity.Critical;
-                report.Health = $"{critical} critical issue(s) - this file may black-screen or fail to load. See the highlighted rows.";
-            }
-            else if (warnings > 0)
-            {
-                report.OverallSeverity = ZoneFieldSeverity.Warning;
-                report.Health = $"{warnings} warning(s) - review the highlighted rows.";
-            }
-            else
-            {
-                report.OverallSeverity = ZoneFieldSeverity.Good;
-                report.Health = "All validated header fields look correct.";
-            }
-
+            GameVersion.CoD4 => "Call of Duty 4",
+            GameVersion.WaW => "World at War",
+            GameVersion.MW2 => "Modern Warfare 2",
+            GameVersion.Ghosts => "Ghosts",
+            _ => "Unknown game"
+        };
+        string platform = isPC ? "PC" : isWii ? "Wii" : isXbox360 ? "Xbox 360" : "PS3";
+        string order = isPC ? "little-endian" : "big-endian";
+        report.Headline = $"{game}   ·   {platform} ({order})   ·   {Bytes(zoneFileLength)} zone";
+        if (isGhosts || gv is GameVersion.Ghosts or GameVersion.Unknown)
+        {
+            report.Health = "No verified header layout is available for this format.";
             return report;
         }
 
-        private static void AddMemAlloc(
-            Action<string, uint, int, string, string, ZoneFieldSeverity> add,
-            string name, uint value, int offset, uint? expected, bool fixedMemAlloc, string meaning)
+        int headerSize = FastFileConstants.GetZoneHeaderSize(gv, isXbox360, isPC, isWii);
+        report.Headline += $"   ·   {headerSize}-byte header";
+        if (zoneData == null || zoneData.Length < headerSize)
         {
-            if (!fixedMemAlloc || expected == null)
-            {
-                // MW2 / PC / Wii allocate these per zone, so there is no single correct value to check against.
-                add(name, value, offset, meaning + " Computed per zone — not a fixed value, so not validated.", "per-zone (not validated)", ZoneFieldSeverity.Normal);
-                return;
-            }
-
-            bool ok = value == expected.Value;
-            add(name, value, offset, meaning,
-                ok ? $"matches the expected 0x{expected.Value:X} for this game/platform"
-                   : $"expected 0x{expected.Value:X} - a wrong value can black-screen the game",
-                ok ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Critical);
+            report.Health = $"Truncated header. Expected {headerSize} bytes, found {zoneData?.Length ?? 0}.";
+            report.OverallSeverity = ZoneFieldSeverity.Critical;
+            return report;
         }
 
-        /// <summary>
-        /// Returns the known-good MemAlloc1/MemAlloc2 magic values for the fixed-value platforms.
-        /// PC and Wii compute these per zone, so <c>fixedMemAlloc</c> is false there.
-        /// </summary>
-        private static (uint? temp, uint? vertex, bool fixedMemAlloc) GetExpectedMemAlloc(
-            GameVersion gv, bool isXbox360, bool isPC, bool isWii)
-        {
-            if (isPC || isWii)
-                return (null, null, false);
+        int list = FastFileConstants.GetScriptStringCountOffset(gv, isXbox360, isPC, isWii);
+        int assetCountOffset = FastFileConstants.GetAssetCountOffset(gv, isXbox360, isPC, isWii);
+        uint Read(int offset) => FastFileConstants.ReadUInt32(zoneData, offset, littleEndian: isPC);
+        uint assets = Read(assetCountOffset);
+        uint scripts = Read(list);
+        bool wawConsole = gv == GameVersion.WaW && !isPC && !isWii;
+        var check = wawConsole && !isXbox360 ? structure ?? WaWPs3Validator.VerifyStructure(zoneData) : null;
+        report.Headline += $"   ·   {assets:N0} assets   ·   {scripts:N0} script string slots";
 
-            return gv switch
+        void Section(string title) => report.Fields.Add(new()
+        {
+            Name = title, DisplayName = title, Severity = ZoneFieldSeverity.Section
+        });
+
+        void Add(string key, string label, int offset, string value, string meaning, string status,
+            ZoneFieldSeverity severity = ZoneFieldSeverity.Normal)
+        {
+            uint word = Read(offset);
+            report.Fields.Add(new()
             {
-                GameVersion.CoD4 => (CoD4Definition.MemAlloc1Value, CoD4Definition.MemAlloc2Value, true),
-                GameVersion.WaW => isXbox360
-                    ? (CoD5Definition.Xbox360MemAlloc1Value, CoD5Definition.Xbox360MemAlloc2Value, true)
-                    : (CoD5Definition.MemAlloc1Value, CoD5Definition.MemAlloc2Value, true),
-                // MW2 (IW4) computes these per zone — they scale with the zone's content (patch zones
-                // happen to be 0x3B4/0x1000, but retail map/load zones are larger and load fine). There
-                // is no single fixed value to validate against, so don't flag them.
-                _ => (null, null, false)
-            };
+                Name = key, DisplayName = label, Offset = $"0x{offset:X2}", Value = value,
+                Decimal = word.ToString("N0"), Hex = $"0x{word:X8}", Meaning = meaning,
+                Status = status, Severity = severity
+            });
+        }
+
+        Section("Zone size");
+        uint size = Read(0);
+        long end = (long)size + list;
+        string meaning = check == null ? "Payload size declared by the zone header." :
+            $"Starts after the {list}-byte XFile header and includes the 16-byte asset list header. End at 0x{end:X}.";
+        var sizeIssue = check?.Issues.FirstOrDefault(i => i.Code is "zone-length" or "zone-size-layout" or "zone-size-legacy" or "stream-length");
+        var sizeStatus = (Text: "Declared only", Severity: ZoneFieldSeverity.Normal);
+        if (size == 0)
+            sizeStatus = ("Empty payload", ZoneFieldSeverity.Critical);
+        else if (size > zoneFileLength || (check != null && end > zoneFileLength))
+            sizeStatus = ("Extends beyond the zone", ZoneFieldSeverity.Critical);
+        else if (sizeIssue != null)
+            sizeStatus = (sizeIssue.Message, Severity(sizeIssue));
+        else if (check is { AssetDataEnd: > 0 } && check.VerifiedAssets == assets)
+        {
+            long extra = zoneFileLength - end;
+            bool padding = extra > 0 && extra <= FastFileConstants.BlockSize && zoneFileLength == zoneData.Length &&
+                zoneData.Length % FastFileConstants.BlockSize == 0 && !zoneData.AsSpan((int)end).ContainsAnyExcept((byte)0);
+            sizeStatus = (extra == 0 ? "Matches zone length" : padding ? $"Verified · {extra:N0} B of zero padding" :
+                $"Verified · {extra:N0} trailing bytes", ZoneFieldSeverity.Good);
+        }
+        Add("ZoneSize", "Payload", 0, Bytes(size), meaning, sizeStatus.Text, sizeStatus.Severity);
+        uint external = Read(4);
+        Add("ExternalSize", "External data", 4, Bytes(external), "Space declared for external resources.",
+            external == 0 ? "None declared" : "Declared only");
+
+        Section("Memory blocks");
+        for (int offset = 8, index = 0; offset < list; offset += 4, index++)
+        {
+            uint declared = Read(offset);
+            var block = check?.Blocks.ElementAtOrDefault(index);
+            var key = (ZoneStreamBlock)index;
+            string label = check == null ? key.ToString() : WaWZoneStreams.Purposes[index];
+            string description = check == null ? BlockDescriptions[index] : WaWDescriptions[index];
+            var (status, severity) = BlockStatus(block, check, index, declared);
+            Add("BlockSize" + key, $"{index}  ·  {label}", offset, Bytes(declared), description, status, severity);
+        }
+
+        Section("Asset list");
+        int table = 0;
+        bool located = wawConsole && WaWZoneAssetList.TryLocate(zoneData, isXbox360, out _, out table);
+        bool impossible = (ulong)scripts * 4 + (ulong)assets * ZoneAssetPool.RecordSize > (ulong)(zoneData.Length - headerSize);
+        Add("ScriptStringCount", "Script string slots", list, scripts.ToString("N0"),
+            "Entries in the script and tag string table, including empty slots.",
+            located ? "Table read" : "Declared only", located ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Normal);
+        AddPointer("ScriptStringsPtr", "Script strings", list + 4, scripts, "script string table");
+
+        var countStatus = (Text: "Declared only", Severity: ZoneFieldSeverity.Normal);
+        if (impossible)
+            countStatus = ("Tables exceed the zone length", ZoneFieldSeverity.Critical);
+        else if (wawConsole && !located)
+            countStatus = ("Could not read the tables", ZoneFieldSeverity.Warning);
+        else if (check != null)
+            countStatus = ($"{check.VerifiedAssets:N0} of {assets:N0} records read",
+                check.VerifiedAssets == assets && check.AssetDataEnd > 0 ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Warning);
+        else if (parsedAssetCount is int parsed)
+            countStatus = (parsed == assets ? "Matches asset pool" : $"Pool contains {parsed:N0} records",
+                parsed == assets ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Warning);
+        else if (located)
+            countStatus = ("Table read", ZoneFieldSeverity.Good);
+        Add("AssetCount", "Asset count", assetCountOffset, assets.ToString("N0"),
+            located ? $"Table at 0x{table:X}. Asset data starts at 0x{table + (long)assets * ZoneAssetPool.RecordSize:X}." :
+                "Number of records in the asset table.", countStatus.Text, countStatus.Severity);
+        AddPointer("AssetsPtr", "Asset table", assetCountOffset + 4, assets, "asset table");
+
+        Summarize(report, check);
+        return report;
+
+        void AddPointer(string key, string label, int offset, uint count, string tableName)
+        {
+            uint word = Read(offset);
+            bool inline = word == uint.MaxValue;
+            bool empty = word == 0 && count == 0;
+            Add(key, label, offset, inline ? "Inline" : word == 0 ? "Null" : $"0x{word:X8}",
+                inline ? $"The {tableName} is stored in this zone." : $"Pointer to the {tableName}.",
+                inline ? "Inline marker" : empty ? "Empty table" : "Unexpected pointer",
+                inline || empty ? ZoneFieldSeverity.Good : wawConsole ? ZoneFieldSeverity.Critical : ZoneFieldSeverity.Warning);
         }
     }
+
+    private static (string, ZoneFieldSeverity) BlockStatus(WaWBlockUsage? block, WaWZoneValidation? check,
+        int index, uint declared)
+    {
+        if (check == null)
+            return ("Declared only", ZoneFieldSeverity.Normal);
+        if (check.Issues.Any(i => i.Code == "block-size" && i.ZoneOffset == 8 + index * 4))
+            return ("Exceeds address space", ZoneFieldSeverity.Critical);
+        if (index == 4 && check.UsesLegacyAllocation)
+            return ("Legacy allocation", ZoneFieldSeverity.Warning);
+        if (index == 4 && check.Issues.Any(i => i.Code == "block4-start"))
+            return ("Tables do not fit", ZoneFieldSeverity.Critical);
+        if (block == null)
+            return ("Unchecked", ZoneFieldSeverity.Normal);
+        long spare = declared - block.RequiredBytes;
+        if (spare < 0)
+            return ($"Short by {-spare:N0} bytes", ZoneFieldSeverity.Critical);
+        if (!block.Complete)
+            return ("Partial read", ZoneFieldSeverity.Normal);
+        if (spare == 0)
+            return (declared == 0 ? "Unused" : "Matches required size", ZoneFieldSeverity.Good);
+        if (index is 2 or 3 or 4)
+            return ($"Expected {block.RequiredBytes:N0} bytes", ZoneFieldSeverity.Critical);
+        return ($"{spare:N0} bytes spare", ZoneFieldSeverity.Good);
+    }
+
+    private static void Summarize(ZoneHeaderReport report, WaWZoneValidation? check)
+    {
+        var issue = check?.Issues.MaxBy(i => i.Severity);
+        var flagged = report.Fields.Where(f => f.Severity >= ZoneFieldSeverity.Warning)
+            .OrderByDescending(f => f.Severity).FirstOrDefault();
+        if (issue != null || flagged != null)
+        {
+            report.OverallSeverity = issue?.Severity == WaWValidationSeverity.Error || flagged?.Severity == ZoneFieldSeverity.Critical
+                ? ZoneFieldSeverity.Critical : ZoneFieldSeverity.Warning;
+            report.Health = issue != null && (flagged == null || Severity(issue) >= flagged.Severity)
+                ? issue.Message : $"{flagged!.DisplayName} — {flagged.Status}";
+        }
+        else if (check != null && check.Blocks.Count == 7 && check.Blocks.All(b => b.Complete))
+        {
+            report.OverallSeverity = ZoneFieldSeverity.Good;
+            report.Health = $"Zone size verified   ·   7 memory blocks checked   ·   {check.VerifiedAssets:N0} asset records read";
+        }
+        else
+            report.Health = "Header fields only. Memory requirements have not been verified for this layout.";
+    }
+
+    private static ZoneFieldSeverity Severity(WaWValidationIssue issue) =>
+        issue.Severity == WaWValidationSeverity.Error ? ZoneFieldSeverity.Critical : ZoneFieldSeverity.Warning;
+
+    private static string Bytes(long bytes) => bytes switch
+    {
+        >= 1024 * 1024 * 1024 => $"{bytes / 1073741824d:0.##} GiB",
+        >= 1024 * 1024 => $"{bytes / 1048576d:0.##} MiB",
+        >= 1024 => $"{bytes / 1024d:0.##} KiB",
+        _ => $"{bytes:N0} B"
+    };
 }
