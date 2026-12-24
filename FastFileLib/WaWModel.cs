@@ -167,6 +167,7 @@ internal sealed record WaWReadFailure(int Offset, string Message);
 
 internal sealed class WaWModelReadContext
 {
+    internal WaWZoneStreams? Streams { get; init; }
     private readonly Dictionary<(WaWModelBufferKind Kind, uint Pointer), (int Offset, int Count)> _buffers = new();
     public readonly Dictionary<uint, WaWModelMaterial> Materials = new();
     public readonly Dictionary<uint, WaWModelImage> Images = new();

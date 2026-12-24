@@ -1,3 +1,5 @@
+using FastFileLib.GameDefinitions;
+
 namespace FastFileLib;
 
 internal ref partial struct WaWPs3AssetReader
@@ -7,40 +9,70 @@ internal ref partial struct WaWPs3AssetReader
         if (!Take(0x330, out int world) || !Strings(world, [0, 4]) ||
             !WorldArray(world + 0x14, Word(world + 0x10), 2, out int indices, 2) ||
             !WorldArray(world + 0x2C, Word(world + 0x28), 4) ||
-            !ImagePointer(Word(world + 0x30)) || !XString(Word(world + 0x38)))
+            !ImagePointer(world + 0x30) || !XString(Word(world + 0x38)))
             return false;
 
         uint outdoorLight = Word(world + 0xE8);
         if (outdoorLight == Inline && (!Array(1, 0x40, out int outdoor, out _) ||
-            !WorldLightPointer(Word(outdoor + 0x3C))))
+            !WorldLightPointer(AssetPointer(outdoor + 0x3C, CoD5AssetTypePS3.lightdef))))
             return false;
 
         // The header interleaves serialized arrays with runtime-only visibility buffers.
         // Runtime allocations in block 1 use neither packed bytes nor block 4 space.
-        if (!(WorldImages(world + 0x108, Word(world + 0x104), 0x10, 0x0C) &&
-            WorldArray(world + 0x114, Word(world + 0x110), 0x20) &&
+        if (!WorldImages(world + 0x108, Word(world + 0x104), 0x10, 0x0C))
+            return false;
+        Runtime(world + 0x10C, Word(world + 0x104), 24);
+        if (!(WorldArray(world + 0x114, Word(world + 0x110), 0x20) &&
             PackedOrArray(world + 0x11C, Word(world + 8), 0x14, 4) &&
-            WorldArray(world + 0x120, Word(world + 0x0C), 2, 2) &&
-            WorldCells(world + 0x12C, Word(world + 0x118), 0) &&
+            WorldArray(world + 0x120, Word(world + 0x0C), 2, 2)))
+            return false;
+        long cells = Word(world + 0x118);
+        Runtime(world + 0x124, cells, 2048);
+        if (!(WorldCells(world + 0x12C, (uint)cells, 0) &&
             WorldLightmaps(world, out var lightmaps) &&
-            WorldLightGrid(world + 0x138, out var lightGrid) &&
-            WorldArray(world + 0x17C, Word(world + 0x178), 0x38) &&
+            WorldLightGrid(world + 0x138, out var lightGrid)))
+            return false;
+        Runtime(world + 0x170, Word(world + 0x130), 24);
+        Runtime(world + 0x174, Word(world + 0x130), 24);
+        if (!(WorldArray(world + 0x17C, Word(world + 0x178), 0x38) &&
             WorldMaterials(world + 0x1A0, Word(world + 0x19C), 8, 0) &&
             WorldArray(world + 0x40, Word(world + 0x3C), 0x10, out int positions, 16)))
             return false;
 
         int layer = Word(world + 0x50) == 0 ? -1 : _file;
         if (!(
-            (Word(world + 0x50) == 0 || TakeBytes(Word(world + 0x4C))) &&
-            MaterialPointer(Word(world + 0x1A8)) && MaterialPointer(Word(world + 0x1AC)) &&
-            ImagePointer(Word(world + 0x244)) &&
-            WorldShadowGeometry(world) && WorldLightRegions(world) && WorldDrawData(world, out var surfaces, out var models) &&
-            WorldArray(world + 0x304, Word(world + 0x300), 0x18) &&
+            (Word(world + 0x50) == 0 || TakeBuffer(Word(world + 0x4C), 1)) &&
+            MaterialPointer(world + 0x1A8) && MaterialPointer(world + 0x1AC) &&
+            ImagePointer(world + 0x244)))
+            return false;
+
+        long lights = (long)Word(world + 0xFC) - Word(world + 0xF8) - 1;
+        Runtime(world + 0x248, cells, ((cells + 31) >> 5) * 4);
+        Runtime(world + 0x24C, Word(world + 0x2D8), 6);
+        Runtime(world + 0x250, Word(world + 0x2DC), 4);
+        Runtime(world + 0x254, lights, 32768);
+        Runtime(world + 0x258, lights, Word(world + 0x2D8) * 4L);
+        Runtime(world + 0x25C, lights, Word(world + 0x2DC) * 4L);
+        Runtime(world + 0x260, Word(world + 0x2D8), 1, 1);
+        if (!WorldShadowGeometry(world) || !WorldLightRegions(world) || !WorldDrawData(world, out var surfaces, out var models))
+            return false;
+
+        int draw = world + 0x26C;
+        Runtime(draw + 0x58, Word(draw + 4), 8);
+        Runtime(draw + 0x5C, Word(draw + 0x24), 4, 128);
+        int dynamicDraw = world + 0x2D0;
+        for (int i = 0; i < 2; i++)
+            Runtime(dynamicDraw + 0x10 + i * 4, Word(dynamicDraw + i * 4), cells * 4);
+        for (int view = 0; view < 3; view++)
+            for (int i = 0; i < 2; i++)
+                Runtime(dynamicDraw + 0x18 + i * 12 + view * 4, Word(dynamicDraw + i * 4), 32, 16);
+
+        if (!(WorldArray(world + 0x304, Word(world + 0x300), 0x18) &&
             WorldArray(world + 0x30C, Word(world + 0x308), 0x0C) &&
             WorldArray(world + 0x314, Word(world + 0x310), 4) &&
             WorldArray(world + 0x320, Word(world + 0x31C) & ~15U, 1) &&
             WorldArray(world + 0x328, Word(world + 0x324) & ~15U, 1) &&
-            MaterialPointer(Word(world + 0x32C))))
+            MaterialPointer(world + 0x32C)))
             return false;
 
         if (_models != null)
@@ -151,6 +183,9 @@ internal ref partial struct WaWPs3AssetReader
         surfaces = [];
         models = [];
         int draw = world + 0x26C;
+        for (int i = 0; i < 6; i++)
+            Runtime(draw + 0x28 + i * 4, Word(draw + (i < 3 ? 0x20 : 0x24)), 4, 128);
+        Runtime(draw + 0x40, Word(draw + 0x20), 8, 128);
         if (!WorldArray(draw + 0x44, Word(draw + 4), 2, 2) ||
             !WorldArray(draw + 0x48, Word(draw), 0x1C) ||
             !WorldMaterials(draw + 0x4C, Word(world + 0x20), 0x38, 0x18, out surfaces) ||
@@ -166,7 +201,7 @@ internal ref partial struct WaWPs3AssetReader
             models = new WaWWorldModel[(end - start) / 0x3C];
         for (int instance = start; instance < end; instance += 0x3C)
         {
-            if (!ModelPointer(Word(instance + 0x20), out var model))
+            if (!ModelPointer(instance + 0x20, out var model))
                 return false;
             if (_models != null)
             {
@@ -194,7 +229,7 @@ internal ref partial struct WaWPs3AssetReader
         if (!Array(count, stride, out int record, out int end))
             return false;
         for (; record < end; record += stride)
-            if (!ImagePointer(Word(record + imageField)))
+            if (!ImagePointer(record + imageField))
                 return false;
         return true;
     }
@@ -211,7 +246,7 @@ internal ref partial struct WaWPs3AssetReader
             lightmaps = new WaWWorldLightmap[count];
         for (int record = start; record < end; record += 8)
         {
-            if (!ImagePointer(Word(record), out var primary) || !ImagePointer(Word(record + 4), out var secondary))
+            if (!ImagePointer(record, out var primary) || !ImagePointer(record + 4, out var secondary))
                 return false;
             if (_models != null)
                 lightmaps[(record - start) / 8] = new WaWWorldLightmap(primary, secondary);
@@ -235,7 +270,7 @@ internal ref partial struct WaWPs3AssetReader
         for (int record = start; record < end; record += stride)
         {
             uint pointer = Word(record + materialField);
-            if (!MaterialPointer(pointer, out var material))
+            if (!MaterialPointer(record + materialField, out var material))
                 return false;
             if (_models != null && (material.Name != null || material.ColorImage != null))
                 _models.Materials[WaWModelReadContext.Block4Pointer(blockStart + record - start + materialField)] = material;

@@ -72,6 +72,7 @@ public class WaWAssetDependenciesTests
         var report = WaWPs3Validator.Validate(dir.Write("partial.zone", data), completeLoadSet: true);
         Assert.Equal(WaWValidationStatus.Incomplete, report.Status);
         Assert.Equal(1, report.Structure!.VerifiedAssets);
+        Assert.All(report.Structure.Blocks, block => Assert.False(block.Complete));
         Assert.Equal(WaWDependencyStatus.Unverified, Assert.Single(report.Dependencies).Status);
     }
 
@@ -88,6 +89,179 @@ public class WaWAssetDependenciesTests
         Assert.False(Assert.Single(report.Providers).StructureVerified);
         Assert.Equal(WaWDependencyStatus.Unverified, Assert.Single(report.Dependencies).Status);
         Assert.Contains(report.Issues, i => i.SourceFile == provider && i.ZoneOffset == 0x44);
+    }
+
+    [Fact]
+    public void Validator_RestoresTemporaryHeadersAndCountsNestedAssetsAtTheirPeak()
+    {
+        byte[] material = Named(0xD0, "material");
+        Write(material, 0xBC, uint.MaxValue);
+        byte[] data = Build((CoD5AssetTypePS3.material, [.. material, .. Named(0xD4, "tech")]),
+            (CoD5AssetTypePS3.techset, Named(0xD4, "next")));
+        const uint peak = 0x10 + 0xD0 + 0xD4;
+        Write(data, 8, peak);
+        var result = WaWPs3Validator.VerifyStructure(data);
+        Assert.Empty(result.Issues);
+        Assert.Equal(7, result.Blocks.Count);
+        Assert.Equal((long)peak, result.Blocks[0].RequiredBytes);
+        Assert.All(result.Blocks, block => Assert.True(block.Complete));
+
+        Write(data, 8, peak - 1);
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(data).Issues);
+        Assert.Equal("block-overflow", issue.Code);
+        Assert.Contains("Record 1 (material)", issue.Message);
+        Assert.Equal(0x44 + material.Length, issue.ZoneOffset);
+    }
+
+    [Fact]
+    public void Validator_RuntimeArraysAlignWithoutConsumingFileBytes()
+    {
+        byte[] material = Named(0xD0, "material");
+        Write(material, 0xB8, uint.MaxValue);
+        byte[] world = Named(0x2C, "world");
+        Write(world, 4, 2);
+        Write(world, 0x0C, uint.MaxValue);
+        byte[] data = Build((CoD5AssetTypePS3.material, material), (CoD5AssetTypePS3.game_map_mp, world));
+        const int required = 0x70 + 2 * 16; // 0x66 runtime bytes, aligned to 16 for nodes.
+        Write(data, 0x0C, required);
+        var result = WaWPs3Validator.VerifyStructure(data);
+        Assert.Empty(result.Issues);
+        Assert.Equal(required, result.Blocks[1].RequiredBytes);
+        Assert.Equal(data.Length, result.AssetDataEnd);
+
+        Write(data, 0x0C, required - 1);
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(data).Issues);
+        Assert.Contains("block 1", issue.Message);
+        Assert.Equal(0x44 + material.Length + 0x0C, issue.ZoneOffset);
+    }
+
+    [Fact]
+    public void Validator_RejectsRuntimeSizesThatOverflowBeforeAllocation()
+    {
+        byte[] world = Named(0x2C, "world");
+        Write(world, 4, uint.MaxValue);
+        Write(world, 0x0C, uint.MaxValue);
+        var result = WaWPs3Validator.VerifyStructure(Build((CoD5AssetTypePS3.game_map_mp, world)));
+        var issue = Assert.Single(result.Issues);
+        Assert.Equal("runtime-size", issue.Code);
+        Assert.Equal(0x3C + 0x0C, issue.ZoneOffset);
+        Assert.False(result.Blocks[1].Complete);
+    }
+
+    [Fact]
+    public void Validator_RejectsStringsThatLoadInALaterAsset()
+    {
+        using var dir = new TempDir();
+        byte[] first = new byte[8];
+        Write(first, 0, 0x80000011); // First byte after the two asset slots.
+        byte[] data = Build((CoD5AssetTypePS3.localize, first), (CoD5AssetTypePS3.localize, Named(8, "value")));
+        var report = WaWPs3Validator.Validate(dir.Write("forward.zone", data));
+        Assert.Contains(report.Issues, i => i.Code == "pointer-before-allocation" && i.ZoneOffset == 0x44);
+    }
+
+    [Theory]
+    [InlineData(0x0C)]
+    [InlineData(0xD4 + 5 + 8)]
+    [InlineData(0xD4 + 5 + 8 + 4)]
+    [InlineData(0xD4 + 5 + 8 + 8)]
+    public void Validator_ChecksTechniqueAndPassPointersAtLoadTime(int field)
+    {
+        byte[] set = Named(0xD4, "tech");
+        Write(set, 8, uint.MaxValue);
+        byte[] technique = new byte[8 + 0x18];
+        technique[7] = 1; // One pass.
+        byte[] zone = Build((CoD5AssetTypePS3.techset, [.. set, .. technique]),
+            (CoD5AssetTypePS3.localize, Named(8, new string('s', 64))));
+        Assert.Empty(WaWPs3Validator.VerifyStructure(zone).Issues);
+        // The later string occupies these bytes, so the pointer fits the final allocation.
+        Write(zone, 0x44 + field, 0x80000041);
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(zone).Issues);
+        Assert.Equal("pointer-before-allocation", issue.Code);
+        Assert.Equal(0x44 + field, issue.ZoneOffset);
+    }
+
+    [Fact]
+    public void Validator_ReportsTechSetBlockOverflowAsAReadError()
+    {
+        byte[] zone = Build((CoD5AssetTypePS3.techset, Named(0xD4, "tech")));
+        Write(zone, 0x18, 12); // Asset table and four bytes of the five-byte name.
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(zone).Issues);
+        Assert.Equal("asset-read", issue.Code);
+        Assert.Equal(WaWValidationSeverity.Error, issue.Severity);
+        Assert.Contains("block 4", issue.Message);
+    }
+
+    [Theory]
+    [InlineData(0x4B, 0xC0)]
+    [InlineData(0x4C, 0xC4)]
+    [InlineData(0x4D, 0xC8)]
+    public void Validator_RequiresMaterialTablesToFitAtTheTimeOfTheRead(int count, int field)
+    {
+        byte[] material = Named(0xD0, "material");
+        material[count] = 2;
+        Write(material, field, 0x80000011);
+        byte[] data = Build((CoD5AssetTypePS3.material, material));
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(data).Issues);
+        Assert.Equal("pointer-before-allocation", issue.Code);
+        Assert.Equal(0x3C + field, issue.ZoneOffset);
+    }
+
+    [Theory]
+    [InlineData(1, 5)]
+    [InlineData(0, 6)]
+    public void Validator_ImmediateImageMustFitTheSelectedBlock(byte location, int block)
+    {
+        byte[] image = new byte[0x34];
+        image[4] = 0x85;
+        image[5] = image[0x0D] = image[0x0F] = image[0x11] = 1;
+        image[0x12] = location;
+        Write(image, 8, 0x1AAE4);
+        Write(image, 0x2C, uint.MaxValue);
+        Write(image, 0x30, uint.MaxValue);
+        byte[] data = Build((CoD5AssetTypePS3.image, [.. image, .. "test"u8, 0, .. new byte[128]]));
+        Write(data, 8 + block * 4, 128);
+        var result = WaWPs3Validator.VerifyStructure(data);
+        Assert.Empty(result.Issues);
+        Assert.Equal(128, result.Blocks[block].RequiredBytes);
+        Write(data, 8 + block * 4, 0);
+        Write(data, 8 + (11 - block) * 4, 128);
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(data).Issues);
+        Assert.Equal("block-overflow", issue.Code);
+        Assert.Contains($"block {block}", issue.Message);
+        Assert.Equal(data.Length - 128, issue.ZoneOffset);
+    }
+
+    [Theory]
+    [InlineData(0x80000001u, "asset-alias")]
+    [InlineData(0x8000000Du, "asset-alias")]
+    [InlineData(0x80000006u, "pointer-layout")]
+    [InlineData(0x80000021u, "pointer-before-allocation")]
+    public void Validator_RequiresEarlierAssetSlotsWithMatchingType(uint invalid, string diagnostic)
+    {
+        byte[] material = Named(0xD0, "material");
+        Write(material, 0xBC, 0x80000005);
+        byte[] data = Build((CoD5AssetTypePS3.techset, Named(0xD4, "tech")), (CoD5AssetTypePS3.material, material));
+        var result = WaWPs3Validator.VerifyStructure(data);
+        Assert.Empty(result.Issues);
+        Assert.Equal(1, result.VerifiedAssetAliases);
+        int field = data.Length - material.Length + 0xBC;
+        Write(data, field, invalid);
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(data).Issues);
+        Assert.Equal(diagnostic, issue.Code);
+        Assert.Equal(field, issue.ZoneOffset);
+        Assert.Equal(invalid, issue.Pointer);
+    }
+
+    [Fact]
+    public void Validator_RejectsWrongTypeEvenWhenAliasIsInAnEarlierSlot()
+    {
+        byte[] material = Named(0xD0, "material");
+        Write(material, 0xBC, 0x80000005);
+        byte[] data = Build((CoD5AssetTypePS3.fx, Named(0x24, "effect")), (CoD5AssetTypePS3.material, material));
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(data).Issues);
+        Assert.Equal("asset-alias", issue.Code);
+        Assert.Contains("expects techset", issue.Message);
+        Assert.Contains("type fx", issue.Message);
     }
 
     [Fact]
@@ -148,6 +322,7 @@ public class WaWAssetDependenciesTests
     private static byte[] Build(params (CoD5AssetTypePS3 Type, byte[] Body)[] assets)
     {
         var header = new byte[0x34 + assets.Length * 8];
+        Write(header, 0x08, 0x10000); // XAssetList and temporary asset headers
         Write(header, 0x18, 0x10000);
         Write(header, 0x2C, (uint)assets.Length);
         Write(header, 0x30, uint.MaxValue);

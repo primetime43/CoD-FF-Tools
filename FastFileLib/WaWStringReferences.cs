@@ -85,12 +85,20 @@ public sealed class WaWStringReferences
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
         int lastLocalizeOffset = -1, bool collectTechSets = false, bool collectAssetRanges = false,
-        bool collectNamedAssets = false)
+        bool collectNamedAssets = false) =>
+        CreateCore(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets, collectAssetRanges, collectNamedAssets, null);
+
+    internal static WaWStringReferences ReadForValidation(byte[] zone, bool metadata, WaWZoneStreams streams) =>
+        CreateCore(zone, false, [], -1, metadata, true, metadata, streams);
+
+    private static WaWStringReferences CreateCore(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
+        int lastLocalizeOffset, bool collectTechSets, bool collectAssetRanges, bool collectNamedAssets, WaWZoneStreams? streams)
     {
         var techSets = new Dictionary<int, WaWTechSet>();
         List<WaWAssetRange>? assetRanges = collectAssetRanges ? [] : null;
         var strings = MapStrings(zone, isXbox360, tables, lastLocalizeOffset, collectTechSets ? techSets : null,
-            assetRanges, out int count, out int end, out int endBlock, out var context, collectNamedAssets: collectNamedAssets);
+            assetRanges, out int count, out int end, out int endBlock, out var context, collectNamedAssets: collectNamedAssets,
+            streams: streams);
         if (!isXbox360 && assetRanges != null && zone.Length >= FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, false) &&
             (count != ReadWord(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false)) ||
                 endBlock != ReadWord(zone, FastFileConstants.BlockSizeLargeOffset)) &&
@@ -104,6 +112,11 @@ public sealed class WaWStringReferences
                     legacyRanges[^1].StartOffset - table - assetCount * ZoneAssetPool.RecordSize &&
                 ReadWord(zone, 0) == legacyEnd - FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, false))
             {
+                // The first walk may stop before reaching a rawfile. Its header is
+                // the largest temporary allocation in this rawfile/localize layout.
+                streams?.BeginAsset(legacyCount, CoD5AssetTypePS3.rawfile);
+                using var frame = streams?.PushTemporary();
+                streams?.Allocate(0, 12, 4, legacyRanges[^1].StartOffset);
                 return new WaWStringReferences(zone, legacyStrings, techSets, legacyRanges.AsReadOnly(),
                     legacyCount, legacyEnd, legacyBlock) { HasLegacyRawAllocation = true };
             }
@@ -191,7 +204,8 @@ public sealed class WaWStringReferences
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
         IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets,
         List<WaWAssetRange>? assetRanges, out int verifiedAssetCount, out int verifiedEndOffset, out int verifiedEndBlockOffset,
-        out WaWModelReadContext? context, bool useFullBlockLimit = false, bool collectNamedAssets = false)
+        out WaWModelReadContext? context, bool useFullBlockLimit = false, bool collectNamedAssets = false,
+        WaWZoneStreams? streams = null)
     {
         context = null;
         verifiedAssetCount = verifiedEndOffset = verifiedEndBlockOffset = 0;
@@ -204,6 +218,7 @@ public sealed class WaWStringReferences
         int tableSize = (int)ReadWord(zone, countOffset) * ZoneAssetPool.RecordSize;
         uint blockSize = useFullBlockLimit ? BlockOffsetMask + 1 : ReadWord(zone, FastFileConstants.BlockSizeLargeOffset);
         int blockCursor = Align4(assetTableStart - headerSize) + tableSize;
+        streams?.SetAssetTable(assetTableStart, blockCursor - tableSize, tableSize);
         if (blockCursor > blockSize || blockSize > BlockOffsetMask + 1)
             return strings;
 
@@ -227,7 +242,17 @@ public sealed class WaWStringReferences
         uint rawfileId = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, isXbox360, isPC: false);
         uint stringTableId = isXbox360 ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePS3.stringtable;
         List<(int Index, uint Pointer)>? packedNames = null;
-        var models = context = !isXbox360 && assetRanges != null ? new WaWModelReadContext() : null;
+        var models = context = !isXbox360 && assetRanges != null ? new WaWModelReadContext { Streams = streams } : null;
+
+        bool FitsBlock4(int requiredEnd)
+        {
+            if (requiredEnd >= 0 && requiredEnd <= blockSize)
+                return true;
+            if (models != null)
+                models.ReadFailure = new(fileCursor, $"Asset requires block 4 through 0x{requiredEnd:X} " +
+                    $"(exclusive), beyond the declared 0x{blockSize:X} bytes.");
+            return false;
+        }
 
         for (int record = assetTableStart;
             record < assetTableStart + tableSize && (techSets != null || assetRanges != null || fileCursor <= lastAssetOffset);
@@ -237,6 +262,8 @@ public sealed class WaWStringReferences
             if (models != null) models.ReadFailure = null;
             int blockStart = blockCursor;
             uint type = ReadWord(zone, record);
+            streams?.BeginAsset(verifiedAssetCount + 1, (CoD5AssetTypePS3)type);
+            using var frame = streams?.PushTemporary();
             uint namePointer = 0;
             string? assetName = null;
             WaWMenuText effectName = default;
@@ -251,6 +278,7 @@ public sealed class WaWStringReferences
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
+                streams?.Allocate(0, 8, 4, start);
                 if (fileCursor > zone.Length - 8)
                     break;
                 uint text = ReadWord(zone, fileCursor);
@@ -281,6 +309,7 @@ public sealed class WaWStringReferences
             else if (type == rawfileId)
             {
                 // The fixed header loads into block 0. Only an inline name and the payload occupy block 4.
+                streams?.Allocate(0, 12, 4, start);
                 if (!RawFileScanner.TryReadWaWRawFile(zone, start, out namePointer, out int dataOffset, out int length) ||
                     (isXbox360 && namePointer != InlinePointer))
                     break;
@@ -307,7 +336,7 @@ public sealed class WaWStringReferences
                 int nameLength = table.CellArrayOffset - table.HeaderOffset - 0x10 - 1;
                 int stringBlockOffset = Align4(nameBlockOffset + nameLength + 1) + table.Cells.Count * sizeof(uint);
                 int endBlockOffset = stringBlockOffset + (table.EndOffset - table.StringDataOffset);
-                if (endBlockOffset > blockSize)
+                if (!FitsBlock4(endBlockOffset))
                     break;
 
                 strings.Add(nameBlockOffset, (table.HeaderOffset + 0x10, nameLength));
@@ -323,8 +352,8 @@ public sealed class WaWStringReferences
             }
             else if (!isXbox360 && type == (uint)CoD5AssetTypePS3.techset)
             {
-                if (!WaWTechSetReader.TryReadPs3(zone, fileCursor, blockCursor, out var techSet) ||
-                    techSet.EndBlockOffset > blockSize)
+                if (!WaWTechSetReader.TryReadPs3(zone, fileCursor, blockCursor, out var techSet, streams) ||
+                    !FitsBlock4(techSet.EndBlockOffset))
                     break;
 
                 AddTechSetString(techSet.Name);

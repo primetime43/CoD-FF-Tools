@@ -1,3 +1,5 @@
+using FastFileLib.GameDefinitions;
+
 namespace FastFileLib;
 
 internal ref partial struct WaWPs3AssetReader
@@ -24,7 +26,7 @@ internal ref partial struct WaWPs3AssetReader
             return false;
 
         ulong visibilityBytes = (ulong)Word(map + 0xA4) * Word(map + 0xA8);
-        uint entitiesPointer = Word(map + 0xB4);
+        uint entitiesPointer = AssetPointer(map + 0xB4, CoD5AssetTypePS3.map_ents);
         if ((Word(map + 0xAC) != 0 &&
             (visibilityBytes > uint.MaxValue || !WorldArray(map + 0xAC, (uint)visibilityBytes, 1, 1))) ||
             !MapEntitiesPointer(entitiesPointer, out var mapEntities) ||
@@ -33,6 +35,13 @@ internal ref partial struct WaWPs3AssetReader
             !CollisionDynamicEntities(map + 0x114, HalfWord(map + 0x108)) ||
             !CollisionConstraints(map))
             return false;
+
+        for (int i = 0; i < 2; i++)
+            Runtime(map + 0x118 + i * 4, HalfWord(map + 0x106 + i * 2), 32);
+        for (int i = 0; i < 4; i++)
+            Runtime(map + 0x120 + i * 4, HalfWord(map + 0x106 + i * 2), i < 2 ? 16 : 8);
+        for (int i = 0; i < 4; i++)
+            Runtime(map + 0x130 + i * 4, HalfWord(map + 0x106 + i * 2), 32);
 
         _collisionMap = new WaWCollisionMap(vertices, vertices < 0 ? 0 : (int)Word(map + 0x58),
             triangles, triangles < 0 ? 0 : (int)Word(map + 0x70),
@@ -64,7 +73,7 @@ internal ref partial struct WaWPs3AssetReader
         if (!Array(Word(map + 0x10), size, out int model, out int end))
             return false;
         for (; model < end; model += size)
-            if (!ModelPointer(Word(model + 4)))
+            if (!ModelPointer(model + 4))
                 return false;
         return true;
     }
@@ -165,6 +174,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool ReadMapEntities(out WaWMapEntities entities)
     {
         entities = default;
+        using var frame = Streams?.PushTemporary();
         if (!Take(0x0C, out int header) || !XString(Word(header)))
             return false;
 
@@ -187,8 +197,9 @@ internal ref partial struct WaWPs3AssetReader
             return false;
         for (; entity < end; entity += size)
         {
-            if (!ModelPointer(Word(entity + 0x20)) || !EffectPointer(Word(entity + 0x28)) ||
-                !CollisionModelPieces(Word(entity + 0x2C)) || !PhysicsPresetPointer(Word(entity + 0x30)))
+            if (!ModelPointer(entity + 0x20) || !EffectPointer(entity + 0x28) ||
+                !CollisionModelPieces(Word(entity + 0x2C)) ||
+                !PhysicsPresetPointer(AssetPointer(entity + 0x30, CoD5AssetTypePS3.physpreset)))
                 return false;
         }
         return true;
@@ -206,7 +217,7 @@ internal ref partial struct WaWPs3AssetReader
         if (!Array(Word(header + 4), size, out int piece, out int end))
             return false;
         for (; piece < end; piece += size)
-            if (!ModelPointer(Word(piece)))
+            if (!ModelPointer(piece))
                 return false;
         return true;
     }

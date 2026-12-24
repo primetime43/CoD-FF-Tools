@@ -59,10 +59,11 @@ else
         if (structure.Header is { } header)
             Console.WriteLine($"XFile size: 0x{header.ZoneSize:X} · XAssetList script strings: {header.ScriptStringCount:N0}");
         Console.WriteLine($"Asset records read: {structure.VerifiedAssets}/{structure.DeclaredAssets}");
-        if (structure.StreamedImages is { } images)
-            Console.WriteLine($"Image data accounted for in blocks 2 and 3: 0x{images.Block2:X} and 0x{images.Block3:X} bytes");
-        Console.WriteLine($"Block 4: 0x{structure.VerifiedBlock4:X}/0x{structure.DeclaredBlock4:X}");
+        foreach (var block in structure.Blocks)
+            Console.WriteLine($"Block {block.Index} · {block.Purpose} · 0x{block.RequiredBytes:X} required / 0x{block.DeclaredBytes:X} declared" +
+                (block.Complete ? "" : " · partial read"));
         Console.WriteLine($"Verified packed pointers: {report.VerifiedPackedPointers}");
+        Console.WriteLine($"Of these, asset table aliases: {structure.VerifiedAssetAliases:N0}");
         Console.WriteLine($"Script sources parsed: {report.ParsedScripts}/{report.ScriptAssets} · Provider scripts visited: {report.ProviderScripts}");
         if (report.ScriptLinks is { } links)
         {

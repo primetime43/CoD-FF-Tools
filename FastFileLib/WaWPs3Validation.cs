@@ -22,6 +22,8 @@ public sealed record WaWZoneValidation(uint DeclaredAssets, int VerifiedAssets, 
 {
     public WaWZoneHeader? Header { get; init; }
     public WaWStreamedImageSizes? StreamedImages { get; init; }
+    public IReadOnlyList<WaWBlockUsage> Blocks { get; init; } = [];
+    public int VerifiedAssetAliases { get; init; }
 }
 public sealed record WaWZoneHeader(uint ZoneSize, uint ExternalSize, IReadOnlyList<uint> BlockSizes,
     uint ScriptStringCount, uint ScriptStringsPointer, uint AssetCount, uint AssetsPointer);
@@ -91,7 +93,7 @@ public static class WaWPs3Validator
 
         if (ranges != null)
         {
-            checkedPointers = CheckPointers(zone, ranges, structure, issues);
+            checkedPointers = structure.VerifiedAssetAliases + CheckPointers(zone, ranges, structure, issues);
             scripts.Add(path, zone, ranges, provider: false);
             var external = WaWAssetDependencies.Read(ranges).ExternalReferences;
             var providerIndex = new List<(string Path, WaWAssetDependencies Index)>();
@@ -193,6 +195,7 @@ public static class WaWPs3Validator
         // The PS3 controller passes seven XFile block sizes to DB_AllocZoneMemoryBlocks,
         // then initializes its stream cursors before reading the XAssetList.
         var sizes = new uint[7];
+        var streams = new WaWZoneStreams(sizes, issues);
         for (int index = 0; index < sizes.Length; index++)
             sizes[index] = ReadWord(zone, 8 + index * sizeof(uint));
         var header = new WaWZoneHeader(ReadWord(zone, 0), ReadWord(zone, 4), Array.AsReadOnly(sizes),
@@ -214,8 +217,8 @@ public static class WaWPs3Validator
             issues.Add(new("asset-table", WaWValidationSeverity.Error, "Could not read the PS3 script strings and asset table."));
         else
         {
-            ranges = WaWStringReferences.Create(zone, false, [], collectTechSets: metadata, collectAssetRanges: true,
-                collectNamedAssets: metadata);
+            streams.Allocate(0, 0x10, 4, xFileSize);
+            ranges = WaWStringReferences.ReadForValidation(zone, metadata, streams);
             if (ranges.VerifiedEndOffset == 0)
                 issues.Add(new("block4-start", WaWValidationSeverity.Error,
                     "The script strings and asset table do not fit the declared block 4 allocation.", pool));
@@ -250,17 +253,17 @@ public static class WaWPs3Validator
                     $"Block 4 ends at 0x{ranges.VerifiedEndBlockOffset:X}, and its header declares 0x{block:X}."));
             if (ranges.VerifiedEndOffset != 0 && ranges.VerifiedAssetCount == declared)
             {
-                if (ranges.StreamSizes is { } streams)
+                if (ranges.StreamSizes is { } images)
                 {
-                    if (streams.UnknownDescriptorOffset is int unknown)
+                    if (images.UnknownDescriptorOffset is int unknown)
                         issues.Add(new("stream-image-unknown", WaWValidationSeverity.Incomplete,
                             "Could not size this streamed image. Delayed reads are only partially verified.", unknown));
-                    CheckStream(2, streams.Block2);
-                    CheckStream(3, streams.Block3);
+                    CheckStream(2, images.Block2);
+                    CheckStream(3, images.Block3);
 
                     void CheckStream(int index, long used)
                     {
-                        if (used > sizes[index] || (streams.UnknownDescriptorOffset == null && used != sizes[index]))
+                        if (used > sizes[index] || (images.UnknownDescriptorOffset == null && used != sizes[index]))
                             issues.Add(new("stream-block-allocation", WaWValidationSeverity.Error,
                                 $"Delayed image reads require 0x{used:X} bytes in block {index}. XFile declares 0x{sizes[index]:X}.",
                                 8 + index * sizeof(uint)));
@@ -287,7 +290,12 @@ public static class WaWPs3Validator
         }
         return new(declared, ranges?.VerifiedAssetCount ?? 0, ranges?.VerifiedEndOffset ?? 0, block,
             ranges?.VerifiedEndBlockOffset ?? 0, ranges?.HasLegacyRawAllocation ?? false, issues.AsReadOnly())
-            { Header = header, StreamedImages = ranges?.VerifiedAssetCount == declared ? ranges.StreamSizes : null };
+        {
+            Header = header,
+            VerifiedAssetAliases = streams.CheckedPointers,
+            StreamedImages = ranges?.VerifiedAssetCount == declared ? ranges.StreamSizes : null,
+            Blocks = ranges == null ? [] : streams.Finish(ranges, ranges.VerifiedEndOffset != 0 && ranges.VerifiedAssetCount == declared)
+        };
     }
 
     private static int CheckPointers(byte[] zone, WaWStringReferences ranges, WaWZoneValidation structure,
@@ -295,8 +303,13 @@ public static class WaWPs3Validator
     {
         int verified = 0;
         var sizes = structure.Header!.BlockSizes;
+        // An alias that resolves in the completed zone can still be invalid at its load position.
+        var rejectedFields = structure.Issues.Where(i => i.Pointer.HasValue && i.ZoneOffset.HasValue)
+            .Select(i => i.ZoneOffset!.Value).ToHashSet();
+        int assetEnd = 0;
         foreach (var asset in ranges.AssetRanges)
         {
+            assetEnd = asset.EndOffset;
             if (asset.TypeId == (uint)CoD5AssetTypePS3.localize)
             {
                 CheckString(ReadWord(zone, asset.StartOffset), asset.StartOffset, "localized value");
@@ -344,11 +357,20 @@ public static class WaWPs3Validator
         void CheckString(uint pointer, int offset, string field)
         {
             if (IsPacked(pointer))
-                Check(pointer, offset, field, ranges.TryResolve(pointer, out _, out _));
+            {
+                bool resolved = ranges.TryResolve(pointer, out int location, out _);
+                // Cell arrays and localization headers precede their own inline strings.
+                if (resolved && location >= assetEnd)
+                    issues.Add(new("pointer-before-allocation", WaWValidationSeverity.Error,
+                        $"The {field} references a string at 0x{location:X} before it has loaded.", offset, pointer));
+                else
+                    Check(pointer, offset, field, resolved);
+            }
         }
 
         void Check(uint pointer, int offset, string field, bool resolved, int width = 1)
         {
+            if (rejectedFields.Contains(offset)) return;
             uint address = pointer - 1;
             int index = (int)(address >> 29);
             uint target = address & 0x1FFFFFFF;

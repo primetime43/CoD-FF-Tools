@@ -284,7 +284,7 @@ The editor writes the candidate to a temporary file, decompresses it, compares e
 
 #### Offline FastFile validation
 
-Open **FastFileValidatorGUI.exe**, choose **Tools → Validate FastFile…** in the editor, or use the standalone `ffvalidate` CLI. All three run the same `FastFileLib.WaWPs3Validator` checks. Choose one saved World at War PS3 FastFile or zone and select **Validate**, or run `ffvalidate patch_mp.ff`. This checks the file structure, asset ranges, block 4 cursor, known packed XString, technique and shader bindings, and script sources.
+Open **FastFileValidatorGUI.exe**, choose **Tools → Validate FastFile…** in the editor, or use the standalone `ffvalidate` CLI. All three run the same `FastFileLib.WaWPs3Validator` checks. Choose one saved World at War PS3 FastFile or zone and select **Validate**, or run `ffvalidate patch_mp.ff`. This checks the file structure, asset ranges, seven memory blocks, known packed pointers and script sources.
 
 **Show optional checks** offers two independent checks. **Add companion files…** looks for external assets and scripts in files loaded alongside the selected file. **Choose source zone…** checks a rebuilt FastFile against the exact decompressed bytes used to build it. For a zone input, **Choose comparison zone…** compares two saved zones. Collapsing the options keeps the selections active. Choosing a different file to validate clears them.
 
@@ -300,7 +300,22 @@ Repeat `--provider` for each base or patch file loaded alongside the input. With
 
 The JSON output is versioned under `schemaVersion` and includes `report.status`. Exit codes are `0` for passed checks, `1` for failures, `2` for command usage errors, and `3` for incomplete checks. A passing result covers only the checks listed in the report.
 
-**Zone reads.** The shared asset reader walks the table in order. A failed bounded read reports the record, type, cursor and requested size where available. An unrecognized layout stops the walk with incomplete coverage. Known packed fields use the block selector and 29-bit offset of `pointer - 1`. The target must fit its block, including four bytes for shader alias slots and eight for technique headers. Streamed images accumulate independently in blocks 2 and 3. The descriptor at image offset `+0x12` selects block 2 for location 1 and block 3 otherwise. Mip chains use 128-byte alignment per face. A correct combined byte count can still conceal an overflow in one block. Coverage excludes a full simulation of allocations in blocks 0, 1, 5 and 6 and all runtime fixups.
+**Zone reads.** The shared asset reader walks the table in order. A failed bounded read reports the record, type, cursor and requested size where available. An unrecognized layout stops the walk with incomplete coverage. **All results** and the CLI show the required and declared bytes for each block. In JSON, `report.structure.blocks` marks a partial calculation with `complete: false`. A complete calculation can still report a size error.
+
+| Block | XFile size field | How the validator calculates usage |
+|---|---|---|
+| 0 | `0x08` | Peak temporary space. The 16-byte XAssetList stays live. Asset headers align to 4 bytes and shader programs to 16. Popping a nested frame restores the enclosing cursor. |
+| 1 | `0x0C` | Runtime arrays for materials, navigation, collision, visibility and lighting. Non-null fields reserve aligned space without consuming file bytes. |
+| 2, 3 | `0x10`, `0x14` | Delayed image data. Image location at `+0x12` selects block 2 for location 1 and block 3 otherwise. Mip chains align to 128 bytes per face. |
+| 4 | `0x18` | Script strings, asset table, inline strings, arrays and insertion slots, including padding for each allocation. |
+| 5 | `0x1C` | Immediate image data at location 1, aligned to 128 bytes. |
+| 6 | `0x20` | Other immediate images, streamed model vertices, world layers and sound buffers. Vertex data aligns to 16 bytes. Sound buffers align to 128 or 2048 bytes depending on the layout. |
+
+The validator checks each block separately. Blocks 0, 1, 5 and 6 allow spare capacity. Fully read blocks 2, 3 and 4 must match their declared sizes, with a warning for the recognized legacy rawfile layout in block 4. The first overflow in a tracked allocation identifies its source offset. A runtime size that cannot fit a 32-bit unsigned value stops accounting for that block.
+
+**Packed pointers.** The high three bits of `pointer - 1` select the block and the low 29 bits give the offset. Known references to model arrays, material tables, techniques, vertex declarations and shader slots must fit the aligned space already allocated in block 4 at that point in the load. Shader alias slots require four bytes and technique headers require eight. An asset table alias must address the pointer half of an earlier eight-byte entry of the expected type. The report counts those verified aliases separately. A checked string that resolves only in a later asset is an error. Nested insertion slots receive range and alignment checks. The simulation covers supported layouts and known fields. It cannot prove every nested target type, perform all runtime fixups or guarantee a successful game load.
+
+**Research references.** In WaW Online Research, see `ghidra/reports/sp/high-confidence-asset-and-animation-identities.md` for `DB_PushStreamPos`, `DB_PopStreamPos`, `DB_AllocStreamPos` and `DB_IncStreamPos`, and `clipmap-model-and-fastfile-helpers.md` for `DB_AllocZoneMemoryBlocks`. BLUS30192 SP loader addresses include `0x1A15DC` for XAssetList, `0x1A4F80` for image routing, `0x1A4E7C` for vertex data and `0x1A5414` and `0x1B83C8` for sound buffers.
 
 **Script reads.** The validator checks every named GSC and CSC rawfile in the input, including scripts that a particular map or game mode may never request. It reads the source at the verified RawFile buffer, checks termination, parses declarations and statements, and reports the first syntax error per script. It follows includes, file-qualified calls and function handles through the supplied definitions, visiting only referenced provider scripts. Names are matched case-insensitively with normalized path separators. Developer sections are skipped. Some valid language constructs outside the supported grammar may produce diagnostics.
 

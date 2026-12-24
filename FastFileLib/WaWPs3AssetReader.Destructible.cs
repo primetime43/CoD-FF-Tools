@@ -8,7 +8,7 @@ internal ref partial struct WaWPs3AssetReader
     {
         if (!Take(0x14, out int header) ||
             !AssetName(CoD5AssetTypePS3.destructibledef, Word(header)) ||
-            !ModelPointer(Word(header + 4)))
+            !ModelPointer(header + 4))
             return false;
 
         uint count = Word(header + 8);
@@ -34,19 +34,19 @@ internal ref partial struct WaWPs3AssetReader
         const int stageSize = 0x28;
         const int stageCount = 5;
         for (int stage = piece; stage < piece + stageSize * stageCount; stage += stageSize)
-            if (!ModelPointer(Word(stage)) ||
-                !EffectPointer(Word(stage + 0x0C)) ||
+            if (!ModelPointer(stage) ||
+                !EffectPointer(stage + 0x0C) ||
                 !SoundAliasPointer(Word(stage + 0x10)) ||
                 !Strings(stage, [0x14, 0x18]) ||
-                !ModelPointer(Word(stage + 0x1C)) ||
-                !ModelPointer(Word(stage + 0x20)) ||
-                !ModelPointer(Word(stage + 0x24)))
+                !ModelPointer(stage + 0x1C) ||
+                !ModelPointer(stage + 0x20) ||
+                !ModelPointer(stage + 0x24))
                 return false;
 
         if (!MenuText(Word(piece + 0xC8), out var name) ||
-            !PhysicsConstraintsPointer(Word(piece + 0xE0)) ||
+            !PhysicsConstraintsPointer(AssetPointer(piece + 0xE0, CoD5AssetTypePS3.physconstraints)) ||
             !SoundAliasPointer(Word(piece + 0xE8)) ||
-            !EffectPointer(Word(piece + 0xEC)) ||
+            !EffectPointer(piece + 0xEC) ||
             !SoundAliasPointer(Word(piece + 0xF0)))
             return false;
 

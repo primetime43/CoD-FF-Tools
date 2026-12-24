@@ -49,6 +49,7 @@ internal ref partial struct WaWPs3AssetReader
         int linksEnd = _file;
 
         // The dynamic node array at +0x0C is reserved in block 1.
+        Runtime(world + 0x0C, nodeCount, 16, 16);
         if (!WorldArray(world + 0x14, nodeCount, 2, 2) ||
             !WorldArray(world + 0x18, nodeCount, 2, 2) ||
             !WorldArray(world + 0x20, Word(world + 0x1C), 1, out int visibility, 1))

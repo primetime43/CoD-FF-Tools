@@ -6,10 +6,11 @@ namespace FastFileLib;
 
 internal ref partial struct WaWPs3AssetReader
 {
-    private bool MaterialPointer(uint pointer) => MaterialPointer(pointer, out _);
+    private bool MaterialPointer(int field) => MaterialPointer(field, out _);
 
-    private bool MaterialPointer(uint pointer, out WaWModelMaterial binding)
+    private bool MaterialPointer(int field, out WaWModelMaterial binding)
     {
+        uint pointer = AssetPointer(field, CoD5AssetTypePS3.material);
         binding = new WaWModelMaterial(pointer, null);
         if (pointer < Insert)
         {
@@ -39,13 +40,15 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Material(out WaWModelMaterial binding)
     {
+        using var frame = Streams?.PushTemporary();
         binding = default;
         int nameIndex = _strings.Count;
         if (!Take(0xD0, out int header))
             return false;
 
         uint namePointer = Word(header);
-        uint techniqueSetPointer = Word(header + 0xBC);
+        Runtime(header + 0xB8, 1, 0x66, 2);
+        uint techniqueSetPointer = AssetPointer(header + 0xBC, CoD5AssetTypePS3.techset);
         if (!AssetName(CoD5AssetTypePS3.material, namePointer) ||
             !MaterialTechSet(techniqueSetPointer, out var techniqueSet) ||
             !MaterialTextures(header, out var textures, out var colorImage, out var previewImage) ||
@@ -72,10 +75,10 @@ internal ref partial struct WaWPs3AssetReader
         uint pointer = Word(header + 0xC0);
         int count = _zone[header + 0x4B];
         table = new(pointer, count, []);
-        if (pointer != Inline)
-            return pointer != Insert;
-
         const int size = 0x10;
+        if (pointer != Inline)
+            return PackedOrArray(header + 0xC0, (uint)count, size, 4);
+
         int blockStart = (_block + 3) & ~3;
         if (!Array((uint)count, size, out int start, out int end))
             return false;
@@ -95,7 +98,7 @@ internal ref partial struct WaWPs3AssetReader
             {
                 int nameIndex = _strings.Count;
                 int imageStart = _file;
-                if (!ImagePointer(resource, out image))
+                if (!ImagePointer(offset + 0x0C, out image))
                     return false;
                 if (_models != null && resource >= Insert && Word(imageStart + 0x30) == Inline)
                     fallbackName = ReadModelString(nameIndex);
@@ -126,10 +129,10 @@ internal ref partial struct WaWPs3AssetReader
         uint pointer = Word(header + 0xC4);
         int count = _zone[header + 0x4C];
         table = new(pointer, count, []);
-        if (pointer != Inline)
-            return pointer != Insert;
-
         const int size = 0x20;
+        if (pointer != Inline)
+            return PackedOrArray(header + 0xC4, (uint)count, size, 16);
+
         int blockStart = (_block + 15) & ~15;
         if (!Array((uint)count, size, out int start, out int end, 16))
             return false;
@@ -154,7 +157,7 @@ internal ref partial struct WaWPs3AssetReader
         int count = _zone[header + 0x4D];
         table = new(pointer, count, []);
         if (pointer != Inline)
-            return pointer != Insert;
+            return PackedOrArray(header + 0xC8, (uint)count, sizeof(uint), 4);
 
         int blockStart = (_block + 3) & ~3;
         if (!Array((uint)count, sizeof(uint), out int start, out int end))
@@ -166,6 +169,7 @@ internal ref partial struct WaWPs3AssetReader
             WaWMaterialStateWords? words = null;
             if (state >= Insert)
             {
+                using var frame = Streams?.PushTemporary();
                 int aliasOffset = (_block + 3) & ~3;
                 if (!ReserveAlias(state) || !Take(8, out int offset))
                     return false;
@@ -173,6 +177,8 @@ internal ref partial struct WaWPs3AssetReader
                 if (state == Insert && _models != null)
                     _models.MaterialStateAliases[WaWModelReadContext.Block4Pointer(aliasOffset)] = words.Value;
             }
+            else if (state != 0)
+                Streams?.CheckRange(state, field, _block, sizeof(uint), 4);
             if (entries != null)
                 entries[(field - start) / sizeof(uint)] = new WaWMaterialState(state, words);
         }
@@ -191,10 +197,9 @@ internal ref partial struct WaWPs3AssetReader
             return true;
         int aliasOffset = (_block + 3) & ~3;
         if (!ReserveAlias(pointer) ||
-            !WaWTechSetReader.TryReadPs3(_zone, _file, _block, out set) || set.EndBlockOffset > _blockLimit)
+            !WaWTechSetReader.TryReadPs3(_zone, _file, _block, out set, Streams) || !Allocate(set.EndBlockOffset - _block))
             return false;
         _file = set.EndOffset;
-        _block = set.EndBlockOffset;
         if (set.Name is { } name)
             _strings.Add(name);
         if (pointer == Insert && _models != null)

@@ -22,7 +22,7 @@ internal ref partial struct WaWPs3AssetReader
             !WeaponMaterials(header, [668, 672]) || !WeaponModels(header + 900, 21, world) ||
             !WeaponMaterials(header, [984, 992]) || !Strings(header, [1008, 1016, 1040]) ||
             !WeaponMaterials(header, [1308, 1312, 1552, 1564]) || !XString(Word(header + 1592)) ||
-            !ModelPointer(Word(header + 1664)) || !WeaponEffects(header, [1672, 1680]) ||
+            !ModelPointer(header + 1664) || !WeaponEffects(header, [1672, 1680]) ||
             !WeaponSounds(header + 1684, 4) || !WeaponEffects(header, [1980, 2008]) ||
             !SoundAliasPointer(Word(header + 2012)))
             return false;
@@ -48,7 +48,7 @@ internal ref partial struct WaWPs3AssetReader
         for (int i = 0; i < count; i++)
         {
             uint pointer = Word(start + i * 4);
-            if (!ModelPointer(pointer, out var model))
+            if (!ModelPointer(start + i * 4, out var model))
                 return false;
             if (references != null && i < references.Length)
                 references[i] = (pointer, model);
@@ -74,8 +74,7 @@ internal ref partial struct WaWPs3AssetReader
     {
         foreach (int field in fields)
         {
-            uint pointer = Word(header + field);
-            if (!EffectPointer(pointer))
+            if (!EffectPointer(header + field))
                 return false;
         }
         return true;
@@ -84,7 +83,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool WeaponMaterials(int header, ReadOnlySpan<int> fields)
     {
         foreach (int field in fields)
-            if (!MaterialPointer(Word(header + field)))
+            if (!MaterialPointer(header + field))
                 return false;
         return true;
     }

@@ -115,7 +115,7 @@ public sealed class FastFileValidationForm : Form
         Describe(clear, "Remove all companion files from this check.");
         Describe(_complete, "Check this only when you supplied every companion FastFile for this build and mode. " +
             "Then an unresolved reference is reported as missing from the supplied set.");
-        Describe(validate, "Read the zone in asset order and check allocations and pointers. Check GSC and CSC syntax, local variables, arguments, includes and function references. The retail compiler is unavailable offline.");
+        Describe(validate, "Read assets in load order and check all seven memory blocks, pointers and scripts. Select All results for the memory breakdown. The retail compiler is unavailable offline.");
         Describe(clearExpected, "Run the checks without comparing the input to another zone.");
         Describe(_report, "Details for each check. Dependency rows show the asset being looked up, the asset that uses it, and its zone offset.");
         Describe(view, "Overview groups unverified references. All results lists individual issues. Asset references also shows resolved references.");
@@ -403,7 +403,17 @@ public sealed class FastFileValidationForm : Form
         if (result.VerifiedFastFileBlocks is int blocks)
             output.AppendLine($"FastFile header and {blocks:N0} data blocks verified.");
         if (result.Structure is { } structure)
+        {
             output.AppendLine($"Asset records read: {structure.VerifiedAssets:N0}/{structure.DeclaredAssets:N0}");
+            if (structure.Blocks.Count != 0)
+            {
+                int overflows = structure.Blocks.Count(b => b.RequiredBytes > b.DeclaredBytes &&
+                    (b.Index != 4 || !structure.UsesLegacyAllocation));
+                output.AppendLine(overflows > 0
+                    ? $"Memory limits exceeded in {overflows} of 7 blocks. See All results."
+                    : $"Memory blocks checked: {structure.Blocks.Count(b => b.Complete)}/7. See All results for sizes.");
+            }
+        }
         if (result.ScriptAssets > 0)
             output.AppendLine($"Script sources parsed: {result.ParsedScripts:N0}/{result.ScriptAssets:N0}. The game compiler was not run.");
         if (result.MatchesExpectedZone is bool matches)
@@ -443,15 +453,13 @@ public sealed class FastFileValidationForm : Form
         if (result.Structure is { } structure)
         {
             if (structure.Header is { } header)
-            {
                 output.AppendLine($"XFile size: 0x{header.ZoneSize:X} · XAssetList script strings: {header.ScriptStringCount:N0}");
-                output.AppendLine($"Declared block sizes (0–6): {string.Join(", ", header.BlockSizes.Select(size => $"0x{size:X}"))}");
-            }
             output.AppendLine($"Asset records read: {structure.VerifiedAssets:N0}/{structure.DeclaredAssets:N0}");
-            if (structure.StreamedImages is { } images)
-                output.AppendLine($"Image data accounted for in blocks 2 and 3: 0x{images.Block2:X} and 0x{images.Block3:X} bytes");
-            output.AppendLine($"Block 4: 0x{structure.VerifiedBlock4:X}/0x{structure.DeclaredBlock4:X}");
+            foreach (var block in structure.Blocks)
+                output.AppendLine($"Block {block.Index} · {block.Purpose} · 0x{block.RequiredBytes:X} required / 0x{block.DeclaredBytes:X} declared" +
+                    (block.Complete ? "" : " · partial read"));
             output.AppendLine($"Verified packed pointers: {result.VerifiedPackedPointers:N0}");
+            output.AppendLine($"Of these, asset table aliases: {structure.VerifiedAssetAliases:N0}");
             AppendScripts(output, result);
         }
         output.AppendLine($"Companion files checked: {result.Providers.Count:N0}");
