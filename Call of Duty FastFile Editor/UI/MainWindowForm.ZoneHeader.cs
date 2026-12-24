@@ -1,4 +1,5 @@
 using Call_of_Duty_FastFile_Editor.Models;
+using Call_of_Duty_FastFile_Editor.UI;
 using FastFileLib;
 using System.Text;
 
@@ -10,6 +11,7 @@ public partial class MainWindowForm
     private readonly Button _copyHeader = new() { AutoSize = true, Text = "Copy report", Enabled = false };
     private readonly Button _viewHeaderHex = new() { AutoSize = true, Text = "View hex…", Enabled = false };
     private ZoneHeaderReport? _zoneHeader;
+    private ZoneHexViewForm? _zoneHexViewer;
 
     private void InitializeZoneHeader()
     {
@@ -157,23 +159,35 @@ public partial class MainWindowForm
         _copyHeader.Enabled = report.Fields.Count > 0;
     }
 
-    private void ShowHeaderHex(ZoneHeaderField? selected)
+    private void ShowHeaderHex(ZoneHeaderField? selected) => ShowZoneHex(showAssets: false, selected);
+
+    private void ShowZoneHex(bool showAssets, ZoneHeaderField? selected = null)
     {
-        if (_zoneHeader == null || _zoneHeader.HeaderBytes.IsEmpty) return;
         var zone = _openedFastFile.OpenedFastFileZone;
-        if (!zone.Data.AsSpan().StartsWith(_zoneHeader.HeaderBytes.Span) ||
-            _zoneHeader.Sections[^1].End != zone.Data.Length)
-        {
+        if (_zoneHeader == null || (!_zoneHeader.HeaderBytes.IsEmpty &&
+            (!zone.Data.AsSpan().StartsWith(_zoneHeader.HeaderBytes.Span) || _zoneHeader.Sections[^1].End != zone.Data.Length)))
             LoadZoneHeaderValues(zone);
-            if (_zoneHeader == null || _zoneHeader.HeaderBytes.IsEmpty) return;
+
+        if (_zoneHexViewer != null && !_zoneHexViewer.Matches(zone.Data, _assetCatalog))
+            _zoneHexViewer.Close();
+
+        if (_zoneHexViewer == null)
+        {
+            string path = _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
+            _zoneHexViewer = new ZoneHexViewForm(zone.Data, _assetCatalog, _openedFastFile.IsPC, _zoneHeader, Path.GetFileName(path));
+            _zoneHexViewer.FormClosed += (_, _) => _zoneHexViewer = null;
+            _zoneHexViewer.Show(this);
         }
-        string path = _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
-        using var viewer = new ZoneHeaderHexForm(Path.GetFileName(path), _zoneHeader, zone.Data, selected);
-        viewer.ShowDialog(this);
+
+        if (_zoneHexViewer.WindowState == FormWindowState.Minimized)
+            _zoneHexViewer.WindowState = FormWindowState.Normal;
+        _zoneHexViewer.Activate();
+        _zoneHexViewer.ShowNavigation(showAssets, selected?.ByteOffset ?? 0);
     }
 
     private void ClearZoneHeader()
     {
+        _zoneHexViewer?.Close();
         _zoneHeader = null;
         _viewHeaderHex.Enabled = false;
         _copyHeader.Enabled = false;

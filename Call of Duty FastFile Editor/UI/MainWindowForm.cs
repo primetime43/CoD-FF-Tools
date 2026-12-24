@@ -5946,12 +5946,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            // Get zone data and use the processed/updated asset records (which have names populated)
-            var zone = _openedFastFile.OpenedFastFileZone;
-            var zoneData = zone.Data;
-
-            var hexForm = new ZoneHexViewForm(zoneData, _assetCatalog, _openedFastFile.IsPC);
-            hexForm.Show();
+            ShowZoneHex(showAssets: true);
         }
 
         private void fileReportToolStripMenuItem_Click(object sender, EventArgs e)
