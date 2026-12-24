@@ -28,6 +28,8 @@ public sealed record WaWZoneHeader(uint ZoneSize, uint ExternalSize, IReadOnlyLi
 public sealed record WaWValidationProvider(string Path, bool StructureVerified, string? Error);
 public sealed record WaWValidationDependency(WaWAssetDependency Reference, WaWDependencyStatus Status,
     IReadOnlyList<string> Providers);
+/// <summary>Counts call sites and function handles across parsed input and provider scripts.</summary>
+public sealed record WaWScriptLinkSummary(int ScriptTargets, int NativeNames, int Unresolved, int IndirectCalls);
 public sealed record WaWPs3ValidationReport(string Input, WaWValidationStatus Status, WaWZoneValidation? Structure,
     bool? MatchesExpectedZone, int VerifiedPackedPointers, IReadOnlyList<WaWValidationProvider> Providers,
     IReadOnlyList<WaWValidationDependency> Dependencies, int ScriptAssets, bool ScriptsChecked,
@@ -37,6 +39,7 @@ public sealed record WaWPs3ValidationReport(string Input, WaWValidationStatus St
     public int? VerifiedFastFileBlocks { get; init; }
     public int ParsedScripts { get; init; }
     public int ProviderScripts { get; init; }
+    public WaWScriptLinkSummary? ScriptLinks { get; init; }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -147,7 +150,12 @@ public static class WaWPs3Validator
                         ? WaWValidationStatus.Incomplete : WaWValidationStatus.Passed;
             return new(path, status, zoneResult, matches, checkedPointers, providerResults.AsReadOnly(),
                 dependencies.AsReadOnly(), scripts.Count, false, issues.OrderByDescending(issue => issue.Severity).ToArray())
-                { VerifiedFastFileBlocks = fastFileBlocks, ParsedScripts = scripts.Parsed, ProviderScripts = scripts.ProviderScripts };
+            {
+                VerifiedFastFileBlocks = fastFileBlocks,
+                ParsedScripts = scripts.Parsed,
+                ProviderScripts = scripts.ProviderScripts,
+                ScriptLinks = scripts.Count == 0 ? null : new(scripts.Linked, scripts.Builtins, scripts.Unresolved, scripts.Indirect)
+            };
         }
     }
 

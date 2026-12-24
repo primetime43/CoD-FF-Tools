@@ -33,54 +33,148 @@ internal sealed class WaWScriptLoad
         }
     }
 
+    public int Linked { get; private set; }
+    public int Builtins { get; private set; }
+    public int Unresolved { get; private set; }
+    public int Indirect { get; private set; }
+
     public void Check(bool complete, List<WaWValidationIssue> issues)
     {
         if (Count == 0) return;
 
-        // Register before following dependencies. A cycle must not recompile a script.
+        // Discover the closure first. Forward references and cyclic includes must see
+        // all declarations before any call sites are checked.
         var pending = new Queue<WaWScriptReader>();
         var loaded = new Dictionary<WaWScriptReader, bool>();
+        var imports = new Dictionary<WaWScriptReader, Dictionary<string, WaWScriptReader?>>();
         foreach (var root in _roots)
             if (Load(root)) Parsed++;
         while (pending.TryDequeue(out var script))
         {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var reference in script.References)
+            var targets = imports[script];
+            foreach (var (path, position) in script.Includes)
+                Resolve(path, position);
+            foreach (var call in script.Calls)
+                if (call.Path != null)
+                    Resolve(call.Path, call.Position);
+
+            void Resolve(string path, int position)
             {
-                string target = reference.Path + Path.GetExtension(script.Name);
-                if (!seen.Add(target + "::" + reference.Function))
-                    continue;
+                if (!targets.TryAdd(path, null)) return;
+                string target = path + Path.GetExtension(script.Name);
                 if (!_files.TryGetValue(target, out var candidates))
                 {
-                    if (seen.Add(target))
-                        issues.Add(script.Issue(reference.Position, "script-dependency",
-                            $"Cannot find '{target}' in the supplied files.", incomplete: !complete));
-                    continue;
+                    issues.Add(script.Issue(position, "script-dependency",
+                        $"Cannot find '{target}' in the supplied files.", incomplete: !complete));
+                    return;
                 }
+
                 var other = candidates[0];
                 if (candidates.Any(candidate => candidate.Source != other.Source))
                 {
-                    if (seen.Add(target))
-                        issues.Add(script.Issue(reference.Position, "script-ambiguous",
-                            $"Multiple different versions of '{target}' are available. Load precedence is unknown.", true));
-                    continue;
+                    issues.Add(script.Issue(position, "script-ambiguous",
+                        $"Multiple different versions of '{target}' are available. Load precedence is unknown.", true));
+                    return;
                 }
                 if (!loaded.ContainsKey(other)) ProviderScripts++;
-                if (Load(other) && reference.Function is string function && !other.Defines(function))
-                    issues.Add(script.Issue(reference.Position, "script-function",
-                        $"'{target}' does not directly define '{function}'.", incomplete: other.HasIncludes));
+                if (Load(other)) targets[path] = other;
             }
         }
+
+        foreach (var script in imports.Keys)
+        {
+            var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var call in script.Calls)
+            {
+                var target = call.Path == null ? script : imports[script][call.Path];
+                if (target == null)
+                {
+                    Unresolved++;
+                    continue;
+                }
+                if (call.Path == null && call.Arguments != null && IsBuiltin(script, call, issues))
+                {
+                    Builtins++;
+                    continue;
+                }
+
+                var definition = FindFunction(target, call.Function, imports[target], out string? uncertainty);
+                if (definition == null)
+                {
+                    Unresolved++;
+                    if (reported.Add($"{call.Path}::{call.Function}"))
+                    {
+                        string code = uncertainty == null ? "script-function" : "script-function-unverified";
+                        issues.Add(script.Issue(call.Position, code,
+                            $"Cannot resolve '{call.Function}' in '{target.Name}'. {uncertainty ?? "No matching declaration was found."}",
+                            incomplete: uncertainty != null));
+                    }
+                    continue;
+                }
+                Linked++;
+                int parameters = definition.Functions[call.Function];
+                // Retail scripts also supply extra arguments (e.g. challengeNotify).
+                if (call.Arguments > parameters)
+                    issues.Add(script.Issue(call.Position, "script-arguments",
+                        $"'{call.Function}' received {call.Arguments} arguments but declares {parameters} in '{definition.Name}'.")
+                        with { Severity = WaWValidationSeverity.Warning });
+            }
+        }
+
         issues.Add(new("script-compile-unverified", WaWValidationSeverity.Incomplete,
-            "Offline source checks do not run the retail compiler, bind engine functions or execute scripts."));
+            "Offline checks do not run the retail compiler or execute scripts. Native bindings and indirect calls require runtime verification."));
 
         bool Load(WaWScriptReader script)
         {
             if (loaded.TryGetValue(script, out bool success)) return success;
             var error = script.Check();
-            if (error != null) issues.Add(error);
-            else pending.Enqueue(script);
+            if (error != null)
+                issues.Add(error);
+            else
+            {
+                issues.AddRange(script.Diagnostics);
+                Indirect += script.IndirectCalls;
+                imports.Add(script, new(StringComparer.OrdinalIgnoreCase));
+                pending.Enqueue(script);
+            }
             return loaded[script] = error == null;
         }
+    }
+
+    private static WaWScriptReader? FindFunction(WaWScriptReader script, string name,
+        Dictionary<string, WaWScriptReader?> imports, out string? uncertainty)
+    {
+        uncertainty = null;
+        if (script.Functions.ContainsKey(name)) return script;
+        WaWScriptReader? match = null;
+        foreach (string path in script.Includes.Keys)
+        {
+            var included = imports[path];
+            if (included == null)
+                uncertainty ??= $"Include '{path}' could not be verified.";
+            else if (included.Functions.ContainsKey(name))
+            {
+                if (match != null)
+                {
+                    uncertainty = $"Both '{match.Name}' and '{included.Name}' declare this function.";
+                    return null;
+                }
+                match = included;
+            }
+        }
+        return match;
+    }
+
+    private static bool IsBuiltin(WaWScriptReader script, WaWScriptCall call, List<WaWValidationIssue> issues)
+    {
+        if (call.Method && call.Function.ToLowerInvariant() is "waittill" or "waittillmatch" or "notify" or "endon")
+        {
+            if (call.Function.Equals("endon", StringComparison.OrdinalIgnoreCase) && call.Arguments != 1)
+                issues.Add(script.Issue(call.Position, "script-arguments", "'endon' requires exactly one event name."));
+            else if (call.Arguments == 0)
+                issues.Add(script.Issue(call.Position, "script-arguments", $"'{call.Function}' requires an event name."));
+            return true;
+        }
+        return WaWScriptBindings.Contains(call.Function, script.Name.EndsWith(".csc", StringComparison.OrdinalIgnoreCase), call.Method);
     }
 }

@@ -160,6 +160,113 @@ public class PatchCommandTests
     }
 
     [Fact]
+    public void Validator_LinksCallsHandlesAndNativeNamesAcrossInputAndProviders()
+    {
+        using var dir = new TempDir();
+        using var providers = new TempDir();
+        const string source = """
+            #include maps\helper;
+            main(player) {
+                player waittill("ready", item);
+                items[0] = ITEM;
+                if (isDefined(items[0])) player giveWeapon(items[0]);
+                self thread GO(item);
+                callback = ::later;
+                [[callback]]();
+                level.callback = MAPS/helper::go;
+            }
+            later() { game["ready"] = true; }
+            """;
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3",
+            ("main.gsc", source), ("main.csc", "main() { println(\"ok\"); }"));
+        string companion = WriteZone(providers, GameVersion.WaW, "PS3",
+            ("maps/helper.gsc", "go(item, optional) { self notify(\"got\", item); }"));
+        var report = WaWPs3Validator.Validate(zone, [companion]);
+        Assert.Equal("script-compile-unverified", Assert.Single(report.Issues).Code);
+        Assert.Equal(new WaWScriptLinkSummary(3, 5, 0, 1), report.ScriptLinks);
+        Assert.Contains("\"indirectCalls\": 1", report.ToJson());
+    }
+
+    [Fact]
+    public void Validator_DistinguishesIncompleteIncludesFromUnknownFunctions()
+    {
+        using var dir = new TempDir();
+        using var providers = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3",
+            ("main.gsc", "#include helper;\nmain() { missing(); self thread missing(); cb = ::bad; }"));
+        var partial = WaWPs3Validator.Validate(zone);
+        Assert.Equal(WaWValidationStatus.Incomplete, partial.Status);
+        Assert.Equal(3, partial.ScriptLinks!.Unresolved);
+        Assert.Equal(2, partial.Issues.Count(i => i.Code == "script-function-unverified"));
+        string companion = WriteZone(providers, GameVersion.WaW, "PS3", ("helper.gsc", "other() {}"));
+        var report = WaWPs3Validator.Validate(zone, [companion]);
+        Assert.Equal(WaWValidationStatus.Failed, report.Status);
+        Assert.Equal(2, report.Issues.Count(i => i.Code == "script-function"));
+        Assert.Contains(report.Issues, i => i.Line == 2 && i.Column == 10 && i.Message.Contains("missing"));
+        Assert.Contains(report.Issues, i => i.Message.Contains("'bad'"));
+    }
+
+    [Fact]
+    public void Validator_ReportsAmbiguousIncludesWithoutChoosingAnArbitraryDeclaration()
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3",
+            ("main.gsc", "#include a; #include b; main() { go(); a::go(); }"),
+            ("a.gsc", "go() {}"), ("b.gsc", "go(arg) {}"));
+        var report = WaWPs3Validator.Validate(zone);
+        Assert.Equal(WaWValidationStatus.Incomplete, report.Status);
+        Assert.Equal(new WaWScriptLinkSummary(1, 0, 1, 0), report.ScriptLinks);
+        Assert.Contains(report.Issues, i => i.Message.Contains("Both 'a.gsc' and 'b.gsc'"));
+    }
+
+    [Theory]
+    [InlineData("v = v + 1;", 7)]
+    [InlineData("v++;", 3)]
+    [InlineData("v += 1;", 3)]
+    [InlineData("if (self.ok) v = 1; else v++;", 28)]
+    [InlineData("self.x = v.value;", 12)]
+    [InlineData("self waittillmatch(\"event\", v);", 31)]
+    public void Validator_ReportsReadBeforeAssignmentInCorrectFunction(string operation, int column)
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3",
+            ("main.gsc", $"first(v) {{}}\r\nsecond() {{\r\n  {operation}\r\n}}"));
+        var report = WaWPs3Validator.Validate(zone);
+        Assert.Equal(WaWValidationStatus.Failed, report.Status);
+        var issue = Assert.Single(report.Issues, i => i.Code == "script-variable");
+        Assert.Contains("'second'", issue.Message);
+        Assert.Equal(3, issue.Line);
+        Assert.Equal(column, issue.Column);
+        Assert.Equal((byte)'v', File.ReadAllBytes(zone)[issue.ZoneOffset!.Value]);
+    }
+
+    [Fact]
+    public void Validator_AllowsOmittedParametersAndWarnsOnExtraArguments()
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3",
+            ("main.gsc", "main() { go(); go(1); go(1, 2); } go(value) {}"));
+        var report = WaWPs3Validator.Validate(zone);
+        Assert.Equal(WaWValidationStatus.Incomplete, report.Status);
+        var issue = Assert.Single(report.Issues, i => i.Code == "script-arguments");
+        Assert.Equal(WaWValidationSeverity.Warning, issue.Severity);
+        Assert.Contains("received 2 arguments", issue.Message);
+    }
+
+    [Theory]
+    [InlineData("self endon(\"one\", \"two\");")]
+    [InlineData("level notify();")]
+    [InlineData("self waittill();")]
+    public void Validator_RejectsInvalidEventArguments(string operation)
+    {
+        using var dir = new TempDir();
+        string zone = WriteZone(dir, GameVersion.WaW, "PS3", ("main.gsc", $"main() {{ {operation} }}"));
+        var report = WaWPs3Validator.Validate(zone);
+        Assert.Equal(WaWValidationStatus.Failed, report.Status);
+        Assert.Contains(report.Issues, i => i.Code == "script-arguments");
+    }
+
+    [Fact]
     public void Validator_ReportsRawFileReadFailureAtTheRecord()
     {
         using var dir = new TempDir();

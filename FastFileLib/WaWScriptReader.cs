@@ -1,5 +1,8 @@
 namespace FastFileLib;
 
+// A null argument count denotes a function handle, including callbacks assigned with ::name.
+internal readonly record struct WaWScriptCall(string? Path, string Function, int Position, int? Arguments, bool Method);
+
 /// <summary>Checks WaW source syntax without running scripts or emitting VM bytecode.</summary>
 internal sealed class WaWScriptReader(string name, string source, int offset, string file)
 {
@@ -11,8 +14,9 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         public bool Unsupported => unsupported;
     }
 
-    private readonly HashSet<string> _includes = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _functions = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _locals = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _reportedLocals = new(StringComparer.OrdinalIgnoreCase);
+    private string _function = "";
     private int _cursor;
     private int _depth;
     private int _loops;
@@ -23,9 +27,11 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
 
     public string Name => name;
     public string Source => source;
-    public bool Defines(string function) => _functions.Contains(function);
-    public bool HasIncludes => _includes.Count != 0;
-    public List<(string Path, string? Function, int Position)> References { get; } = [];
+    public Dictionary<string, int> Functions { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, int> Includes { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<WaWScriptCall> Calls { get; } = [];
+    public List<WaWValidationIssue> Diagnostics { get; } = [];
+    public int IndirectCalls { get; private set; }
 
     public WaWValidationIssue? Check()
     {
@@ -79,9 +85,8 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                         path += "/" + Identifier().Text;
                         if (path.Length >= 0x400) throw new ScriptError(start, "Script path too long.");
                     }
-                    if (!_includes.Add(path))
+                    if (!Includes.TryAdd(path, start))
                         throw new ScriptError(start, $"Duplicate #include '{path}'.");
-                    References.Add((path, null, start));
                 }
                 else if (directive.Text == "using_animtree")
                 {
@@ -98,20 +103,23 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             }
 
             var function = Identifier();
-            if (!_functions.Add(function.Text))
+            if (Functions.ContainsKey(function.Text))
                 throw new ScriptError(function.Start, $"Duplicate function '{function.Text}'.");
+            _function = function.Text;
+            _locals.Clear();
+            _reportedLocals.Clear();
             Expect("(");
             if (!Take(")"))
             {
-                var parameters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 do
                 {
                     var parameter = Identifier();
-                    if (!parameters.Add(parameter.Text))
+                    if (!_locals.Add(parameter.Text))
                         throw new ScriptError(parameter.Start, $"Duplicate parameter '{parameter.Text}'.");
                 } while (Take(","));
                 Expect(")");
             }
+            Functions.Add(function.Text, _locals.Count);
             Block();
         }
     }
@@ -153,8 +161,17 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                     LoopBody();
                 else
                 {
+                    // An assignment in the true branch cannot initialize the false branch.
+                    // After the conditional, avoid speculating about which path was taken.
+                    var before = new HashSet<string>(_locals, _locals.Comparer);
                     Statement();
-                    if (Take("else")) Statement();
+                    if (Take("else"))
+                    {
+                        var whenTrue = _locals;
+                        _locals = before;
+                        Statement();
+                        _locals.UnionWith(whenTrue);
+                    }
                 }
                 break;
             case "for":
@@ -219,32 +236,48 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
 
     private void Operation()
     {
-        bool called = Operand();
+        bool called = Operand(out var local);
+        if (_token.Text != "=") ReadLocal(local);
         if (_token.Text is "=" or "+=" or "-=" or "*=" or "/=" or "%=" or "|=" or "&=" or "^=")
         {
             Next();
             Expression();
+            // The right side must see the old value, even for an implicit array creation.
+            if (local is Token variable) _locals.Add(variable.Text);
         }
         else if (!Take("++") && !Take("--") && !called)
             throw Expected("an assignment or function call");
+    }
+
+    private void ReadLocal(Token? local)
+    {
+        if (local is not Token variable || _locals.Contains(variable.Text) ||
+            variable.Text.ToLowerInvariant() is "self" or "level" or "game" or "anim" or "undefined" or "true" or "false" ||
+            !_reportedLocals.Add(variable.Text))
+            return;
+        Diagnostics.Add(Issue(variable.Start, "script-variable",
+            $"Uninitialized variable '{variable.Text}' in '{_function}'."));
     }
 
     // Precedence affects code generation, but all binary operators need a following operand.
     private void Expression()
     {
         Enter();
-        Operand();
+        Operand(out var local);
+        ReadLocal(local);
         while (_token.Text is "+" or "-" or "*" or "/" or "%" or "==" or "!=" or "<" or ">" or "<=" or ">="
             or "&&" or "||" or "&" or "|" or "^" or "<<" or ">>")
         {
             Next();
-            Operand();
+            Operand(out local);
+            ReadLocal(local);
         }
         _depth--;
     }
 
-    private bool Operand()
+    private bool Operand(out Token? local)
     {
+        local = null;
         while (_token.Text is "-" or "!" or "~" or "+")
             Next();
         bool called = false;
@@ -274,8 +307,13 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         }
         else if (_token.Kind is Kind.Number or Kind.String)
             Next();
-        else if (Take("%") || Take("#") || Take("::"))
+        else if (Take("%") || Take("#"))
             Identifier();
+        else if (Take("::"))
+        {
+            var handle = Identifier();
+            Calls.Add(new(null, handle.Text, handle.Start, null, false));
+        }
         else
         {
             bool thread = Take("thread");
@@ -286,23 +324,33 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             }
             else
             {
-                FunctionName();
+                var (path, function) = FunctionName();
                 if (thread || _token.Text == "(")
                 {
-                    Arguments();
+                    Call(path, function, method: false);
                     called = true;
                 }
+                else if (path != null)
+                    Calls.Add(new(path, function.Text, function.Start, null, false));
+                else
+                    local = function;
             }
         }
 
         while (true)
         {
             if (Take("."))
+            {
+                ReadLocal(local);
+                local = null;
                 Identifier();
+            }
             else if (Take("["))
             {
                 if (_token.Text == "[")
                 {
+                    ReadLocal(local);
+                    local = null;
                     IndirectCall();
                     called = true;
                 }
@@ -314,12 +362,14 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             }
             else if (_token.Kind == Kind.Identifier && _token.Text is not ("else" or "case" or "default"))
             {
+                ReadLocal(local);
+                local = null;
                 if (Take("thread") && Take("["))
                     IndirectCall();
                 else
                 {
-                    FunctionName();
-                    Arguments();
+                    var (path, function) = FunctionName();
+                    Call(path, function, method: true);
                 }
                 called = true;
             }
@@ -328,7 +378,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         }
     }
 
-    private void FunctionName()
+    private (string? Path, Token Function) FunctionName()
     {
         var first = Identifier();
         string path = first.Text;
@@ -338,8 +388,9 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             path += "/" + Identifier().Text;
             if (path.Length >= 0x400) throw new ScriptError(first.Start, "Script path too long.");
         }
-        if (Take("::")) References.Add((path, Identifier().Text, first.Start));
-        else if (path != first.Text) throw Expected("'::'");
+        if (Take("::")) return (path, Identifier());
+        if (path != first.Text) throw Expected("'::'");
+        return (null, first);
 
         // A plain slash is division unless the adjoining name ends in a namespace qualifier.
         bool IsQualifiedPath()
@@ -358,15 +409,34 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         Expression();
         Expect("]");
         Expect("]");
+        IndirectCalls++;
         Arguments();
     }
 
-    private void Arguments()
+    private void Call(string? path, Token function, bool method)
+    {
+        // Only waittill binds output locals. waittillmatch consumes comparison expressions.
+        bool capture = method && path == null && function.Text.Equals("waittill", StringComparison.OrdinalIgnoreCase);
+        int count = Arguments(capture);
+        Calls.Add(new(path, function.Text, function.Start, count, method));
+    }
+
+    private int Arguments(bool capture = false)
     {
         Expect("(");
-        if (Take(")")) return;
-        do Expression(); while (Take(","));
+        if (Take(")")) return 0;
+        int count = 0;
+        do
+        {
+            if (capture && count > 0)
+                _locals.Add(Identifier().Text);
+            else
+                Expression();
+            if (++count > 256)
+                throw new ScriptError(_token.Start, "Argument count exceeds 256.");
+        } while (Take(","));
         Expect(")");
+        return count;
     }
 
     private void Enter()

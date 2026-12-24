@@ -84,7 +84,7 @@ public sealed class FastFileValidationForm : Form
         Describe(clear, "Remove all provider files from this check.");
         Describe(_complete, "Check this only when you supplied every companion FastFile for this build and mode. " +
             "Then an unresolved reference is reported as missing from the supplied set.");
-        Describe(validate, "Read the saved zone in asset order, check stream allocations and pointers, then parse GSC and CSC source and follow script references. The retail compiler is unavailable offline.");
+        Describe(validate, "Read the zone in asset order and check allocations and pointers. Check GSC and CSC syntax, local variables, arguments, includes and function references. The retail compiler is unavailable offline.");
         Describe(expected, "Choose the exact .zone file used to compile this FastFile. The validator compares every decompressed byte.");
         Describe(clearExpected, "Run the checks without comparing the input to another zone.");
         Describe(_report, "Details for each check. Dependency rows show the asset being looked up, the asset that uses it, and its zone offset.");
@@ -278,7 +278,7 @@ public sealed class FastFileValidationForm : Form
         if (result.Status == WaWValidationStatus.Passed)
             return "The offline checks passed. Script compilation and in-game behavior remain unchecked.";
         if (result.Issues.All(issue => issue.Severity == WaWValidationSeverity.Warning ||
-                issue.Code is "script-dependency" or "script-compile-unverified") &&
+                issue.Code is "script-dependency" or "script-function-unverified" or "script-compile-unverified") &&
             (result.Dependencies.Any(dependency => dependency.Status == WaWDependencyStatus.Unverified) ||
              result.Issues.Any(issue => issue.Code == "script-dependency")))
         {
@@ -288,7 +288,7 @@ public sealed class FastFileValidationForm : Form
         }
         if (result.ScriptAssets > 0 && result.Issues.All(issue => issue.Severity == WaWValidationSeverity.Warning ||
             issue.Code == "script-compile-unverified"))
-            return "Zone reads and script syntax passed. Retail compilation and execution remain unverified.";
+            return "Zone reads and static script checks passed. Retail compilation and execution remain unverified.";
         return "Some checks could not be completed. See the details below.";
     }
 
@@ -334,8 +334,11 @@ public sealed class FastFileValidationForm : Form
     private static void AppendScripts(StringBuilder output, WaWPs3ValidationReport result)
     {
         output.AppendLine($"Script sources parsed: {result.ParsedScripts:N0}/{result.ScriptAssets:N0} · Provider scripts visited: {result.ProviderScripts:N0}");
-        if (result.ScriptAssets > 0)
+        if (result.ScriptLinks is { } links)
+        {
+            output.AppendLine($"Script targets linked: {links.ScriptTargets:N0} · Native names matched: {links.NativeNames:N0} · Unresolved: {links.Unresolved:N0} · Indirect calls: {links.IndirectCalls:N0}");
             output.AppendLine("Retail script compiler: not run");
+        }
     }
 
     private static void AppendSummary(StringBuilder output, WaWPs3ValidationReport result)

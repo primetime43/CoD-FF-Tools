@@ -59,8 +59,11 @@ else
         Console.WriteLine($"Block 4: 0x{structure.VerifiedBlock4:X}/0x{structure.DeclaredBlock4:X}");
         Console.WriteLine($"Verified packed pointers: {report.VerifiedPackedPointers}");
         Console.WriteLine($"Script sources parsed: {report.ParsedScripts}/{report.ScriptAssets} · Provider scripts visited: {report.ProviderScripts}");
-        if (report.ScriptAssets > 0)
+        if (report.ScriptLinks is { } links)
+        {
+            Console.WriteLine($"Script targets linked: {links.ScriptTargets:N0} · Native names matched: {links.NativeNames:N0} · Unresolved: {links.Unresolved:N0} · Indirect calls: {links.IndirectCalls:N0}");
             Console.WriteLine("Retail script compiler: not run");
+        }
     }
     if (report.MatchesExpectedZone is bool matches)
         Console.WriteLine($"Expected zone bytes: {(matches ? "match" : "differ")}");
