@@ -10,11 +10,15 @@ public sealed class ZoneHeaderField
     public string Value { get; init; } = "";
     public string Decimal { get; init; } = "";
     public string Hex { get; init; } = "";
+    public int ByteOffset { get; init; } = -1;
     public string Offset { get; init; } = "";
     public string Meaning { get; init; } = "";
     public string Status { get; init; } = "";
     public ZoneFieldSeverity Severity { get; init; }
 }
+
+/// <summary>A contiguous range in the decompressed zone. End is exclusive.</summary>
+public sealed record ZoneByteSection(string Name, int Start, int End);
 
 public sealed class ZoneHeaderReport
 {
@@ -22,6 +26,9 @@ public sealed class ZoneHeaderReport
     public string Health { get; set; } = "";
     public ZoneFieldSeverity OverallSeverity { get; set; } = ZoneFieldSeverity.Normal;
     public List<ZoneHeaderField> Fields { get; } = [];
+    public List<ZoneByteSection> Sections { get; } = [];
+    // Keep the exact stored order alongside the decoded fields without retaining the whole zone.
+    public ReadOnlyMemory<byte> HeaderBytes { get; internal set; }
 }
 
 /// <summary>Reads XFile and XAssetList words from the decompressed zone for the editor and CLI.</summary>
@@ -81,6 +88,7 @@ public static class ZoneHeaderInspector
             return report;
         }
 
+        report.HeaderBytes = zoneData[..headerSize];
         int list = FastFileConstants.GetScriptStringCountOffset(gv, isXbox360, isPC, isWii);
         int assetCountOffset = FastFileConstants.GetAssetCountOffset(gv, isXbox360, isPC, isWii);
         uint Read(int offset) => FastFileConstants.ReadUInt32(zoneData, offset, littleEndian: isPC);
@@ -90,10 +98,18 @@ public static class ZoneHeaderInspector
         var check = wawConsole && !isXbox360 ? structure ?? WaWPs3Validator.VerifyStructure(zoneData) : null;
         report.Headline += $"   ·   {assets:N0} assets   ·   {scripts:N0} script string slots";
 
-        void Section(string title) => report.Fields.Add(new()
+        void RangeTo(string name, int endOffset)
         {
-            Name = title, DisplayName = title, Severity = ZoneFieldSeverity.Section
-        });
+            int start = report.Sections.Count == 0 ? 0 : report.Sections[^1].End;
+            if (endOffset > start)
+                report.Sections.Add(new(name, start, endOffset));
+        }
+
+        void Section(string title, int endOffset)
+        {
+            report.Fields.Add(new() { Name = title, DisplayName = title, Severity = ZoneFieldSeverity.Section });
+            RangeTo(title, endOffset);
+        }
 
         void Add(string key, string label, int offset, string value, string meaning, string status,
             ZoneFieldSeverity severity = ZoneFieldSeverity.Normal)
@@ -101,19 +117,20 @@ public static class ZoneHeaderInspector
             uint word = Read(offset);
             report.Fields.Add(new()
             {
-                Name = key, DisplayName = label, Offset = $"0x{offset:X2}", Value = value,
+                Name = key, DisplayName = label, ByteOffset = offset, Offset = $"0x{offset:X2}", Value = value,
                 Decimal = word.ToString("N0"), Hex = $"0x{word:X8}", Meaning = meaning,
                 Status = status, Severity = severity
             });
         }
 
-        Section("Zone size");
+        Section("Zone size", 8);
         uint size = Read(0);
         long end = (long)size + list;
         string meaning = check == null ? "Payload size declared by the zone header." :
             $"Starts after the {list}-byte XFile header and includes the 16-byte asset list header. End at 0x{end:X}.";
         var sizeIssue = check?.Issues.FirstOrDefault(i => i.Code is "zone-length" or "zone-size-layout" or "zone-size-legacy" or "stream-length");
         var sizeStatus = (Text: "Declared only", Severity: ZoneFieldSeverity.Normal);
+        bool padding = false;
         if (size == 0)
             sizeStatus = ("Empty payload", ZoneFieldSeverity.Critical);
         else if (size > zoneFileLength || (check != null && end > zoneFileLength))
@@ -123,7 +140,7 @@ public static class ZoneHeaderInspector
         else if (check is { AssetDataEnd: > 0 } && check.VerifiedAssets == assets)
         {
             long extra = zoneFileLength - end;
-            bool padding = extra > 0 && extra <= FastFileConstants.BlockSize && zoneFileLength == zoneData.Length &&
+            padding = extra > 0 && extra <= FastFileConstants.BlockSize && zoneFileLength == zoneData.Length &&
                 zoneData.Length % FastFileConstants.BlockSize == 0 && !zoneData.AsSpan((int)end).ContainsAnyExcept((byte)0);
             sizeStatus = (extra == 0 ? "Matches zone length" : padding ? $"Verified · {extra:N0} B of zero padding" :
                 $"Verified · {extra:N0} trailing bytes", ZoneFieldSeverity.Good);
@@ -133,7 +150,7 @@ public static class ZoneHeaderInspector
         Add("ExternalSize", "External data", 4, Bytes(external), "Space declared for external resources.",
             external == 0 ? "None declared" : "Declared only");
 
-        Section("Memory blocks");
+        Section("Memory blocks", list);
         for (int offset = 8, index = 0; offset < list; offset += 4, index++)
         {
             uint declared = Read(offset);
@@ -145,9 +162,29 @@ public static class ZoneHeaderInspector
             Add("BlockSize" + key, $"{index}  ·  {label}", offset, Bytes(declared), description, status, severity);
         }
 
-        Section("Asset list");
-        int table = 0;
-        bool located = wawConsole && WaWZoneAssetList.TryLocate(zoneData, isXbox360, out _, out table);
+        Section("Asset list", headerSize);
+        int table = 0, strings = 0;
+        bool located = wawConsole && WaWZoneAssetList.TryLocate(zoneData, isXbox360, out strings, out table);
+        if (located)
+        {
+            RangeTo("Script string pointers", strings);
+            RangeTo("Script strings", table);
+            int dataStart = table + (int)assets * ZoneAssetPool.RecordSize;
+            RangeTo("Asset table", dataStart);
+            // Memory allocations are not file ranges. Only split off the delayed streams
+            // when the walked asset end and both stream sizes agree with the XFile boundary.
+            if (check is { Header: { } header } && check.VerifiedAssets == assets &&
+                check.AssetDataEnd >= dataStart && end <= zoneData.Length &&
+                (long)check.AssetDataEnd + header.BlockSizes[2] + header.BlockSizes[3] == end &&
+                !check.Issues.Any(i => i.Code is "stream-block-allocation" or "stream-image-unknown"))
+            {
+                RangeTo("Asset data", check.AssetDataEnd);
+                RangeTo("Delayed images 2", check.AssetDataEnd + (int)header.BlockSizes[2]);
+                RangeTo("Delayed images 3", (int)end);
+                RangeTo(padding ? "Zero padding" : "Trailing bytes", zoneData.Length);
+            }
+        }
+        RangeTo("Zone data", zoneData.Length);
         bool impossible = (ulong)scripts * 4 + (ulong)assets * ZoneAssetPool.RecordSize > (ulong)(zoneData.Length - headerSize);
         Add("ScriptStringCount", "Script string slots", list, scripts.ToString("N0"),
             "Entries in the script and tag string table, including empty slots.",

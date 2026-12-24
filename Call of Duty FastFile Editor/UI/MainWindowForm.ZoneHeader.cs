@@ -8,6 +8,8 @@ public partial class MainWindowForm
 {
     private readonly Label _zoneHealth = new() { Dock = DockStyle.Fill, UseMnemonic = false };
     private readonly Button _copyHeader = new() { AutoSize = true, Text = "Copy report", Enabled = false };
+    private readonly Button _viewHeaderHex = new() { AutoSize = true, Text = "View hex…", Enabled = false };
+    private ZoneHeaderReport? _zoneHeader;
 
     private void InitializeZoneHeader()
     {
@@ -21,7 +23,7 @@ public partial class MainWindowForm
         {
             Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(6, 4, 0, 0)
         };
-        tools.Controls.AddRange([raw, _copyHeader]);
+        tools.Controls.AddRange([raw, _viewHeaderHex, _copyHeader]);
         zoneHeaderSummaryPanel.BackColor = SystemColors.Window;
         zoneHeaderSummaryLabel.Font = bold;
         zoneHeaderSummaryLabel.Dock = DockStyle.Top;
@@ -31,6 +33,12 @@ public partial class MainWindowForm
         tools.SendToBack();
         zoneHeaderSummaryPanel.SizeChanged += (_, _) => SizeZoneSummary();
         _copyHeader.Click += (_, _) => CopyZoneHeader();
+        _viewHeaderHex.Click += (_, _) => ShowHeaderHex(grid.SelectedRows.Count > 0 ? grid.SelectedRows[0].Tag as ZoneHeaderField : null);
+        grid.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && grid.Rows[e.RowIndex].Tag is ZoneHeaderField { ByteOffset: >= 0 } field)
+                ShowHeaderHex(field);
+        };
 
         grid.EnableHeadersVisualStyles = false;
         grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
@@ -144,11 +152,30 @@ public partial class MainWindowForm
         }
         grid.ClearSelection();
         grid.ResumeLayout();
+        _zoneHeader = report;
+        _viewHeaderHex.Enabled = !report.HeaderBytes.IsEmpty;
         _copyHeader.Enabled = report.Fields.Count > 0;
+    }
+
+    private void ShowHeaderHex(ZoneHeaderField? selected)
+    {
+        if (_zoneHeader == null || _zoneHeader.HeaderBytes.IsEmpty) return;
+        var zone = _openedFastFile.OpenedFastFileZone;
+        if (!zone.Data.AsSpan().StartsWith(_zoneHeader.HeaderBytes.Span) ||
+            _zoneHeader.Sections[^1].End != zone.Data.Length)
+        {
+            LoadZoneHeaderValues(zone);
+            if (_zoneHeader == null || _zoneHeader.HeaderBytes.IsEmpty) return;
+        }
+        string path = _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
+        using var viewer = new ZoneHeaderHexForm(Path.GetFileName(path), _zoneHeader, zone.Data, selected);
+        viewer.ShowDialog(this);
     }
 
     private void ClearZoneHeader()
     {
+        _zoneHeader = null;
+        _viewHeaderHex.Enabled = false;
         _copyHeader.Enabled = false;
         _zoneHealth.Text = zoneHeaderSummaryLabel.Text = "";
         zoneInfoDataGridView.Rows.Clear();

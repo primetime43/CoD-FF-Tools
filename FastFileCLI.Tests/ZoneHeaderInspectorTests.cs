@@ -25,6 +25,19 @@ public class ZoneHeaderInspectorTests
             platform == "Wii", false, data.Length);
         var words = report.Fields.Where(f => f.Severity != ZoneFieldSeverity.Section).ToList();
         Assert.Equal(Enumerable.Range(0, header / 4).Select(i => $"0x{i * 4:X2}"), words.Select(w => w.Offset));
+        Assert.Equal(data[..header], report.HeaderBytes.ToArray());
+        Assert.Equal(new ZoneByteSection("Zone size", 0, 8), report.Sections[0]);
+        Assert.Equal(new ZoneByteSection("Memory blocks", 8, header - 16), report.Sections[1]);
+        Assert.Equal(new ZoneByteSection("Asset list", header - 16, header), report.Sections[2]);
+        Assert.Equal(new ZoneByteSection("Zone data", header, data.Length), report.Sections[3]);
+        foreach (var word in words)
+        {
+            var stored = report.HeaderBytes.Span.Slice(word.ByteOffset, sizeof(uint));
+            uint decoded = pc ? BinaryPrimitives.ReadUInt32LittleEndian(stored) : BinaryPrimitives.ReadUInt32BigEndian(stored);
+            Assert.Equal($"0x{decoded:X8}", word.Hex);
+        }
+        data[header - 16] ^= 0xFF;
+        Assert.NotEqual(data[header - 16], report.HeaderBytes.Span[header - 16]);
         Assert.Equal("3", words[^4].Value);
         Assert.Equal("ScriptStringCount", words[^4].Name);
         Assert.Equal(header >= 52, words.Any(w => w.Name == "BlockSizeVertex"));
@@ -53,6 +66,31 @@ public class ZoneHeaderInspectorTests
         Assert.Contains("2 of 2", Field(report, 0x2C).Status);
         Assert.Equal("Inline", Field(report, 0x30).Value);
         Assert.Equal("0xFFFFFFFF", Field(report, 0x30).Hex);
+        Assert.Equal(new ZoneByteSection("Asset table", 52, 68), report.Sections[3]);
+        Assert.Equal(new ZoneByteSection("Asset data", 68, end), report.Sections[4]);
+        Assert.Equal(new ZoneByteSection("Trailing bytes", end, zone.Length), report.Sections[5]);
+    }
+
+    [Fact]
+    public void MappedSectionsCoverOnlyLocatedTablesWhenTheAssetWalkIsIncomplete()
+    {
+        byte[] data = new byte[76];
+        Write(data, 0, 40);
+        Write(data, 0x24, 2);
+        Write(data, 0x28, uint.MaxValue);
+        Write(data, 0x2C, 1);
+        Write(data, 0x30, uint.MaxValue);
+        Write(data, 0x38, uint.MaxValue);
+        data[60] = (byte)'a';
+        Write(data, 66, uint.MaxValue);
+        var sections = Inspect(data).Sections;
+        Assert.Equal(new ZoneByteSection("Script string pointers", 52, 60), sections[3]);
+        Assert.Equal(new ZoneByteSection("Script strings", 60, 62), sections[4]);
+        Assert.Equal(new ZoneByteSection("Asset table", 62, 70), sections[5]);
+        Assert.Equal(new ZoneByteSection("Zone data", 70, data.Length), sections[6]);
+
+        Write(data, 0x24, uint.MaxValue);
+        Assert.Equal(new ZoneByteSection("Zone data", 52, data.Length), Inspect(data).Sections[^1]);
     }
 
     [Fact]
@@ -60,6 +98,7 @@ public class ZoneHeaderInspectorTests
     {
         byte[] data = BuildZone();
         Assert.Contains("zero padding", Field(Inspect(data), 0).Status);
+        Assert.Equal("Zero padding", Inspect(data).Sections[^1].Name);
         data[^1] = 1;
         Assert.Contains("trailing bytes", Field(Inspect(data), 0).Status);
     }
@@ -112,6 +151,8 @@ public class ZoneHeaderInspectorTests
         Assert.Equal(ZoneFieldSeverity.Critical, Field(Inspect(data), 0).Severity);
         var shortHeader = Inspect(data[..51]);
         Assert.Empty(shortHeader.Fields);
+        Assert.Empty(shortHeader.Sections);
+        Assert.True(shortHeader.HeaderBytes.IsEmpty);
         Assert.Equal(ZoneFieldSeverity.Critical, shortHeader.OverallSeverity);
     }
 
@@ -121,6 +162,7 @@ public class ZoneHeaderInspectorTests
         var report = ZoneHeaderInspector.Build(new byte[64], GameVersion.Ghosts, false, false,
             false, true, 64);
         Assert.Empty(report.Fields);
+        Assert.True(report.HeaderBytes.IsEmpty);
         Assert.DoesNotContain("52-byte", report.Headline);
         Assert.Equal(ZoneFieldSeverity.Normal, report.OverallSeverity);
     }

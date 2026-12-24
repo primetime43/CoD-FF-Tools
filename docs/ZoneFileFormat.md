@@ -59,6 +59,10 @@ The **Zone Header** tab and `ffcli zoneheader` read the decompressed zone. Each 
 
 **Show raw values** switches between readable values and the exact unsigned decimal and hexadecimal words. Hover over a cell for both representations. **Copy report** includes the offsets, values, explanations and check results. The CLI JSON keeps the historical field names as keys in `name` and provides the layout-specific `label` and formatted `value`.
 
+**View hex** opens a read-only view of the full decompressed zone. Double-click any header field to start there. The viewer outlines each section in hex and ASCII. Select a section to jump to its start, or enter a hexadecimal offset. Offsets start at zero in the zone. Displayed ranges include the last byte. Selecting any header byte highlights its four-byte field. Elsewhere, selection covers a single byte. **Copy selected bytes** preserves the stored order, which differs from the decoded hexadecimal number on little-endian files.
+
+The first three outlines cover the size fields, memory block declarations and asset list header. Block allocations describe memory requirements and do not give file offsets. On WaW consoles the viewer also separates script pointers, script strings and the asset table when the table reader locates them. On WaW PS3 a complete asset walk and matching stream boundaries allow separate outlines for asset data, delayed image streams and trailing bytes. Other bytes remain grouped as **Zone data**. The viewer is unavailable for truncated headers or unsupported header layouts.
+
 On WaW PS3, the tab uses the [structural validator](#offline-fastfile-validation) during the asset read. It compares each allocation with the space required by this file. A partial read leaves unverified blocks marked as partial. Other layouts show declared sizes without assuming a single patch's memory requirements apply to every file. Header checks do not cover script compilation or external dependencies.
 
 ### WaW PS3 XFile structure (bytes 0x00–0x23)
