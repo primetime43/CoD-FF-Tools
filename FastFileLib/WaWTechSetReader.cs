@@ -61,7 +61,7 @@ public static class WaWTechSetReader
         streams?.Allocate(0, HeaderSize, 4, offset);
         int cursor = offset + HeaderSize;
         int blockCursor = blockOffset;
-        if (!TryReadString(zone, ReadWord(zone, offset), ref cursor, ref blockCursor, out var name))
+        if (!TryReadString(zone, ReadWord(zone, offset), ref cursor, ref blockCursor, streams, out var name))
             return false;
 
         var techniques = new WaWTechnique[TechniqueCount];
@@ -182,7 +182,7 @@ public static class WaWTechSetReader
                 };
             }
 
-            if (!TryReadString(zone, ReadWord(zone, start), ref cursor, ref blockCursor, out var techniqueName))
+            if (!TryReadString(zone, ReadWord(zone, start), ref cursor, ref blockCursor, streams, out var techniqueName))
                 return false;
             streams?.DefineData(techniqueBlockOffset, "technique", TechniqueSize);
             techniques[slot] = new WaWTechnique(pointer, techniqueName, flags, passes, start, cursor, techniqueBlockOffset);
@@ -222,7 +222,7 @@ public static class WaWTechSetReader
         uint? word0C = headerSize == 0x14 ? ReadWord(zone, cursor + 0x0C) : null;
         uint? word10 = headerSize == 0x14 ? ReadWord(zone, cursor + 0x10) : null;
         cursor += headerSize;
-        if (!TryReadString(zone, name, ref cursor, ref blockCursor, out var text))
+        if (!TryReadString(zone, name, ref cursor, ref blockCursor, streams, out var text))
             return false;
         if (text is { } inlineName)
             (shaderNames ??= []).Add(inlineName);
@@ -255,8 +255,9 @@ public static class WaWTechSetReader
     }
 
     private static bool TryReadString(ReadOnlySpan<byte> zone, uint pointer, ref int cursor, ref int blockCursor,
-        out WaWTechSetString? value)
+        WaWZoneStreams? streams, out WaWTechSetString? value)
     {
+        streams?.RecordString(pointer);
         value = null;
         if (pointer != Inline)
             return pointer != InlineAssetWithAlias;

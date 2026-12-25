@@ -19,6 +19,15 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
     private readonly Dictionary<int, Definition> _slots = [];
     private readonly Dictionary<(int Block, long Offset), (string Kind, long Bytes)> _direct = [];
     private readonly List<(int File, int End, int Block)> _ranges = [];
+    private readonly HashSet<uint> _sharedStrings = [];
+
+    public void RecordString(uint pointer)
+    {
+        if (pointer is > 0 and < uint.MaxValue - 1)
+            _sharedStrings.Add(pointer);
+    }
+
+    public bool IsSharedString(uint address) => _sharedStrings.Contains(address);
     public int CheckedDirectPointers { get; private set; }
     public int CheckedTableAliases { get; private set; }
     public int CheckedNestedAliases { get; private set; }

@@ -140,6 +140,9 @@ public partial class MainWindowForm
         var plan = new WaWPs3SavePlan(file.ZoneFilePath, _assetCatalog, rawFiles);
         foreach (var (offset, bytes) in _pendingWaWValues)
             plan.ExpectBytes(offset, bytes);
+        foreach (var range in _processResult!.WaWAssetRanges)
+            if (_pendingWaWValues.ContainsKey(range.StartOffset) && WaWWeaponDefinition.CanEdit(range))
+                plan.ExpectWeaponLinks(range);
 
         void ApplyPatch(int offset, byte[] bytes)
         {

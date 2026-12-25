@@ -959,6 +959,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool XString(uint pointer)
     {
+        Streams?.RecordString(pointer);
         if (pointer != Inline)
             return pointer != Insert;
         int length = _zone.Slice(_file, Math.Min(16_384, _zone.Length - _file)).IndexOf((byte)0);

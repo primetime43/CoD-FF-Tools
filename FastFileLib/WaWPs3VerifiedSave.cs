@@ -24,12 +24,15 @@ public static class WaWPs3VerifiedSave
             if (!reopened.AsSpan().SequenceEqual(data))
                 throw new InvalidDataException("The reopened zone bytes differ from the prepared edits.");
 
-            var structure = WaWPs3Validator.VerifyStructure(reopened);
+            WaWStringReferences? references = null;
+            var structure = plan?.NeedsWeaponMetadata == true
+                ? WaWPs3Validator.VerifyStructure(reopened, out references)
+                : WaWPs3Validator.VerifyStructure(reopened);
             if (structure.UsesWholeZoneBlock4)
                 throw new InvalidDataException("The saved block 4 allocation still includes the zone and rawfile headers.");
             if (structure.Issues.FirstOrDefault(issue => issue.Severity != WaWValidationSeverity.Warning) is { } failure)
                 throw new InvalidDataException(failure.Message);
-            plan?.Verify(reopened, structure);
+            plan?.Verify(reopened, structure, references);
             int count = structure.VerifiedAssets;
             if (stagedFastFile == null)
             {

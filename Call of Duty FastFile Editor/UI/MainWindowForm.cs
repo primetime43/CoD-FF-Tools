@@ -3134,9 +3134,16 @@ namespace Call_of_Duty_FastFile_Editor
             var zone = _openedFastFile.OpenedFastFileZone.Data;
             using var editor = new WaWWeaponEditorForm(zone, range, advanced, () =>
                 new WaWWeaponBrowser(range, AnimationSource(zone), _animationModelSources.ToArray(),
-                    _recentFiles.Paths.ToArray(), _waWDependencyFolders, RememberAnimationModelSource, OpenWaWMaterialInspector));
+                    _recentFiles.Paths.ToArray(), _waWDependencyFolders, RememberAnimationModelSource, OpenWaWMaterialInspector),
+                _processResult.WaWAssetRanges);
             if (editor.ShowDialog(this) != DialogResult.OK) return;
 
+            if (editor.UpdatedReferences is { } references)
+            {
+                _processResult.WaWAssetRanges = references.AssetRanges;
+                _processResult.WaWExternalReferences = WaWAssetDependencies.Read(references).ExternalReferences;
+                PopulateDependencyGraph();
+            }
             AssetRecordProcessor.ReadWaWWeapon(zone, range, weapon);
             TrackWaWWeaponEdit(weapon);
             UpdateWeaponListViewItem(item, weapon);

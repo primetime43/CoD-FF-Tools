@@ -64,6 +64,7 @@ internal ref partial struct WaWPs3AssetReader
         {
             int offset = start + i * 4;
             uint pointer = Word(header + offset);
+            RecordWeaponAlias(refs, offset, pointer);
             if (!ModelPointer(header + offset, out var model))
                 return false;
             if (refs != null && pointer != 0)
@@ -72,10 +73,26 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
+    private void RecordWeaponAlias(WaWWeaponPreviewReferences? refs, int offset, uint pointer)
+    {
+        if (refs == null || pointer is 0 or Inline) return;
+        refs.Addresses[offset] = new(pointer == Insert
+            ? WaWModelReadContext.Block4Pointer((_block + 3) & ~3) : pointer);
+    }
+
+    private void RecordWeaponString(WaWWeaponPreviewReferences? refs, int offset, uint pointer)
+    {
+        if (refs == null || pointer == 0) return;
+        refs.Addresses[offset] = pointer == Inline
+            ? new(WaWModelReadContext.Block4Pointer(_block), _file) : new(pointer);
+    }
+
     private bool WeaponText(int header, ReadOnlySpan<int> offsets, WaWWeaponPreviewReferences? refs)
     {
         foreach (int offset in offsets)
         {
+            if (offset is 0 or 0x274 or 0x278 or 0x27C or 0x638)
+                RecordWeaponString(refs, offset, Word(header + offset));
             if (!MenuText(Word(header + offset), out var text))
                 return false;
             if (refs != null && text.Pointer != 0)
@@ -97,6 +114,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool WeaponLookup(CoD5AssetTypePS3 type, uint pointer, int offset, WaWWeaponPreviewReferences? refs)
     {
+        RecordWeaponString(refs, offset, pointer);
         if (!AssetName(type, pointer, out var text, lookup: true))
             return false;
         if (refs != null && pointer != 0)
@@ -108,6 +126,7 @@ internal ref partial struct WaWPs3AssetReader
     {
         foreach (int field in fields)
         {
+            RecordWeaponAlias(refs, field, Word(header + field));
             if (!EffectPointer(header + field, out var effect))
                 return false;
             if (refs != null && Word(header + field) != 0)
@@ -133,7 +152,11 @@ internal ref partial struct WaWPs3AssetReader
         for (int i = 0; i < count; i++)
         {
             int field = start + i * 4;
-            if (!SoundAliasPointer(Word(field), field, refs))
+            uint pointer = Word(field);
+            if (refs != null && pointer != 0)
+                refs.Addresses[field - refs.Header] = new(pointer == Inline
+                    ? WaWModelReadContext.Block4Pointer((_block + 3) & ~3) : pointer);
+            if (!SoundAliasPointer(pointer, field, refs))
                 return false;
         }
         return true;

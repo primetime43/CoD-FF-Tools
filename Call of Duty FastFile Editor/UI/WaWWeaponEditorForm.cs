@@ -5,6 +5,7 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 internal sealed class WaWWeaponEditorForm : Form
 {
     private const int ValueColumn = 2;
+    private const int OriginalColumn = 3;
     private static readonly int[] Overview =
     [
         0x144, 0x148, 0x158, WaWWeaponDefinition.StartingAmmo, WaWWeaponDefinition.MaxAmmo,
@@ -17,6 +18,8 @@ internal sealed class WaWWeaponEditorForm : Form
     private readonly WaWAssetRange _range;
     private readonly Dictionary<int, string> _changes = [];
     private readonly HashSet<int> _linkedOffsets;
+    private readonly IReadOnlyDictionary<int, string[]> _linkChoices;
+    public WaWStringReferences? UpdatedReferences { get; private set; }
     private readonly ListBox _groups = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox _search = new() { Dock = DockStyle.Fill, PlaceholderText = "Search all fields, names or offsets" };
     private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left };
@@ -29,10 +32,12 @@ internal sealed class WaWWeaponEditorForm : Form
         CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, GridColor = SystemColors.ControlLight
     };
 
-    public WaWWeaponEditorForm(byte[] zone, WaWAssetRange range, bool advanced, Func<WaWWeaponBrowser> createBrowser)
+    public WaWWeaponEditorForm(byte[] zone, WaWAssetRange range, bool advanced, Func<WaWWeaponBrowser> createBrowser,
+        IReadOnlyList<WaWAssetRange> ranges)
     {
         _zone = zone;
         _range = range;
+        _linkChoices = WaWWeaponLinkEditor.Choices(zone, range, ranges);
         _linkedOffsets = range.WeaponPreview!.Links().Where(link => link.HeaderOffset.HasValue)
             .Select(link => link.HeaderOffset!.Value).ToHashSet();
         Text = $"Weapon  •  {range.Name}  •  World at War PS3";
@@ -96,7 +101,7 @@ internal sealed class WaWWeaponEditorForm : Form
             column.MinimumWidth = widths[column.Index] * 3 / 4;
         }
 
-        _groups.Items.AddRange(["Overview", "All fields", "Modified"]);
+        _groups.Items.AddRange(["Overview", "All fields", "Modified", "Reassign links"]);
         foreach (string group in WaWWeaponDefinition.Fields.Select(f => f.Group).Distinct().Order())
             _groups.Items.Add(group);
         _groups.SelectedIndex = advanced ? 1 : 0;
@@ -126,7 +131,7 @@ internal sealed class WaWWeaponEditorForm : Form
             if (_grid.CurrentRow is { Tag: WaWWeaponField field } row && !row.Cells[ValueColumn].ReadOnly)
             {
                 _grid.CancelEdit();
-                row.Cells[ValueColumn].Value = field.Format(field.ReadBits(Header));
+                row.Cells[ValueColumn].Value = row.Cells[OriginalColumn].Value;
             }
         };
         _apply.Click += (_, _) =>
@@ -134,13 +139,20 @@ internal sealed class WaWWeaponEditorForm : Form
             if (!_grid.EndEdit() || _changes.Count == 0) return;
             try
             {
-                if (WaWWeaponDefinition.Apply(_zone, _range, _changes))
+                if (_changes.Keys.Any(_linkChoices.ContainsKey))
+                {
+                    UseWaitCursor = true;
+                    UpdatedReferences = WaWWeaponLinkEditor.Apply(_zone, _range, _changes);
+                    DialogResult = DialogResult.OK;
+                }
+                else if (WaWWeaponDefinition.Apply(_zone, _range, _changes))
                     DialogResult = DialogResult.OK;
             }
             catch (InvalidDataException ex)
             {
                 MessageBox.Show(this, ex.Message, "Weapon", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+            finally { UseWaitCursor = false; }
         };
         Populate();
     }
@@ -160,6 +172,7 @@ internal sealed class WaWWeaponEditorForm : Form
                 0 => Overview.Select(WaWWeaponDefinition.Field),
                 1 => fields,
                 2 => fields.Where(f => _changes.ContainsKey(f.Offset)),
+                3 => fields.Where(f => _linkedOffsets.Contains(f.Offset)),
                 _ => fields.Where(f => f.Group == _groups.Text)
             };
         string? readOnlyReason = WaWWeaponDefinition.CanEdit(_range) ? null : "External weapon reference";
@@ -169,12 +182,15 @@ internal sealed class WaWWeaponEditorForm : Form
             int bits = field.ReadBits(Header);
             string original = field.Format(bits);
             string offset = $"+0x{field.Offset:X3}";
+            bool linked = _linkedOffsets.Contains(field.Offset);
             var name = _range.WeaponPreview!.FieldNames.GetValueOrDefault(field.Offset);
-            if (query.Length != 0 && !$"{field.Group} {field.Name} {offset} {name} {original}"
+            if (linked) name = name?.TrimStart(',');
+            if (query.Length != 0 && !$"{field.Group} {field.Name} {offset} {name} {original} {_changes.GetValueOrDefault(field.Offset)}"
                     .Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
 
             bool known = field.Options == null || (uint)bits < field.Options.Count;
-            bool editable = field.Editable && known && readOnlyReason == null;
+            var targets = _linkChoices.GetValueOrDefault(field.Offset);
+            bool editable = (field.Editable && known || targets != null) && readOnlyReason == null;
             string format = field.Kind switch
             {
                 WaWWeaponKind.Milliseconds => "ms",
@@ -184,7 +200,14 @@ internal sealed class WaWWeaponEditorForm : Form
             };
             var row = new DataGridViewRow();
             row.CreateCells(_grid);
-            if (editable && field.Options != null)
+            if (editable && targets != null)
+            {
+                var choice = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DropDownWidth = 490, MaxDropDownItems = 18 };
+                choice.Items.Add(name!);
+                choice.Items.AddRange(targets);
+                row.Cells[ValueColumn] = choice;
+            }
+            else if (editable && field.Options != null)
             {
                 var choice = new DataGridViewComboBoxCell { DisplayStyleForCurrentCellOnly = true, FlatStyle = FlatStyle.Flat };
                 foreach (string option in field.Options) choice.Items.Add(option);
@@ -192,16 +215,20 @@ internal sealed class WaWWeaponEditorForm : Form
             }
             string value = _changes.GetValueOrDefault(field.Offset) ?? name ?? original;
             string raw = field.Size == 2 ? $"0x{bits:X4}" : $"0x{bits:X8}";
-            row.SetValues(field.Group, field.Name, value, editable ? original : raw, format, offset);
+            row.SetValues(field.Group, field.Name, value, linked ? name : editable ? original : raw, format, offset);
             row.Tag = field;
             var cell = row.Cells[ValueColumn];
             cell.ReadOnly = !editable;
             cell.ToolTipText = $"Zone 0x{_range.StartOffset + field.Offset:X}  •  {field.Size} bytes  •  " +
                 (editable ? "Edit this value" : readOnlyReason ?? $"Read-only  •  {original}");
-            if (_linkedOffsets.Contains(field.Offset))
+            if (linked)
             {
-                cell.Style.ForeColor = SystemColors.HotTrack;
-                cell.ToolTipText += "  •  Double-click to preview this link";
+                string reason = readOnlyReason ?? (targets != null ? "Choose a replacement from this zone" :
+                    bits is -1 or -2 ? "Inline data is shared, embedded or has no equal-length replacement" :
+                    "No compatible target available at this slot");
+                cell.Style.ForeColor = editable ? SystemColors.HotTrack : SystemColors.GrayText;
+                cell.ToolTipText = $"{name}  •  {original}  •  {reason}. Double-click to preview the current link.";
+                row.Cells[OriginalColumn].ToolTipText = $"{name}  •  {raw}";
             }
             else if (!editable) cell.Style.ForeColor = SystemColors.GrayText;
             if (_changes.ContainsKey(field.Offset)) cell.Style.BackColor = Color.LightGoldenrodYellow;
@@ -216,10 +243,14 @@ internal sealed class WaWWeaponEditorForm : Form
     {
         if (e.ColumnIndex != ValueColumn || e.RowIndex < 0) return;
         var row = _grid.Rows[e.RowIndex];
-        if (row.Tag is not WaWWeaponField field || !field.Editable) return;
+        if (row.Tag is not WaWWeaponField field) return;
         var cell = row.Cells[ValueColumn];
         var value = cell.Value?.ToString() ?? "";
-        if (!field.TryEncode(value, out int bits))
+        bool unchanged;
+        if (_linkChoices.ContainsKey(field.Offset))
+            unchanged = value == row.Cells[OriginalColumn].Value?.ToString();
+        else if (!field.Editable) return;
+        else if (!field.TryEncode(value, out int bits))
         {
             cell.Value = _changes.GetValueOrDefault(field.Offset) ?? field.Format(field.ReadBits(Header));
             string expected = field.Kind switch
@@ -231,7 +262,8 @@ internal sealed class WaWWeaponEditorForm : Form
             MessageBox.Show(this, $"Enter {expected} for {field.Name}. The previous value was kept.", "Invalid value");
             return;
         }
-        if (bits == field.ReadBits(Header)) _changes.Remove(field.Offset);
+        else unchanged = bits == field.ReadBits(Header);
+        if (unchanged) _changes.Remove(field.Offset);
         else _changes[field.Offset] = value;
         cell.Style.BackColor = _changes.ContainsKey(field.Offset) ? Color.LightGoldenrodYellow : Color.Empty;
         UpdateStatus();
@@ -241,6 +273,8 @@ internal sealed class WaWWeaponEditorForm : Form
     {
         _apply.Enabled = _changes.Count > 0;
         string scope = string.IsNullOrWhiteSpace(_search.Text) ? "" : "Search across all groups   •   ";
-        _status.Text = $"{scope}{_grid.Rows.Count} fields   •   {_changes.Count} modified   •   Gray values are read-only. Use File > Save after applying.";
+        _status.Text = _groups.SelectedIndex == 3 && _search.TextLength == 0
+            ? $"{_linkChoices.Count} editable links   •   {_changes.Count} modified   •   Preview shows current links until you apply."
+            : $"{scope}{_grid.Rows.Count} fields   •   {_changes.Count} modified   •   Gray values are read-only. Use File > Save after applying.";
     }
 }

@@ -366,6 +366,8 @@ public sealed class WaWStringReferences
                     break;
                 uint text = ReadWord(zone, fileCursor);
                 uint key = ReadWord(zone, fileCursor + 4);
+                streams?.RecordString(text);
+                streams?.RecordString(key);
                 fileCursor += 8;
                 int textStart = fileCursor;
                 int keyStart = text == InlinePointer ? ReadStringEnd(zone, textStart) : textStart;
@@ -397,6 +399,7 @@ public sealed class WaWStringReferences
                     (isXbox360 && namePointer != InlinePointer))
                     break;
                 int nameStart = start + 12;
+                streams?.RecordString(namePointer);
                 int end = dataOffset + length + 1;
                 if (end - nameStart > blockSize - blockCursor)
                     break;
@@ -426,6 +429,7 @@ public sealed class WaWStringReferences
                 assetName = table.Name;
                 foreach (var cell in table.Cells)
                 {
+                    streams?.RecordString(cell.Pointer);
                     if (cell.Pointer == InlinePointer && cell.StringOffset is int offset)
                         strings.Add(stringBlockOffset + offset - table.StringDataOffset, (offset, cell.Value!.Length));
                 }
@@ -728,6 +732,10 @@ public sealed class WaWStringReferences
                             Slots(12, 16), Slots(900, 16))
                         {
                             FieldNames = names,
+                            // Only a complete stream walk can identify later users of an inline name.
+                            Addresses = weapon.Addresses.ToDictionary(p => p.Key, p =>
+                                streams == null || streams.IsSharedString(p.Value.Pointer)
+                                    ? p.Value with { InlineText = -1 } : p.Value),
                             Materials = materials,
                             Accuracy = WaWWeaponAccuracyCurve.Read(zone, weapon, names),
                             FlameTables = flames,

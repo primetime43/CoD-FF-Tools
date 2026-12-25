@@ -9,6 +9,17 @@ public sealed class WaWPs3SavePlan
     private readonly byte[] _expected;
     private readonly ZoneAssetCatalog _original;
     private readonly IReadOnlyDictionary<int, byte[]> _rawFiles;
+    private readonly Dictionary<int, Dictionary<int, string>> _weaponLinks = [];
+
+    public void ExpectWeaponLinks(WaWAssetRange weapon)
+    {
+        if (!WaWWeaponDefinition.CanEdit(weapon))
+            throw new InvalidDataException("Expected a local PS3 weapon definition.");
+        _weaponLinks[weapon.PoolOffset] = weapon.WeaponPreview!.Links()
+            .Where(link => link.HeaderOffset.HasValue).ToDictionary(link => link.HeaderOffset!.Value, link => link.Name);
+    }
+
+    internal bool NeedsWeaponMetadata => _weaponLinks.Count != 0;
 
     public WaWPs3SavePlan(string originalZonePath, ZoneAssetCatalog original, IReadOnlyDictionary<int, byte[]> rawFiles)
     {
@@ -40,8 +51,10 @@ public sealed class WaWPs3SavePlan
         bytes.CopyTo(_expected.AsSpan(offset));
     }
 
-    internal void Verify(byte[] saved, WaWZoneValidation structure)
+    internal void Verify(byte[] saved, WaWZoneValidation structure, WaWStringReferences? references = null)
     {
+        foreach (var (pool, links) in _weaponLinks)
+            WaWWeaponLinkEditor.CheckLinks(references ?? throw new InvalidDataException("Missing weapon metadata."), pool, links);
         var entries = structure.Catalog.Entries;
         if (entries.Count != _original.Entries.Count || _expected.Length < FastFileConstants.ZoneHeaderSize_PS3)
             throw new InvalidDataException("The original zone header or asset count changed.");

@@ -57,6 +57,11 @@ public sealed class WaWAssetDependencies
                         ReadNamedAsset(name.Type, value);
                 }
             }
+            // Packed weapon slots can reuse a name or wrapper loaded by a different asset.
+            // Keep the actual consumer in the graph when a link is reassigned.
+            if (collectReferences && asset.WeaponPreview is { } weapon)
+                foreach (var link in weapon.Links())
+                    Reference(link.Type, link.Name);
             if (asset.PrimaryLights is { } lights)
                 foreach (var light in lights)
                     Reference(CoD5AssetTypePS3.lightdef, light.DefinitionName);

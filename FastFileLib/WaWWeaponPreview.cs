@@ -12,6 +12,7 @@ public sealed record WaWWeaponPreview(IReadOnlyList<string> Animations, string? 
     public IReadOnlyList<(string Name, WaWModel Model)> EmbeddedModels { get; init; } = [];
     /// <summary>Names by header-relative byte offset, preserving sparse slots and repeated bindings.</summary>
     public IReadOnlyDictionary<int, string> FieldNames { get; init; } = new Dictionary<int, string>();
+    internal IReadOnlyDictionary<int, WaWWeaponAddress> Addresses { get; init; } = new Dictionary<int, WaWWeaponAddress>();
     public IReadOnlyList<WaWWeaponAccuracyCurve> Accuracy { get; init; } = [];
     public IReadOnlyList<WaWFlameTable> FlameTables { get; init; } = [];
     public IReadOnlyDictionary<int, string> BounceSounds { get; init; } = new Dictionary<int, string>();
@@ -53,9 +54,13 @@ public sealed record WaWWeaponPreview(IReadOnlyList<string> Animations, string? 
     }
 }
 
+// Pointer is the address another slot can reuse. Only private XStrings can be rewritten in place.
+internal readonly record struct WaWWeaponAddress(uint Pointer, int InlineText = -1);
+
 internal sealed class WaWWeaponPreviewReferences(int header)
 {
     public int Header { get; } = header;
+    public Dictionary<int, WaWWeaponAddress> Addresses { get; } = [];
     public Dictionary<int, WaWMenuText> Strings { get; } = [];
     public Dictionary<int, (uint Pointer, WaWModel? Model)> Models { get; } = [];
     public Dictionary<int, WaWModelMaterial> Materials { get; } = [];
