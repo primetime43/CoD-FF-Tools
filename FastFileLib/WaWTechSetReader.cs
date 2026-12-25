@@ -257,7 +257,7 @@ public static class WaWTechSetReader
     private static bool TryReadString(ReadOnlySpan<byte> zone, uint pointer, ref int cursor, ref int blockCursor,
         WaWZoneStreams? streams, out WaWTechSetString? value)
     {
-        streams?.RecordString(pointer);
+        streams?.RecordReference(pointer);
         value = null;
         if (pointer != Inline)
             return pointer != InlineAssetWithAlias;

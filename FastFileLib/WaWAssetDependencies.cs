@@ -21,6 +21,9 @@ public sealed class WaWAssetDependencies
     public IReadOnlyList<WaWAssetDependency> ExternalReferences { get; private set; } = [];
 
     public bool Defines(WaWAssetKey key) => _definitions.Contains(key);
+    internal IEnumerable<WaWAssetKey> Definitions => _definitions;
+    internal bool ReferencesExternal(int sourceOffset, WaWAssetKey key) =>
+        ExternalReferences.Any(d => d.SourceOffset == sourceOffset && KeyComparer.Equals(d.Target, key));
 
     public static WaWAssetDependencies Read(WaWStringReferences zone, bool collectReferences = true)
     {

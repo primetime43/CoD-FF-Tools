@@ -19,15 +19,15 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
     private readonly Dictionary<int, Definition> _slots = [];
     private readonly Dictionary<(int Block, long Offset), (string Kind, long Bytes)> _direct = [];
     private readonly List<(int File, int End, int Block)> _ranges = [];
-    private readonly HashSet<uint> _sharedStrings = [];
+    private readonly HashSet<uint> _sharedAddresses = [];
 
-    public void RecordString(uint pointer)
+    public void RecordReference(uint pointer)
     {
         if (pointer is > 0 and < uint.MaxValue - 1)
-            _sharedStrings.Add(pointer);
+            _sharedAddresses.Add(pointer);
     }
 
-    public bool IsSharedString(uint address) => _sharedStrings.Contains(address);
+    public bool IsShared(uint address) => _sharedAddresses.Contains(address);
     public int CheckedDirectPointers { get; private set; }
     public int CheckedTableAliases { get; private set; }
     public int CheckedNestedAliases { get; private set; }
@@ -87,6 +87,7 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
             return new AliasWrite(this, new(kind, file, size), slot, insertion);
         }
 
+        RecordReference(pointer);
         if (!CheckRange(pointer, field, cursor, 4, 4)) return null;
         int target = (int)((pointer - 1) & 0x1FFFFFFF);
         if (!_slots.TryGetValue(target, out var definition))

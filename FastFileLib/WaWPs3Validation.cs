@@ -138,12 +138,7 @@ public static class WaWPs3Validator
                     continue;
                 }
 
-                var providerStructure = Inspect(providerZone, true, out var providerRanges);
-                var providerIssues = providerStructure.Issues.ToList();
-                if (providerRanges != null)
-                    CheckStringPointers(providerZone, providerRanges, providerStructure, providerIssues);
-                var failure = providerIssues.Where(issue => issue.Severity != WaWValidationSeverity.Warning)
-                    .MaxBy(issue => issue.Severity);
+                var failure = CheckProvider(providerZone, out var providerRanges);
                 providerResults.Add(new(provider, failure == null, failure?.Message));
                 if (failure != null)
                     issues.Add(new WaWValidationIssue("provider-structure", WaWValidationSeverity.Incomplete,
@@ -190,6 +185,24 @@ public static class WaWPs3Validator
     }
 
     private static bool IsZone(string path) => Path.GetExtension(path).Equals(".zone", StringComparison.OrdinalIgnoreCase);
+
+    internal static (byte[] Zone, WaWStringReferences References) ReadProvider(string path)
+    {
+        var (zone, error, _) = ReadInput(path);
+        if (zone == null) throw new InvalidDataException($"{path}: {error}");
+        var failure = CheckProvider(zone, out var ranges);
+        if (failure != null || ranges == null)
+            throw new InvalidDataException($"{path}: {failure?.Message ?? "Missing PS3 asset metadata."}");
+        return (zone, ranges);
+    }
+
+    private static WaWValidationIssue? CheckProvider(byte[] zone, out WaWStringReferences? ranges)
+    {
+        var structure = Inspect(zone, true, out ranges);
+        var issues = structure.Issues.ToList();
+        if (ranges != null) CheckStringPointers(zone, ranges, structure, issues);
+        return issues.Where(issue => issue.Severity != WaWValidationSeverity.Warning).MaxBy(issue => issue.Severity);
+    }
 
     private static (byte[]? Zone, string? Error, int? Blocks) ReadInput(string path)
     {

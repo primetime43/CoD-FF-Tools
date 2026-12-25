@@ -47,6 +47,114 @@ public class WaWWeaponLinkEditorTests
         return zone;
     }
 
+    private static byte[] Companion()
+    {
+        var prefix = new byte[0x54];
+        Word(prefix, 8, 0x10B0);
+        Word(prefix, 0x18, 58);
+        Word(prefix, 0x2C, 4);
+        Word(prefix, 0x30, Inline);
+        uint[] types = [0x1A, 4, 0xB, 0xB];
+        for (int i = 0; i < types.Length; i++)
+        {
+            Word(prefix, 0x34 + 8 * i, types[i]);
+            Word(prefix, 0x38 + 8 * i, Inline);
+        }
+        var weapon = new byte[WaWWeaponDefinition.HeaderSize];
+        foreach (int offset in new[] { 0, 0xC, 0x54, 0x17C }) Word(weapon, offset, Inline);
+        Word(weapon, 0x154, 3);
+        var model = new byte[0xD4];
+        var fx = new byte[0x24];
+        var animation = new byte[0x5C];
+        var sound = new byte[0xC];
+        foreach (var header in new[] { model, fx, animation, sound }) Word(header, 0, Inline);
+        byte[] zone = [.. prefix, .. weapon, .. "new\0"u8, .. model, .. "m3\0ccc\0"u8, .. fx, .. "f3\0"u8,
+            .. animation, .. "ccc\0"u8, .. sound, .. "s03\0"u8, .. sound, .. ",s4\0"u8];
+        Word(zone, 0, (uint)zone.Length - 0x24);
+        return zone;
+    }
+
+    [Fact]
+    public void CompanionChangesOnlyPrivateNamesAndSurvivesVerifiedSave()
+    {
+        using var dir = new TempDir();
+        var zone = Zone();
+        var original = zone.ToArray();
+        var weapon = Read(zone)[0];
+        string path = dir.Write("companion.zone", Companion());
+        var source = WaWWeaponProvider.Load(path);
+        var choices = source.Choices(zone, weapon);
+        Assert.Equal(new[] { 0x10, 0x58, 0x180, 0x188, 0x638 }, choices.Keys.Order());
+        var edits = choices.ToDictionary(p => p.Key, p => Assert.Single(p.Value));
+        Assert.Equal("m3", edits[0x10]);
+        Assert.Equal("ccc", edits[0x58]);
+        Assert.Equal("f3", edits[0x180]);
+        Assert.Equal("s03", edits[0x188]);
+        Assert.Equal("new", edits[0x638]);
+        var updated = WaWWeaponLinkEditor.Apply(zone, weapon, edits, edits.Keys.ToDictionary(k => k, _ => source));
+        var after = updated.AssetRanges[0];
+        Assert.Equal(weapon.EndOffset, after.EndOffset);
+        Assert.Equal(original[..(weapon.StartOffset + WaWWeaponDefinition.HeaderSize)],
+            zone[..(weapon.StartOffset + WaWWeaponDefinition.HeaderSize)]);
+        Assert.Equal(original[weapon.EndOffset..], zone[weapon.EndOffset..]);
+        Assert.True(zone.AsSpan().IndexOf(",m3\0"u8) >= 0);
+        Assert.True(zone.AsSpan().IndexOf(",f3\0"u8) >= 0);
+        var plan = new WaWPs3SavePlan(dir.Write("input.zone", original),
+            WaWPs3Validator.VerifyStructure(original).Catalog, new Dictionary<int, byte[]>());
+        plan.ExpectBytes(after.StartOffset, zone[after.StartOffset..after.EndOffset]);
+        plan.ExpectWeaponLinks(after);
+        foreach (int field in edits.Keys) plan.ExpectWeaponProvider(after.PoolOffset, field, path);
+        string output = Path.Combine(dir.Path, "output.zone");
+        string ff = Path.Combine(dir.Path, "output.ff");
+        Assert.Equal(2, WaWPs3VerifiedSave.Save(zone, output, ff, plan));
+        Assert.Equal(zone, File.ReadAllBytes(output));
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(zone, path, null, plan));
+        Assert.Equal(Companion(), File.ReadAllBytes(path));
+        File.WriteAllBytes(path, original);
+        File.WriteAllBytes(ff, [1, 2, 3]);
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(zone, output, ff, plan));
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(ff));
+        File.Delete(path);
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(zone, output, ff, plan));
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(ff));
+    }
+
+    [Theory]
+    [InlineData(0x10, 32)]
+    [InlineData(0x180, 56)]
+    [InlineData(0x188, 72)]
+    public void PackedUserOfNestedNameLocksItsOwner(int field, int nameBlock)
+    {
+        using var dir = new TempDir();
+        var provider = WaWWeaponProvider.Load(dir.Write("companion.zone", Companion()));
+        var zone = Zone();
+        var weapons = Read(zone);
+        Assert.Contains(field, provider.Choices(zone, weapons[0]).Keys);
+        // Reuse just the name as the second weapon's mode string.
+        Word(zone, weapons[1].StartOffset + 0xDC, Packed(nameBlock));
+        Assert.DoesNotContain(field, provider.Choices(zone, weapons[0]).Keys);
+    }
+
+    [Theory]
+    [InlineData(0x54, "ccc")]
+    [InlineData(0x184, "s03")]
+    [InlineData(0x17C, "f3")]
+    [InlineData(0xC, "m3")]
+    [InlineData(0x188, "ccc")]
+    [InlineData(0x188, "s4")]
+    [InlineData(0x58, "longer")]
+    public void InvalidCompanionLinkRollsBackScalar(int field, string name)
+    {
+        using var dir = new TempDir();
+        var source = WaWWeaponProvider.Load(dir.Write("companion.zone", Companion()));
+        var zone = Zone();
+        var original = zone.ToArray();
+        Assert.Throws<InvalidDataException>(() => WaWWeaponLinkEditor.Apply(zone, Read(zone)[0],
+            new Dictionary<int, string> { [field] = name, [0x420] = "42" },
+            new Dictionary<int, WaWWeaponProvider> { [field] = source }));
+        Assert.Equal(original, zone);
+    }
+
     private static IReadOnlyList<WaWAssetRange> Read(byte[] zone)
     {
         var result = WaWPs3Validator.VerifyStructure(zone, out var references);

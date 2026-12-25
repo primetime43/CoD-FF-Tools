@@ -19,7 +19,34 @@ public sealed class WaWPs3SavePlan
             .Where(link => link.HeaderOffset.HasValue).ToDictionary(link => link.HeaderOffset!.Value, link => link.Name);
     }
 
-    internal bool NeedsWeaponMetadata => _weaponLinks.Count != 0;
+    private readonly Dictionary<(int Pool, int Field), string> _providers = [];
+
+    public void ExpectWeaponProvider(int pool, int field, string path) =>
+        _providers[(pool, field)] = Path.GetFullPath(path);
+
+    internal bool NeedsWeaponMetadata => _weaponLinks.Count != 0 || _providers.Count != 0;
+
+    internal void VerifyProviders(WaWStringReferences? references, string zonePath, string? fastFilePath)
+    {
+        if (_providers.Count == 0) return;
+        if (references == null) throw new InvalidDataException("Missing weapon metadata.");
+        var dependencies = WaWAssetDependencies.Read(references);
+        foreach (var group in _providers.GroupBy(p => p.Value, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Key.Equals(Path.GetFullPath(zonePath), StringComparison.OrdinalIgnoreCase) ||
+                fastFilePath != null && group.Key.Equals(Path.GetFullPath(fastFilePath), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Choose a different destination. A weapon depends on this companion file.");
+            var provider = WaWWeaponProvider.Load(group.Key);
+            foreach (var ((pool, field), _) in group)
+            {
+                var weapon = references.AssetRanges.FirstOrDefault(r => r.PoolOffset == pool);
+                var link = weapon.WeaponPreview?.Links().FirstOrDefault(l => l.HeaderOffset == field);
+                if (link == null || !provider.Supplies(link) ||
+                    !dependencies.ReferencesExternal(weapon.StartOffset, new(link.Type, link.Name)))
+                    throw new InvalidDataException($"Could not verify '{link?.Name}' at pool 0x{pool:X}, field +0x{field:X} against {group.Key}.");
+            }
+        }
+    }
 
     public WaWPs3SavePlan(string originalZonePath, ZoneAssetCatalog original, IReadOnlyDictionary<int, byte[]> rawFiles)
     {

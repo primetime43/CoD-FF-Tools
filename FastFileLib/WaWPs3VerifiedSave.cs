@@ -33,6 +33,7 @@ public static class WaWPs3VerifiedSave
             if (structure.Issues.FirstOrDefault(issue => issue.Severity != WaWValidationSeverity.Warning) is { } failure)
                 throw new InvalidDataException(failure.Message);
             plan?.Verify(reopened, structure, references);
+            plan?.VerifyProviders(references, zonePath, fastFilePath);
             int count = structure.VerifiedAssets;
             if (stagedFastFile == null)
             {

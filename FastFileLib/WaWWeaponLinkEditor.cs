@@ -4,14 +4,14 @@ using TypeId = FastFileLib.GameDefinitions.CoD5AssetTypePS3;
 
 namespace FastFileLib;
 
-/// <summary>Same-zone changes to populated PS3 WeaponDef links. Never moves an allocation.</summary>
+/// <summary>Changes to populated PS3 WeaponDef links. Never moves an allocation.</summary>
 public static class WaWWeaponLinkEditor
 {
     private readonly record struct Target(string Name, uint Address, int Header, int Offset);
 
     // Match model roles and mounted stances. Animation, sound and FX slots each have
     // their own representation, even when the names happen to be identical.
-    private static int Role(TypeId type, int offset) => type switch
+    internal static int Role(TypeId type, int offset) => type switch
     {
         TypeId.xmodel when offset < 0x4C => 0xC,
         TypeId.xmodel when offset is >= 0x384 and < 0x3C4 => 0x384,
@@ -44,7 +44,7 @@ public static class WaWWeaponLinkEditor
 
             void Add(TypeId type, int role, int offset, string name)
             {
-                if (!preview.Addresses.TryGetValue(offset, out var address) ||
+                if (!preview.Addresses.TryGetValue(offset, out var address) || address.Pointer == 0 ||
                     type == TypeId.weapon && preview.FieldNames.GetValueOrDefault(offset) != name) return;
                 if (!groups.TryGetValue((type, role), out var list))
                     groups[(type, role)] = list = [];
@@ -60,7 +60,7 @@ public static class WaWWeaponLinkEditor
                 !groups.TryGetValue((link.Type, Role(link.Type, offset)), out var targets)) continue;
             uint word = BinaryPrimitives.ReadUInt32BigEndian(header[offset..]);
             bool inline = word == uint.MaxValue;
-            if (inline && (storage.InlineText < 0 || weapon.WeaponPreview.FieldNames[offset] != link.Name))
+            if (inline && (storage.NestedName != 0 || storage.InlineText < 0 || weapon.WeaponPreview.FieldNames[offset] != link.Name))
                 continue;
             if (!inline && (word == 0 || word != storage.Pointer)) continue;
 
@@ -83,7 +83,8 @@ public static class WaWWeaponLinkEditor
     }
 
     /// <summary>Validate a mixed batch against the actual zone before publishing any bytes.</summary>
-    public static WaWStringReferences Apply(byte[] zone, WaWAssetRange weapon, IReadOnlyDictionary<int, string> changes)
+    public static WaWStringReferences Apply(byte[] zone, WaWAssetRange weapon, IReadOnlyDictionary<int, string> changes,
+        IReadOnlyDictionary<int, WaWWeaponProvider>? providers = null)
     {
         if (!WaWWeaponDefinition.CanEdit(weapon))
             throw new InvalidDataException("Select a local PS3 weapon definition to reassign links.");
@@ -99,18 +100,39 @@ public static class WaWWeaponLinkEditor
         var staged = (byte[])zone.Clone();
         var scalars = new Dictionary<int, string>();
         var expected = new Dictionary<int, string>();
+        var external = new Dictionary<int, WaWAssetKey>();
+        if (providers is { Count: > 0 })
+        {
+            var local = WaWAssetDependencies.Read(before, collectReferences: false);
+            foreach (var (offset, provider) in providers)
+            {
+                var link = current.WeaponPreview!.Links().FirstOrDefault(l => l.HeaderOffset == offset);
+                if (link == null || !changes.TryGetValue(offset, out var name) ||
+                    !provider.Candidates(current, link, local).Contains(name, StringComparer.Ordinal))
+                    throw new InvalidDataException($"Invalid companion target for weapon field +0x{offset:X}.");
+                external.Add(offset, new(link.Type, name));
+            }
+        }
         foreach (var (offset, name) in changes)
         {
-            if (!options.TryGetValue(offset, out var choices))
+            uint address = 0;
+            if (!external.ContainsKey(offset))
             {
-                scalars.Add(offset, name);
-                continue;
+                if (!options.TryGetValue(offset, out var choices))
+                {
+                    scalars.Add(offset, name);
+                    continue;
+                }
+                if (!choices.TryGetValue(name, out address))
+                    throw new InvalidDataException($"No compatible target '{name}' for {WaWWeaponDefinition.Field(offset).Name}.");
             }
-            if (!choices.TryGetValue(name, out uint address))
-                throw new InvalidDataException($"No compatible target '{name}' for {WaWWeaponDefinition.Field(offset).Name}.");
             var storage = current.WeaponPreview!.Addresses[offset];
             if (storage.InlineText >= 0)
+            {
+                if (staged.AsSpan(storage.InlineText).IndexOf((byte)0) != name.Length)
+                    throw new InvalidDataException($"The replacement must fit the name at +0x{offset:X} exactly.");
                 Encoding.Latin1.GetBytes(name, staged.AsSpan(storage.InlineText, name.Length));
+            }
             else
                 BinaryPrimitives.WriteUInt32BigEndian(staged.AsSpan(current.StartOffset + offset), address);
             expected.Add(offset, name);
@@ -118,6 +140,13 @@ public static class WaWWeaponLinkEditor
         WaWWeaponDefinition.Apply(staged, current, scalars);
         var after = ReadVerified(staged);
         CheckLinks(after, current.PoolOffset, expected);
+        if (external.Count > 0)
+        {
+            var dependencies = WaWAssetDependencies.Read(after);
+            foreach (var key in external.Values)
+                if (!dependencies.ReferencesExternal(current.StartOffset, key))
+                    throw new InvalidDataException($"The edited weapon did not reference external {key.Type} '{key.Name}'.");
+        }
         if (before.AssetRanges.Count != after.AssetRanges.Count)
             throw new InvalidDataException("Reassignment changed the number of assets.");
         for (int i = 0; i < before.AssetRanges.Count; i++)
@@ -135,7 +164,7 @@ public static class WaWWeaponLinkEditor
         return after;
     }
 
-    private static WaWStringReferences ReadVerified(byte[] zone)
+    internal static WaWStringReferences ReadVerified(byte[] zone)
     {
         var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
         if (structure.Issues.FirstOrDefault(i => i.Severity != WaWValidationSeverity.Warning) is { } issue)

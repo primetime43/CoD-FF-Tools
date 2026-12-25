@@ -12,6 +12,7 @@ public partial class MainWindowForm
     private readonly Dictionary<RawFileNode, int> _pendingWaWRawSizes = [];
 
     private readonly Dictionary<int, byte[]> _pendingWaWValues = [];
+    private readonly Dictionary<(int Pool, int Field), string> _pendingWaWProviders = [];
 
     private void TrackWaWWeaponEdit(WeaponAsset weapon)
     {
@@ -143,6 +144,8 @@ public partial class MainWindowForm
         foreach (var range in _processResult!.WaWAssetRanges)
             if (_pendingWaWValues.ContainsKey(range.StartOffset) && WaWWeaponDefinition.CanEdit(range))
                 plan.ExpectWeaponLinks(range);
+        foreach (var ((pool, field), path) in _pendingWaWProviders)
+            plan.ExpectWeaponProvider(pool, field, path);
 
         void ApplyPatch(int offset, byte[] bytes)
         {
@@ -200,6 +203,7 @@ public partial class MainWindowForm
             _openedFastFile = new FastFile(target!, zonePath);
         ClearPendingMapEdits();
         _pendingWaWValues.Clear();
+        _pendingWaWProviders.Clear();
         _pendingWaWLocalize.Clear();
         _pendingWaWRawSizes.Clear();
         _hasUnsavedChanges = false;

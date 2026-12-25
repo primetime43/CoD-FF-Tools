@@ -64,20 +64,33 @@ internal ref partial struct WaWPs3AssetReader
         {
             int offset = start + i * 4;
             uint pointer = Word(header + offset);
-            RecordWeaponAlias(refs, offset, pointer);
+            int startFile = _file, block = _block;
             if (!ModelPointer(header + offset, out var model))
                 return false;
+            RecordWeaponAlias(refs, offset, pointer, startFile, block, 0xD4);
             if (refs != null && pointer != 0)
                 refs.Models[offset] = (pointer, model);
         }
         return true;
     }
 
-    private void RecordWeaponAlias(WaWWeaponPreviewReferences? refs, int offset, uint pointer)
+    private void RecordWeaponAlias(WaWWeaponPreviewReferences? refs, int offset, uint pointer,
+        int file, int block, int headerSize)
     {
-        if (refs == null || pointer is 0 or Inline) return;
-        refs.Addresses[offset] = new(pointer == Insert
-            ? WaWModelReadContext.Block4Pointer((_block + 3) & ~3) : pointer);
+        if (refs == null || pointer == 0) return;
+        uint address = pointer switch
+        {
+            Insert => WaWModelReadContext.Block4Pointer((block + 3) & ~3),
+            Inline => 0, // No insertion slot for another field to reuse.
+            _ => pointer
+        };
+        refs.Addresses[offset] = new(address);
+        // Only a named reference with no serialized children owns a replaceable name.
+        if (pointer < Insert || Word(file) != Inline) return;
+        var name = _strings[^1];
+        if (name.FileOffset == file + headerSize && name.FileOffset + name.Length + 1 == _file &&
+            name.Length > 1 && _zone[name.FileOffset] == ',' && _zone[name.FileOffset + 1] != ',')
+            refs.Addresses[offset] = new(address, name.FileOffset + 1, WaWModelReadContext.Block4Pointer(name.BlockOffset));
     }
 
     private void RecordWeaponString(WaWWeaponPreviewReferences? refs, int offset, uint pointer)
@@ -126,9 +139,10 @@ internal ref partial struct WaWPs3AssetReader
     {
         foreach (int field in fields)
         {
-            RecordWeaponAlias(refs, field, Word(header + field));
+            int startFile = _file, block = _block;
             if (!EffectPointer(header + field, out var effect))
                 return false;
+            RecordWeaponAlias(refs, field, Word(header + field), startFile, block, 0x24);
             if (refs != null && Word(header + field) != 0)
                 refs.Effects[field] = effect;
         }
@@ -165,6 +179,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool SoundAliasPointer(uint pointer, int field = 0, WaWWeaponPreviewReferences? refs = null)
     {
         // A packed wrapper points to a previously allocated pointer slot, not to its string.
+        Streams?.RecordReference(pointer);
         WaWMenuText text;
         if (pointer == Inline)
         {
@@ -174,6 +189,8 @@ internal ref partial struct WaWPs3AssetReader
                 !AssetName(CoD5AssetTypePS3.sound, Word(wrapper), out text, lookup: true))
                 return false;
             if (_models != null) _models.SoundWrappers[address] = text;
+            if (refs != null && Word(wrapper) == Inline)
+                refs.Addresses[field - refs.Header] = new(address, wrapper + 4, address + 4);
         }
         else if (_models == null || !_models.SoundWrappers.TryGetValue(pointer, out text))
             return pointer != Insert;

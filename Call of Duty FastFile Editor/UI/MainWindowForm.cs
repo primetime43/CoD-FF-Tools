@@ -681,6 +681,7 @@ namespace Call_of_Duty_FastFile_Editor
             _originalLocalizeCount = _localizedEntries?.Count ?? 0;
             _hasUnsavedChanges = false; // Reset - no changes made yet
             _pendingWaWValues.Clear();
+            _pendingWaWProviders.Clear();
             _directZoneValueEdits = 0;  // Reset - no in-place value edits yet
             _localizeNeedsRebuild = false; // Reset - no rebuild needed yet
         }
@@ -3140,7 +3141,14 @@ namespace Call_of_Duty_FastFile_Editor
 
             if (editor.UpdatedReferences is { } references)
             {
+                foreach (var (field, path) in editor.ChangedLinkSources)
+                {
+                    var key = (range.PoolOffset, field);
+                    if (path == null) _pendingWaWProviders.Remove(key);
+                    else _pendingWaWProviders[key] = path;
+                }
                 _processResult.WaWAssetRanges = references.AssetRanges;
+                range = references.AssetRanges.First(r => r.PoolOffset == range.PoolOffset);
                 _processResult.WaWExternalReferences = WaWAssetDependencies.Read(references).ExternalReferences;
                 PopulateDependencyGraph();
             }
@@ -5417,6 +5425,7 @@ namespace Call_of_Duty_FastFile_Editor
             _selectedMenuDef = null;
             _previousSelectedNode = null;
             _pendingWaWValues.Clear();
+            _pendingWaWProviders.Clear();
             _pendingWaWLocalize.Clear();
             _pendingWaWRawSizes.Clear();
             ClearPendingMapEdits();

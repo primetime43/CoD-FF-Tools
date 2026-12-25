@@ -55,7 +55,7 @@ public sealed record WaWWeaponPreview(IReadOnlyList<string> Animations, string? 
 }
 
 // Pointer is the address another slot can reuse. Only private XStrings can be rewritten in place.
-internal readonly record struct WaWWeaponAddress(uint Pointer, int InlineText = -1);
+internal readonly record struct WaWWeaponAddress(uint Pointer, int InlineText = -1, uint NestedName = 0);
 
 internal sealed class WaWWeaponPreviewReferences(int header)
 {

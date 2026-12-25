@@ -18,7 +18,11 @@ internal sealed class WaWWeaponEditorForm : Form
     private readonly WaWAssetRange _range;
     private readonly Dictionary<int, string> _changes = [];
     private readonly HashSet<int> _linkedOffsets;
-    private readonly IReadOnlyDictionary<int, string[]> _linkChoices;
+    private sealed record LinkOption(string Name, string Label);
+    private readonly Dictionary<int, string[]> _linkChoices;
+    private readonly Dictionary<(int Field, string Name), WaWWeaponProvider> _companions = [];
+    public IReadOnlyDictionary<int, string?> ChangedLinkSources => _changes.Where(p => _linkedOffsets.Contains(p.Key))
+        .ToDictionary(p => p.Key, p => _companions.GetValueOrDefault((p.Key, p.Value))?.SourcePath);
     public WaWStringReferences? UpdatedReferences { get; private set; }
     private readonly ListBox _groups = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox _search = new() { Dock = DockStyle.Fill, PlaceholderText = "Search all fields, names or offsets" };
@@ -37,7 +41,7 @@ internal sealed class WaWWeaponEditorForm : Form
     {
         _zone = zone;
         _range = range;
-        _linkChoices = WaWWeaponLinkEditor.Choices(zone, range, ranges);
+        _linkChoices = new(WaWWeaponLinkEditor.Choices(zone, range, ranges));
         _linkedOffsets = range.WeaponPreview!.Links().Where(link => link.HeaderOffset.HasValue)
             .Select(link => link.HeaderOffset!.Value).ToHashSet();
         Text = $"Weapon  •  {range.Name}  •  World at War PS3";
@@ -70,7 +74,23 @@ internal sealed class WaWWeaponEditorForm : Form
         };
         Controls.Add(tabs);
         panel.Controls.Add(new Label { Text = $"Header  0x{range.StartOffset:X}", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
-        panel.Controls.Add(_search, 1, 0);
+        var toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Margin = Padding.Empty };
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var add = new Button { AutoSize = true, Text = "Add companion…", Enabled = WaWWeaponDefinition.CanEdit(range) };
+        add.Click += async (_, _) =>
+        {
+            if (!_grid.EndEdit()) return;
+            using var dialog = new OpenFileDialog
+            {
+                Title = "Choose a WaW PS3 file that loads with this weapon",
+                Filter = "WaW PS3 FastFiles and zones|*.ff;*.zone"
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK) await AddCompanion(dialog.FileName);
+        };
+        toolbar.Controls.Add(_search, 0, 0);
+        toolbar.Controls.Add(add, 1, 0);
+        panel.Controls.Add(toolbar, 1, 0);
         panel.Controls.Add(_groups, 0, 1);
         panel.Controls.Add(_grid, 1, 1);
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4 };
@@ -142,7 +162,9 @@ internal sealed class WaWWeaponEditorForm : Form
                 if (_changes.Keys.Any(_linkChoices.ContainsKey))
                 {
                     UseWaitCursor = true;
-                    UpdatedReferences = WaWWeaponLinkEditor.Apply(_zone, _range, _changes);
+                    var sources = _changes.Where(p => _companions.ContainsKey((p.Key, p.Value)))
+                        .ToDictionary(p => p.Key, p => _companions[(p.Key, p.Value)]);
+                    UpdatedReferences = WaWWeaponLinkEditor.Apply(_zone, _range, _changes, sources);
                     DialogResult = DialogResult.OK;
                 }
                 else if (WaWWeaponDefinition.Apply(_zone, _range, _changes))
@@ -155,6 +177,48 @@ internal sealed class WaWWeaponEditorForm : Form
             finally { UseWaitCursor = false; }
         };
         Populate();
+    }
+
+    private async Task AddCompanion(string path)
+    {
+        try
+        {
+            Enabled = false;
+            UseWaitCursor = true;
+            _status.Text = $"Checking {Path.GetFileName(path)}…";
+            var (provider, options) = await Task.Run(() =>
+            {
+                var source = WaWWeaponProvider.Load(path);
+                return (source, source.Choices(_zone, _range));
+            });
+            if (IsDisposed) return;
+            int added = 0;
+            foreach (var (field, names) in options)
+            {
+                var existing = _linkChoices.GetValueOrDefault(field) ?? [];
+                var extra = names.Except(existing, StringComparer.OrdinalIgnoreCase).ToArray();
+                if (extra.Length == 0) continue;
+                foreach (string name in extra) _companions.Add((field, name), provider);
+                _linkChoices[field] = [.. existing, .. extra];
+                added++;
+            }
+            _search.Clear();
+            _groups.SelectedIndex = 3;
+            Populate();
+            _status.Text = added == 0
+                ? "No new matches. Only private names of the same byte length can use companion definitions."
+                : $"{Path.GetFileName(path)} added choices to {added} fields. The game must also load this file.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            if (IsDisposed) return;
+            UpdateStatus();
+            MessageBox.Show(this, ex.Message, "Cannot use companion", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            if (!IsDisposed) { UseWaitCursor = false; Enabled = true; }
+        }
     }
 
     private ReadOnlySpan<byte> Header => WaWWeaponDefinition.Header(_zone, _range);
@@ -203,8 +267,11 @@ internal sealed class WaWWeaponEditorForm : Form
             if (editable && targets != null)
             {
                 var choice = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DropDownWidth = 490, MaxDropDownItems = 18 };
-                choice.Items.Add(name!);
-                choice.Items.AddRange(targets);
+                choice.DisplayMember = nameof(LinkOption.Label);
+                choice.ValueMember = nameof(LinkOption.Name);
+                choice.DataSource = targets.Prepend(name!).Select(target =>
+                    new LinkOption(target, _companions.TryGetValue((field.Offset, target), out var source)
+                        ? $"{target}  •  {Path.GetFileName(source.SourcePath)}" : target)).ToArray();
                 row.Cells[ValueColumn] = choice;
             }
             else if (editable && field.Options != null)
@@ -223,8 +290,8 @@ internal sealed class WaWWeaponEditorForm : Form
                 (editable ? "Edit this value" : readOnlyReason ?? $"Read-only  •  {original}");
             if (linked)
             {
-                string reason = readOnlyReason ?? (targets != null ? "Choose a replacement from this zone" :
-                    bits is -1 or -2 ? "Inline data is shared, embedded or has no equal-length replacement" :
+                string reason = readOnlyReason ?? (targets != null ? "Companion choices show the file the game must load" :
+                    bits is -1 or -2 ? "Shared or embedded data is locked. Add a companion for equal-length names" :
                     "No compatible target available at this slot");
                 cell.Style.ForeColor = editable ? SystemColors.HotTrack : SystemColors.GrayText;
                 cell.ToolTipText = $"{name}  •  {original}  •  {reason}. Double-click to preview the current link.";
@@ -274,7 +341,8 @@ internal sealed class WaWWeaponEditorForm : Form
         _apply.Enabled = _changes.Count > 0;
         string scope = string.IsNullOrWhiteSpace(_search.Text) ? "" : "Search across all groups   •   ";
         _status.Text = _groups.SelectedIndex == 3 && _search.TextLength == 0
-            ? $"{_linkChoices.Count} editable links   •   {_changes.Count} modified   •   Preview shows current links until you apply."
+            ? $"{_linkChoices.Count} editable links   •   {_changes.Count} modified   •   " +
+                (_companions.Count > 0 ? "The game must load the listed companions." : "Add a companion for more choices.")
             : $"{scope}{_grid.Rows.Count} fields   •   {_changes.Count} modified   •   Gray values are read-only. Use File > Save after applying.";
     }
 }
