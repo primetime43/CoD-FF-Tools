@@ -9,6 +9,9 @@ internal sealed class RecentFiles
     public RecentFiles(string storagePath)
     {
         _storagePath = storagePath;
+        if (!File.Exists(storagePath))
+            return;
+
         try
         {
             foreach (string path in File.ReadLines(storagePath))

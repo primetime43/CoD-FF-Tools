@@ -445,7 +445,7 @@ namespace Call_of_Duty_FastFile_Editor
                 // For Ghosts, GhostsGameDefinition returns null from all Parse* methods, so the
                 // parsed-content lists (rawfile/localize/menu/etc.) come back empty — but the
                 // asset-pool listing still works.
-                LoadAssetRecordsData();
+                ApplyAssetRecords(ParseAssetRecords(_openedFastFile));
             }
             catch (Exception ex)
             {
@@ -565,11 +565,10 @@ namespace Call_of_Duty_FastFile_Editor
                 // Show loading indicator while parsing assets
                 RunOnUIThread(() => ShowLoading($"Parsing {gameName} zone assets..."));
 
-                // Parse asset records on a background thread
-                await Task.Run(() =>
-                {
-                    LoadAssetRecordsData();
-                });
+                // Only the parser runs on the worker. Menu text changes can trigger WinForms layout.
+                var file = _openedFastFile;
+                var records = await Task.Run(() => ParseAssetRecords(file));
+                ApplyAssetRecords(records);
             }
             catch (Exception ex)
             {
@@ -647,22 +646,15 @@ namespace Call_of_Duty_FastFile_Editor
         }
         #endregion
 
-        /// <summary>
-        /// Parses and processes the asset records from the opened Fast File's zone.
-        /// </summary>
-        private void LoadAssetRecordsData()
+        private static AssetRecordCollection ParseAssetRecords(FastFile file) =>
+            AssetRecordProcessor.ProcessAssetRecords(file, file.OpenedFastFileZone.ZoneFileAssets.ZoneAssetRecords);
+
+        private void ApplyAssetRecords(AssetRecordCollection records)
         {
             var zone = _openedFastFile.OpenedFastFileZone;
-            increaseFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize File" : "Increase File Size";
-            increaseRawFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize Raw File" : "Increase Raw File Size";
-
-            // Set the zone asset records to this form's field
-            _zoneAssetRecords = zone.ZoneFileAssets.ZoneAssetRecords;
-
-            // Set these so it's shorter/easier to use them later
             _assetPoolStartOffset = zone.AssetPoolStartOffset;
             _assetPoolEndOffset = zone.AssetPoolEndOffset;
-            _processResult = AssetRecordProcessor.ProcessAssetRecords(_openedFastFile, _zoneAssetRecords);
+            _processResult = records;
             _assetCatalog = _processResult.Catalog;
             _zoneAssetRecords = _processResult.UpdatedRecords;
             RawFileNode.CurrentZone = zone;
@@ -698,8 +690,9 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void LoadZoneDataToUI()
         {
-            // Load the asset pool into the ListView
-            // The data LoadAssetRecordsData gets
+            increaseFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize File" : "Increase File Size";
+            increaseRawFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize Raw File" : "Increase Raw File Size";
+
             LoadAssetPoolIntoListView();
 
             // Load the raw files into the TreeView
@@ -5370,7 +5363,7 @@ namespace Call_of_Duty_FastFile_Editor
             zone.ReadHeaderFields();
             zone.ParseAssetPool();
             ResetAllViews();
-            LoadAssetRecordsData();
+            ApplyAssetRecords(ParseAssetRecords(_openedFastFile));
             LoadZoneDataToUI();
         }
 
@@ -6322,7 +6315,7 @@ namespace Call_of_Duty_FastFile_Editor
                     }
 
                     // Parse asset records from the zone
-                    LoadAssetRecordsData();
+                    ApplyAssetRecords(ParseAssetRecords(_openedFastFile));
                 }
                 catch (Exception ex)
                 {
