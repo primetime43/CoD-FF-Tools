@@ -88,6 +88,12 @@
     <Compile Update="UI\WaWDestructibleViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\WaWEffectEditForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\WaWEffectPreview.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Update="UI\WaWEffectViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>

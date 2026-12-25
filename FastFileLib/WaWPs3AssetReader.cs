@@ -496,8 +496,9 @@ internal ref partial struct WaWPs3AssetReader
         for (int element = elements; element < end; element += FxElementSize)
         {
             List<WaWEffectReference>? references = collect ? [] : null;
-            if (Word(element + 0xB8) != 0 && !Array((uint)_zone[element + 0xB6] + 1, 0x60, out _, out _) ||
-                Word(element + 0xBC) != 0 && !Array((uint)_zone[element + 0xB7] + 1, 0x30, out _, out _) ||
+            int velocity = -1, appearance = -1;
+            if (Word(element + 0xB8) != 0 && !Array((uint)_zone[element + 0xB6] + 1, 0x60, out velocity, out _) ||
+                Word(element + 0xBC) != 0 && !Array((uint)_zone[element + 0xB7] + 1, 0x30, out appearance, out _) ||
                 !EffectVisuals(element, blockStart + element - elements, references) ||
                 !EffectString(element + 0xDC, WaWEffectReferenceKind.Effect, "Child at +0xDC", references) ||
                 !EffectString(element + 0xE0, WaWEffectReferenceKind.Effect, "Child at +0xE0", references) ||
@@ -514,7 +515,13 @@ internal ref partial struct WaWPs3AssetReader
                     Word(element), new WaWEffectTimeRange((int)Word(element + 0x28), (int)Word(element + 0x2C)),
                     new WaWEffectTimeRange((int)Word(element + 0x30), (int)Word(element + 0x34)),
                     group == WaWEffectElementGroup.Looping ? (int)Word(element + 4) : null,
-                    group == WaWEffectElementGroup.Looping ? (int)Word(element + 8) : null, references!.AsReadOnly()));
+                    group == WaWEffectElementGroup.Looping ? (int)Word(element + 8) : null, references!.AsReadOnly())
+                {
+                    VelocityOffset = velocity,
+                    AppearanceOffset = appearance,
+                    SpawnCount = group == WaWEffectElementGroup.OneShot ? (int)Word(element + 4) : 0,
+                    SpawnVariation = group == WaWEffectElementGroup.OneShot ? (int)Word(element + 8) : 0
+                });
             }
         }
         if (records != null)
@@ -641,7 +648,7 @@ internal ref partial struct WaWPs3AssetReader
                 if (!MaterialPointer(field, out var material))
                     return false;
                 RecordEffectVisual(new WaWEffectReference(slot, field, WaWEffectReferenceKind.Material, pointer, material.Name)
-                    { NamePointer = pointer >= Insert ? Word(body) : 0 }, blockOffset, references);
+                    { NamePointer = pointer >= Insert ? Word(body) : 0, Material = material }, blockOffset, references);
                 return true;
         }
     }

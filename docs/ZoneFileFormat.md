@@ -595,8 +595,11 @@ The `fx` asset (type `0x1C`) has a `0x24`-byte header. The name pointer is at `+
 | Element offset | Field |
 | --- | --- |
 | `+0x00` | Flags |
-| `+0x04`, `+0x08` | Loop interval in milliseconds and repeat count for looping elements |
+| `+0x04`, `+0x08` | Loop interval in milliseconds and repeat count for looping elements. One-shot elements store burst count and variation instead. |
 | `+0x28`, `+0x30` | Spawn delay and lifetime as signed 32-bit base and amplitude pairs in milliseconds |
+| `+0x38`, `+0x40`, `+0x48` | X, Y and Z spawn origin ranges |
+| `+0x90`, `+0x98` | Initial rotation and gravity ranges |
+| `+0xA8` | Atlas behavior, starting index, frame rate, loop count, column and row bit counts, then a big-endian 16-bit entry count |
 | `+0xB4`, `+0xB5` | Visual type and count |
 | `+0xB6`–`+0xBC` | Velocity and appearance sample interval counts and pointers. An inline array contains one more sample than its interval count, at strides `0x60` and `0x30`. |
 | `+0xC0` | Visual union. One direct pointer or an array for multiple visuals. Decal type 10 uses an array of two material pointers per visual. Type 6 uses models, types 7–8 have no visual asset, and types 9 and 11 use sound-alias and child-effect names. Other types use materials. |
@@ -606,6 +609,16 @@ The `fx` asset (type `0x1C`) has a `0x24`-byte header. The name pointer is at `+
 Packed model and material references can target a scalar visual slot or an array entry in block 4. The reader tracks those slots while walking effects.
 
 Open an effect from the Effects tab or Asset Pool to inspect emitters and references. Named references use a leading comma and open a local definition by full asset name when available. The inspector shows the stored pointer when a reference name cannot be resolved.
+
+#### Sprite preview and timing edits
+
+**Find definition…** looks for an exact FX name in another PS3 FastFile or zone and opens the match read-only. **Load materials…** matches named materials against another file and decodes their textures using that file's offsets. Both operations leave the current zone unchanged.
+
+[WaWEffectPlayback](../FastFileLib/WaWEffectPlayback.cs) samples the two `0x30` local and world velocity frames at each time step. Each frame contains velocity and integrated displacement, each stored as base and variation vectors. The appearance sample stores two `0x18` states. Each contains RGBA bytes, rotation delta and total, two size floats and scale. The preview interpolates colors between the two states and treats the second state's rotation and size as variations. A fixed random seed keeps the same particle positions when seeking.
+
+The preview approximates the emitter orientation, gravity, atlas selection and additive blending. It draws sprite-like elements as projected quads. Outlines identify unavailable textures. Screen distortion, ground decals, model meshes, dynamic lights, child effects, emitted particles and collision responses are outside this preview. Preview limits are 60 seconds, 2,048 scheduled particles and 384 draws per frame.
+
+**Edit emitter…** changes delay, lifetime, their variations, one-shot burst counts and finite loop schedules. Times are in milliseconds. The editor permits a maximum one-shot count including variation of 1,024. For finite loops the effect header word at `+0x0C` is the latest scheduled repeat, the maximum of `interval × (count − 1)` across all loops. The editor requires this to match before changing a schedule and recalculates it afterward. [WaWEffectEditor](../FastFileLib/WaWEffectEditor.cs) verifies the original and staged asset ranges and emitter values. **Apply changes** updates the open file in memory. **File → Save As** verifies the reopened bytes before committing the copy.
 
 ### WaW PS3 impact effects
 

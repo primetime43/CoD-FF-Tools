@@ -6,13 +6,24 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal static class WaWTextureBitmap
 {
-    public static Bitmap Create(WaWModelTexture texture)
+    public static Bitmap Create(WaWModelTexture texture, bool additive = false)
     {
         var bitmap = new Bitmap(texture.Width, texture.Height, PixelFormat.Format32bppArgb);
         var data = bitmap.LockBits(new Rectangle(0, 0, texture.Width, texture.Height), ImageLockMode.WriteOnly, bitmap.PixelFormat);
         try
         {
             int[] pixels = texture.Pixels.ToArray();
+            // Approximate additive FX on the dark preview background by moving intensity into alpha.
+            if (additive)
+            {
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    int pixel = pixels[i], r = pixel >> 16 & 255, g = pixel >> 8 & 255, b = pixel & 255;
+                    int peak = Math.Max(r, Math.Max(g, b));
+                    pixels[i] = peak == 0 ? 0 : ((pixel >>> 24) * peak / 255 << 24) |
+                        (r * 255 / peak << 16) | (g * 255 / peak << 8) | b * 255 / peak;
+                }
+            }
             for (int row = 0; row < texture.Height; row++)
                 Marshal.Copy(pixels, row * texture.Width, data.Scan0 + row * data.Stride, texture.Width);
         }

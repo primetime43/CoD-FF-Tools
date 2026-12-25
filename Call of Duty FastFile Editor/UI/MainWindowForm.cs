@@ -5244,8 +5244,8 @@ namespace Call_of_Duty_FastFile_Editor
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone, OpenWaWMaterialInspector) :
                 range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
-                range.Effect != null ? new WaWEffectViewerForm(range, _allAssetPoolItems.Select(item => item.Row.Tag)
-                    .OfType<WaWAssetRange>(), GetSoundPreviewSource(zone)) :
+                range.Effect != null ? new WaWEffectViewerForm(range, _processResult!.WaWAssetRanges,
+                    GetSoundPreviewSource(zone), IsWaWPs3Open ? ApplyWaWEffectEdit : null) :
                 range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
                     _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone)) :
                 range.Font is { } font ? new WaWFontViewerForm(range, font, zone) :

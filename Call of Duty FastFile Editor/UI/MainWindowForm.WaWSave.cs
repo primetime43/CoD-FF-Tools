@@ -14,6 +14,18 @@ public partial class MainWindowForm
     private readonly Dictionary<int, byte[]> _pendingWaWValues = [];
     private readonly Dictionary<(int Pool, int Field), string> _pendingWaWProviders = [];
 
+    private WaWAssetRange ApplyWaWEffectEdit(WaWAssetRange asset, WaWEffectElement edit)
+    {
+        var zone = _openedFastFile.OpenedFastFileZone.Data;
+        var references = WaWEffectEditor.Apply(zone, asset, edit);
+        _processResult!.WaWAssetRanges = references.AssetRanges;
+        var updated = references.AssetRanges.First(r => r.PoolOffset == asset.PoolOffset);
+        _pendingWaWValues[updated.StartOffset] = zone[updated.StartOffset..updated.EndOffset];
+        _hasUnsavedChanges = true;
+        UpdateWaWSaveState();
+        return updated;
+    }
+
     private void TrackWaWWeaponEdit(WeaponAsset weapon)
     {
         if (!IsWaWPs3Open) return;
@@ -195,7 +207,7 @@ public partial class MainWindowForm
         Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");
         Add(_pendingLightEdits.Count, "lights");
         Add(_pendingNavigationEdits.Values.Sum(edit => edit.Links.Count), "navigation links");
-        Add(menus + _pendingWaWValues.Count, "menu or weapon edits");
+        Add(menus + _pendingWaWValues.Count, "menu, weapon or effect edits");
 
         int verified = WaWPs3VerifiedSave.Save(data, zonePath, target, plan);
 

@@ -634,7 +634,7 @@ public sealed class WaWStringReferences
                     var elements = effect.Elements.Select(element => element with
                     {
                         References = Array.AsReadOnly(element.References.Select(reference =>
-                            reference with { Name = reference.Name ?? ResolveEffectName(reference, models) }).ToArray())
+                            ResolveEffectVisual(reference, models)).ToArray())
                     });
                     assetRanges[i] = range with { Effect = effect with { Elements = Array.AsReadOnly(elements.ToArray()) } };
                 }
@@ -885,16 +885,16 @@ public sealed class WaWStringReferences
                 strings.Add(text.BlockOffset, (text.FileOffset, text.Length));
         }
 
-        string? ResolveEffectName(WaWEffectReference reference, WaWModelReadContext context)
+        WaWEffectReference ResolveEffectVisual(WaWEffectReference original, WaWModelReadContext context)
         {
             HashSet<uint>? visited = null;
+            var reference = original;
             while (true)
             {
-                if (reference.Name != null)
-                    return reference.Name;
-                string? name = reference.Kind switch
+                var material = reference.Material is { } binding ? ResolveMaterial(binding, context) : (WaWModelMaterial?)null;
+                string? name = reference.Name ?? reference.Kind switch
                 {
-                    WaWEffectReferenceKind.Material => context.Materials.GetValueOrDefault(reference.Pointer).Name
+                    WaWEffectReferenceKind.Material => material?.Name
                         ?? ReadMappedString(reference.NamePointer),
                     WaWEffectReferenceKind.Model => context.ModelAliases.TryGetValue(reference.Pointer, out var model)
                         ? model.AssetName ?? ReadMappedString(model.AssetNamePointer)
@@ -902,10 +902,10 @@ public sealed class WaWStringReferences
                     _ => ReadMappedString(reference.Pointer)
                 };
                 if (name != null)
-                    return name;
+                    return original with { Name = name, Material = material };
                 if (!context.EffectVisualSlots.TryGetValue(reference.Pointer, out var slot) ||
                     slot.Kind != reference.Kind || !(visited ??= []).Add(reference.Pointer))
-                    return null;
+                    return original;
                 reference = slot;
             }
         }
