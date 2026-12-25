@@ -1,0 +1,223 @@
+using FastFileLib;
+using System.Security.Cryptography;
+
+// Read-only corpus audit. Keep pool coverage separate from tests of derived preview data.
+if (args.Length == 0)
+{
+    Console.Error.WriteLine("Usage: WaWPs3Audit <FastFile or folder> [...]");
+    return 2;
+}
+
+var seen = new HashSet<string>();
+var totals = new SortedDictionary<string, Counts>(StringComparer.Ordinal);
+var probes = new SortedDictionary<string, (int Passed, int Total)>(StringComparer.Ordinal);
+int failures = 0, duplicates = 0;
+var all = new Counts();
+foreach (string input in args)
+{
+    IEnumerable<string> paths = Directory.Exists(input)
+        ? Directory.EnumerateFiles(input, "*.ff", SearchOption.AllDirectories) : [input];
+    foreach (string path in paths)
+    {
+        try
+        {
+            var info = FastFileInfo.FromFile(path);
+            if (info.GameVersion != GameVersion.WaW || info.Platform != "PS3")
+                continue;
+            using var stream = File.OpenRead(path);
+            if (!seen.Add(Convert.ToHexString(SHA256.HashData(stream))))
+            {
+                duplicates++;
+                continue;
+            }
+            Audit(path, Decompress(path));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"{path}  {ex.Message}");
+            failures++;
+        }
+    }
+}
+
+Console.WriteLine($"{all.Files} WaW PS3 files, {duplicates} duplicates skipped, files with issues or read failures: {failures}");
+Console.WriteLine("Type\tFiles\tTotal\tFull\tFields\tRange only\tReferences\tUnverified\tEditable");
+totals.Add("TOTAL", all);
+foreach (var (type, c) in totals)
+    Console.WriteLine($"{type}\t{c.Files}\t{c.Total}\t{c.Full}\t{c.Fields}\t{c.RangeOnly}\t{c.References}\t{c.Unverified}\t{c.Editable}");
+foreach (var (label, result) in probes)
+    Console.WriteLine($"{label}\t{result.Passed}/{result.Total}");
+return all.Files == 0 || failures != 0 ? 1 : 0;
+
+static byte[] Decompress(string path)
+{
+    string temp = Path.GetTempFileName();
+    try
+    {
+        FastFileProcessor.Decompress(path, temp);
+        return File.ReadAllBytes(temp);
+    }
+    finally { File.Delete(temp); }
+}
+
+void Audit(string path, byte[] zone)
+{
+    var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+    foreach (var issue in check.Issues)
+        Console.Error.WriteLine($"{path}  {issue.Code}  {issue.Message}");
+    var catalog = check.Catalog;
+    if (refs == null || catalog.Entries.Count != check.DeclaredAssets ||
+        !WaWZoneAssetList.TryReadScriptStrings(zone, false, out _, out _, out var strings))
+        throw new InvalidDataException("Could not read the asset or script string table.");
+
+    var raw = RawFileScanner.ReadVerified(zone, catalog, GameVersion.WaW, false, includeFooter: true)
+        .Select(file => file.HeaderOffset).ToHashSet();
+    var rows = catalog.ByType.ToDictionary(t => t.TypeName, t => new Counts { Editable = t.Editable });
+    int cursor = catalog.Entries.Count == 0 ? 0 :
+        catalog.Entries[0].PoolOffset + catalog.Entries.Count * ZoneAssetPool.RecordSize;
+    foreach (var entry in catalog.Entries)
+    {
+        var row = rows[entry.TypeName];
+        if (!entry.Verified) { row.Unverified++; continue; }
+        var a = refs.AssetRanges[entry.Index];
+        if (a.PoolOffset != entry.PoolOffset || a.TypeId != entry.TypeId || a.StartOffset != cursor ||
+            a.EndOffset <= cursor || a.EndOffset > zone.Length ||
+            a.StartOffset != entry.Body?.StartOffset || a.EndOffset != entry.Body.EndOffset)
+            throw new InvalidDataException($"Inconsistent range at record {entry.Index + 1}.");
+        cursor = a.EndOffset;
+        if (entry.IsReference) { row.References++; continue; }
+        if (entry.Level == AssetParseLevel.Full)
+        {
+            bool available = entry.TypeName switch
+            {
+                "rawfile" => raw.Contains(a.StartOffset),
+                "localize" => refs.ReadPs3LocalizedText(a) != null,
+                "stringtable" when a.StringTable is { } table => TableComplete(refs.ResolveTables([table])[0]),
+                _ => false
+            };
+            if (!available)
+                throw new InvalidDataException($"Full decode unconfirmed at record {entry.Index + 1}.");
+            row.Full++;
+            continue;
+        }
+
+        if (HasFields(entry, a, refs)) row.Fields++;
+        else
+        {
+            row.RangeOnly++;
+            Console.Error.WriteLine($"{path}  range only  {entry.TypeName} #{entry.Index + 1}  [0x{a.StartOffset:X}, 0x{a.EndOffset:X})");
+        }
+    }
+
+    var fileProbes = new Dictionary<string, (int Passed, int Total)>();
+    foreach (var entry in catalog.Entries.Where(e => e.Verified && !e.IsReference))
+    {
+        var a = refs.AssetRanges[entry.Index];
+        if (string.IsNullOrEmpty(a.Name)) Console.Error.WriteLine($"{path}  unnamed {entry.TypeName} #{entry.Index + 1}");
+        Probe("Nonempty definition name", !string.IsNullOrEmpty(a.Name));
+        if (a.Animation is { } anim)
+        {
+            Probe("Animation bone count", anim.Bones.Count == anim.BoneCount);
+            Probe("Animation event count", anim.Notifies.Count == anim.NotifyCount);
+            bool decoded = anim.DecodePose(zone, out var error) != null;
+            Probe("Animation pose", decoded);
+            if (!decoded) Console.Error.WriteLine($"{path}  {a.Name}  {anim.BoneCount} bones  {error}");
+        }
+        if (a.Model is { } model)
+        {
+            Probe("Model has surfaces", model.Surfaces.Count > 0);
+            foreach (var bone in model.ReadBones(zone, strings))
+            {
+                Probe("Bone name", !string.IsNullOrEmpty(bone.Name));
+                Probe("Bone script ID available", bone.ScriptStringId.HasValue);
+            }
+            foreach (var surface in model.Surfaces)
+            {
+                Probe("Surface mesh", surface.TryReadMesh(zone, out _, out _));
+                Probe("Surface skin", surface.TryReadSkin(zone, model.BoneCount, out _));
+                Probe("Secondary vertex offset available", surface.SecondaryVertexOffset >= 0);
+                Probe("Surface UV", surface.TryReadTextureCoordinates(zone, out _));
+            }
+        }
+        if (a.Sound is { } sound)
+        {
+            Probe("Sound alias count", sound.Aliases.Count == sound.DeclaredCount);
+            foreach (var alias in sound.Aliases.Where(x => x.FilePointer != 0))
+                Probe("Sound file name", !string.IsNullOrEmpty(alias.File?.Name));
+        }
+        if (a.Image is { } image) Probe("Base mip", image.DecodeBaseMip(zone) != null);
+        if (a.CollisionMap is { } map) Probe("Collision geometry", map.TryReadGeometry(zone, out _, out _, out _));
+        if (a.GraphicsWorld is { } world) Probe("World mesh", world.ReadMesh(zone) != null);
+        if (a.Effect is { } fx) Probe("FX element count", fx.Elements.Count == fx.LoopingCount + fx.OneShotCount + fx.EmissionCount);
+        if (a.MenuList is { } menus) Probe("Menu slot count", menus.Slots.Count == menus.DeclaredCount);
+        if (a.Font is { } font) Probe("Glyph count", font.Glyphs.Count == font.GlyphCount);
+        if (refs.TechSets.TryGetValue(entry.Index, out var set)) Probe("TechSet slot count", set.Techniques.Count == 51);
+    }
+
+    // Only merge complete reports so a failed file cannot skew the totals.
+    if (check.Issues.Count != 0 || catalog.Total.Verified != check.DeclaredAssets) failures++;
+    all.Files++;
+    foreach (var (type, row) in rows)
+    {
+        if (!totals.TryGetValue(type, out var sum)) totals[type] = sum = new Counts();
+        sum.Files++;
+        sum.Add(row);
+        all.Add(row);
+    }
+    foreach (var (label, result) in fileProbes)
+    {
+        var (ok, total) = probes.GetValueOrDefault(label);
+        probes[label] = (ok + result.Passed, total + result.Total);
+    }
+
+    void Probe(string label, bool passed)
+    {
+        var (ok, total) = fileProbes.GetValueOrDefault(label);
+        fileProbes[label] = (ok + (passed ? 1 : 0), total + 1);
+    }
+}
+
+static bool TableComplete(WaWStringTable table) =>
+    table.Cells.Count == (long)table.RowCount * table.ColumnCount && !table.Cells.Any(cell => cell.IsUnresolved);
+
+// Only count metadata for the root type. Embedded materials or physics alone don't qualify.
+static bool HasFields(ZoneAssetEntry entry, WaWAssetRange a, WaWStringReferences refs) => entry.TypeName switch
+{
+    "physpreset" or "physconstraints" => a.TopLevelPhysics != null,
+    "destructibledef" => a.Destructible != null,
+    "xanim" => a.Animation != null,
+    "xmodel" => a.Model != null,
+    "material" => a.Material != null,
+    "techset" => refs.TechSets.ContainsKey(entry.Index),
+    "image" => a.Image != null,
+    "sound" => a.Sound != null,
+    "col_map_sp" or "col_map_mp" => a.CollisionMap != null,
+    "com_map" => a.PrimaryLights != null,
+    "game_map_mp" or "game_map_sp" => a.Navigation != null,
+    "map_ents" => a.MapEntities != null,
+    "gfx_map" => a.GraphicsWorld != null,
+    "lightdef" => a.LightDefinition != null,
+    "font" => a.Font != null,
+    "menufile" or "menu" => a.MenuList != null,
+    "weapon" => a.WeaponPreview != null,
+    "fx" => a.Effect != null,
+    "impactfx" => a.ImpactEffects != null,
+    "stringtable" => a.StringTable != null,
+    _ => false
+};
+
+sealed class Counts
+{
+    public int Files, Full, Fields, RangeOnly, References, Unverified, Editable;
+    public int Total => Full + Fields + RangeOnly + References + Unverified;
+
+    public void Add(Counts row)
+    {
+        Full += row.Full;
+        Fields += row.Fields;
+        RangeOnly += row.RangeOnly;
+        References += row.References;
+        Unverified += row.Unverified;
+        Editable += row.Editable;
+    }
+}

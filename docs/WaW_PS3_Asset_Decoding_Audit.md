@@ -1,0 +1,77 @@
+# World at War PS3 asset decoding audit
+
+The reader reached every pool entry in 47 distinct PS3 FastFiles. **Only three types met the catalog's full-content criteria** in this sample. A verified range means the reader can locate the next asset. It says little about which fields the editor can display or safely change.
+
+| Classification | Records | Evidence |
+|---|---:|---|
+| Full | 8,559 | The catalog reports Full and the payload, localized value or complete table is available to a consumer. |
+| Fields | 39,066 | The reader returned metadata specific to the root type. Some previews use much more of the data than others. |
+| Range only | 2 | The reader consumed the body and read its name. No type-specific fields are exposed. |
+| Reference | 1,385 | A named top-level reference points outside its own definition. Provider availability was not checked. |
+| Unverified | 0 | The reader could not establish a body range. |
+| **Total** | **49,012** | Includes serialized zone footers. |
+
+The catalog's 40,453 Partial records split into Fields, Range only and Reference. The 7,906 Editable records overlap those classifications and Full. Editable means the editor exposes at least one edit. This audit did not test saves, script compilation, external providers or in-game loading.
+
+## Findings to investigate
+
+1. **One allocation discrepancy.** In `custom_patch_mp.ff` all 54 records decoded, but the observed block 4 end was `0x15D572` against `0x15D82E` declared. The validator reported `block4-end` (700 bytes). Check the writer and allocation accounting before deciding which value is correct. The other 46 files had no structural issues reported.
+2. **Two opaque sound driver records.** Both are named `singleton`. [SoundDriverGlobals](../FastFileLib/WaWPs3AssetReader.cs) consumes a fixed `0x5C04` bytes and follows the name pointer. The body after the name pointer still needs a field layout. The ranges below include the inline string and exclude the end offset.
+   - `code_post_gfx_mp.ff` record 81 spans `[0x290FE, 0x2ED0C)`.
+   - `code_post_gfx.ff` record 2,656 spans `[0x6446A, 0x6A078)`.
+3. **Model data availability.** All 25,979 surfaces yielded meshes and skin data. Only 22,672 yielded UVs. The 3,307 remaining surfaces had no secondary vertex offset available. Check the buffer conditions and shared offsets in [ModelSurface](../FastFileLib/WaWPs3AssetReader.Models.cs) before assuming UVs exist. All 54,106 bones had script IDs, but 272 lacked a nonempty resolved name.
+4. **Zero-bone animations.** [DecodePose](../FastFileLib/WaWXAnimDecoder.cs) returned poses for 3,511 of 3,521 clips. The ten exceptions are `player_mantle_up_*` and `player_mantle_over_*` in `code_post_gfx.ff`. Each declares zero bones. Check motion and event streams independently for these clips. Bone and event counts agreed with the headers for all clips.
+5. **Unnamed impact tables.** Seven of eight `impactfx` roots had no nonempty name. The reader returned impact metadata for all eight. Check the serialized name pointers before assigning labels.
+
+## Coverage by top-level type
+
+The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefinitions/CoD5Definition.cs). The final column describes the evidence checked or the data available. A populated collection can be empty. A successful count check does not verify every field, nested pointer, rendered pixel or audio sample.
+
+| Type | Files | Full | Fields | Range only | References | Editable | Evidence |
+|---|---:|---:|---:|---:|---:|---:|---|
+| col_map_mp | 11 | 0 | 11 | 0 | 0 | 11 | Collision geometry read |
+| col_map_sp | 6 | 0 | 6 | 0 | 0 | 6 | Collision geometry read |
+| com_map | 17 | 0 | 17 | 0 | 0 | 17 | Primary light records |
+| destructibledef | 4 | 0 | 11 | 0 | 0 | 0 | Pieces and stages |
+| font | 2 | 0 | 17 | 0 | 0 | 0 | Glyph counts agree |
+| fx | 22 | 0 | 1,972 | 0 | 757 | 0 | Looping, one-shot and emission counts sum to the element count |
+| game_map_mp | 11 | 0 | 11 | 0 | 0 | 11 | Navigation graph |
+| game_map_sp | 6 | 0 | 6 | 0 | 0 | 6 | Navigation graph |
+| gfx_map | 17 | 0 | 17 | 0 | 0 | 0 | World mesh read. Preview skips sky, water and shadowcaster passes |
+| image | 2 | 0 | 13 | 0 | 0 | 0 | Base mip decoded |
+| impactfx | 8 | 0 | 8 | 0 | 0 | 0 | Impact rows and effect slots |
+| lightdef | 19 | 0 | 32 | 0 | 0 | 0 | Attenuation metadata |
+| localize | 13 | 7,399 | 0 | 0 | 0 | 6,318 | Localized text available |
+| material | 41 | 0 | 719 | 0 | 28 | 0 | Material metadata |
+| menufile | 14 | 0 | 21 | 0 | 0 | 21 | Slot counts agree |
+| physconstraints | 2 | 0 | 2 | 0 | 0 | 0 | Root constraints and endpoints |
+| physpreset | 13 | 0 | 18 | 0 | 0 | 0 | Root preset fields |
+| rawfile | 47 | 1,071 | 0 | 0 | 0 | 1,030 | Payload located at verified header offset |
+| snddriverglobals | 2 | 0 | 0 | 2 | 0 | 0 | Fixed structure and name only |
+| sound | 22 | 0 | 26,988 | 0 | 0 | 0 | Alias counts agree. All 54,482 non-null file pointers yielded names |
+| stringtable | 11 | 89 | 0 | 0 | 0 | 0 | Dimensions agree and no unresolved cells |
+| techset | 44 | 0 | 1,643 | 0 | 600 | 0 | All definitions expose 51 slots, including empty slots |
+| weapon | 23 | 0 | 486 | 0 | 0 | 486 | Weapon preview metadata |
+| xanim | 13 | 0 | 3,521 | 0 | 0 | 0 | Tracks, events and pose checks |
+| xmodel | 22 | 0 | 3,547 | 0 | 0 | 0 | All models had surfaces. Mesh, skin, UV and bone checks above |
+
+### IDs absent from the sample
+
+- Standalone `map_ents` (0x12) and `menu` (0x18) have reader branches but no top-level examples here. Nested entities and menus exercise different entry paths.
+- The PS3 walk has no dedicated top-level branch for `xmodelpieces` (0x00), `pixelshader` (0x07), `vertexshader` (0x08), `loaded_sound` (0x0C), `ui_map` (0x15), `aitype` (0x1E), `mptype` (0x1F), `character` (0x20), `xmodelalias` (0x21) or `packindex` (0x24). Some data such as shaders and loaded sounds is handled inside other assets. The enum alone cannot establish whether these types occur independently on disk.
+
+## Reproduce the audit
+
+Run the [read-only audit](../tools/WaWPs3Audit/Program.cs) from the repository root with the .NET 8 SDK or later and the .NET 8 runtime. Pass one or more files or folders.
+
+```powershell
+dotnet run --project tools/WaWPs3Audit -c Release -- ".\samples\ps3" ".\samples\patch_mp.ff"
+```
+
+The tool scans folders recursively, filters by detected game and platform, and deduplicates by SHA-256 of the entire compressed FastFile. The sample included patch, UI, common and map files in English and French. Of 80 matching copies, 33 were byte-identical duplicates. Different file contents with the same name count separately.
+
+[VerifyStructure](../FastFileLib/WaWPs3Validation.cs) supplies metadata and the [asset catalog](../FastFileLib/ZoneAssetCatalog.cs). The audit checks consecutive offsets starting after the pool, matches type and range to the reader, and uses [ReadVerified](../FastFileLib/RawFileScanner.cs) for raw files. It never searches for another plausible header after a failed read. These checks exercise the shared reader and its consumers. They are not an independent game loader.
+
+Standard output contains the coverage table and preview counts. Diagnostics on standard error include local file paths and one-based record numbers where available. Exit 1 means no matching file, a read failure, an unverified record or a validator issue. Exit 2 means no arguments. Limited preview coverage alone does not change the exit code. This sample returned 1 for the block 4 issue.
+
+For a smaller check, the tested English multiplayer patch had 381 records (186 Full, 120 Fields, 75 Reference). The tested `mp_makin_day.ff` had 862 (13 Full, 826 Fields, 23 Reference).

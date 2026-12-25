@@ -173,6 +173,8 @@ Open **Asset Pool → Coverage** and double-click a count to filter the pool by 
 
 Full, Partial and Unsupported sum to the number of cataloged pool slots. Coverage describes the readers' capabilities for this file. It cannot establish that the game will load the zone or that an external dependency exists.
 
+The [WaW PS3 decoding audit](WaW_PS3_Asset_Decoding_Audit.md) separates partially decoded definitions, range-only reads and named references. It includes a repeatable check of payloads and preview data by asset type.
+
 The WaW PS3 catalog consumes the validator's stream walk. The WaW Xbox 360 reader follows supported string-bearing assets. MW2 PS3 uses the IW4 pointer walk, including queued children up to the next top-level inline body or the successful end of the walk. The fixed root structure alone can exclude strings and other child data. The legacy readers follow consecutive inline raw files and localized strings using the platform byte order. A nonempty script or asset array requires its inline pointer. Null script slots retain their indexes and consume no string bytes.
 
 The following readers advance from the current body offset using the selected game and platform. A verified byte range alone does not enable content editing. Unknown layouts and failed bounds checks stop the walk at the affected slot. The reader does not search ahead for another asset name or header.
