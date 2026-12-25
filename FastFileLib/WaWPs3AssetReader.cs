@@ -11,6 +11,7 @@ internal ref partial struct WaWPs3AssetReader
     private const int FxElementSize = 0x100;
     private readonly ReadOnlySpan<byte> _zone;
     private readonly int _blockLimit;
+    private bool _xboxEffects;
     private readonly List<WaWTechSetString> _strings;
     private int _file;
     private int _block;
@@ -446,6 +447,22 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
+    // These two console assets share their stream layout. Xbox uses smaller
+    // material headers inside FX, and inline Xbox models are not handled here.
+    internal static bool TryReadXboxBody(byte[] zone, int start, bool effect, out string name, out int end)
+    {
+        name = "";
+        end = start;
+        var reader = new WaWPs3AssetReader(zone, start, 0, int.MaxValue, false, null, false)
+            { _xboxEffects = effect };
+        if (!(effect ? reader.Effect() : reader.Animation()) || reader.Word(start) != Inline ||
+            reader._strings.Count == 0 || reader._strings[0].Length == 0) return false;
+        var first = reader._strings[0];
+        name = System.Text.Encoding.Latin1.GetString(zone, first.FileOffset, first.Length);
+        end = reader._file;
+        return true;
+    }
+
     private bool Effect(bool collect = false)
     {
         using var frame = Streams?.PushTemporary();
@@ -594,6 +611,7 @@ internal ref partial struct WaWPs3AssetReader
         switch (type)
         {
             case 6:
+                if (_xboxEffects && pointer >= Insert) return false;
                 if (!ModelPointer(field, out var model))
                     return false;
                 RecordEffectVisual(new WaWEffectReference(slot, field, WaWEffectReferenceKind.Model, pointer, model?.AssetName)
@@ -606,6 +624,9 @@ internal ref partial struct WaWPs3AssetReader
             case 11:
                 return EffectString(field, WaWEffectReferenceKind.Effect, slot, references, includeEmpty: true);
             default:
+                if (_xboxEffects)
+                    return pointer < Insert || Take(0x60, out int header) &&
+                        !_zone.Slice(header + 4, 0x5C).ContainsAnyExcept((byte)0) && XString(Word(header));
                 int body = _file;
                 if (!MaterialPointer(field, out var material))
                     return false;

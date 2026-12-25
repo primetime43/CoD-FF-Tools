@@ -2,11 +2,8 @@
 // IW4 (MW2 PS3) zone reader — ported from Jacob Schroeder's FastFile
 //   https://github.com/jacob-schroeder/FastFile
 // Ports: FastFile.Logic/Assets/Readers/MenufileReader.cs and MenuReader.cs.
-// PS3 branch (`#if !PC`): DynamicFlags[4] / CursorItems[4] / TextRect[4] / CursorPos[4],
-// MenuDef transitions (no Unknown[112]), no OpenSoundExp/CloseSoundExp, ListBox StartPos/
-// EndPos[4]+DrawPadding. Debug Trace?.Invoke calls dropped. Material is a placeholder —
-// MaterialReader fires only for *inline* materials, which a UI zone that references its
-// materials externally never has; if it ever does, it stops cleanly via InvalidDataException.
+// PC uses one player slot, two sound expressions and a different item/list-box
+// layout. PS3 keeps its four-player arrays and transition records.
 // =============================================================================
 
 namespace FastFileLib.Iw4;
@@ -21,10 +18,14 @@ internal static class MenufileReader
         asset.MenuCount = context.ReadInt32();
         var menusPointer = context.ReadPointer<ZonePointer<MenuDef>[]>();
 
+        if (context.IsPC && (asset.MenuCount is < 0 or > 10_000 ||
+            menusPointer.Kind != (asset.MenuCount == 0 ? PointerKind.Null : PointerKind.Inline)))
+            throw new InvalidDataException("Invalid PC menu list.");
+
         // Heuristic from the reference: a "menufile" whose count is implausible is actually a
         // single inline menuDef; rewind and read it as one menu (dynamicFlagCount 2).
-        if (asset.MenuCount is < 0 or > 10_000
-            || (asset.MenuCount == 0 && (asset.NamePtr.Kind != PointerKind.Null || menusPointer.Kind != PointerKind.Null)))
+        if (!context.IsPC && (asset.MenuCount is < 0 or > 10_000
+            || (asset.MenuCount == 0 && (asset.NamePtr.Kind != PointerKind.Null || menusPointer.Kind != PointerKind.Null))))
         {
             context.Position = asset.Offset;
             return MenuReader.Read(ref context, windowDynamicFlagCount: 2);
@@ -74,7 +75,7 @@ internal static class MenuReader
             FontIndex = context.ReadInt32(),
         };
 
-        ReadInt32Array(ref context, asset.CursorItems);
+        ReadInt32Array(ref context, asset.CursorItems, context.IsPC ? 1 : asset.CursorItems.Length);
 
         asset.FadeCycle = context.ReadInt32();
         asset.FadeClamp = context.ReadFloat();
@@ -98,12 +99,25 @@ internal static class MenuReader
         asset.RectHExp = ReadStatementPointer(ref context, resolve: false);
         asset.RectWExp = ReadStatementPointer(ref context, resolve: false);
 
+        if (context.IsPC)
+        {
+            asset.OpenSoundExp = ReadStatementPointer(ref context, resolve: false);
+            asset.CloseSoundExp = ReadStatementPointer(ref context, resolve: false);
+        }
         asset.Items = context.ReadPointer<ZonePointer<ItemDef>[]>();
+        if (context.IsPC && (asset.ItemCount is < 0 or > 100_000 ||
+            (asset.ItemCount > 0 && asset.Items.Kind != PointerKind.Inline)))
+            throw new InvalidDataException($"Invalid PC item array at 0x{asset.Offset:X}.");
 
-        asset.ScaleTransition = ReadMenuTransitions(ref context);
-        asset.AlphaTransition = ReadMenuTransitions(ref context);
-        asset.XTransition = ReadMenuTransitions(ref context);
-        asset.YTransition = ReadMenuTransitions(ref context);
+        if (context.IsPC)
+            context.Skip(112);
+        else
+        {
+            asset.ScaleTransition = ReadMenuTransitions(ref context);
+            asset.AlphaTransition = ReadMenuTransitions(ref context);
+            asset.XTransition = ReadMenuTransitions(ref context);
+            asset.YTransition = ReadMenuTransitions(ref context);
+        }
 
         asset.ExpressionData = ReadExpressionSupportingDataPointer(ref context, resolve: false);
 
@@ -128,7 +142,7 @@ internal static class MenuReader
             StaticFlags = context.ReadInt32(),
         };
 
-        ReadInt32Array(ref context, window.DynamicFlags, dynamicFlagCount ?? window.DynamicFlags.Length);
+        ReadInt32Array(ref context, window.DynamicFlags, context.IsPC ? 1 : dynamicFlagCount ?? window.DynamicFlags.Length);
 
         window.NextTime = context.ReadInt32();
         window.ForeColor = context.ReadVec4();
@@ -175,16 +189,23 @@ internal static class MenuReader
         context.ResolveInlinePointer(asset.RectYExp!, ReadStatementPointerValue);
         context.ResolveInlinePointer(asset.RectHExp!, ReadStatementPointerValue);
         context.ResolveInlinePointer(asset.RectWExp!, ReadStatementPointerValue);
-        context.ResolveInlinePointerDeferred(
-            asset.Items!,
-            (ref ZoneReadContext pointerContext, ZonePointer<ZonePointer<ItemDef>[]> pointer) =>
-            {
-                var items = ReadPointerArray<ItemDef>(ref pointerContext, asset.ItemCount);
-                pointer.SetResult(items);
+        if (context.IsPC)
+        {
+            context.ResolveInlinePointer(asset.OpenSoundExp!, ReadStatementPointerValue);
+            context.ResolveInlinePointer(asset.CloseSoundExp!, ReadStatementPointerValue);
+        }
+        if (context.IsPC)
+            context.ResolveInlinePointer(asset.Items!, ReadItems);
+        else
+            context.ResolveInlinePointerDeferred(asset.Items!, ReadItems);
 
-                foreach (var itemPointer in items)
-                    pointerContext.ResolveInlinePointer(itemPointer, ReadItemDefPointerValue);
-            });
+        void ReadItems(ref ZoneReadContext pointerContext, ZonePointer<ZonePointer<ItemDef>[]> pointer)
+        {
+            var items = ReadPointerArray<ItemDef>(ref pointerContext, asset.ItemCount);
+            pointer.SetResult(items);
+            foreach (var itemPointer in items)
+                pointerContext.ResolveInlinePointer(itemPointer, ReadItemDefPointerValue);
+        }
     }
 
     private static RectangleDef ReadRectangle(ref ZoneReadContext context)
@@ -209,7 +230,7 @@ internal static class MenuReader
             Window = ReadWindow(ref context),
         };
 
-        for (var i = 0; i < item.TextRect.Length; i++)
+        for (var i = 0; i < (context.IsPC ? 1 : item.TextRect.Length); i++)
             item.TextRect[i] = ReadRectangle(ref context);
 
         item.Type = context.ReadInt32();
@@ -238,10 +259,11 @@ internal static class MenuReader
         item.DvarTest = ReadStringPointer(ref context);
         item.OnKey = ReadItemKeyHandlerPointer(ref context);
         item.EnableDvar = ReadStringPointer(ref context);
+        if (context.IsPC) item.LocalVar = ReadStringPointer(ref context);
         item.DvarFlags = context.ReadInt32();
         item.FocusSound = context.ReadPointer<SndAliasList>();
         item.Special = context.ReadFloat();
-        ReadInt32Array(ref context, item.CursorPos);
+        ReadInt32Array(ref context, item.CursorPos, context.IsPC ? 1 : item.CursorPos.Length);
         item.TypeData = ReadItemDefData(ref context, item.Type);
         item.ImageTrack = context.ReadInt32();
         item.FloatExpressionCount = context.ReadInt32();
@@ -294,6 +316,7 @@ internal static class MenuReader
             case 16:
             case 17:
             case 18:
+            case 10 or 11 or 14 when context.IsPC:
             case 22:
             case 23:
                 context.ResolveInlinePointer(data.EditField, ReadEditFieldDefPointerValue);
@@ -511,8 +534,9 @@ internal static class MenuReader
     private static ListBoxDef ReadListBoxDef(ref ZoneReadContext context)
     {
         var listBox = new ListBoxDef();
-        ReadInt32Array(ref context, listBox.StartPos);
-        ReadInt32Array(ref context, listBox.EndPos);
+        ReadInt32Array(ref context, listBox.StartPos, context.IsPC ? 1 : listBox.StartPos.Length);
+        ReadInt32Array(ref context, listBox.EndPos, context.IsPC ? 1 : listBox.EndPos.Length);
+        if (context.IsPC) context.Skip(4); // PC view count
         listBox.DrawPadding = context.ReadInt32();
         listBox.ElementWidth = context.ReadFloat();
         listBox.ElementHeight = context.ReadFloat();

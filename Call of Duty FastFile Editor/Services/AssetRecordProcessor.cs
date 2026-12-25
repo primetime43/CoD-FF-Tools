@@ -84,7 +84,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     FastFileLib.WaWStringTableReader.TryRead(zone.Data, body.StartOffset, out var table) &&
                     table.EndOffset == body.EndOffset)
                     result.StringTables.Add(StringTable.FromWaW(table));
-                if (walk == null && entry.TypeName == "localize")
+                if (walk == null && entry.TypeName == "localize" && body.Full)
                 {
                     // The inline layout uses two all-ones pointers in either byte order.
                     var (localized, _) = CoD5GameDefinition.TryParseLocalizeAtOffset(zone.Data, body.StartOffset, body.EndOffset);

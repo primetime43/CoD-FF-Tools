@@ -194,6 +194,7 @@ public class ItemDef
     public ZonePointer<string>? DvarTest { get; set; }
     public ZonePointer<ItemKeyHandler>? OnKey { get; set; }
     public ZonePointer<string>? EnableDvar { get; set; }
+    public ZonePointer<string>? LocalVar { get; set; }
     public int DvarFlags;
     public ZonePointer<SndAliasList>? FocusSound { get; set; }
     public float Special;
@@ -256,6 +257,8 @@ public class MenuDef : BaseAsset
     public Window? Window { get; set; }
     public ZonePointer<string>? FontPtr { get; set; }
     public int Fullscreen, ItemCount, FontIndex;
+    public ZonePointer<Statement>? OpenSoundExp { get; set; }
+    public ZonePointer<Statement>? CloseSoundExp { get; set; }
     public int[] CursorItems { get; set; } = new int[4];
     public int FadeCycle;
     public float FadeClamp, FadeAmount, FadeInAmount, BlurRadius;

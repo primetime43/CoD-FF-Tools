@@ -14,6 +14,15 @@ internal static class MaterialReader
 {
     public static Material Read(ref ZoneReadContext context)
     {
+        if (context.IsPC)
+        {
+            int start = context.Position;
+            var name = GenericReader.ReadStringPointer(ref context);
+            context.Skip(0x60 - 4);
+            if (context.Span.Slice(start + 4, 0x60 - 4).ContainsAnyExcept((byte)0))
+                throw new InvalidDataException($"Unsupported inline PC material at 0x{start:X}.");
+            return new Material { Offset = start, Info = new MaterialInfo { NamePtr = name } };
+        }
         var material = new Material
         {
             Offset = context.Position,

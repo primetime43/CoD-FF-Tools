@@ -11,6 +11,8 @@
 // so the top level can stop cleanly at the first asset type without a body reader.
 // =============================================================================
 
+using System.Buffers.Binary;
+
 namespace FastFileLib.Iw4;
 
 internal delegate T ZoneValueReader<T>(ref ZoneReadContext context);
@@ -80,13 +82,15 @@ internal ref struct ZoneReadContext
     private bool _deferInlinePointers;
     public Action<string, int, int>? Trace { get; set; }
 
-    public ZoneReadContext(ReadOnlySpan<byte> span, int position, ZoneReadStreamBlocks? streamBlocks = null)
+    public ZoneReadContext(ReadOnlySpan<byte> span, int position, ZoneReadStreamBlocks? streamBlocks = null, bool pc = false)
     {
+        IsPC = pc;
         _span = span;
         _streamBlocks = streamBlocks;
         Position = position;
     }
 
+    public bool IsPC { get; }
     public int Position;
 
     public ReadOnlySpan<byte> Span => _span;
@@ -107,6 +111,7 @@ internal ref struct ZoneReadContext
     {
         EnsureAvailable(4, "Int32");
         var value = _span.ReadInt32(ref Position);
+        if (IsPC) value = BinaryPrimitives.ReverseEndianness(value);
         AdvanceStream(4);
         return value;
     }
@@ -115,6 +120,7 @@ internal ref struct ZoneReadContext
     {
         EnsureAvailable(2, "UInt16");
         var value = _span.ReadUInt16(ref Position);
+        if (IsPC) value = BinaryPrimitives.ReverseEndianness(value);
         AdvanceStream(2);
         return value;
     }
@@ -123,6 +129,7 @@ internal ref struct ZoneReadContext
     {
         EnsureAvailable(4, "UInt32");
         var value = _span.ReadUInt32(ref Position);
+        if (IsPC) value = BinaryPrimitives.ReverseEndianness(value);
         AdvanceStream(4);
         return value;
     }
@@ -131,6 +138,7 @@ internal ref struct ZoneReadContext
     {
         EnsureAvailable(8, "UInt64");
         var value = _span.ReadUInt64(ref Position);
+        if (IsPC) value = BinaryPrimitives.ReverseEndianness(value);
         AdvanceStream(8);
         return value;
     }
@@ -138,6 +146,7 @@ internal ref struct ZoneReadContext
     public float ReadFloat()
     {
         EnsureAvailable(4, "Float");
+        if (IsPC) return BitConverter.Int32BitsToSingle(ReadInt32());
         var value = _span.ReadFloat(ref Position);
         AdvanceStream(4);
         return value;
@@ -154,6 +163,7 @@ internal ref struct ZoneReadContext
     public Vec4 ReadVec4()
     {
         EnsureAvailable(16, "Vec4");
+        if (IsPC) return new Vec4 { A = ReadFloat(), R = ReadFloat(), G = ReadFloat(), B = ReadFloat() };
         var value = _span.ReadVec4(ref Position);
         AdvanceStream(16);
         return value;
@@ -205,6 +215,14 @@ internal ref struct ZoneReadContext
         return value;
     }
 
+    public void Skip(int length)
+    {
+        if (length < 0 || length > _span.Length - Position)
+            throw new InvalidDataException($"Invalid serialized length {length} at 0x{Position:X}.");
+        Position += length;
+        AdvanceStream(length);
+    }
+
     public byte[] ReadBytes(int length)
     {
         EnsureAvailable(length, $"Byte[{length}]");
@@ -216,6 +234,7 @@ internal ref struct ZoneReadContext
     public ZonePointer<T> ReadPointer<T>()
     {
         EnsureAvailable(4, $"Pointer<{typeof(T).Name}>");
+        if (IsPC) return new ZonePointer<T>(ReadInt32());
         var value = Memory.ReadPointer<T>(_span, ref Position);
         AdvanceStream(4);
         return value;

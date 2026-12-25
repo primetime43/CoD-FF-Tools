@@ -175,17 +175,39 @@ Full, Partial and Unsupported sum to the number of cataloged pool slots. Coverag
 
 The WaW PS3 catalog consumes the validator's stream walk. The WaW Xbox 360 reader follows supported string-bearing assets. MW2 PS3 uses the IW4 pointer walk, including queued children up to the next top-level inline body or the successful end of the walk. The fixed root structure alone can exclude strings and other child data. The legacy readers follow consecutive inline raw files and localized strings using the platform byte order. A nonempty script or asset array requires its inline pointer. Null script slots retain their indexes and consume no string bytes.
 
-The following additional layouts let the reader advance to the next asset. These are range checks. They do not imply full material or technique decoding.
+The following readers advance from the current body offset using the selected game and platform. A verified byte range alone does not enable content editing. Unknown layouts and failed bounds checks stop the walk at the affected slot. The reader does not search ahead for another asset name or header.
 
 | Game and platform | Supported layout |
 |---|---|
-| WaW Xbox 360 and Wii | Named TechSet reference with a 0xD8-byte header |
-| WaW PC | Named TechSet reference with a 0xF8-byte header |
-| MW2 Xbox 360 and PC | Named TechSet reference with a 0x90-byte header on Xbox 360 or 0xCC bytes on PC |
-| WaW Wii and PC | Material header of 0x60 bytes on Wii or 0x70 bytes on PC. Supports named references and a single-texture load screen with a packed TechSet, no constants and one state record. Wii uses a counted inline image payload. The PC variant uses a 16-byte streamed image load definition. |
+| WaW Xbox 360 | Named TechSet reference with a 0xD8-byte header. The catalog continues after the contiguous string-reader prefix with menus, raw files, console XAnims, loaded sound aliases and FX with supported visual references. |
+| WaW PC and Wii | TechSets, materials, images, menu lists, string tables and common worlds. PC XModels include bone arrays, surfaces, rigid collision trees, material pointers and supported physics data. |
+| CoD4 Xbox 360 | TechSets, menu lists, string tables, material references and streamed 2D menu materials with a 0x28-byte image and a 0x44-byte load definition. |
+| MW2 Xbox 360 | Named TechSet reference with a 0x90-byte header. |
+| MW2 PC | TechSets, material and image records, menu lists, sound curves and string tables. The PC menu reader uses little-endian fields, one player slot, a 0x190-byte menu and 0x17C-byte items. |
+| MW2 PS3 | The IW4 registry also reads addon map entities, sound lists, loaded sounds, curves and leaderboards. |
 | Ghosts PS3 | The declared pool follows the tag array, tag strings and optional known DLC word. The inflated body walk accepts supported consecutive inline wrappers and Lua files. See [Ghosts format notes](Ghosts_FastFile_Format.md). |
 
-A named reference in these legacy layouts has an inline name pointer, a zeroed remainder of the header and a comma-prefixed NUL-terminated name. When converting, the type remapper updates declared pool fields. Controller resource names inside payloads are preserved. The target platform needs to supply the corresponding resources.
+The Xbox 360 TechSet reference reader requires an inline name pointer, a zeroed remainder of the header and a comma-prefixed NUL-terminated name. When converting, the type remapper updates declared pool fields. Controller resource names inside payloads are preserved. The target platform needs to supply the corresponding resources.
+
+#### Structure and child ordering
+
+| Technique set | Header bytes | Pass bytes |
+|---|---:|---:|
+| CoD4 Xbox 360 | 0x74 | 84 |
+| WaW PC | 0xF8 | 20 |
+| WaW Wii | 0xD8 | 28 |
+| MW2 PC | 0xCC | 20 |
+
+The slot array begins at +0x0C. Wii reserves the final word outside the array. Each inline technique has an eight-byte header with the pass count at +6. Read the pass array, platform-specific declarations, shaders and arguments, then the technique name. A shared technique consumes no additional file bytes.
+
+WaW common worlds have a 0x40-byte header. Count and pointer pairs at +0x08, +0x20 and +0x38 describe 0x48-byte lights, eight-byte records and 12-byte grid records. Light names follow the light array. Grid entries can each have a 32-byte child. The graphics world is a separate asset.
+
+The legacy menu list has a 12-byte header, name and array of menu pointers. Read each inline menu's window, events, expressions and item pointer array before reading the items. Wii uses 0xC8-byte menus, 0x120-byte items and 100-byte multi-choice records with eight options. WaW PC uses 0x120 and 0x178 bytes for menus and items. WaW Xbox 360 uses 0x138 and 0x1D8 bytes, and CoD4 Xbox 360 uses 0x134 and 0x1D4 bytes. An external menu reference can consume a header and name without any items.
+
+MW2 PS3 addon map entities begin with a 36-byte header, followed by the name, NUL-terminated entity text of the declared length and trigger arrays with strides 8, 32 and 20. PS3 MW2 sound aliases use 100-byte records, 16-byte sound files and 28-byte loaded sound headers. The seek table precedes the audio data. WaW Xbox 360 uses 184-byte aliases, 20-byte sound files and 160-byte loaded sound headers with audio before the seek table.
+
+For supported PC and Wii localization records, inline value and key strings appear in that order. Shared pointers consume no string bytes. A shared key or value leaves the record read-only. A stored MW2 sound-driver pointer occupies only a pool slot and has no body to highlight. The next inline record starts at the unchanged file cursor.
+
 
 ### Asset Type IDs
 

@@ -6,10 +6,12 @@
 // plus XAssetReaderRegistry. Faithful ports.
 //
 // The heavy readers (Weapon, Menu, Material, StructuredData, …) are ported and registered
-// below. Remaining top-level types without a body reader (Image, XModel, Sound, Fx as a
+// below. Remaining top-level types without a body reader (Image, XModel, Fx as a
 // pool entry, …) make the asset-body walk stop at the first asset of that type (see
 // Iw4ZoneReader) — add them to XAssetReaderRegistry to walk further.
 // =============================================================================
+
+using System.Buffers.Binary;
 
 namespace FastFileLib.Iw4;
 
@@ -180,6 +182,35 @@ internal static class StringTableReader
     }
 }
 
+internal sealed class NamedAsset(XAssetType type, string? name) : BaseAsset(type)
+{
+    public override string? GetDisplayName => name;
+}
+
+internal static class LeaderboardReader
+{
+    public static BaseAsset Read(ref ZoneReadContext context)
+    {
+        int start = context.Position;
+        int namePointer = context.ReadInt32();
+        context.Skip(4);
+        int count = context.ReadInt32();
+        context.Skip(8);
+        if (context.ReadInt32() != (count == 0 ? 0 : -1) || count < 0 || count > context.Span.Length / 32)
+            throw new InvalidDataException($"Invalid leaderboard columns at 0x{start:X}.");
+        string? name = namePointer == -1 ? context.ReadCString() : null;
+        int columns = context.Position;
+        context.Skip(count * 32);
+        for (int i = 0; i < count; i++)
+        {
+            var column = context.Span.Slice(columns + i * 32, 32);
+            if (BinaryPrimitives.ReadInt32BigEndian(column) == -1) context.ReadCString();
+            if (BinaryPrimitives.ReadInt32BigEndian(column[16..]) == -1) context.ReadCString();
+        }
+        return new NamedAsset(XAssetType.LeaderboardDef, name) { Offset = start };
+    }
+}
+
 internal delegate BaseAsset XAssetReader(ref ZoneReadContext context);
 
 internal static class XAssetReaderRegistry
@@ -187,6 +218,11 @@ internal static class XAssetReaderRegistry
     private static readonly IReadOnlyDictionary<XAssetType, XAssetReader> Readers =
         new Dictionary<XAssetType, XAssetReader>
         {
+            [XAssetType.Sound] = SoundReader.Read,
+            [XAssetType.SndCurve] = SoundReader.Curve,
+            [XAssetType.LoadedSound] = SoundReader.Loaded,
+            [XAssetType.LeaderboardDef] = LeaderboardReader.Read,
+            [XAssetType.AddonMapEnts] = AddonMapEntsReader.Read,
             [XAssetType.RawFile] = RawFileReader.Read,
             [XAssetType.Localize] = LocalizeReader.Read,
             [XAssetType.Techset] = TechsetReader.Read,
@@ -196,15 +232,6 @@ internal static class XAssetReaderRegistry
             [XAssetType.Weapon] = WeaponReader.Read,
             [XAssetType.Material] = MaterialReader.Read,
             [XAssetType.Font] = FontReader.Read, // 24-byte root; lets language zones walk past fonts to localize
-            // NOTE: Material is intentionally NOT registered as a top-level reader. The material body
-            // reader is correct for *size* (so it keeps weapon sub-asset walks aligned), but a standalone
-            // material's technique set / shaders store their data in OTHER stream blocks (TEMP/LARGE),
-            // which this single-cursor reader can't follow — so reading a standalone material misaligns
-            // the walk and yields garbage (empty names, bogus counts). Registering it also made tiny
-            // self-contained zones (e.g. mp_favela_load) *falsely* complete the walk, so the bridge
-            // trusted garbage over the pattern scanner. Likewise XModel/Fx are not registered (XModel
-            // mis-reads standalone xmodels). Reaching standalone materials needs the multi-block stream
-            // engine the reference has but this port doesn't.
         };
 
     public static bool TryGetReader(XAssetType type, out XAssetReader reader)
