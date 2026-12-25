@@ -23,6 +23,7 @@ public sealed record ZoneAssetEntry(int Index, int PoolOffset, uint? TypeId, str
         get
         {
             if (Body == null) return "Pool record only";
+            if (TypeName == "impactfx" && Body.Name == "") return "Unnamed impact table";
             if (string.IsNullOrEmpty(Body.Name)) return "Unnamed asset";
             string name = IsReference ? Body.Name[1..] : Body.Name;
             if (TypeName == "fx")

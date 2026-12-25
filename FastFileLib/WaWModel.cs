@@ -206,6 +206,7 @@ internal sealed class WaWModelReadContext
     public WaWXAnim? Animation { get; set; }
     public WaWWeaponPreviewReferences? WeaponPreview { get; set; }
     public WaWSoundAliasList? Sound { get; set; }
+    public WaWSoundDriverGlobals? SoundDriverGlobals { get; set; }
     public readonly Dictionary<uint, IReadOnlyList<WaWSoundAlias>> SoundAliasArrays = new();
     public readonly Dictionary<uint, WaWSoundFile> SoundFiles = new();
     public readonly Dictionary<uint, WaWLoadedSound> LoadedSounds = new();

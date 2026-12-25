@@ -115,6 +115,9 @@
     <Compile Update="UI\WaWShaderPassViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\WaWSoundDriverView.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Update="UI\WaWSoundViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>

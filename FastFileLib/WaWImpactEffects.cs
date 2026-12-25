@@ -3,6 +3,14 @@ namespace FastFileLib;
 /// <summary>A PS3 impact table's verified pointer rows, in serialized order.</summary>
 public sealed record WaWImpactEffects(IReadOnlyList<WaWImpactEffectRow> Rows)
 {
+    public uint NamePointer { get; init; }
+    public string NameStorage => NamePointer switch
+    {
+        0 => "null",
+        uint.MaxValue => "inline",
+        _ => "shared"
+    };
+
     public const int RowCount = 16;
     public const int SurfaceCount = 31;
     public const int FleshSlotCount = 4;

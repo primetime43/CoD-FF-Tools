@@ -39,6 +39,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWStringTable? StringTable { get; init; }
     internal WaWWeaponPreviewReferences? WeaponPreviewReferences { get; init; }
     public WaWSoundAliasList? Sound { get; init; }
+    public WaWSoundDriverGlobals? SoundDriverGlobals { get; init; }
     public string? Name { get; init; }
     public uint? UnresolvedNamePointer { get; init; }
     public WaWMenuList? MenuList { get; init; }
@@ -210,6 +211,8 @@ public sealed class WaWStringReferences
                 detail = "Range verified (named reference)";
             else if (range.UnresolvedNamePointer is uint pointer)
                 detail = $"Range verified (unresolved name 0x{pointer:X8})";
+            else if (range.ImpactEffects is { } impact && range.Name == "")
+                detail = $"Range verified ({impact.NameStorage} empty name)";
             else if (!string.IsNullOrEmpty(range.Name))
             {
                 if (range.TypeId == rawfile)
@@ -224,6 +227,11 @@ public sealed class WaWStringReferences
                 }
                 else if (range.StringTable is { } table)
                     full = table.Cells.All(cell => !cell.IsUnresolved || TryResolve(cell.Pointer, out _, out _));
+                else if (range.SoundDriverGlobals != null)
+                {
+                    full = true;
+                    detail = "Sound driver settings decoded";
+                }
                 else
                     editable = range.WeaponPreview != null || range.PrimaryLights?.Count > 0 ||
                         range.Navigation?.CanEditLinks == true ||
@@ -550,6 +558,7 @@ public sealed class WaWStringReferences
                     Animation = type == (uint)CoD5AssetTypePS3.xanim ? models?.Animation : null,
                     WeaponPreviewReferences = type == (uint)CoD5AssetTypePS3.weapon ? models?.WeaponPreview : null,
                     Sound = type == (uint)CoD5AssetTypePS3.sound ? models?.Sound : null,
+                    SoundDriverGlobals = type == (uint)CoD5AssetTypePS3.snddriverglobals ? models?.SoundDriverGlobals : null,
                     BlockStartOffset = blockStart, BlockEndOffset = blockCursor
                 });
             }
@@ -631,7 +640,7 @@ public sealed class WaWStringReferences
                     {
                         Slots = Array.AsReadOnly(row.Slots.Select(slot => ResolveImpactEffect(slot, models)).ToArray())
                     });
-                    assetRanges[i] = range with { ImpactEffects = new WaWImpactEffects(Array.AsReadOnly(rows.ToArray())) };
+                    assetRanges[i] = range with { ImpactEffects = table with { Rows = Array.AsReadOnly(rows.ToArray()) } };
                 }
                 else if (range.Font is { } font && models != null)
                 {

@@ -102,8 +102,18 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool SoundDriverGlobals() =>
-        Take(0x5C04, out int header) && XString(Word(header));
+    private bool SoundDriverGlobals()
+    {
+        if (!Take(WaWSoundDriverGlobals.HeaderSize, out int header) || !XString(Word(header)))
+            return false;
+        var settings = WaWSoundDriverGlobals.Read(_zone, header, out var failure);
+        if (_models != null)
+        {
+            _models.ReadFailure = failure;
+            _models.SoundDriverGlobals = settings;
+        }
+        return settings != null;
+    }
 
     private bool CommonWorld()
     {
@@ -548,7 +558,7 @@ internal ref partial struct WaWPs3AssetReader
         if (Word(header + 4) == 0)
         {
             if (_models != null)
-                _models.ImpactEffects = new WaWImpactEffects([]);
+                _models.ImpactEffects = new WaWImpactEffects([]) { NamePointer = Word(header) };
             return true;
         }
 
@@ -577,7 +587,7 @@ internal ref partial struct WaWPs3AssetReader
             }
         }
         if (rows != null)
-            _models!.ImpactEffects = new WaWImpactEffects(System.Array.AsReadOnly(rows));
+            _models!.ImpactEffects = new WaWImpactEffects(System.Array.AsReadOnly(rows)) { NamePointer = Word(header) };
         return true;
     }
 

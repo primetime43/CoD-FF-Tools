@@ -93,6 +93,8 @@ void Audit(string path, byte[] zone)
                 "rawfile" => raw.Contains(a.StartOffset),
                 "localize" => refs.ReadPs3LocalizedText(a) != null,
                 "stringtable" when a.StringTable is { } table => TableComplete(refs.ResolveTables([table])[0]),
+                "snddriverglobals" => a.SoundDriverGlobals is
+                    { ReverbPatches.Count: 64, Buses.Count: 64, Curves.Count: 32, SpeakerMaps.Count: 32, MasterEffects.Count: 16 },
                 _ => false
             };
             if (!available)
@@ -113,7 +115,14 @@ void Audit(string path, byte[] zone)
     foreach (var entry in catalog.Entries.Where(e => e.Verified && !e.IsReference))
     {
         var a = refs.AssetRanges[entry.Index];
-        if (string.IsNullOrEmpty(a.Name)) Console.Error.WriteLine($"{path}  unnamed {entry.TypeName} #{entry.Index + 1}");
+        if (a.ImpactEffects is { } impact)
+        {
+            Probe("Impact table name resolved", a.Name != null);
+            Probe("Impact tables with inline empty names", a.Name == "" && impact.NamePointer == uint.MaxValue);
+            Probe("Impact tables with shared empty names", a.Name == "" && impact.NamePointer is > 0 and < uint.MaxValue);
+        }
+        if (a.Name == null || (a.Name == "" && a.ImpactEffects == null))
+            Console.Error.WriteLine($"{path}  unnamed {entry.TypeName} #{entry.Index + 1}");
         Probe("Nonempty definition name", !string.IsNullOrEmpty(a.Name));
         if (a.Animation is { } anim)
         {
@@ -194,6 +203,7 @@ static bool HasFields(ZoneAssetEntry entry, WaWAssetRange a, WaWStringReferences
     "techset" => refs.TechSets.ContainsKey(entry.Index),
     "image" => a.Image != null,
     "sound" => a.Sound != null,
+    "snddriverglobals" => a.SoundDriverGlobals != null,
     "col_map_sp" or "col_map_mp" => a.CollisionMap != null,
     "com_map" => a.PrimaryLights != null,
     "game_map_mp" or "game_map_sp" => a.Navigation != null,

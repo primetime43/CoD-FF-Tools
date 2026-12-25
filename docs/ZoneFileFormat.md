@@ -611,9 +611,27 @@ Open an effect from the Effects tab or Asset Pool to inspect emitters and refere
 
 `impactfx` (type `0x1D`) starts with an 8-byte temporary header containing a name XString pointer and a table-presence word. When the table is present, align the block 4 cursor to four bytes and consume 16 contiguous records of `0x8C` bytes before reading any embedded effects. A record holds 31 big-endian surface effect pointers followed by four flesh-variant pointers. Visit the pointers in row and slot order. Inline FX bodies follow the array. An inline alias reserves a four-byte block 4 slot before its FX body.
 
-The **Impact Effects** inspector uses the engine's ordered surface names and shows numeric impact-row and flesh-variant indexes. It resolves packed effect handles through verified FX entries in the asset pool or recorded inline aliases. A reference can open its local FX definition when that definition has an Effects inspector. Named external targets appear under the impact table's source in **Graph**. An unknown packed handle stays visible at its original pointer value in the inspector.
+The **Impact Effects** inspector keeps the serialized name pointer after resolving the rows. An inline marker followed by a NUL and a shared pointer to a zero-length string both display as **Unnamed impact table**. The inspector shows which form was used. A null pointer and an unresolved packed pointer are separate cases. The label never replaces the stored string.
+
+The inspector uses the engine's ordered surface names and shows numeric impact-row and flesh-variant indexes. It resolves packed effect handles through verified FX entries in the asset pool or recorded inline aliases. A reference can open its local FX definition when that definition has an Effects inspector. Named external targets appear under the impact table's source in **Graph**. An unknown packed handle stays visible at its original pointer value in the inspector.
 
 The PS3 multiplayer `code_post_gfx_mp.ff` sample contains 519 populated slots and all 519 resolve to named FX in the same FastFile. The single-player `code_post_gfx.ff` sample stores a full table with null pointers.
+
+### WaW PS3 sound driver globals
+
+`snddriverglobals` (type `0x1B`) uses a `0x5C04`-byte temporary header. The word at `+0x00` is the name XString pointer. An inline asset name follows the entire header in the file. Five fixed arrays fill the rest of the header. Every row begins with a 32-byte name. Read the name up to the first NUL or the end of those 32 bytes. Numeric words use big-endian byte order.
+
+| Offset | Slots | Stride | Table | Data after the name |
+|---|---:|---|---|---|
+| `0x0004` | 64 | `0x50` | Reverb presets | 12 floats for room, decay, reflections, reverb, diffusion, density and high-frequency settings |
+| `0x1404` | 64 | `0x40` | Mixer buses | Volume modifier float, then seven integers for voice capacity, four flags, category and voice limit type |
+| `0x2404` | 32 | `0x64` | Volume curves | Signed point count followed by space for eight pairs of floats |
+| `0x3084` | 32 | `0x140` | Speaker maps | Four `0x48`-byte routes, each holding input and output counts followed by 16 float gains |
+| `0x5884` | 16 | `0x38` | Master effects | Six floats for ring modulation and low-pass and high-pass settings |
+
+The [PS3 reader](../FastFileLib/WaWSoundDriverGlobals.cs) checks curve and routing dimensions against their fixed storage. Field meanings follow the [OpenAssetTools T4 sound structures](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h#L3878-L3944). The PS3 record size matches the WaW Online Research asset inventory and the table offsets were checked against both `code_post_gfx` samples.
+
+Open **Sound Driver Globals** or double-click the asset in **Asset Pool**. The viewer is read-only. **Show unnamed slots** reveals entries with an empty name, including those with nonzero settings. Slot indexes and zone offsets stay in serialized order.
 
 ### WaW PS3 materials
 

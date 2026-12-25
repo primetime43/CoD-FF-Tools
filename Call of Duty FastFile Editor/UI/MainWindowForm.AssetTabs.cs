@@ -378,6 +378,14 @@ public partial class MainWindowForm
 
     private void PopulateAssetListTab(TabPage page, ListViewItem[] rows, string type)
     {
+        if (type == "snddriverglobals" && rows.Length == 1 &&
+            rows[0].Tag is WaWAssetRange { SoundDriverGlobals: { } settings } asset &&
+            asset.Name?.StartsWith(',') != true)
+        {
+            page.Controls.Add(new WaWSoundDriverView(settings));
+            ThemeManager.ApplyTheme(page);
+            return;
+        }
         var list = CreateAssetList(("Name", 300));
         if (type == "fx")
             list.Columns.Add("Emitters", 75);

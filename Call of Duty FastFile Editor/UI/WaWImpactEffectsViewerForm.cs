@@ -8,7 +8,13 @@ internal sealed class WaWImpactEffectsViewerForm : Form
     public WaWImpactEffectsViewerForm(WaWAssetRange asset, WaWImpactEffects table,
         IReadOnlyList<WaWAssetRange> assets, WaWSoundPreviewSource soundPreview)
     {
-        string name = asset.Name is { Length: > 0 } storedName ? storedName.TrimStart(',') : "Unnamed table";
+        string name = asset.Name switch
+        {
+            "" => "Unnamed impact table",
+            null when table.NamePointer == 0 => "No name pointer",
+            null => "Unresolved name",
+            _ => asset.Name.TrimStart(',')
+        };
         Text = $"Impact Effects – {name}";
         Size = new Size(925, 630);
         MinimumSize = new Size(635, 390);
@@ -36,7 +42,20 @@ internal sealed class WaWImpactEffectsViewerForm : Form
         slots.Columns.Add("Pointer", 100);
         slots.Columns.Add("Slot offset", 100);
         slots.Columns.Add("Effect offset", 100);
+        string storageInfo = table.NamePointer switch
+        {
+            0 => "No name pointer",
+            uint.MaxValue => "Inline name",
+            _ when asset.Name == null => $"Unresolved name pointer 0x{table.NamePointer:X8}",
+            _ => $"Shared name at pointer 0x{table.NamePointer:X8}"
+        };
+        if (asset.Name == "") storageInfo += " (empty string)";
         Controls.Add(slots);
+        Controls.Add(new Label
+        {
+            Dock = DockStyle.Bottom, Height = 27, Padding = new Padding(7, 5, 0, 0),
+            Text = $"{storageInfo}  •  Table at 0x{asset.StartOffset:X}"
+        });
         Controls.Add(bar);
 
         rows.Items.AddRange(table.Rows.Select(row => $"Impact row {row.Index}").ToArray());
@@ -69,7 +88,7 @@ internal sealed class WaWImpactEffectsViewerForm : Form
 
                 var row = table.Rows[rows.SelectedIndex];
                 int used = row.Slots.Count(slot => slot.Pointer != 0);
-                summary.Text = $"{used} of {row.Slots.Count} slots used  •  Table at 0x{asset.StartOffset:X}";
+                summary.Text = $"{used} of {row.Slots.Count} slots used";
                 for (int index = 0; index < row.Slots.Count; index++)
                 {
                     var slot = row.Slots[index];

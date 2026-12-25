@@ -1,27 +1,27 @@
 # World at War PS3 asset decoding audit
 
-The reader reached every pool entry in 47 distinct PS3 FastFiles. **Only three types met the catalog's full-content criteria** in this sample. A verified range means the reader can locate the next asset. It says little about which fields the editor can display or safely change.
+The reader reached every pool entry in 47 distinct PS3 FastFiles. **Four types met the catalog's full-content criteria** in this sample. A verified range means the reader can locate the next asset. It says little about which fields the editor can display or safely change.
 
 | Classification | Records | Evidence |
 |---|---:|---|
-| Full | 8,559 | The catalog reports Full and the payload, localized value or complete table is available to a consumer. |
+| Full | 8,561 | The catalog reports Full and the payload, localized value, complete string table or five sound driver tables are available to a consumer. |
 | Fields | 39,066 | The reader returned metadata specific to the root type. Some previews use much more of the data than others. |
-| Range only | 2 | The reader consumed the body and read its name. No type-specific fields are exposed. |
+| Range only | 0 | No sampled definition was limited to just a byte range and name. |
 | Reference | 1,385 | A named top-level reference points outside its own definition. Provider availability was not checked. |
 | Unverified | 0 | The reader could not establish a body range. |
 | **Total** | **49,012** | Includes serialized zone footers. |
 
-The catalog's 40,453 Partial records split into Fields, Range only and Reference. The 7,906 Editable records overlap those classifications and Full. Editable means the editor exposes at least one edit. This audit did not test saves, script compilation, external providers or in-game loading.
+The catalog's 40,451 Partial records split into Fields, Range only and Reference. The 7,906 Editable records overlap those classifications and Full. Editable means the editor exposes at least one edit. This audit did not test saves, script compilation, external providers or in-game loading.
 
 ## Findings and follow-up
 
 1. **Block 4 allocation corrected.** In `custom_patch_mp.ff` the declared `0x15D82E` included the 52-byte zone header and 54 temporary rawfile headers of 12 bytes each. The measured allocation was `0x15D572`, exactly 700 bytes smaller. The [rawfile-only repair](ZoneFileFormat.md#waw-ps3-rawfile-only-block-4-repair) changed only the allocation word at `0x18` in the decompressed zone. All 54 records verified after recompression and reopening.
-2. **Two opaque sound driver records.** Both are named `singleton`. [SoundDriverGlobals](../FastFileLib/WaWPs3AssetReader.cs) consumes a fixed `0x5C04` bytes and follows the name pointer. The body after the name pointer still needs a field layout. The ranges below include the inline string and exclude the end offset.
+2. **Both sound driver records decoded.** Both are named `singleton` and have identical settings. The [reader](../FastFileLib/WaWSoundDriverGlobals.cs) exposes all 208 slots, including 52 named reverb presets, 23 named buses, 22 named curves, 17 named speaker maps and two named master effects per record. The ranges include the inline string and exclude the end offset.
    - `code_post_gfx_mp.ff` record 81 spans `[0x290FE, 0x2ED0C)`.
    - `code_post_gfx.ff` record 2,656 spans `[0x6446A, 0x6A078)`.
 3. **Model UVs and bone names resolved.** [ModelSurface](../FastFileLib/WaWPs3AssetReader.Models.cs) now follows shared block 6 secondary vertex buffers. UV coverage rose from 22,672 to 25,979 of 25,979 surfaces. Mesh and skin reads also succeeded for every surface. Texture display still depends on the material and image. All 54,106 bone-name slots resolved. Of these, 53,834 contained text and 272 contained an empty string. Each empty string belonged to the only bone in a single-root model. The viewer labels these **Unnamed root**.
 4. **Zero-bone animations.** [DecodePose](../FastFileLib/WaWXAnimDecoder.cs) returned poses for 3,511 of 3,521 clips. The ten exceptions are `player_mantle_up_*` and `player_mantle_over_*` in `code_post_gfx.ff`. Each declares zero bones. Check motion and event streams independently for these clips. Bone and event counts agreed with the headers for all clips.
-5. **Unnamed impact tables.** Seven of eight `impactfx` roots had no nonempty name. The reader returned impact metadata for all eight. Check the serialized name pointers before assigning labels.
+5. **All eight impact table names resolved.** Both `nazi_zombie_factory.ff` samples hold an inline empty string. The four `mp_drum.ff` and `nazi_zombie_sumpf.ff` samples plus `code_post_gfx_mp.ff` point to shared empty strings. Only `code_post_gfx.ff` stores the name `default`. The viewer preserves the empty names and identifies their storage.
 
 ## Coverage by top-level type
 
@@ -47,7 +47,7 @@ The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefi
 | physconstraints | 2 | 0 | 2 | 0 | 0 | 0 | Root constraints and endpoints |
 | physpreset | 13 | 0 | 18 | 0 | 0 | 0 | Root preset fields |
 | rawfile | 47 | 1,071 | 0 | 0 | 0 | 1,030 | Payload located at verified header offset |
-| snddriverglobals | 2 | 0 | 0 | 2 | 0 | 0 | Fixed structure and name only |
+| snddriverglobals | 2 | 2 | 0 | 0 | 0 | 0 | All five fixed tables decoded |
 | sound | 22 | 0 | 26,988 | 0 | 0 | 0 | Alias counts agree. All 54,482 non-null file pointers yielded names |
 | stringtable | 11 | 89 | 0 | 0 | 0 | 0 | Dimensions agree and no unresolved cells |
 | techset | 44 | 0 | 1,643 | 0 | 600 | 0 | All definitions expose 51 slots, including empty slots |
