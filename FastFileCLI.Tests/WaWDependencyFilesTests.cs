@@ -5,6 +5,27 @@ namespace FastFileCLI.Tests;
 
 public sealed class WaWDependencyFilesTests
 {
+    [Theory]
+    [InlineData("patch_mp (1).ff", "ui_mp/scriptmenus/ingame_options.menu", "common_mp.ff")]
+    [InlineData("patch_ui_mp.ff", "ui_mp/patch_mp_menus.txt", "ui_mp.ff")]
+    [InlineData("patch_ui.ff", "ui/patch_menus.txt", "ui.ff")]
+    [InlineData("patch.ff", @"UI\ScriptMenus\options.menu", "common.ff")]
+    [InlineData("patch_mp.ff", "ui_mp/code.txt", "code_post_gfx_mp.ff")]
+    [InlineData("mp_makin_day.ff", null, "common_mp.ff")]
+    public void MenuSuggestionsUseListAndGameMode(string active, string? list, string expected)
+    {
+        Assert.Equal(expected, WaWDependencyFiles.SuggestMenuFiles(active, list, [])[0]);
+    }
+
+    [Fact]
+    public void MenuSuggestionsSkipLoadedCopiesAndTheActiveFile()
+    {
+        const string list = "ui_mp/scriptmenus/ingame_options.menu";
+        Assert.Equal(new[] { "common_mp.ff" },
+            WaWDependencyFiles.SuggestMenuFiles("patch_mp (1).ff", list, ["UI_MP (2).ff", "patch_ui_mp.ff"]));
+        Assert.Empty(WaWDependencyFiles.SuggestMenuFiles("common_mp.zone", list, ["ui_mp.ff"]));
+    }
+
     [Fact]
     public void FindsPartialFolderAndOrdersPatchesBeforeBaseFiles()
     {

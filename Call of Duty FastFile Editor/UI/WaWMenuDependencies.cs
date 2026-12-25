@@ -64,10 +64,11 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
     private readonly Dictionary<(Source, WaWFont), WaWFontAtlas?> fontAtlases = [];
     private bool disposed;
     public byte[] ActiveZone { get; } = activeZone;
-    public HashSet<string> CheckedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> LoadedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void Add(Source source)
     {
+        LoadedPaths.Add(source.Path);
         if (!disposed && (source.Menus.Count != 0 || source.Text.Count != 0 || source.Materials.Count != 0 || source.Fonts.Count != 0))
             sources.Add(source);
     }

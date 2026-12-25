@@ -21,6 +21,25 @@ public static class WaWDependencyFiles
         return name is "patch" or "patch_mp" || name == FastFileName(active) + "_patch";
     }
 
+    /// <summary>Likely base archives for a named menu. Only a parsed definition confirms its owner.</summary>
+    public static string[] SuggestMenuFiles(string active, string? menuList, IEnumerable<string> loaded)
+    {
+        string list = menuList?.Replace('\\', '/').ToLowerInvariant() ?? "";
+        string archive = FastFileName(active);
+        bool multiplayer = list.StartsWith("ui_mp/", StringComparison.Ordinal) ||
+            !list.StartsWith("ui/", StringComparison.Ordinal) &&
+            (archive.EndsWith("_mp", StringComparison.Ordinal) || archive.StartsWith("mp_", StringComparison.Ordinal));
+        bool inGame = list.Contains("/scriptmenus/", StringComparison.Ordinal) ||
+            list.Length == 0 && (archive is "patch" or "patch_mp" || archive.StartsWith("mp_", StringComparison.Ordinal));
+        string ui = multiplayer ? "ui_mp" : "ui";
+        string common = multiplayer ? "common_mp" : "common";
+        string code = multiplayer ? "code_post_gfx_mp" : "code_post_gfx";
+        string[] candidates = list.EndsWith("/code.txt", StringComparison.Ordinal) ? [code, ui, common] :
+            inGame ? [common, ui] : [ui, common];
+        var checkedNames = loaded.Append(active).Select(FastFileName).ToHashSet(PathComparer);
+        return candidates.Where(name => !checkedNames.Contains(name)).Select(name => name + ".ff").ToArray();
+    }
+
     public static (byte[]? Zone, string? Error) TryReadPs3Zone(string path)
     {
         try

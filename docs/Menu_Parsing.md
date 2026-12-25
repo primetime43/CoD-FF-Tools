@@ -6,7 +6,11 @@ Notes on the editor's **Menus** tab and the WaW (CoD5) menu layout. See [block f
 
 On WaW PS3, the editor reads menu lists, standalone menus, and items from verified asset ranges. It resolves block 4 pointers to verified menu slots, including links between lists. Menu files expand to their window names. The item selector and the layout preview both open the selected item's read-only properties. The preview approximates screen placement from the stored rectangles and alignment fields.
 
-Comma-prefixed menu names are references. Select one to preview its definition from the open FastFile or a companion file. Use **Search Folder** to add a dependency folder. PS3 previews use the game's Cross and Circle textures for localized button codes `0x01` and `0x02`. **Layout guides** restores item boxes, initially hidden items, and the 640 × 480 safe area.
+Comma-prefixed menu names are references. Select one to preview its definition from the open FastFile or a companion file. **Referenced by** identifies the file containing the link. **Defined in** identifies the file providing the preview, with its path and zone offset below.
+
+The reference stores only a menu name. **Possible source (unverified)** identifies a candidate inferred from the menu path and game mode. The editor skips files it already loaded. For multiplayer, it suggests `common_mp.ff` first for in-game script menus and `ui_mp.ff` for front-end menus. Use **Search Folder…** to check the folder containing those files. **Defined in** shows a filename only after the editor finds a definition with the same menu name, ignoring case.
+
+PS3 previews use the game's Cross and Circle textures for localized button codes `0x01` and `0x02`. **Layout guides** restores item boxes, initially hidden items, and the 640 × 480 safe area.
 
 With guides off, click an in-game button to follow its saved `open` link when the destination is listed in the Menus tree. Use the in-game Back prompt, the toolbar's **Back** button, or **Esc** in the preview to return. Navigation is preview-only.
 

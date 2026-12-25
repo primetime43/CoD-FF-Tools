@@ -2190,7 +2190,7 @@ namespace Call_of_Duty_FastFile_Editor
                         .FirstOrDefault(candidate => candidate.ReferenceTarget == null &&
                             string.Equals(candidate.Name, target, StringComparison.OrdinalIgnoreCase))
                     : menu;
-                _menuDefinitionSource = _menuDependencies?.ActiveSource;
+                _menuDefinitionSource = definition == null ? null : _menuDependencies?.ActiveSource;
                 if (menu.ReferenceTarget is { } name && _menuDependencies?.FindMenu(name) is { } external)
                 {
                     definition = ReferenceEquals(external.Source.Zone, _menuDependencies.ActiveZone) && definition != null
@@ -2198,7 +2198,7 @@ namespace Call_of_Duty_FastFile_Editor
                     _menuDefinitionSource = external.Source;
                 }
                 _menuPreview.WaWMultiplayer = GetWaWMenuMode();
-                _menuPreview.ShowMenu(definition, definition == null ? $"Missing menu definition: {menu.ReferenceTarget}" : null);
+                _menuPreview.ShowMenu(definition, definition == null ? MissingMenuMessage(menu.ReferenceTarget!) : null);
                 PopulateMenuItemSelector(definition);
                 PopulateMenuProps(menu);
 
@@ -2301,10 +2301,21 @@ namespace Call_of_Duty_FastFile_Editor
             {
                 AddPropRow("Name", target);
                 AddPropRow("Entry", "Named menu reference");
-                AddPropRow("Definition", _menuPreview?.Menu == null ? $"Missing {target}" : $"Zone offset 0x{_menuPreview.Menu.StartOffset:X}");
-                if (_menuDefinitionSource is { } source)
-                    AddPropRow("Source FastFile", Path.GetFileName(source.Path));
+                AddPropRow("Referenced by", Path.GetFileName(ActiveMenuPath));
                 AddPropRow("Reference offset", $"0x{menu.StartOffset:X}");
+                if (_menuPreview?.Menu is { } definition)
+                {
+                    string path = _menuDefinitionSource?.Path ?? ActiveMenuPath;
+                    AddPropRow("Defined in", Path.GetFileName(path));
+                    AddPropRow("Definition offset", $"0x{definition.StartOffset:X}");
+                    AddPropRow("Definition path", path);
+                }
+                else
+                {
+                    AddPropRow("Defined in", _menuDependencySearch == null ? "Not found" : "Searching…");
+                    if (SuggestedMenuFiles() is { Length: > 0 } suggestions)
+                        AddPropRow(MenuSourceLabel(suggestions.Length), string.Join(", ", suggestions));
+                }
                 return;
             }
             AddPropRow("Name", MenuHasParserPlaceholderName(menu) ? "Unnamed menu" : menu.Name);

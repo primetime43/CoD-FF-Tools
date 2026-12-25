@@ -227,7 +227,7 @@ public partial class MainWindowForm
                          .ThenByDescending(path => IsLikelyMenuSource(active, path)))
             {
                 search.Token.ThrowIfCancellationRequested();
-                if (folder == null && !IsLikelyMenuSource(active, path) || !dependencies.CheckedPaths.Add(path))
+                if (folder == null && !IsLikelyMenuSource(active, path) || dependencies.LoadedPaths.Contains(path))
                     continue;
                 var source = await Task.Run(() =>
                 {
@@ -297,6 +297,7 @@ public partial class MainWindowForm
         if (name is "ui" or "ui_mp")
         {
             bool multiplayer = activeName.Equals("mp", StringComparison.OrdinalIgnoreCase) ||
+                activeName.StartsWith("mp_", StringComparison.OrdinalIgnoreCase) ||
                 activeName.EndsWith("_mp", StringComparison.OrdinalIgnoreCase);
             return multiplayer ? name == "ui_mp" : name == "ui";
         }
@@ -340,13 +341,36 @@ public partial class MainWindowForm
             ? $"Missing {name}" : name);
     }
 
+    private string ActiveMenuPath => _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
+
+    private string[] SuggestedMenuFiles() => IsWaWPs3MenuPreview && _menuDependencySearch == null
+        ? WaWDependencyFiles.SuggestMenuFiles(ActiveMenuPath, _selectedMenuList?.Name, _menuDependencies?.LoadedPaths ?? [])
+        : [];
+
+    private static string MenuSourceLabel(int count) =>
+        count == 1 ? "Possible source (unverified)" : "Possible sources (unverified)";
+
+    private string MissingMenuMessage(string name)
+    {
+        if (!IsWaWPs3MenuPreview) return $"Missing menu definition: {name}";
+        if (_menuDependencySearch != null) return $"Looking for {name}…";
+        var suggestions = SuggestedMenuFiles();
+        string next = suggestions.Length > 0
+            ? $"{MenuSourceLabel(suggestions.Length)}  •  {string.Join(", ", suggestions)}\n" +
+              "Suggested from the menu path and game mode. Use Search Folder… to check for a match."
+            : "Use Search Folder… to check another folder of WaW PS3 FastFiles.";
+        return $"Menu definition missing for {name}\n\n{next}\nThe reference stores the menu name only.";
+    }
+
     private void UpdateMenuDependencyStatus()
     {
         if (_menuDependencyStatus == null || _menuDependencySearch != null)
             return;
         if (_menuDependencies == null || _menuPreview?.Menu is not { } menu)
         {
-            _menuDependencyStatus.Text = _selectedMenuDef?.ReferenceTarget is { } target ? $"Missing menu: {target}" : "";
+            _menuDependencyStatus.Text = _selectedMenuDef?.ReferenceTarget is { } target
+                ? SuggestedMenuFiles().FirstOrDefault() is { } file ? $"Missing {target}  •  {file} (unverified)" : $"Missing {target}"
+                : "";
             return;
         }
         var missing = menu.Items.Select(item => item.Text).OfType<string>()
@@ -356,7 +380,10 @@ public partial class MainWindowForm
                     _menuDependencies.FindTexture(window.WaWBackground, _menuDefinitionSource) == null)
                 .Select(window => window!.WaWBackground.Name?.TrimStart(',') ?? $"0x{window.WaWBackground.Pointer:X8}"))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        _menuDependencyStatus.Text = missing.Length == 0 ? "" :
+        string source = _selectedMenuDef?.ReferenceTarget != null && _menuDefinitionSource != null
+            ? $"Defined in {Path.GetFileName(_menuDefinitionSource.Path)}" : "";
+        string details = missing.Length == 0 ? "" :
             $"Missing: {string.Join(", ", missing.Take(2))}{(missing.Length > 2 ? $" and {missing.Length - 2} more" : "")}";
+        _menuDependencyStatus.Text = string.Join("  •  ", new[] { source, details }.Where(s => s.Length > 0));
     }
 }
