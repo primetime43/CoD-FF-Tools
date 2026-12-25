@@ -679,8 +679,9 @@ public sealed class WaWStringReferences
                         Include(offset, ResolveText(text));
                     foreach (var (offset, model) in weapon.Models)
                         Include(offset, ModelName(model, models));
-                    foreach (var (offset, binding) in weapon.Materials)
-                        Include(offset, ResolveMaterial(binding, models).Name);
+                    var materials = weapon.Materials.ToDictionary(p => p.Key, p => ResolveMaterial(p.Value, models));
+                    foreach (var (offset, binding) in materials)
+                        Include(offset, binding.Name);
                     foreach (var (offset, weaponEffect) in weapon.Effects)
                     {
                         uint pointer = ReadWord(zone, weapon.Header + offset);
@@ -695,6 +696,29 @@ public sealed class WaWStringReferences
 
                     IReadOnlyList<string> Slots(int start, int count) =>
                         Names(Enumerable.Range(0, count).Select(slot => names.GetValueOrDefault(start + slot * 4)));
+                    var flames = new List<WaWFlameTable>();
+                    var bounce = new Dictionary<int, string>();
+                    foreach (var (field, child) in weapon.Tables)
+                    {
+                        if (field == 0x270)
+                        {
+                            foreach (var (offset, text) in child.Strings)
+                                if (ResolveText(text) is { Length: > 0 } soundName)
+                                    bounce[offset / 4] = soundName;
+                            continue;
+                        }
+                        var values = new float[WaWFlameTable.Parameters.Count];
+                        for (int j = 0; j < values.Length; j++)
+                            values[j] = BinaryPrimitives.ReadSingleBigEndian(zone.AsSpan(child.Header + j * 4));
+                        var sounds = new Dictionary<int, string>();
+                        foreach (var (offset, text) in child.Strings)
+                            if (offset >= 460 && ResolveText(text) is { Length: > 0 } soundName)
+                                sounds[(offset - 460) / 4] = soundName;
+                        flames.Add(new(field == 0x99C, child.Header,
+                            child.Strings.TryGetValue(424, out var flameName) ? ResolveText(flameName) : null,
+                            Array.AsReadOnly(values),
+                            child.Materials.ToDictionary(p => (p.Key - 428) / 4, p => ResolveMaterial(p.Value, models)), sounds));
+                    }
                     assetRanges[i] = range with
                     {
                         WeaponPreviewReferences = null,
@@ -704,6 +728,10 @@ public sealed class WaWStringReferences
                             Slots(12, 16), Slots(900, 16))
                         {
                             FieldNames = names,
+                            Materials = materials,
+                            Accuracy = WaWWeaponAccuracyCurve.Read(zone, weapon, names),
+                            FlameTables = flames,
+                            BounceSounds = bounce,
                             EmbeddedModels = Array.AsReadOnly(weapon.Models.Values
                                 .Select(reference => (Name: ModelName(reference, models), Model: ResolveModel(reference, models)))
                                 .Where(binding => binding.Name != null && binding.Model is { Surfaces.Count: > 0 })

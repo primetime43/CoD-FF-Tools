@@ -16,6 +16,7 @@ internal sealed class WaWWeaponEditorForm : Form
     private readonly byte[] _zone;
     private readonly WaWAssetRange _range;
     private readonly Dictionary<int, string> _changes = [];
+    private readonly HashSet<int> _linkedOffsets;
     private readonly ListBox _groups = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox _search = new() { Dock = DockStyle.Fill, PlaceholderText = "Search all fields, names or offsets" };
     private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left };
@@ -28,10 +29,12 @@ internal sealed class WaWWeaponEditorForm : Form
         CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, GridColor = SystemColors.ControlLight
     };
 
-    public WaWWeaponEditorForm(byte[] zone, WaWAssetRange range, bool advanced)
+    public WaWWeaponEditorForm(byte[] zone, WaWAssetRange range, bool advanced, Func<WaWWeaponBrowser> createBrowser)
     {
         _zone = zone;
         _range = range;
+        _linkedOffsets = range.WeaponPreview!.Links().Where(link => link.HeaderOffset.HasValue)
+            .Select(link => link.HeaderOffset!.Value).ToHashSet();
         Text = $"Weapon  •  {range.Name}  •  World at War PS3";
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(830, 450);
@@ -43,7 +46,24 @@ internal sealed class WaWWeaponEditorForm : Form
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        Controls.Add(panel);
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var definition = new TabPage("Definition");
+        var preview = new TabPage("Preview & links");
+        definition.Controls.Add(panel);
+        tabs.TabPages.Add(definition);
+        tabs.TabPages.Add(preview);
+        if (range.WeaponPreview is { Accuracy.Count: > 0 } graphs)
+            tabs.TabPages.Add(WaWWeaponTableViews.Accuracy(graphs.Accuracy));
+        if (range.WeaponPreview is { FlameTables.Count: > 0 } flames)
+            tabs.TabPages.Add(WaWWeaponTableViews.Flames(flames.FlameTables));
+        tabs.SelectedIndexChanged += (_, _) =>
+        {
+            if (tabs.SelectedTab != preview || preview.Controls.Count > 0) return;
+            var browser = createBrowser();
+            browser.Dock = DockStyle.Fill;
+            preview.Controls.Add(browser);
+        };
+        Controls.Add(tabs);
         panel.Controls.Add(new Label { Text = $"Header  0x{range.StartOffset:X}", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
         panel.Controls.Add(_search, 1, 0);
         panel.Controls.Add(_groups, 0, 1);
@@ -87,6 +107,13 @@ internal sealed class WaWWeaponEditorForm : Form
         };
         _search.TextChanged += (_, _) => Populate();
         _grid.CellValueChanged += ValueChanged;
+        _grid.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || _grid.Rows[e.RowIndex].Tag is not WaWWeaponField field ||
+                !_linkedOffsets.Contains(field.Offset)) return;
+            tabs.SelectedTab = preview;
+            ((WaWWeaponBrowser)preview.Controls[0]).SelectField(field.Offset);
+        };
         _grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
             if (_grid.IsCurrentCellDirty && _grid.CurrentCell is DataGridViewComboBoxCell)
@@ -171,7 +198,12 @@ internal sealed class WaWWeaponEditorForm : Form
             cell.ReadOnly = !editable;
             cell.ToolTipText = $"Zone 0x{_range.StartOffset + field.Offset:X}  •  {field.Size} bytes  •  " +
                 (editable ? "Edit this value" : readOnlyReason ?? $"Read-only  •  {original}");
-            if (!editable) cell.Style.ForeColor = SystemColors.GrayText;
+            if (_linkedOffsets.Contains(field.Offset))
+            {
+                cell.Style.ForeColor = SystemColors.HotTrack;
+                cell.ToolTipText += "  •  Double-click to preview this link";
+            }
+            else if (!editable) cell.Style.ForeColor = SystemColors.GrayText;
             if (_changes.ContainsKey(field.Offset)) cell.Style.BackColor = Color.LightGoldenrodYellow;
             rows.Add(row);
         }

@@ -344,7 +344,7 @@ Asset names come from inline strings and resolved packed references. The Asset P
 | Collision map (`col_map_sp`, `col_map_mp`) | `0x14C` | Collision geometry, brushes, models, visibility, entities, and constraints |
 | Light definition | `0x10` | Name and attenuation image |
 | Font | `0x18` | Name, two materials, and `0x18`-byte glyph records |
-| Weapon | `0x9AC` | Names, model and material references, effects, sound-name wrappers, accuracy graph points, and constraint records |
+| Weapon | `0x9AC` | Names, model and material references, effects, sound-name wrappers, accuracy graph points and flame tables |
 
 TechSets use the layout below. Most fixed headers load in temporary block 0. StringTable headers, names, and persistent arrays allocate in block 4. Sound buffers and some surface vertex buffers consume file bytes in block 6.
 
@@ -696,6 +696,7 @@ Asset `0x1A` starts with a big-endian `0x9AC`-byte header. Offsets are relative 
 | `384–3D7` | 16 world models followed by clip, rocket, knife, world knife and mounted model |
 | `3EC/404/408/40C` | Starting ammo, max ammo, clip size and shot count. `3F0/3F8/410` are string pointers. |
 | `420/42C/430` | Base, player and melee damage |
+| `424/428` | Damage duration and interval as big-endian floats |
 | `438/448/464/46C` | Fire delay, fire interval, normal and empty reload times in milliseconds |
 | `504/508/50C/510` | Movement, aimed movement and sprint scales, then zoom FOV |
 | `53C–568` | Hip spread limits, decay and modifiers |
@@ -710,9 +711,18 @@ Asset `0x1A` starts with a big-endian `0x9AC`-byte header. Offsets are relative 
 
 **Quick Edit** opens Overview. **Advanced Edit** opens All fields. Search accepts names, resolved references or offsets. **Modified** shows pending changes across groups. **Apply changes** updates the in-memory zone. **File > Save** or **Save As** runs the verified save. A named reference has no editable local definition. Alternate and mounted weapons are separate definitions. Changing a flag cannot add an attachment, model or dependency.
 
-The PS3 multiplayer getters in WaW Online Research (`ghidra/reports/mp/weapon-asset-fields.md`) establish type, class, inventory, semi-auto, starting and maximum ammo, clip size, fire interval and bolt action. Remaining labels use the [T4 layout](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h) and [loader rules](https://github.com/Laupetin/OpenAssetTools/blob/main/src/ZoneCode/Game/T4/XAssets/WeaponDef.txt), checked against the PS3 stream boundaries and sample values. Values at `424/428` resembled floats in the flamethrower samples despite the integer declarations. They remain raw and read-only, alongside protected pointers, IDs, derived values and graph counts.
+**Preview & links** uses the exact XModel and XAnim slots in the selected definition. Choose a model, attachment or clip from the list, or double-click a blue field on **Definition**. **Linked weapons** follows alternate and mounted names. **Back** returns to the previous preview. The original definition remains the edit target. Selecting an attachment only changes the preview. **Find in FastFiles** checks recent files, nearby files and the configured dependency folders for a matching type and name. **Add file** loads a chosen PS3 FastFile or zone. The source label identifies which file supplies the preview. Missing models or animation tracks can leave a partial rig.
 
-The sample audit covered 486 definitions across 23 FastFiles. All 376 editable values per definition round-tripped through display and parsing with identical bits. Temporary copies with nine changed words per weapon passed verified save and reopen. This checks serialization. Individual field semantics, valid gameplay combinations and runtime behavior still need in-game confirmation.
+The PS3 multiplayer getters in WaW Online Research (`ghidra/reports/mp/weapon-asset-fields.md`) establish type, class, inventory, semi-auto, starting and maximum ammo, clip size, fire interval and bolt action. Remaining labels use the [T4 layout](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h) and [loader rules](https://github.com/Laupetin/OpenAssetTools/blob/main/src/ZoneCode/Game/T4/XAssets/WeaponDef.txt), checked against the PS3 stream boundaries and sample values. The [T4 weapon importer](https://github.com/Laupetin/OpenAssetTools/blob/main/src/ObjCommon/Game/T4/Weapon/WeaponFields.h#L241-L242) stores damage duration and interval as floats. At `424/428` the eight sampled flame weapons have `3F800000/42C80000`, or 1 and 100. The editor preserves the raw scale. It offers named choices for clip, offhand, stance, reticle, icon, ammo counter, overlay, explosion, stickiness and guidance fields. Unknown enum values, numeric player animation and damage type IDs, pointers, derived values and array counts stay read-only.
+
+#### Weapon child data
+
+- **AI accuracy** shows the stored X/Y pairs for AI vs AI and AI vs player. Current arrays start at pointers `888/88C`, originals at `890/894`. Each point contains two big-endian floats. The reader follows the order name, current, original for each target. It resolves shared arrays against previously read block 4 knot allocations with sufficient capacity. An unresolved pointer stays visible with its declared count. The chart joins points in stored order without assuming game units or interpolation rules.
+- **Flame tables** shows the first-person and third-person records at pointers `99C/9A0`. The names at `994/998` are separate strings. Each `0x1DC`-byte record starts with 106 big-endian floats. A name pointer follows at `1A8`, eight material slots at `1AC`, and four sound wrappers at `1CC`. The table includes stream, lighting, fire, drips, smoke and collision settings. The viewer preserves the source offsets.
+- The `270` pointer addresses 31 bounce sound slots. Each populated slot points to a wrapper containing an XString pointer. The loader resolves shared wrappers separately from shared strings. **Preview & links** lists populated slots by surface index.
+- These child tables are read-only. Their data can be shared by multiple definitions.
+
+The sample audit covered 486 definitions across 23 FastFiles. All 392 editable values per definition round-tripped through display and parsing with identical bits. The audit resolved 864 accuracy arrays and decoded 16 flame tables. Temporary copies with changes to the two damage floats and 14 additional enum words per weapon passed verified save and reopen. This checks serialization. Individual field semantics, valid gameplay combinations and runtime behavior still need in-game confirmation.
 
 ### WaW PS3 sounds
 

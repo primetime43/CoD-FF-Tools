@@ -15,7 +15,7 @@ internal sealed class WaWXAnimPlayback : UserControl
 
     public WaWXAnimPlayback(string clipName, WaWXAnim animation, WaWXAnimModelSource current, IReadOnlyList<WaWXAnimModelSource> previous,
         IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource, TrackBar slider,
-        RecentFiles? dependencyFolders)
+        RecentFiles? dependencyFolders, WaWWeaponPreview? selectedWeapon = null)
     {
         var pose = animation.DecodePose(current.Zone, out string? error);
         if (pose == null)
@@ -51,7 +51,7 @@ internal sealed class WaWXAnimPlayback : UserControl
         var otherModels = new CheckBox { Text = "Other bone matches", AutoSize = true, Anchor = AnchorStyles.Left, Visible = false };
         var choices = new List<ModelChoice>();
         var sources = new List<WaWXAnimModelSource>();
-        var assembly = new WaWXAnimAssembly(clipName, animation, sources);
+        var assembly = new WaWXAnimAssembly(clipName, animation, sources, selectedWeapon);
         var held = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, DropDownWidth = 330,
@@ -310,6 +310,7 @@ internal sealed class WaWXAnimPlayback : UserControl
                 {
                     var rig = WaWXAnimRig.Match(animation, model.Bones);
                     return rig == null ? null : new ModelChoice(model, rig, animation.BoneCount, source,
+                        selectedWeapon?.ViewModels.Contains(model.Name, StringComparer.OrdinalIgnoreCase) == true ||
                         IsSuggested(clipName, model, rig.MatchedTrackCount, animation.BoneCount));
                 }).OfType<ModelChoice>().OrderByDescending(choice => choice.Rig.MatchedTrackCount)
                 .ThenBy(choice => choice.Rig.Bones.Count).ThenBy(choice => choice.Model.Name).ToArray();

@@ -15,7 +15,7 @@ internal ref partial struct WaWPs3AssetReader
             !WeaponModels(header, 12, 17, refs) || !WeaponAnimations(header, refs) ||
             !WeaponText(header, [220], refs) ||
             !WeaponEffects(header, [380, 384], refs) || !WeaponSounds(header + 388, 59, refs) ||
-            !WeaponSoundArray(Word(header + 624)) || !WeaponText(header, [628, 632, 636], refs) ||
+            !WeaponTable(header, 624, refs) || !WeaponText(header, [628, 632, 636], refs) ||
             !WeaponEffects(header, [652, 656, 660, 664], refs) ||
             !WeaponMaterials(header, [668, 672], refs) || !WeaponModels(header, 900, 21, refs) ||
             !WeaponMaterials(header, [984, 992], refs) || !WeaponText(header, [1008, 1016, 1040], refs) ||
@@ -30,14 +30,32 @@ internal ref partial struct WaWPs3AssetReader
 
         // Each accuracy graph has a name and two equally sized arrays of float pairs.
         return WeaponText(header, [2176], refs) &&
-            PackedOrArray(header + 2184, Word(header + 2200), 8, 4) &&
-            PackedOrArray(header + 2192, Word(header + 2200), 8, 4) &&
+            WeaponKnots(header, 2184, Word(header + 2200), refs) &&
+            WeaponKnots(header, 2192, Word(header + 2200), refs) &&
             WeaponText(header, [2180], refs) &&
-            PackedOrArray(header + 2188, Word(header + 2204), 8, 4) &&
-            PackedOrArray(header + 2196, Word(header + 2204), 8, 4) &&
+            WeaponKnots(header, 2188, Word(header + 2204), refs) &&
+            WeaponKnots(header, 2196, Word(header + 2204), refs) &&
             WeaponText(header, [2288, 2292, 2312, 2428, 2432, 2452, 2456], refs) &&
-            WeaponConstraint(Word(header + 2460)) && WeaponConstraint(Word(header + 2464)) &&
+            WeaponTable(header, 2460, refs) && WeaponTable(header, 2464, refs) &&
             WeaponEffects(header, [2468, 2472], refs);
+    }
+
+    private bool WeaponKnots(int header, int field, uint count, WaWWeaponPreviewReferences? refs)
+    {
+        int file = _file;
+        int block = (_block + 3) & ~3;
+        uint pointer = Word(header + field);
+        if (!PackedOrArray(header + field, count, 8, 4))
+            return false;
+        if (refs == null || _models == null || pointer == 0 || count > int.MaxValue)
+            return true;
+        if (pointer == Inline)
+            _models.Register(WaWModelBufferKind.WeaponKnots, block, file, (int)count);
+        else
+            file = _models.Resolve(WaWModelBufferKind.WeaponKnots, pointer, (int)count);
+        if (file >= 0)
+            refs.KnotOffsets[field] = file;
+        return true;
     }
 
     private bool WeaponModels(int header, int start, int count, WaWWeaponPreviewReferences? refs)
@@ -123,26 +141,50 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool SoundAliasPointer(uint pointer, int field = 0, WaWWeaponPreviewReferences? refs = null)
     {
-        // Inline aliases wrap a string pointer. Packed wrapper addresses are not XStrings.
-        return pointer == Inline
-            ? Align(4) && TakeBlock(4, out int wrapper) &&
-                WeaponLookup(CoD5AssetTypePS3.sound, Word(wrapper), field - (refs?.Header ?? 0), refs)
-            : pointer != Insert;
+        // A packed wrapper points to a previously allocated pointer slot, not to its string.
+        WaWMenuText text;
+        if (pointer == Inline)
+        {
+            if (!Align(4)) return false;
+            uint address = WaWModelReadContext.Block4Pointer(_block);
+            if (!TakeBlock(4, out int wrapper) ||
+                !AssetName(CoD5AssetTypePS3.sound, Word(wrapper), out text, lookup: true))
+                return false;
+            if (_models != null) _models.SoundWrappers[address] = text;
+        }
+        else if (_models == null || !_models.SoundWrappers.TryGetValue(pointer, out text))
+            return pointer != Insert;
+
+        if (refs != null && text.Pointer != 0)
+            refs.Strings[field - refs.Header] = text;
+        return true;
     }
 
-    private bool WeaponSoundArray(uint pointer)
+    private bool WeaponTable(int header, int offset, WaWWeaponPreviewReferences? refs)
     {
+        bool flame = offset != 0x270;
+        uint pointer = Word(header + offset);
         if (pointer != Inline)
+        {
+            if (refs != null && _models!.WeaponTables.TryGetValue((pointer, flame), out var shared))
+                refs.Tables[offset] = shared;
             return pointer != Insert;
-        return Array(31, 4, out int sounds, out _) && WeaponSounds(sounds, 31);
-    }
+        }
 
-    private bool WeaponConstraint(uint pointer)
-    {
-        if (pointer != Inline)
-            return pointer != Insert;
-        return Align(4) && TakeBlock(0x1DC, out int constraint) && XString(Word(constraint + 424)) &&
-            WeaponMaterials(constraint, [428, 432, 436, 440, 444, 448, 452, 456]) &&
-            WeaponSounds(constraint + 460, 4);
+        if (!Align(4)) return false;
+        uint address = WaWModelReadContext.Block4Pointer(_block);
+        if (!TakeBlock(flame ? WaWFlameTable.Size : 31 * 4, out int start))
+            return false;
+        var table = refs == null ? null : new WaWWeaponPreviewReferences(start);
+        if (table != null)
+        {
+            refs!.Tables[offset] = table;
+            _models!.WeaponTables[(address, flame)] = table;
+        }
+        return flame
+            ? WeaponText(start, [424], table) &&
+              WeaponMaterials(start, [428, 432, 436, 440, 444, 448, 452, 456], table) &&
+              WeaponSounds(start + 460, 4, table)
+            : WeaponSounds(start, 31, table);
     }
 }

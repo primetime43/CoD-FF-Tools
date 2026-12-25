@@ -128,6 +128,14 @@ void Audit(string path, byte[] zone)
         {
             var header = WaWWeaponDefinition.Header(zone, a);
             Probe("Weapon name binding", weapon.FieldNames.GetValueOrDefault(0) == a.Name);
+            foreach (var curve in weapon.Accuracy)
+                Probe("Weapon accuracy arrays", curve.Resolved && curve.Count == curve.Points.Count &&
+                    curve.Points.All(point => float.IsFinite(point.X) && float.IsFinite(point.Y)));
+            foreach (var flame in weapon.FlameTables)
+                Probe("Weapon flame tables", flame.Values.Count == 106 && flame.Values.All(float.IsFinite) &&
+                    !string.IsNullOrEmpty(flame.Name));
+            foreach (var link in weapon.Links())
+                Probe("Weapon named links", link.Name.Length > 0 && !link.Name.StartsWith(','));
             foreach (var field in WaWWeaponDefinition.Fields)
             {
                 if (!field.Editable) continue;

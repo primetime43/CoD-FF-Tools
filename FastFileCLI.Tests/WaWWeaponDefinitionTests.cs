@@ -46,6 +46,99 @@ public class WaWWeaponDefinitionTests
         Assert.Equal("alt", preview.FieldNames[0x638]);
         Assert.Equal("ammo", preview.FieldNames[0x3F0]);
         Assert.Equal("ammo", preview.FieldNames[0x3F8]);
+        var links = preview.Links().ToList();
+        Assert.DoesNotContain(links, link => link.Name == "mode" || link.Name == "ammo");
+        Assert.Contains(links, link => link.Slot == "Alternate weapon" && link.Name == "alt");
+        Assert.Contains(links, link => link.Slot == "Knife model" && link.Name == "knife");
+        Assert.Contains(links, link => link.Slot == "ADS down" && link.Name == "raise");
+    }
+
+    [Fact]
+    public void FloatDamageAndEnumEditsUseTypedWords()
+    {
+        var zone = WeaponZone();
+        var range = ReadWeapon(zone);
+        Assert.True(WaWWeaponDefinition.Apply(zone, range, new Dictionary<int, string>
+        {
+            [0x424] = "1", [0x428] = "100", [0x684] = "Fire", [0x3E8] = "Belt-fed", [0x15C] = "DP28"
+        }));
+        var header = WaWWeaponDefinition.Header(zone, ReadWeapon(zone));
+        Assert.Equal(0x3F800000, BinaryPrimitives.ReadInt32BigEndian(header[0x424..]));
+        Assert.Equal(0x42C80000, BinaryPrimitives.ReadInt32BigEndian(header[0x428..]));
+        Assert.Equal(7, BinaryPrimitives.ReadInt32BigEndian(header[0x684..]));
+        Assert.Equal(5, BinaryPrimitives.ReadInt32BigEndian(header[0x3E8..]));
+        Assert.Equal(3, BinaryPrimitives.ReadInt32BigEndian(header[0x15C..]));
+        Assert.Equal("15", WaWWeaponDefinition.Field(0x15C).Format(15));
+    }
+
+    [Fact]
+    public void CurveKnotAliasesUseBlockFourAndStayInsideTheirArray()
+    {
+        // The block contains an eight-byte pool record, "gun\0" and "aim\0".
+        var data = new byte[16];
+        BinaryPrimitives.WriteSingleBigEndian(data.AsSpan(4), 1);
+        BinaryPrimitives.WriteSingleBigEndian(data.AsSpan(8), 0.75f);
+        BinaryPrimitives.WriteSingleBigEndian(data.AsSpan(12), 0.125f);
+        var zone = TablesZone([(0x880, uint.MaxValue), (0x888, uint.MaxValue), (0x890, 0x80000011),
+            (0x898, 2)], [.. "aim\0"u8, .. data]);
+        var curves = ReadWeapon(zone).WeaponPreview!.Accuracy;
+        Assert.Equal(2, curves.Count);
+        Assert.Equal("aim", curves[0].Name);
+        Assert.False(curves[0].Original);
+        Assert.True(curves[1].Original);
+        Assert.True(curves.All(c => c.Resolved && c.FileOffset == zone.Length - 16));
+        Assert.Equal(new WaWAccuracyPoint(0.75f, 0.125f), curves[1].Points[1]);
+        BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x3C + 0x890), 0x80000015);
+        var missing = ReadWeapon(zone).WeaponPreview!.Accuracy[1];
+        Assert.False(missing.Resolved);
+        Assert.Empty(missing.Points);
+        Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
+    }
+
+    [Fact]
+    public void FlameTablesDecodeFloatsAndWrappedSoundsIncludingSharedTables()
+    {
+        var data = new byte[0x1DC];
+        BinaryPrimitives.WriteSingleBigEndian(data, -3.25f);
+        BinaryPrimitives.WriteSingleBigEndian(data.AsSpan(420), 0.75f);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(424), uint.MaxValue);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(464), uint.MaxValue);
+        var zone = TablesZone([(0x99C, uint.MaxValue), (0x9A0, 0x8000000D)],
+            [.. data, .. "fire\0"u8, 255, 255, 255, 255, .. "ignite\0"u8]);
+        var tables = ReadWeapon(zone).WeaponPreview!.FlameTables;
+        Assert.Equal(2, tables.Count);
+        Assert.True(tables[0].FirstPerson);
+        Assert.False(tables[1].FirstPerson);
+        Assert.Equal(tables[0].FileOffset, tables[1].FileOffset);
+        Assert.Equal("fire", tables[1].Name);
+        Assert.Equal(106, tables[0].Values.Count);
+        Assert.Equal(-3.25f, tables[0].Values[0]);
+        Assert.Equal(0.75f, tables[1].Values[^1]);
+        Assert.Equal("ignite", tables[1].Sounds[1]);
+        Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
+    }
+
+    [Fact]
+    public void BounceSoundsRetainTheirSurfaceSlotsAndSharedWrapperNames()
+    {
+        var sounds = new byte[31 * 4];
+        BinaryPrimitives.WriteUInt32BigEndian(sounds.AsSpan(8), uint.MaxValue);
+        BinaryPrimitives.WriteUInt32BigEndian(sounds.AsSpan(120), 0x80000089);
+        var zone = TablesZone([(0x270, uint.MaxValue)], [.. sounds, 255, 255, 255, 255, .. "bounce\0"u8]);
+        var slots = ReadWeapon(zone).WeaponPreview!.BounceSounds;
+        Assert.Equal(2, slots.Count);
+        Assert.Equal("bounce", slots[2]);
+        Assert.Equal("bounce", slots[30]);
+    }
+
+    private static byte[] TablesZone((int Offset, uint Value)[] fields, byte[] data)
+    {
+        var zone = WeaponZone()[..0x3C];
+        var header = new byte[0x9AC];
+        BinaryPrimitives.WriteUInt32BigEndian(header, uint.MaxValue);
+        foreach (var field in fields)
+            BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(field.Offset), field.Value);
+        return [.. zone, .. header, .. "gun\0"u8, .. data];
     }
 
     [Fact]
@@ -76,7 +169,9 @@ public class WaWWeaponDefinitionTests
     [InlineData(0x3F0, "1")]
     [InlineData(0x638, "2")]
     [InlineData(0x898, "1")]
-    [InlineData(0x424, "1")]
+    [InlineData(0x424, "NaN")]
+    [InlineData(0x684, "9")]
+    [InlineData(0x3E8, "Unknown")]
     [InlineData(0xE0, "7")]
     [InlineData(0x421, "1")]
     [InlineData(0x9AC, "1")]

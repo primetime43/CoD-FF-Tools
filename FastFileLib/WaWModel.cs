@@ -167,7 +167,7 @@ public sealed class WaWModel
         offset >= 0 && offset <= zone.Length && count >= 0 && count <= (zone.Length - offset) / stride;
 }
 
-internal enum WaWModelBufferKind { BoneNames, Parents, BonePose, Positions, SecondaryVertices, Indices, Blend, Rigid }
+internal enum WaWModelBufferKind { BoneNames, Parents, BonePose, Positions, SecondaryVertices, Indices, Blend, Rigid, WeaponKnots }
 
 public sealed record WaWStreamedImageSizes(long Block2, long Block3, int? UnknownDescriptorOffset);
 internal sealed record WaWReadFailure(int Offset, string Message);
@@ -205,6 +205,8 @@ internal sealed class WaWModelReadContext
     public WaWFont? Font { get; set; }
     public WaWXAnim? Animation { get; set; }
     public WaWWeaponPreviewReferences? WeaponPreview { get; set; }
+    public readonly Dictionary<(uint Pointer, bool Flame), WaWWeaponPreviewReferences> WeaponTables = new();
+    public readonly Dictionary<uint, WaWMenuText> SoundWrappers = new();
     public WaWSoundAliasList? Sound { get; set; }
     public WaWSoundDriverGlobals? SoundDriverGlobals { get; set; }
     public readonly Dictionary<uint, IReadOnlyList<WaWSoundAlias>> SoundAliasArrays = new();

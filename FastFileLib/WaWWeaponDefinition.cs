@@ -125,8 +125,13 @@ public static class WaWWeaponDefinition
             }
         }
 
+        void Options(int offset, string group, string name, params string[] options) =>
+            fields.Add(new(offset, group, name, WaWWeaponKind.Choice, Array.AsReadOnly(options)));
+
         void Choice(int offset, string name, params string[] options) =>
-            fields.Add(new(offset, "Classification", name, WaWWeaponKind.Choice, Array.AsReadOnly(options)));
+            Options(offset, "Classification", name, options);
+
+        void IconRatio(int offset, string name) => Options(offset, "HUD", name, "1:1", "2:1", "4:1");
 
         static string[] Slots(string name, int count) =>
             Enumerable.Range(0, count).Select(i => $"{name} [{i}]").ToArray();
@@ -158,13 +163,14 @@ public static class WaWWeaponDefinition
             "Mortar shell", "Tank shell");
         Choice(0x154, "Inventory", "Primary", "Offhand", "Item", "Alternate mode");
         Choice(0x158, "Fire mode", "Full auto", "Single shot", "2-round burst", "3-round burst", "4-round burst");
-        Add(0x15C, "Classification", Identifier, "Clip type");
+        Choice(0x15C, "Clip type", "Bottom", "Top", "Left", "DP28", "PTRS", "LMG");
 
         Add(0x160, "Heat", Flag, "Overheat weapon");
         Add(0x164, "Heat", Float, "Overheat rate", "Cooldown rate", "Overheat end val");
         Add(0x170, "Heat", Flag, "Cool while firing");
 
-        Add(0x174, "Classification", Identifier, "Offhand class", "Stance");
+        Choice(0x174, "Offhand class", "None", "Frag grenade", "Smoke grenade", "Flash grenade");
+        Choice(0x178, "Stance", "Standing", "Crouching", "Prone");
 
         Add(0x17C, "Effects", Reference, "View flash effect", "World flash effect");
 
@@ -201,7 +207,7 @@ public static class WaWWeaponDefinition
 
         Add(0x29C, "Reticle", Reference, "Reticle center", "Reticle side");
         Add(0x2A4, "Reticle", Count, "Reticle center size", "Reticle side size", "Reticle min offset");
-        Add(0x2B0, "Reticle", Identifier, "Active reticle type");
+        Options(0x2B0, "Reticle", "Active reticle type", "None", "Pip on a stick", "Bouncing diamond");
 
         Add(0x2B4, "Pose", Float, "Stand move X", "Stand move Y", "Stand move Z");
         Add(0x2C0, "Pose", Float, "Stand rot X", "Stand rot Y", "Stand rot Z");
@@ -229,9 +235,11 @@ public static class WaWWeaponDefinition
             "Mounted model");
 
         Add(0x3D8, "HUD", Reference, "HUD icon");
-        Add(0x3DC, "HUD", Identifier, "HUD icon ratio");
+        IconRatio(0x3DC, "HUD icon ratio");
         Add(0x3E0, "HUD", Reference, "Ammo counter icon");
-        Add(0x3E4, "HUD", Identifier, "Ammo counter icon ratio", "Ammo counter clip");
+        IconRatio(0x3E4, "Ammo counter icon ratio");
+        Options(0x3E8, "HUD", "Ammo counter clip", "None", "Magazine", "Short magazine", "Shotgun", "Rocket",
+            "Belt-fed", "Alternate weapon");
 
         Add(StartingAmmo, "Ammo", Count, "Starting ammo");
         Add(0x3F0, "Ammo", Reference, "Ammo name");
@@ -246,7 +254,8 @@ public static class WaWWeaponDefinition
         Add(0x41C, "Ammo", Flag, "Unlimited ammo");
 
         Add(Damage, "Damage", Count, "Base damage");
-        Add(0x424, "Damage", Raw, "Damage duration", "Damage interval");
+        // The T4 weapon importer stores these as floats despite the integer C declarations.
+        Add(0x424, "Damage", Float, "Damage duration", "Damage interval");
         Add(0x42C, "Damage", Count, "Player damage");
         Add(MeleeDamage, "Damage", Count, "Melee damage");
         Add(0x434, "Damage", Identifier, "Damage type");
@@ -280,7 +289,8 @@ public static class WaWWeaponDefinition
 
         Add(0x510, "Aim down sights", Float, "ADS zoom FOV", "ADS zoom in frac", "ADS zoom out frac");
         Add(0x51C, "Aim down sights", Reference, "Overlay material", "Overlay material low res");
-        Add(0x524, "Aim down sights", Identifier, "Overlay reticle", "Overlay interface");
+        Options(0x524, "Aim down sights", "Overlay reticle", "None", "Crosshair");
+        Options(0x528, "Aim down sights", "Overlay interface", "None", "Javelin", "Turret scope");
         Add(0x52C, "Aim down sights", Float, "Overlay width", "Overlay height", "ADS bob factor", "ADS view bob mult");
 
         Add(0x53C, "Spread", Float, "Hip spread stand min", "Hip spread crouch min", "Hip spread prone min",
@@ -313,10 +323,10 @@ public static class WaWWeaponDefinition
         Add(0x604, "Attachments", Flag, "Enhanced", "Laser sight during nightvision", "Bayonet");
 
         Add(0x610, "HUD", Reference, "Kill icon");
-        Add(0x614, "HUD", Identifier, "Kill icon ratio");
+        IconRatio(0x614, "Kill icon ratio");
         Add(0x618, "HUD", Flag, "Flip kill icon");
         Add(0x61C, "HUD", Reference, "Dpad icon");
-        Add(0x620, "HUD", Identifier, "Dpad icon ratio");
+        IconRatio(0x620, "D-pad icon ratio");
 
         Add(0x624, "Ammo", Flag, "No partial reload", "Segmented reload", "No ADS auto reload");
         Add(0x630, "Ammo", Count, "Reload ammo add (rounds)", "Reload start add (rounds)");
@@ -339,7 +349,8 @@ public static class WaWWeaponDefinition
         Add(0x670, "Projectile", Count, "Projectile activate distance");
         Add(0x674, "Projectile", Float, "Proj lifetime", "Time to accelerate", "Projectile curvature");
         Add(0x680, "Projectile", Reference, "Projectile model");
-        Add(0x684, "Projectile", Identifier, "Proj explosion");
+        Options(0x684, "Projectile", "Projectile explosion", "Grenade", "Rocket", "Flashbang", "None", "Dud",
+            "Smoke", "Heavy", "Fire", "Napalm blob");
         Add(0x688, "Projectile", Reference, "Proj explosion effect");
         Add(0x68C, "Projectile", Flag, "Proj explosion effect force normal up");
         Add(0x690, "Projectile", Reference, "Proj dud effect");
@@ -348,7 +359,7 @@ public static class WaWWeaponDefinition
             "Tank shell sound");
 
         Add(0x6A4, "Projectile", Flag, "Proj impact explode");
-        Add(0x6A8, "Projectile", Identifier, "Stickiness");
+        Options(0x6A8, "Projectile", "Stickiness", "None", "All", "Ground", "Ground with yaw");
         Add(0x6AC, "Projectile", Flag, "Has detonator", "Timed detonation", "Rotate", "Hold button to throw",
             "Freeze movement when firing");
 
@@ -359,7 +370,7 @@ public static class WaWWeaponDefinition
 
         Add(0x7BC, "Projectile", Reference, "Proj trail effect");
         Add(0x7C0, "Projectile", Float, "Projectile color red", "Projectile color green", "Projectile color blue");
-        Add(0x7CC, "Projectile", Identifier, "Guided missile type");
+        Options(0x7CC, "Projectile", "Missile guidance", "None", "Sidewinder", "Hellfire", "Javelin", "Ballistic");
         Add(0x7D0, "Projectile", Float, "Max steering accel");
         Add(0x7D4, "Projectile", Milliseconds, "Proj ignition delay");
         Add(0x7D8, "Projectile", Reference, "Proj ignition effect", "Proj ignition sound");

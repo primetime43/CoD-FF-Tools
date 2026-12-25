@@ -9,12 +9,15 @@ internal sealed class WaWXAnimModelSource
     public string Path { get; }
     public byte[] Zone { get; }
     public Model[] Models { get; }
+    public IReadOnlyList<WaWAssetRange> Ranges { get; }
     public (string Name, WaWWeaponPreview Definition)[] Weapons { get; }
 
     public WaWXAnimModelSource(string path, byte[] zone, IReadOnlyList<WaWAssetRange> ranges)
     {
         Path = path;
         Zone = zone;
+        Ranges = ranges.Where(a => a.Animation != null || a.Sound != null || a.Effect != null ||
+            a.Material != null || a.WeaponPreview != null).ToArray();
         Weapons = ranges.Where(asset => asset.WeaponPreview != null)
             .Select(asset => (asset.Name?.TrimStart(',') ?? $"{path} @ 0x{asset.StartOffset:X}", asset.WeaponPreview!)).ToArray();
         Models = WaWZoneAssetList.TryReadScriptStrings(zone, false, out _, out _, out var strings)

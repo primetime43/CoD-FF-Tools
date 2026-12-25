@@ -3,14 +3,16 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed class WaWXAnimAssembly(string clipName, WaWXAnim clip, IReadOnlyList<WaWXAnimModelSource> sources)
+internal sealed class WaWXAnimAssembly(string clipName, WaWXAnim clip, IReadOnlyList<WaWXAnimModelSource> sources,
+    WaWWeaponPreview? selectedWeapon = null)
 {
     internal sealed record Model(WaWXAnimModelSource Source, WaWXAnimModelSource.Model Item)
     {
         public override string ToString() => Item.Name;
     }
 
-    private IEnumerable<WaWWeaponPreview> Weapons => sources.OrderByDescending(source => WaWDependencyFiles.IsPatch(source.Path))
+    private IEnumerable<WaWWeaponPreview> Weapons => selectedWeapon != null ? [selectedWeapon] :
+        sources.OrderByDescending(source => WaWDependencyFiles.IsPatch(source.Path))
         .SelectMany(source => source.Weapons).DistinctBy(weapon => weapon.Name, StringComparer.OrdinalIgnoreCase)
         .Select(weapon => weapon.Definition);
 

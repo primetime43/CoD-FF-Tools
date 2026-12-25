@@ -51,7 +51,7 @@ The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefi
 | sound | 22 | 0 | 26,988 | 0 | 0 | 0 | Alias counts agree. All 54,482 non-null file pointers yielded names |
 | stringtable | 11 | 89 | 0 | 0 | 0 | 0 | Dimensions agree and no unresolved cells |
 | techset | 44 | 0 | 1,643 | 0 | 600 | 0 | All definitions expose 51 slots, including empty slots |
-| weapon | 23 | 0 | 486 | 0 | 0 | 486 | [WeaponDef fields](ZoneFileFormat.md#waw-ps3-weapon-definitions), model bindings and alternate weapons |
+| weapon | 23 | 0 | 486 | 0 | 0 | 486 | [WeaponDef](ZoneFileFormat.md#waw-ps3-weapon-definitions) · 190,512 scalar round trips, 864 accuracy arrays and 16 flame tables |
 | xanim | 13 | 0 | 3,521 | 0 | 0 | 0 | Tracks, events and pose checks |
 | xmodel | 22 | 0 | 3,547 | 0 | 0 | 0 | All models had surfaces. Mesh, skin, UV and bone checks above |
 

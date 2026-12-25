@@ -3139,7 +3139,9 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
             var zone = _openedFastFile.OpenedFastFileZone.Data;
-            using var editor = new WaWWeaponEditorForm(zone, range, advanced);
+            using var editor = new WaWWeaponEditorForm(zone, range, advanced, () =>
+                new WaWWeaponBrowser(range, AnimationSource(zone), _animationModelSources.ToArray(),
+                    _recentFiles.Paths.ToArray(), _waWDependencyFolders, RememberAnimationModelSource, OpenWaWMaterialInspector));
             if (editor.ShowDialog(this) != DialogResult.OK) return;
 
             AssetRecordProcessor.ReadWaWWeapon(zone, range, weapon);
@@ -5232,15 +5234,18 @@ namespace Call_of_Duty_FastFile_Editor
                 range.SoundDriverGlobals is { } settings ? WaWSoundDriverView.CreateDialog(range, settings) :
                 range.Destructible is { } destructible ? new WaWDestructibleViewerForm(range, destructible, zone) :
                 range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone) :
-                range.Animation != null ? new WaWXAnimViewerForm(range,
-                    new WaWXAnimModelSource(_openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath,
-                        zone, _processResult?.WaWAssetRanges ?? []), _animationModelSources.ToArray(), _recentFiles.Paths.ToArray(),
+                range.Animation != null ? new WaWXAnimViewerForm(range, AnimationSource(zone),
+                    _animationModelSources.ToArray(), _recentFiles.Paths.ToArray(),
                     RememberAnimationModelSource, _waWDependencyFolders) : null;
             if (viewer == null)
                 return false;
             viewer.ShowDialog(this);
             return true;
         }
+
+        private WaWXAnimModelSource AnimationSource(byte[] zone) => new(
+            _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath,
+            zone, _processResult?.WaWAssetRanges ?? []);
 
         private void RememberAnimationModelSource(WaWXAnimModelSource source)
         {
