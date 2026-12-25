@@ -98,6 +98,9 @@ public class ZoneAssetCatalogTests
             out int strings, out int start));
         Assert.Equal(0x3c, strings);
         Assert.Equal(0x3f, start);
+        Assert.True(ZoneAssetPool.TryReadScriptStrings(zone, GameVersion.MW2, false, false, false,
+            out _, out _, out var slots));
+        Assert.Equal(new WaWScriptString[] { default, new(0x3c, 2) }, slots);
         var result = ZoneAssetCatalog.FromTable(zone, start, 1, GameVersion.MW2, false, false, false);
         var body = Assert.Single(result.Entries).Body!;
         Assert.Equal(0x3f, body.PoolOffset);

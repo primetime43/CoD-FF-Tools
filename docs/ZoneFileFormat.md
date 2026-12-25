@@ -109,7 +109,7 @@ Both platforms use the 52-byte header above. Counts, pointer words and asset typ
 
 The [inline reader](../FastFileLib/WaWZoneAssetList.cs) reserves room for the full asset table before reading strings. It accepts up to 16,384 string slots, 4,096 bytes per inline string including the terminator, and 100,000 asset records. Unsupported pointer values, missing terminators, truncated tables and out-of-range type IDs fail validation.
 
-The WaW PS3 editor and `ffcli report --asset-ranges` walk asset bodies from the end of that table in declared order. The editor populates asset viewers from verified ranges. At an unsupported or malformed body, the Asset Pool shows where verification stopped and lists subsequent records by their declared types. A full walk also reports when the resulting block 4 cursor differs from the header. Other formats can still use their existing recovery paths.
+The WaW PS3 editor and `ffcli report --asset-ranges` walk asset bodies from the end of that table in declared order. The editor populates asset viewers from verified ranges. At an unsupported or malformed body, the Asset Pool shows where verification stopped and lists subsequent records by their declared types. A full walk also reports when the resulting block 4 cursor differs from the header.
 
 The editor's Tags view shows the zero-based slot index for each validated WaW script string. A null slot has no string offset. An empty inline string shows its terminator's offset.
 
@@ -159,7 +159,7 @@ Each asset entry is 8 bytes:
 
 [ZoneAssetPool](../FastFileLib/ZoneAssetPool.cs) locates the table after the script-string pointer array and its inline strings. A null first slot followed by an inline slot can resemble a type-zero asset. The declared slot count determines where the pointer array ends. The table can start on an unaligned byte. PC type words are little-endian. Some tables put the pointer first. MW2 code_post_gfx tables can contain a stored pointer in a `snddriverglobals` slot. This slot retains its type and position without claiming an inline body.
 
-[ZoneAssetCatalog](../FastFileLib/ZoneAssetCatalog.cs) joins body information by decompressed pool offset and platform type ID. The pool index is zero-based internally and displayed from 1. Body ends are exclusive. Duplicate assignments, overlapping bodies and out-of-bounds ranges lose their body association. The hex viewer selects the eight bytes of the pool record for an unassociated slot. An asset found independently by a recovery reader can still appear in its dedicated tab. Its position in that tab never establishes a pool association.
+[ZoneAssetCatalog](../FastFileLib/ZoneAssetCatalog.cs) joins body information by decompressed pool offset and platform type ID. The pool index is zero-based internally and displayed from 1. Body ends are exclusive. Duplicate assignments, overlapping bodies and out-of-bounds ranges lose their body association. The hex viewer selects the eight bytes of the pool record for an unassociated slot. The editor reads asset bodies from the structural walk even when some tabs are hidden. An unsupported layout or a malformed body ends sequential decoding. Later table entries stay visible with their types and pool offsets. No search through later payloads supplies missing names or offsets.
 
 Open **Asset Pool → Coverage** and double-click a count to filter the pool by type and coverage. The totals include hidden tabs. **View → File Report** and `ffcli report file.ff` use the same catalog. Add `--asset-ranges` for the verified body list. For WaW PS3, the validator also exposes coverage separately from its load checks.
 
@@ -167,13 +167,25 @@ Open **Asset Pool → Coverage** and double-click a count to filter the pool by 
 |---|---|
 | Full | Verified body with decoded content. Examples include inline raw files, resolved localized strings and WaW string tables with all cell values accounted for. |
 | Partial | A known body with limited decoding, a named reference, or unresolved data. Structured previews such as models and weapons belong here. |
-| Unsupported | Only the pool slot is available. This includes entries after an interrupted walk and unassociated recovered data. |
+| Unsupported | Only the pool slot is available. This includes entries after an interrupted walk. |
 | Verified | The reader established the byte range. This count overlaps Full and Partial. |
 | Editable | The editor supports at least one field or payload edit. For example, a weapon can expose editable fields while its full structure remains partial. |
 
 Full, Partial and Unsupported sum to the number of cataloged pool slots. Coverage describes the readers' capabilities for this file. It cannot establish that the game will load the zone or that an external dependency exists.
 
-The WaW PS3 catalog consumes the validator's stream walk. The WaW Xbox 360 reader follows supported string-bearing assets. MW2 PS3 uses the IW4 pointer walk, including queued children up to the next top-level inline body or the successful end of the walk. The fixed root structure alone can exclude strings and other child data. Other legacy formats follow consecutive inline raw files and localized strings until a boundary cannot be established. Ghosts pool slots remain unverified because the separate header recovery pass can only infer pairings.
+The WaW PS3 catalog consumes the validator's stream walk. The WaW Xbox 360 reader follows supported string-bearing assets. MW2 PS3 uses the IW4 pointer walk, including queued children up to the next top-level inline body or the successful end of the walk. The fixed root structure alone can exclude strings and other child data. The legacy readers follow consecutive inline raw files and localized strings using the platform byte order. A nonempty script or asset array requires its inline pointer. Null script slots retain their indexes and consume no string bytes.
+
+The following additional layouts let the reader advance to the next asset. These are range checks. They do not imply full material or technique decoding.
+
+| Game and platform | Supported layout |
+|---|---|
+| WaW Xbox 360 and Wii | Named TechSet reference with a 0xD8-byte header |
+| WaW PC | Named TechSet reference with a 0xF8-byte header |
+| MW2 Xbox 360 and PC | Named TechSet reference with a 0x90-byte header on Xbox 360 or 0xCC bytes on PC |
+| WaW Wii and PC | Material header of 0x60 bytes on Wii or 0x70 bytes on PC. Supports named references and a single-texture load screen with a packed TechSet, no constants and one state record. Wii uses a counted inline image payload. The PC variant uses a 16-byte streamed image load definition. |
+| Ghosts PS3 | The declared pool follows the tag array, tag strings and optional known DLC word. The inflated body walk accepts supported consecutive inline wrappers and Lua files. See [Ghosts format notes](Ghosts_FastFile_Format.md). |
+
+A named reference in these legacy layouts has an inline name pointer, a zeroed remainder of the header and a comma-prefixed NUL-terminated name. When converting, the type remapper updates declared pool fields. Controller resource names inside payloads are preserved. The target platform needs to supply the corresponding resources.
 
 ### Asset Type IDs
 
@@ -202,7 +214,11 @@ AssetCount = RawFileCount + LocalizeCount + 1
 
 ## Raw File Entry Format
 
-Rawfile entry layout depends on game + platform. `FastFileLib.RawFileScanner` is the canonical parser — call it instead of pattern-scanning by hand.
+Use `ZoneAssetCatalog.FromZone` and `RawFileScanner.ReadVerified` for an entire zone. The reader checks the name and exact start and end offsets for each decoded raw file. `TryParseAt` handles a known record boundary, including a standalone exported record at offset zero. The older `FindRawFiles` API is for fragment recovery only.
+
+The CLI lists, extracts and patches verified files and reports the first unverified record. Size-changing legacy patches require a complete walk. The editor checks the original raw file and localization counts before a fresh rebuild. The compiler and converter reject incomplete raw file sets. An empty extensionless raw file in the last pool slot is treated as the zone footer and regenerated by the builder. Earlier empty files are kept.
+
+Uncompressed payloads require a trailing NUL outside the declared length. For MW2 a compressed payload must contain a complete zlib stream producing the declared uncompressed size within its stored length. The console builder's extra leading word can occur only at the first body boundary. A preceding pool pointer is outside that body.
 
 ### CoD4 / WaW inline rawfile (12-byte header)
 ```

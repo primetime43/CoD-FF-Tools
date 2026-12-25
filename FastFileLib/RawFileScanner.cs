@@ -33,6 +33,9 @@ public sealed class RawFileLocation
     /// <summary>12 for CoD4/WaW, 16 for MW2 subsequent files, 20 for the MW2 first file.</summary>
     public int HeaderSize { get; set; }
 
+    /// <summary>Exclusive serialized end, including the terminator for uncompressed data.</summary>
+    public int EndOffset => DataOffset + (WasCompressed ? CompressedSize : DataSize + 1);
+
     /// <summary>True if the on-disk payload was zlib-compressed (MW2 path).</summary>
     public bool WasCompressed { get; set; }
 
@@ -47,9 +50,7 @@ public sealed class RawFileLocation
 /// Rawfile entry layouts handled:
 ///   CoD4/WaW (all platforms):
 ///     [FF FF FF FF][len BE][FF FF FF FF][name\0][data][\0]
-///     (PC zones use the same shape — sizes happen to be BE here because the
-///     rawfile header is stored as-shipped by the engine; only the zone header
-///     ints switch endianness on PC.)
+///     PC size words are little-endian.
 ///
 ///   MW2 PS3/Xbox 360 (subsequent files, 16-byte header):
 ///     [FF FF FF FF][compressedLen BE][len BE][FF FF FF FF][name\0][zlib data]
@@ -64,6 +65,43 @@ public static class RawFileScanner
 {
     internal const int MaxRawFileSize = 10_000_000;
 
+    public static IReadOnlyList<RawFileLocation> ReadForRebuild(byte[] zone, FastFileInfo info, ZoneAssetCatalog catalog)
+    {
+        if (catalog.Entries.Count == 0 || catalog.Entries.Any(e => !e.TypeId.HasValue))
+            throw new InvalidDataException("No raw files could be verified. The asset table is empty or unreadable.");
+        var files = ReadVerified(zone, catalog, info.GameVersion, info.IsPC, includeFooter: false);
+        if (files.Count != catalog.Entries.Count(e => e.TypeName == "rawfile" && !e.IsZoneFooter))
+            throw new InvalidDataException(files.Count == 0
+                ? "No raw files could be verified. Check the asset coverage report."
+                : "Cannot rebuild with unresolved raw files. Check the asset coverage report.");
+        return files;
+    }
+
+    internal static RawFileLocation? ReadBody(byte[] zone, ZoneAssetBody body, GameVersion game, bool pc)
+    {
+        if (body is not { Verified: true, Name: { Length: > 0 } name }) return null;
+        var file = game == GameVersion.WaW && !pc
+            ? ReadWaWLocation(zone, body.StartOffset, name)
+            : TryParseAt(zone, body.StartOffset, game, pc);
+        return file != null && file.HeaderOffset == body.StartOffset && file.Name == name &&
+            file.EndOffset == body.EndOffset ? file : null;
+    }
+
+    /// <summary>Read only the rawfile slots whose complete byte range was established by the zone reader.</summary>
+    public static IReadOnlyList<RawFileLocation> ReadVerified(byte[] zone, ZoneAssetCatalog catalog,
+        GameVersion game, bool pc, bool includeFooter = true)
+    {
+        var result = new List<RawFileLocation>();
+        foreach (var entry in catalog.Entries)
+        {
+            if (entry.TypeName != "rawfile" || entry.IsReference || (!includeFooter && entry.IsZoneFooter))
+                continue;
+            if (entry.Body is { } body && ReadBody(zone, body, game, pc) is { } file)
+                result.Add(file);
+        }
+        return result;
+    }
+
     /// <summary>Reads PS3 WaW rawfiles with verified asset ranges.</summary>
     public static IReadOnlyList<RawFileLocation> ReadWaWPs3RawFiles(byte[] zoneData, WaWStringReferences? references = null)
     {
@@ -72,22 +110,28 @@ public static class RawFileScanner
         foreach (var range in references.AssetRanges)
         {
             if (range.TypeId != (uint)GameDefinitions.CoD5AssetTypePS3.rawfile || range.Name is not { } name ||
-                !LooksLikeValidName(name) ||
-                !TryReadWaWRawFile(zoneData, range.StartOffset, out uint namePointer, out int dataOffset, out int length))
+                ReadWaWLocation(zoneData, range.StartOffset, name) is not { } file ||
+                file.EndOffset != range.EndOffset)
                 continue;
-            files.Add(new RawFileLocation
-            {
-                Name = name,
-                HeaderOffset = range.StartOffset,
-                SizeOffset = range.StartOffset + 4,
-                NameOffset = namePointer == uint.MaxValue ? range.StartOffset + 12 : -1,
-                DataOffset = dataOffset,
-                DataSize = length,
-                HeaderSize = 12,
-                Data = zoneData.AsSpan(dataOffset, length).ToArray()
-            });
+            files.Add(file);
         }
         return files;
+    }
+
+    private static RawFileLocation? ReadWaWLocation(byte[] zone, int start, string name)
+    {
+        if (!IsSerializedName(name) ||
+            !TryReadWaWRawFile(zone, start, out uint pointer, out int dataOffset, out int length))
+            return null;
+        if (pointer == uint.MaxValue && Encoding.Latin1.GetString(zone, start + 12, dataOffset - start - 13) != name)
+            return null;
+        return new RawFileLocation
+        {
+            Name = name, HeaderOffset = start, SizeOffset = start + 4,
+            NameOffset = pointer == uint.MaxValue ? start + 12 : -1,
+            DataOffset = dataOffset, DataSize = length, HeaderSize = 12,
+            Data = zone.AsSpan(dataOffset, length).ToArray()
+        };
     }
 
     internal static bool TryReadWaWRawFile(byte[] zone, int start, out uint namePointer, out int dataOffset, out int length) =>
@@ -120,7 +164,7 @@ public static class RawFileScanner
         if (namePointer == uint.MaxValue)
         {
             int nameLength = zone.AsSpan(dataOffset, Math.Min(257, zone.Length - dataOffset)).IndexOf((byte)0);
-            if (nameLength <= 0 || !LooksLikeValidName(Encoding.ASCII.GetString(zone, dataOffset, nameLength)))
+            if (nameLength <= 0 || !IsSerializedName(Encoding.Latin1.GetString(zone, dataOffset, nameLength)))
                 return false;
             dataOffset += nameLength + 1;
         }
@@ -133,7 +177,7 @@ public static class RawFileScanner
     }
 
     /// <summary>
-    /// Enumerates every rawfile entry in <paramref name="zoneData"/>.
+    /// Legacy recovery API for fragments. Never use these guesses for zone parsing or editing.
     /// </summary>
     /// <param name="zoneData">Decompressed zone bytes.</param>
     /// <param name="gameVersion">Detected game (drives header layout).</param>
@@ -215,7 +259,8 @@ public static class RawFileScanner
     public static RawFileLocation? TryParseAt(byte[] zoneData, int headerOffset, GameVersion gameVersion, bool isPC)
     {
         if (zoneData is null) throw new ArgumentNullException(nameof(zoneData));
-        if (headerOffset < 0 || headerOffset >= zoneData.Length) return null;
+        if (gameVersion is not (GameVersion.CoD4 or GameVersion.WaW or GameVersion.MW2) ||
+            headerOffset < 0 || headerOffset > zoneData.Length - 12) return null;
 
         // Expected layout:
         //   CoD4/WaW: [FFFF][size][FFFF][name\0][data][\0]   (12-byte header)
@@ -229,40 +274,35 @@ public static class RawFileScanner
         {
             // Check the 20-byte first-file variant on console (extra leading FF marker).
             bool isFirstFileLayout = !isPC
-                && headerOffset + 20 <= zoneData.Length
+                && headerOffset <= zoneData.Length - 20
                 && IsFfMarker(zoneData, headerOffset)
                 && IsFfMarker(zoneData, headerOffset + 4);
             int headerSize = isFirstFileLayout ? 20 : 16;
-            if (headerOffset + headerSize > zoneData.Length) return null;
+            if (headerOffset > zoneData.Length - headerSize) return null;
             if (!IsFfMarker(zoneData, headerOffset)) return null;
             if (!IsFfMarker(zoneData, headerOffset + headerSize - 4)) return null;
             markerEnd = headerOffset + headerSize - 1;
         }
         else
         {
-            if (headerOffset + 12 > zoneData.Length) return null;
             if (!IsFfMarker(zoneData, headerOffset)) return null;
             if (!IsFfMarker(zoneData, headerOffset + 8)) return null;
             markerEnd = headerOffset + 11;
         }
 
         nameStart = markerEnd + 1;
-        int nameEnd = nameStart;
-        while (nameEnd < zoneData.Length && zoneData[nameEnd] != 0) nameEnd++;
-        if (nameEnd <= nameStart || nameEnd >= zoneData.Length) return null;
-
-        string name = Encoding.ASCII.GetString(zoneData, nameStart, nameEnd - nameStart);
-        if (!LooksLikeValidName(name)) return null;
-        // We deliberately don't require a specific extension here — callers walking
-        // by structure know they're sitting on a rawfile slot, so any plausible
-        // filename should be accepted.
+        int nameEnd = Array.IndexOf(zoneData, (byte)0, nameStart, Math.Min(257, zoneData.Length - nameStart));
+        if (nameEnd <= nameStart) return null;
+        string name = Encoding.Latin1.GetString(zoneData, nameStart, nameEnd - nameStart);
+        if (!IsSerializedName(name)) return null;
 
         var loc = gameVersion == GameVersion.MW2
-            ? TryParseMw2Header(zoneData, markerEnd, nameStart, nameEnd, isPC)
+            ? TryParseMw2Header(zoneData, markerEnd, nameStart, nameEnd, isPC, headerOffset)
             : TryParseStandardHeader(zoneData, markerEnd, nameStart, nameEnd, isPC,
-                allowEmpty: gameVersion == GameVersion.WaW);
+                allowEmpty: true);
 
-        if (loc is null) return null;
+        if (loc is null || (!loc.WasCompressed && (loc.DataSize >= zoneData.Length - loc.DataOffset ||
+            zoneData[loc.DataOffset + loc.DataSize] != 0))) return null;
         loc.Name = name;
         return loc;
     }
@@ -302,7 +342,7 @@ public static class RawFileScanner
         if (size < 0 || size > MaxRawFileSize || (size == 0 && !allowEmpty)) return null;
 
         int dataOffset = nameEnd + 1;
-        if (dataOffset + size > data.Length) return null;
+        if (size > data.Length - dataOffset) return null;
         if (size == 0 && (dataOffset >= data.Length || data[dataOffset] != 0)) return null;
 
         byte[] payload = new byte[size];
@@ -328,7 +368,7 @@ public static class RawFileScanner
     /// First file uses 20 bytes with an extra leading FF marker.
     /// markerEnd is the last byte of the FF marker just before the filename.
     /// </summary>
-    private static RawFileLocation? TryParseMw2Header(byte[] data, int markerEnd, int nameStart, int nameEnd, bool isPC)
+    private static RawFileLocation? TryParseMw2Header(byte[] data, int markerEnd, int nameStart, int nameEnd, bool isPC, int? knownStart = null)
     {
         int lenOffset = markerEnd - 7;
         int compressedLenOffset = lenOffset - 4;
@@ -344,7 +384,7 @@ public static class RawFileScanner
         // The asset table sentinel preceding the first rawfile entry on PC is
         // `[type LE][FF FF FF FF]`, so a naive "20-byte header = two FF markers in a row"
         // check false-positives on PC. Gate the 20-byte detection to console-only.
-        if (!isPC && headerStart20 >= 0 &&
+        if (!isPC && (knownStart == null || knownStart == headerStart20) && headerStart20 >= 0 &&
             IsFfMarker(data, headerStart20) &&
             IsFfMarker(data, headerStart20 + 4))
         {
@@ -368,31 +408,30 @@ public static class RawFileScanner
             ? ReadInt32LittleEndian(data, lenOffset)
             : ReadInt32BigEndian(data, lenOffset);
 
-        if (uncompressedLen <= 0 || uncompressedLen > MaxRawFileSize) return null;
+        if (uncompressedLen < 0 || (knownStart == null && uncompressedLen == 0) || uncompressedLen > MaxRawFileSize) return null;
         if (compressedLen < 0 || compressedLen > MaxRawFileSize) return null;
 
         int dataOffset = nameEnd + 1;
         int onDiskSize = compressedLen > 0 ? compressedLen : uncompressedLen;
-        if (dataOffset + onDiskSize > data.Length) return null;
+        if (onDiskSize > data.Length - dataOffset) return null;
 
         byte[] payload;
         bool wasCompressed = false;
 
-        if (compressedLen > 0 && FastFileConstants.HasZlibHeader(data, dataOffset))
+        if (compressedLen > 0)
         {
+            if (compressedLen < 6 || !FastFileConstants.HasZlibHeader(data, dataOffset)) return null;
             try
             {
-                using var input = new MemoryStream(data, dataOffset, compressedLen, writable: false);
+                using var input = new RawFileZlibInput(data, dataOffset, compressedLen);
                 using var zlib = new ZLibStream(input, CompressionMode.Decompress);
-                using var output = new MemoryStream(uncompressedLen);
-                zlib.CopyTo(output);
-                payload = output.ToArray();
+                payload = new byte[uncompressedLen];
+                zlib.ReadExactly(payload);
+                if (zlib.ReadByte() != -1) return null;
                 wasCompressed = true;
             }
-            catch
+            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
             {
-                // Decompression failure means the candidate wasn't actually a
-                // compressed rawfile (false-positive on the pattern scan).
                 return null;
             }
         }
@@ -416,9 +455,21 @@ public static class RawFileScanner
         };
     }
 
+    // ZLibStream can return EOF on truncated input even after producing exactly Len bytes.
+    // Require the decoder to finish within CompressedLen, which can include unused padding.
+    private sealed class RawFileZlibInput(byte[] data, int start, int length)
+        : MemoryStream(data, start, length, writable: false)
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = base.Read(buffer, offset, count);
+            return read == 0 && count != 0 ? throw new EndOfStreamException() : read;
+        }
+    }
+
     private static bool IsFfMarker(byte[] data, int offset)
     {
-        return offset >= 0 && offset + 4 <= data.Length &&
+        return offset >= 0 && offset <= data.Length - 4 &&
                data[offset] == 0xFF && data[offset + 1] == 0xFF &&
                data[offset + 2] == 0xFF && data[offset + 3] == 0xFF;
     }
@@ -438,6 +489,10 @@ public static class RawFileScanner
                (data[offset + 2] << 16) |
                (data[offset + 3] << 24);
     }
+
+    // A declared slot establishes the type. Numeric, short and extensionless names are allowed.
+    internal static bool IsSerializedName(string name) =>
+        name.Length is >= 1 and <= 256 && name.All(c => c is >= ' ' and <= '~');
 
     internal static bool LooksLikeValidName(string name)
     {

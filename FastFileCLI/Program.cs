@@ -719,7 +719,8 @@ class Program
             bool located = ZoneAssetPool.TryLocate(zone, gv, isXbox360, isPC, isWii, out _, out int poolStart);
             if (gv == GameVersion.Ghosts)
             {
-                assetCount = (uint)GhostsZoneLayout.ParsePool(zone, out poolStart, out _).Count;
+                assetCount = GhostsZoneLayout.ReadHeaderCounts(zone).assetCount;
+                poolStart = GhostsZoneLayout.LocatePool(zone);
                 located = poolStart >= 0;
             }
             if (!located && assetCount != 0)
@@ -960,7 +961,7 @@ class Program
         bool verbose = args.Any(a => a == "-v" || a == "--verbose");
 
         byte[] zoneData = LoadZoneData(inputPath);
-        var rawFiles = ScanRawFiles(inputPath, zoneData);
+        var rawFiles = ReadRawFiles(inputPath, zoneData, out _, out _);
 
         Console.WriteLine();
         Console.WriteLine($"Found {rawFiles.Count} raw file(s):");
@@ -1016,7 +1017,7 @@ class Program
         }
 
         byte[] zoneData = LoadZoneData(inputPath);
-        var rawFiles = ScanRawFiles(inputPath, zoneData);
+        var rawFiles = ReadRawFiles(inputPath, zoneData, out _, out _);
         if (!string.IsNullOrEmpty(filter))
             rawFiles = rawFiles.Where(rf => rf.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
 
@@ -1026,16 +1027,15 @@ class Program
         int extracted = 0;
         foreach (var rf in rawFiles)
         {
-            string outputPath;
-            if (flat) outputPath = Path.Combine(outputDir, Path.GetFileName(rf.Name));
-            else
-            {
-                outputPath = Path.Combine(outputDir, rf.Name.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-            }
-
-            // RawFileLocation.Data is already decompressed by the scanner — write the
-            // decompressed payload, not the on-disk zlib bytes.
+            string name = rf.Name.Replace('\\', '/');
+            if (flat) name = Path.GetFileName(name);
+            if (name.Contains(':') || name.Split('/').Any(part => part is "" or "." or ".."))
+                throw new InvalidDataException($"Invalid extraction path for raw file '{rf.Name}'.");
+            string outputPath = Path.GetFullPath(Path.Combine(outputDir, name));
+            string relative = Path.GetRelativePath(outputDir, outputPath);
+            if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar))
+                throw new InvalidDataException($"Raw file '{rf.Name}' is outside the output directory.");
+            Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
             File.WriteAllBytes(outputPath, rf.Data);
             Console.WriteLine($"  {rf.Name}");
             extracted++;
@@ -1060,11 +1060,12 @@ class Program
         if (!File.Exists(zonePath)) { Console.Error.WriteLine($"Zone file not found: {zonePath}"); return 1; }
         if (!File.Exists(contentPath)) { Console.Error.WriteLine($"Content file not found: {contentPath}"); return 1; }
 
-        var (zoneData, gv, isPC) = LoadZoneContext(zonePath);
+        if (Path.GetExtension(zonePath).ToLowerInvariant() is ".ff" or ".ffm")
+            throw new InvalidDataException("Patch requires a decompressed zone. Decompress the FastFile first.");
+        var zoneData = File.ReadAllBytes(zonePath);
+        bool isPC = FastFileInfo.IsZoneDataPC(zoneData);
         byte[] newContent = File.ReadAllBytes(contentPath);
-
-        bool wawPs3 = TryReadWaWPs3ZoneRawFiles(zoneData, gv, out var verifiedRawFiles);
-        var rawFiles = wawPs3 ? verifiedRawFiles : RawFileScanner.FindRawFiles(zoneData, gv, isPC);
+        var rawFiles = ReadRawFiles(zonePath, zoneData, out bool wawPs3, out var catalog);
         var matches = rawFiles.Where(rf => rf.Name.Equals(rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (matches.Length == 0)
             matches = rawFiles.Where(rf => rf.Name.EndsWith("/" + rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -1115,6 +1116,9 @@ class Program
         int newOnDiskSize = newPayload.Length;
         int delta = newOnDiskSize - oldOnDiskSize;
 
+        if (delta != 0 && catalog.Total.Verified != catalog.Total.Total)
+            throw new InvalidDataException("Cannot move data past an unverified asset. Use a replacement with the same stored length.");
+
         Console.WriteLine($"Patching: {target.Name}");
         Console.WriteLine($"  Old uncompressed: {target.DataSize}  on-disk: {oldOnDiskSize}");
         Console.WriteLine($"  New uncompressed: {newContent.Length}  on-disk: {newOnDiskSize}  delta: {delta:+#;-#;0}");
@@ -1153,6 +1157,11 @@ class Program
             WriteSizeField(newZone, 0x18, (uint)((long)blockLarge + delta), isPC);
         }
 
+        var reopened = ReadRawFiles(zonePath, newZone, out _, out var updatedCatalog);
+        if (updatedCatalog.Total.Verified != catalog.Total.Verified || reopened.Count != rawFiles.Count ||
+            !reopened.Any(file => file.HeaderOffset == target.HeaderOffset && file.Name == target.Name &&
+                file.Data.AsSpan().SequenceEqual(newContent)))
+            throw new InvalidDataException("The patched zone did not pass the structural re-read. The original was left unchanged.");
         File.WriteAllBytes(zonePath, newZone);
         Console.WriteLine($"  Patched successfully. Zone size: {zoneData.Length} -> {newZone.Length}");
         return 0;
@@ -1234,50 +1243,37 @@ class Program
         return (bytes, gv, isPC);
     }
 
-    /// <summary>
-    /// Locates rawfile entries using the canonical <see cref="RawFileScanner"/>.
-    /// Handles CoD4/WaW 12-byte BE/LE, MW2 console 16/20-byte BE, and MW2 PC 16-byte LE
-    /// headers, with inline zlib decompression for MW2 payloads.
-    /// </summary>
-    static IReadOnlyList<RawFileLocation> ScanRawFiles(string inputPath, byte[] zoneData)
+    static IReadOnlyList<RawFileLocation> ReadRawFiles(string inputPath, byte[] zone, out bool wawPs3,
+        out ZoneAssetCatalog catalog)
     {
-        string ext = Path.GetExtension(inputPath).ToLower();
-        GameVersion gv;
-        bool isPC;
-        if (ext == ".ff" || ext == ".ffm")
+        var info = Path.GetExtension(inputPath).ToLowerInvariant() is ".ff" or ".ffm"
+            ? FastFileInfo.FromFile(inputPath) : null;
+        var (game, platform) = info == null ? FastFileSaveService.DetectFromZone(zone, GameVersion.Unknown)
+            : (info.GameVersion, info.Platform);
+        bool pc = platform == "PC";
+        bool xbox = platform is "Xbox360" or "Xbox 360";
+        // Retail PS3 maps may have per-zone allocation sizes. Require a complete walk
+        // and exact block accounting before identifying an otherwise unknown zone.
+        if (game == GameVersion.Unknown && info == null && platform == "PS3")
         {
-            var info = FastFileInfo.FromFile(inputPath);
-            gv = info.GameVersion;
-            isPC = info.IsPC;
-            if (gv == GameVersion.WaW && info.Platform == "PS3")
-                return RawFileScanner.ReadWaWPs3RawFiles(zoneData);
+            var refs = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+            if (refs.VerifiedEndOffset > 0 &&
+                refs.VerifiedAssetCount == ReadU32BE(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false)) &&
+                refs.VerifiedEndBlockOffset == ReadU32BE(zone, FastFileConstants.BlockSizeLargeOffset))
+                game = GameVersion.WaW;
         }
-        else
-        {
-            gv = FastFileInfo.DetectGameFromZoneData(zoneData);
-            isPC = FastFileInfo.IsZoneDataPC(zoneData);
-            if (TryReadWaWPs3ZoneRawFiles(zoneData, gv, out var verifiedRawFiles))
-                return verifiedRawFiles;
-        }
-        return RawFileScanner.FindRawFiles(zoneData, gv, isPC);
-    }
-
-    static bool TryReadWaWPs3ZoneRawFiles(byte[] zone, GameVersion game, out IReadOnlyList<RawFileLocation> rawFiles)
-    {
-        rawFiles = [];
-        if (game is not (GameVersion.WaW or GameVersion.Unknown) ||
-            FastFileSaveService.DetectFromZone(zone).platform != "PS3")
-            return false;
-
-        var references = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
-        // Retail map zones can have per-zone allocation sizes instead of the usual game identifiers.
-        if (game == GameVersion.Unknown && (references.VerifiedEndOffset == 0 ||
-            references.VerifiedAssetCount != ReadU32BE(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false)) ||
-            references.VerifiedEndBlockOffset != ReadU32BE(zone, FastFileConstants.BlockSizeLargeOffset)))
-            return false;
-
-        rawFiles = RawFileScanner.ReadWaWPs3RawFiles(zone, references);
-        return game == GameVersion.WaW || rawFiles.Any(file => file.NameOffset < 0);
+        wawPs3 = game == GameVersion.WaW && platform == "PS3";
+        catalog = ZoneAssetCatalog.FromZone(zone, game, xbox, pc, platform == "Wii");
+        var files = RawFileScanner.ReadVerified(zone, catalog, game, pc, includeFooter: false);
+        var first = catalog.Entries.FirstOrDefault(e => !e.Verified);
+        if (first != null)
+            Console.Error.WriteLine($"Partial parse. First unverified record #{first.Index + 1} ({first.TypeName}) at 0x{first.PoolOffset:X}. Only verified raw files are shown.");
+        else if (catalog.Entries.Count == 0)
+            Console.Error.WriteLine("No readable asset table. No raw files were verified.");
+        if (catalog.Entries.Any(e => e.TypeName == "rawfile" && e.Verified && !e.IsReference &&
+            e.Level != AssetParseLevel.Full))
+            Console.Error.WriteLine("Some raw file ranges have undecoded payloads. Those files are omitted.");
+        return files;
     }
 
     /// <summary>

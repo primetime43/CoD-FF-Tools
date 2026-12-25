@@ -12,9 +12,8 @@ have been tested; layout details below apply to PS3 only.
 - ✅ Decompress and inflate to zone in one pass (`FastFileProcessor.TryDecompressGhosts`)
   - Outer raw-deflate blocks (2-byte BE srcSize + payload, 64 KB out each)
   - Inner per-asset zlib streams expanded inline against decoded `compressedLen` from each asset header
-- ✅ Walk the asset pool (`FastFileLib.GhostsZoneLayout`) — header-counts-driven, works for **patch FFs, DLC-updated zones, and base zones**. Reads `tagCount` @ `0x28` and `assetCount` @ `0x30` to navigate past the tag-string region; falls back to a brute scan when header counts are missing or layout is unexpected.
-- ✅ Asset pool tab populates in the editor for every tested zone type, with type names from `GhostsAssetTypePS3`.
-- ✅ Pair pool entries with asset bodies for **rawfile** (zlib-wrapped short header), **scriptfile** (zlib-wrapped long header), and **luafile** (flat 16-byte header). Editor surfaces names + offsets + body bytes for these in both the Asset Pool tab and the Raw Files tab. Flat-binary types (xmodel/image/sound/techset/weapon/material/…) are listed but not opened — they'd each need their own struct parser.
+- The reader validates the pool at the position derived from the header and tag records. Missing counts or invalid records leave the pool unavailable.
+- The editor follows supported inline bodies in order. It can display wrapped raw files, wrapped images and Lua summaries reached by this walk. The first unknown body ends decoding. Later assets retain their pool entries.
 - ✅ Luafile bodies feed `FastFileLib.LuaBytecodeInspector`, which surfaces an extracted-strings summary in the editor's text viewer (Lua source isn't in the FF — IW6 ships compiled bytecode with custom format byte `0x0D`).
 - 🟡 Full Lua decompilation (IW6 HavokScript → readable `.lua` source) — **open**. Partial format work in `FastFileLib.IW6LuaBytecodeReader` / `IW6LuaDisassembler` is preserved but not wired to the editor; the format wrinkles past the file header aren't fully mapped (see "Lua bytecode" section below for the open work).
 - ❌ Per-asset content parsers for other types (weapon struct, image, sound, …) — not implemented; `GhostsGameDefinition.Parse*` methods all return null.
@@ -203,12 +202,10 @@ base zones — only the count values differ.
    `assetCount` placeholder. This covers most patch FFs.
 2. **`tagCount > 0`** → skip `tagCount × 4` placeholder bytes starting at
    `0x3C`, then skip `tagCount` null-terminated tag strings; the pool
-   follows. A 32-byte probe window forward of the strings handles a
-   small trailing field (purpose unknown — verified in
-   `mp_character_room_dlc_updated.zone`: bytes `00 00 00 30` sit between
-   the last tag's null and pool[0]).
-3. **Fallback** brute-scan for the longest run of valid pool entries —
-   used when header counts are missing or layout is unexpected.
+   follows. A known DLC variant has one intervening word
+   `00 00 00 30` in `mp_character_room_dlc_updated.zone`.
+3. Validate all `assetCount` records at the computed position. Reject a
+   truncated or invalid pool. Never search forward for another table.
 
 ### Asset pool
 
@@ -486,11 +483,11 @@ the editor's model types — same pattern as `RawFileScanner` ↔ `RawFileParser
 | `FastFileProcessor.Decompress` | Short-circuits to `TryDecompressGhosts` before the shared CoD4/WaW/MW2 dispatch |
 | `FastFileProcessor.TryDecompressGhosts` | Two passes: outer raw-deflate blocks → raw zone, then `InflateGhostsZoneAssets` expands inner zlib streams inline |
 | `FastFileProcessor.TryReadGhostsAssetHeader` | Recognises both "long" (8 trailing FFs) and "short" (4 trailing FFs) header shapes; reads `compLen` from the first u32 after the leading-FF block |
-| `FastFileLib.GhostsZoneLayout` | Library home for pool location (`LocatePool` + `WalkPool`), wrapped-asset header scan (`LocateAllHeaders`), luafile scan (`LocateAllLuaFiles`), and positional pool↔header pairing (`PairPoolWithHeaders`). Header-counts-driven, handles patch + DLC + base zones. |
+| `FastFileLib.GhostsZoneLayout` | `LocatePool` validates the declared table. `ReadBodies` walks the inflated stream from the table end. The separate scan and positional pairing APIs are for research only. |
 | `FastFileLib.LuaBytecodeInspector` | Parses Lua 5.1 header + ASCII-scans body for null-terminated printable strings. Format-agnostic to handle IW6's custom format byte `0x0D`. |
 | `ZoneFile.Load` | For Ghosts, skips `ReadHeaderFields` / `StructureBasedZoneParser` (those depend on PS3-MW2 header offsets) and runs `GhostsZoneParser` instead |
 | `Editor: GhostsZoneParser` | Thin shim over `GhostsZoneLayout.ParsePool` — translates `GhostsPoolEntry` DTOs to `ZoneAssetRecord` and writes them onto the `ZoneFile`. |
-| `Editor: GhostsAssetWalker` | Thin shim over `GhostsZoneLayout.LocateAllHeaders` + `LocateAllLuaFiles` + `PairPoolWithHeaders`. Mutates each `ZoneAssetRecord` with resolved offsets/names; emits `RawFileNode`s for rawfile + luafile entries (the luafile's `RawFileContent` is the `LuaBytecodeInspector` summary). |
+| `Editor: GhostsAssetWalker` | Adapts catalog ranges into raw file nodes and Lua bytecode summaries. |
 | `GhostsGameDefinition` | Maps the 54 IW6 PS3 asset type IDs to names. All `Parse*` content methods return null — content is sourced via the walker instead. |
 | `MainWindowForm.OpenFastFile` | Skips the asset-selection dialog for Ghosts (most types still have no content parsers); otherwise runs the normal flow so the asset-pool tab populates. |
 | `UIManager.UpdateLoadedFileNameStatusStrip` | Includes `IsGhostsFile` in the `gameString` branch so the status bar shows `Ghosts: <name>` for IW6 files. |
@@ -503,8 +500,7 @@ the editor's model types — same pattern as `RawFileScanner` ↔ `RawFileParser
   size slots but exact roles unconfirmed. The pool walker doesn't need them.
 - **Trailing field between tag strings and pool.** DLC zones have 4 bytes
   between the last tag string's null and pool[0] (`00 00 00 30` in
-  `mp_character_room_dlc_updated.zone`). Purpose unconfirmed — `LocatePool`
-  probes a 32-byte forward window to skip past it.
+  `mp_character_room_dlc_updated.zone`). The purpose is unconfirmed. `LocatePool` accepts this exact word.
 - **Asset pool trailing entry.** Header `assetCount` is consistently one
   greater than the count my walker locates (1879 vs 1880 in DLC zone, 1255
   vs 1256 in patch_ui_mp, 122 vs 122 in ghosts_patch_common_mp where they

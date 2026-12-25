@@ -191,7 +191,7 @@ public sealed class WaWStringReferences
             else if (!string.IsNullOrEmpty(range.Name))
             {
                 if (range.TypeId == rawfile)
-                    full = editable = RawFileScanner.LooksLikeValidName(range.Name);
+                    full = editable = RawFileScanner.IsSerializedName(range.Name);
                 else if (range.TypeId == localize)
                 {
                     uint value = ReadWord(_zone, range.StartOffset);
@@ -402,6 +402,17 @@ public sealed class WaWStringReferences
                 fileCursor = table.EndOffset;
                 blockCursor = endBlockOffset;
                 stringTable = table;
+            }
+            else if (isXbox360 && type == (uint)CoD5AssetTypeXbox360.techset)
+            {
+                const int techSetSize = 0xD8;
+                if (!ZoneAssetCatalog.TryReadNamedReference(zone, start, techSetSize, out var name, out int end) ||
+                    !FitsBlock4(blockCursor + name.Length + 1))
+                    break;
+                assetName = name;
+                strings.Add(blockCursor, (start + techSetSize, name.Length));
+                fileCursor = end;
+                blockCursor += name.Length + 1;
             }
             else if (!isXbox360 && type == (uint)CoD5AssetTypePS3.techset)
             {

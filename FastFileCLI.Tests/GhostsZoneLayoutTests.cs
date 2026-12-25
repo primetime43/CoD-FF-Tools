@@ -51,6 +51,27 @@ public class GhostsZoneLayoutTests
     // =========================================================
 
     [Fact]
+    public void RejectsUnknownPaddingEvenWhenFollowedByValidRecords()
+    {
+        var zone = Concat(Header(1, 2), Zero4, FF4, "tag\0"u8.ToArray(), Be32(0x31),
+            PoolRecord(0x28, FF4), PoolRecord(0x28, FF4));
+        Assert.Equal(-1, GhostsZoneLayout.LocatePool(zone));
+    }
+
+    [Fact]
+    public void DoesNotSearchPastAnInvalidInlineBody()
+    {
+        var raw = Concat(FF4, Be32(10), Be32(1), FF4, "abc\0x"u8.ToArray());
+        var zone = Concat(Header(0, 2), PoolRecord(0x28, FF4), PoolRecord(0x28, FF4),
+            raw, Zero4, raw);
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.Ghosts, false, false, false);
+        Assert.Equal(2, catalog.Total.Total);
+        Assert.Equal(1, catalog.Total.Verified);
+        Assert.Equal("abc", catalog.Entries[0].Body!.Name);
+        Assert.Null(catalog.Entries[1].Body);
+    }
+
+    [Fact]
     public void LocatePool_PatchFFShape_PoolStartsAt0x38()
     {
         // tagCount=0, assetCount=2. Pool sits immediately at 0x38.
@@ -90,7 +111,7 @@ public class GhostsZoneLayoutTests
     public void LocatePool_DlcShape_ToleratesTrailingPaddingBeforePool()
     {
         // Real DLC zones have ~4 trailing bytes between tag strings and pool start.
-        // The probe-forward window should find the pool anyway.
+        // The reader accepts this specific 0x30 word.
         byte[] placeholders = Concat(FF4, FF4);
         byte[] strings_ = Concat(
             new byte[] { (byte)'a', 0 },

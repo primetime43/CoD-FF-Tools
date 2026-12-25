@@ -25,24 +25,40 @@ public static class ZoneAssetPool
 
     /// <summary>Finds the table after the script strings. The WaW PS3 layout must be inline.</summary>
     public static bool TryLocate(byte[] zone, GameVersion game, bool xbox, bool pc, bool wii,
-        out int stringsStart, out int table)
+        out int stringsStart, out int table) =>
+        TryLocate(zone, game, xbox, pc, wii, false, out stringsStart, out table, out _);
+
+    public static bool TryReadScriptStrings(byte[] zone, GameVersion game, bool xbox, bool pc, bool wii,
+        out int stringsStart, out int table, out WaWScriptString[] slots) =>
+        TryLocate(zone, game, xbox, pc, wii, true, out stringsStart, out table, out slots);
+
+    private static bool TryLocate(byte[] zone, GameVersion game, bool xbox, bool pc, bool wii, bool collect,
+        out int stringsStart, out int table, out WaWScriptString[] slots)
     {
+        slots = [];
         int header = FastFileConstants.GetZoneHeaderSize(game, xbox, pc, wii);
         stringsStart = table = header;
         if (game is GameVersion.Ghosts or GameVersion.Unknown || zone.Length < header) return false;
         int scriptOffset = FastFileConstants.GetScriptStringCountOffset(game, xbox, pc, wii);
         uint scripts = FastFileConstants.ReadUInt32(zone, scriptOffset, pc);
         if (game == GameVersion.WaW && !pc && !wii && (!xbox || scripts > 0))
-            return WaWZoneAssetList.TryLocate(zone, xbox, out stringsStart, out table);
+            return collect
+                ? WaWZoneAssetList.TryReadScriptStrings(zone, xbox, out stringsStart, out table, out slots)
+                : WaWZoneAssetList.TryLocate(zone, xbox, out stringsStart, out table);
 
         // The initial null string slot followed by an inline string looks exactly
         // like a type-0 pool record. Consume the pointer array before reading any types.
         uint count = FastFileConstants.ReadUInt32(zone, scriptOffset + 8, pc);
+        if ((scripts != 0 && FastFileConstants.ReadUInt32(zone, scriptOffset + 4, pc) != uint.MaxValue) ||
+            (count != 0 && FastFileConstants.ReadUInt32(zone, scriptOffset + 12, pc) != uint.MaxValue))
+            return false;
         if (scripts > (zone.Length - header) / sizeof(uint) || count > (zone.Length - header) / RecordSize)
             return false;
         int cursor = header + (int)scripts * sizeof(uint);
         int limit = zone.Length - (int)count * RecordSize;
         stringsStart = cursor;
+        if (cursor > limit) return false;
+        var strings = collect ? new WaWScriptString[scripts] : [];
         for (int i = 0; i < scripts; i++)
         {
             uint pointer = FastFileConstants.ReadUInt32(zone, header + i * sizeof(uint), pc);
@@ -50,13 +66,14 @@ public static class ZoneAssetPool
             if (pointer != uint.MaxValue || cursor >= limit) return false;
             int terminator = Array.IndexOf(zone, (byte)0, cursor, limit - cursor);
             if (terminator < 0) return false;
+            if (collect) strings[i] = new WaWScriptString(cursor, terminator - cursor);
             cursor = terminator + 1;
         }
-        if (cursor > limit) return false;
         table = cursor;
         for (int i = 0; i < count; i++)
             if (!TryReadSlot(zone, table + i * RecordSize, game, xbox, pc, out _, out _))
                 return false;
+        slots = strings;
         return true;
     }
 
@@ -88,7 +105,7 @@ public static class ZoneAssetPool
     /// <summary>True if an 8-byte all-0xFF end-of-pool marker sits at <paramref name="offset"/>.</summary>
     public static bool IsEndMarker(byte[] data, int offset)
     {
-        if (data == null || offset < 0 || offset + RecordSize > data.Length) return false;
+        if (data == null || offset < 0 || offset > data.Length - RecordSize) return false;
         for (int k = 0; k < RecordSize; k++)
             if (data[offset + k] != 0xFF) return false;
         return true;
@@ -106,7 +123,7 @@ public static class ZoneAssetPool
     {
         typeId = 0;
         order = AssetRecordOrder.TypeFirst;
-        if (data == null || offset < 0 || offset + RecordSize > data.Length) return false;
+        if (data == null || offset < 0 || offset > data.Length - RecordSize) return false;
 
         bool PtrAt(int o) =>
             data[o] == 0xFF && data[o + 1] == 0xFF && data[o + 2] == 0xFF && data[o + 3] == 0xFF;

@@ -374,6 +374,21 @@ public class FastFileConverterTests
         Assert.Equal(zone[headerSize..tableStart], converted[headerSize..tableStart]);
     }
 
+    [Fact]
+    public void Convert_LeavesControllerNamesInScriptPayloadsUntouched()
+    {
+        using var dir = new TempDir();
+        byte[] zone = new ZoneBuilder(GameVersion.WaW, "sample", "Xbox360")
+            .AddRawFile(new RawFile("example.gsc", "xenon_controller_top\0"u8.ToArray())).Build();
+        string source = dir.Write("source.ff", FfBuilder.BuildWaWPs3(zone));
+        string output = Path.Combine(dir.Path, "output.ff");
+        string decoded = Path.Combine(dir.Path, "output.zone");
+        var result = FastFileConverter.Convert(source, output, Platform.PS3);
+        Assert.True(result.Success, result.Message);
+        FastFileProcessor.Decompress(output, decoded);
+        Assert.Contains("xenon_controller_top", Encoding.ASCII.GetString(File.ReadAllBytes(decoded)));
+    }
+
     [Theory]
     [InlineData(0x08u, 0xFFFFFFFFu, "vertexshader")]
     [InlineData(0x06u, 0xFFFFFFFFu, "material")]

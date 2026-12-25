@@ -151,7 +151,7 @@ public partial class MainForm : Form
     /// </summary>
     private static List<RawFileEntry> ParseZoneRawFiles(byte[] zoneData, FastFileInfo ffInfo)
     {
-        var locations = RawFileScanner.FindRawFiles(zoneData, ffInfo.GameVersion, ffInfo.IsPC);
+        var locations = RawFileScanner.ReadForRebuild(zoneData, ffInfo, ZoneAssetCatalog.FromZone(zoneData, ffInfo));
 
         var result = locations
             .Select(loc => new RawFileEntry

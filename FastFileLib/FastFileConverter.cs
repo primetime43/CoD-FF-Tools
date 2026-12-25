@@ -99,13 +99,10 @@ public static class FastFileConverter
                 // → MW2 Xbox 360 48-byte, or anything ↔ MW2 PC 56-byte) require shifting bytes
                 // around the zone header, which the in-place patcher can't do — that case throws
                 // with a clear error and the caller should use ConvertUsingBaseZone instead.
-                int assetReplacements = PatchZoneHeaderForPlatform(tempZonePath, sourceInfo, targetPlatform);
+                PatchZoneHeaderForPlatform(tempZonePath, sourceInfo, targetPlatform);
                 result.Warnings.Add("Zone header memory allocation values patched for target platform.");
 
-                if (assetReplacements > 0)
-                {
-                    result.Warnings.Add($"Replaced {assetReplacements} platform-specific asset reference(s) (e.g., xenon_controller -> ps3_controller).");
-                }
+                result.Warnings.Add("Platform-specific references are preserved. Verify that the target game provides those assets.");
 
                 // Recompress for target platform
                 CompressForPlatform(tempZonePath, outputPath, sourceInfo.GameVersion, targetPlatform);
@@ -186,10 +183,12 @@ public static class FastFileConverter
                 // Step 2: Extract raw files and localized strings from source mod zone
                 result.Warnings.Add("Extracting raw files from source mod...");
                 byte[] sourceZoneData = File.ReadAllBytes(tempSourceZonePath);
-                var rawFiles = ExtractRawFilesFromZone(sourceZoneData, sourceInfo);
+                var catalog = ZoneAssetCatalog.FromZone(sourceZoneData, sourceInfo);
+                var rawFiles = RawFileScanner.ReadForRebuild(sourceZoneData, sourceInfo, catalog)
+                    .Select(loc => new RawFile(loc.Name, loc.Data)).ToList();
                 result.Warnings.Add($"Found {rawFiles.Count} raw files in source mod.");
 
-                var localizedEntries = ExtractLocalizedEntriesFromZone(sourceZoneData);
+                var localizedEntries = ExtractLocalizedEntriesFromZone(sourceZoneData, catalog);
                 if (localizedEntries.Count > 0)
                     result.Warnings.Add($"Found {localizedEntries.Count} localized strings in source mod.");
 
@@ -267,116 +266,21 @@ public static class FastFileConverter
         return result;
     }
 
-    /// <summary>
-    /// Extracts all raw files from a zone file by delegating to the canonical
-    /// <see cref="RawFileScanner.FindRawFiles"/>. That locator is game- and
-    /// endianness-aware (CoD4/WaW 12-byte BE on console / LE on PC, MW2 16/20-byte
-    /// with inline zlib), so this works for PC (little-endian) sources too — a
-    /// bespoke big-endian-only scanner here previously found 0 rawfiles in PC zones,
-    /// which broke PC→PS3 conversion.
-    /// </summary>
-    private static List<RawFile> ExtractRawFilesFromZone(byte[] zoneData, FastFileInfo sourceInfo)
-    {
-        var locations = RawFileScanner.FindRawFiles(zoneData, sourceInfo.GameVersion, sourceInfo.IsPC);
-        return locations
-            .Select(loc => new RawFile(loc.Name, loc.Data))
-            .ToList();
-    }
-
-    /// <summary>
-    /// Extracts all localized string entries from a zone file by scanning for the
-    /// 8-byte FF FF FF FF FF FF FF FF marker followed by [value\0][reference\0].
-    /// Rawfile headers use only 4 FF bytes followed by a non-FF size field, so 8
-    /// consecutive FFs is essentially unique to localize entries.
-    /// </summary>
-    private static List<LocalizedEntry> ExtractLocalizedEntriesFromZone(byte[] zoneData)
+    private static List<LocalizedEntry> ExtractLocalizedEntriesFromZone(byte[] zone, ZoneAssetCatalog catalog)
     {
         var entries = new List<LocalizedEntry>();
-        var seenKeys = new HashSet<string>();
-
-        for (int i = 0; i <= zoneData.Length - 10; i++)
+        foreach (var entry in catalog.Entries.Where(e => e.TypeName == "localize"))
         {
-            // Look for 8 consecutive FF bytes
-            bool isMarker = true;
-            for (int j = 0; j < 8; j++)
-            {
-                if (zoneData[i + j] != 0xFF) { isMarker = false; break; }
-            }
-            if (!isMarker) continue;
-
-            // Next byte after marker is the first byte of the value string. If it's FF, we're
-            // still in padding/markers — keep scanning.
-            int valueStart = i + 8;
-            if (valueStart >= zoneData.Length || zoneData[valueStart] == 0xFF)
-                continue;
-
-            // Read value (null-terminated)
-            int valueEnd = valueStart;
-            while (valueEnd < zoneData.Length && zoneData[valueEnd] != 0x00)
-                valueEnd++;
-            if (valueEnd == valueStart || valueEnd >= zoneData.Length)
-                continue;
-            // Latin1, NOT Encoding.Default (UTF-8 on .NET 8). CoD localized values are
-            // single-byte; decoding accented bytes (e.g. 0xE9 'é') as UTF-8 yields U+FFFD,
-            // which then re-encodes to different bytes and corrupts the string on rebuild.
-            // Latin1 round-trips bytes 0x00..0xFF exactly. See ZoneBuilder.BuildLocalizedSection.
-            string value = Encoding.Latin1.GetString(zoneData, valueStart, valueEnd - valueStart);
-
-            // Read reference key (null-terminated)
-            int keyStart = valueEnd + 1;
-            int keyEnd = keyStart;
-            while (keyEnd < zoneData.Length && zoneData[keyEnd] != 0x00)
-                keyEnd++;
-            if (keyEnd == keyStart || keyEnd >= zoneData.Length)
-                continue;
-            string key = Encoding.ASCII.GetString(zoneData, keyStart, keyEnd - keyStart);
-
-            // Validate the key looks like a localize key (SCREAMING_SNAKE_CASE).
-            // This filters out matches that happen to land inside rawfile data or padding.
-            if (!IsValidLocalizeKey(key)) continue;
-            if (!seenKeys.Add(key)) continue;
-
-            entries.Add(new LocalizedEntry(key, value));
-
-            // Advance past this entry to avoid re-matching its trailing FFs.
-            i = keyEnd;
+            if (entry.Body is not { Verified: true, Name: { Length: > 0 } key } body ||
+                !ZoneAssetPool.IsEndMarker(zone, body.StartOffset))
+                throw new InvalidDataException($"Cannot rebuild shared or unresolved localization #{entry.Index + 1}.");
+            int text = body.StartOffset + 8;
+            int end = Array.IndexOf(zone, (byte)0, text, body.EndOffset - text);
+            if (end < 0 || end + key.Length + 2 != body.EndOffset)
+                throw new InvalidDataException($"Invalid localized string range for {key}.");
+            entries.Add(new LocalizedEntry(key, Encoding.Latin1.GetString(zone, text, end - text)));
         }
-
         return entries;
-    }
-
-    /// <summary>
-    /// Lightweight localize-key validator. Keys are SCREAMING_SNAKE_CASE with digits
-    /// and underscores (e.g. RANK_PRESTIGE_10, MENU_CONTROLS). Mirrors the editor's
-    /// AssetRecordProcessor.IsValidLocalizeKey heuristics.
-    /// </summary>
-    private static bool IsValidLocalizeKey(string key)
-    {
-        if (string.IsNullOrEmpty(key) || key.Length < 3 || key.Length > 150)
-            return false;
-        if (key[0] < 'A' || key[0] > 'Z')
-            return false;
-
-        int uppercaseCount = 0;
-        int underscoreCount = 0;
-        int consecutiveSame = 1;
-        char prev = '\0';
-
-        foreach (char c in key)
-        {
-            bool isUpper = c >= 'A' && c <= 'Z';
-            bool isDigit = c >= '0' && c <= '9';
-            bool isUnderscore = c == '_';
-            if (!isUpper && !isDigit && !isUnderscore) return false;
-            if (isUpper) uppercaseCount++;
-            if (isUnderscore) underscoreCount++;
-            if (c == prev) { consecutiveSame++; if (consecutiveSame > 3) return false; }
-            else consecutiveSame = 1;
-            prev = c;
-        }
-
-        // Real keys have at least one underscore and a few uppercase letters.
-        return underscoreCount >= 1 && uppercaseCount >= 2;
     }
 
     /// <summary>
@@ -448,13 +352,9 @@ public static class FastFileConverter
     }
 
     /// <summary>
-    /// Patches the zone for the target platform.
-    /// This includes:
-    /// - Memory allocation values in header
-    /// - Asset record field order (Xbox uses [ptr][type], PS3 uses [type][ptr])
-    /// - Platform-specific asset name replacements
+    /// Patches allocation values and declared asset types, preserving the serialized bodies.
     /// </summary>
-    private static int PatchZoneHeaderForPlatform(string zonePath, FastFileInfo sourceInfo, Platform targetPlatform)
+    private static void PatchZoneHeaderForPlatform(string zonePath, FastFileInfo sourceInfo, Platform targetPlatform)
     {
         byte[] zoneData = File.ReadAllBytes(zonePath);
         GameVersion gameVersion = sourceInfo.GameVersion;
@@ -498,8 +398,9 @@ public static class FastFileConverter
                 "would be corrupt. Use ConvertUsingBaseZone (rebuilds the zone in the target byte order).");
         }
 
-        int assetDataStart = ConvertAssetTypeIDs(zoneData, sourceInfo, targetPlatform);
-        if (zoneData.Length < sourceHeaderSize) return 0;  // zone too small to have header
+        if (zoneData.Length < sourceHeaderSize)
+            throw new InvalidDataException("The zone header is truncated.");
+        ConvertAssetTypeIDs(zoneData, sourceInfo, targetPlatform);
 
         // Read existing block-size fields in SOURCE endianness so we can preserve them (or use
         // them in subsequent decisions). Endianness is the source's byte order, not the target's.
@@ -560,132 +461,7 @@ public static class FastFileConverter
             }
         }
 
-        // Replace platform-specific asset references (e.g., xenon_controller -> ps3_controller).
-        int replacements = ReplacePlatformAssetReferences(zoneData, targetPlatform, assetDataStart);
-
         File.WriteAllBytes(zonePath, zoneData);
-        return replacements;
-    }
-
-    /// <summary>
-    /// Platform-specific asset name mappings.
-    /// Xbox 360 uses "xenon_" prefix (Xenon is the Xbox 360 CPU codename).
-    /// PS3 uses "ps3_" prefix.
-    /// </summary>
-    private static readonly Dictionary<string, string> XboxToPs3AssetMappings = new()
-    {
-        // Controller UI images
-        { "xenon_controller_top", "ps3_controller_top" },
-        { "xenon_controller_lines_classic_mp", "ps3_controller_lines_classic_mp" },
-        { "xenon_controller_lines_classic_sp", "ps3_controller_lines_classic_sp" },
-        { "xenon_controller_lines_default_mp", "ps3_controller_lines_default_mp" },
-        { "xenon_controller_lines_default_sp", "ps3_controller_lines_default_sp" },
-        { "xenon_controller_lines_experimental_mp", "ps3_controller_lines_experimental_mp" },
-        { "xenon_controller_lines_experimental_sp", "ps3_controller_lines_experimental_sp" },
-        { "xenon_controller_lines_lefty_mp", "ps3_controller_lines_lefty_mp" },
-        { "xenon_controller_lines_lefty_sp", "ps3_controller_lines_lefty_sp" },
-        { "xenon_controller_lines_nomad_mp", "ps3_controller_lines_nomad_mp" },
-        { "xenon_controller_lines_nomad_sp", "ps3_controller_lines_nomad_sp" },
-    };
-
-    private static readonly Dictionary<string, string> Ps3ToXboxAssetMappings = new()
-    {
-        // Reverse mappings
-        { "ps3_controller_top", "xenon_controller_top" },
-        { "ps3_controller_lines_classic_mp", "xenon_controller_lines_classic_mp" },
-        { "ps3_controller_lines_classic_sp", "xenon_controller_lines_classic_sp" },
-        { "ps3_controller_lines_default_mp", "xenon_controller_lines_default_mp" },
-        { "ps3_controller_lines_default_sp", "xenon_controller_lines_default_sp" },
-        { "ps3_controller_lines_experimental_mp", "xenon_controller_lines_experimental_mp" },
-        { "ps3_controller_lines_experimental_sp", "xenon_controller_lines_experimental_sp" },
-        { "ps3_controller_lines_lefty_mp", "xenon_controller_lines_lefty_mp" },
-        { "ps3_controller_lines_lefty_sp", "xenon_controller_lines_lefty_sp" },
-        { "ps3_controller_lines_nomad_mp", "xenon_controller_lines_nomad_mp" },
-        { "ps3_controller_lines_nomad_sp", "xenon_controller_lines_nomad_sp" },
-    };
-
-    /// <summary>
-    /// Replaces platform-specific asset references in zone data.
-    /// For Xbox -> PS3: replaces "xenon_" prefixed assets with "ps3_" equivalents.
-    /// For PS3 -> Xbox: replaces "ps3_" prefixed assets with "xenon_" equivalents.
-    /// </summary>
-    /// <returns>Number of replacements made</returns>
-    private static int ReplacePlatformAssetReferences(byte[] zoneData, Platform targetPlatform, int assetDataStart)
-    {
-        int totalReplacements = 0;
-
-        // Select the appropriate mapping based on target platform
-        var mappings = targetPlatform switch
-        {
-            Platform.PS3 => XboxToPs3AssetMappings,
-            Platform.PC => XboxToPs3AssetMappings, // PC uses same assets as PS3
-            Platform.Xbox360 => Ps3ToXboxAssetMappings,
-            _ => null
-        };
-
-        if (mappings == null)
-            return 0;
-
-        foreach (var mapping in mappings)
-        {
-            string searchStr = mapping.Key;
-            string replaceStr = mapping.Value;
-
-            byte[] searchBytes = Encoding.ASCII.GetBytes(searchStr);
-            byte[] replaceBytes = Encoding.ASCII.GetBytes(replaceStr);
-
-            // Find and replace all occurrences
-            int index = assetDataStart;
-            while ((index = FindBytes(zoneData, searchBytes, index)) >= 0)
-            {
-                // Replace the bytes, handling length differences
-                ReplaceStringInPlace(zoneData, index, searchStr.Length, replaceBytes);
-                totalReplacements++;
-                index += replaceBytes.Length;
-            }
-        }
-
-        return totalReplacements;
-    }
-
-    /// <summary>
-    /// Finds a byte sequence in an array.
-    /// </summary>
-    private static int FindBytes(byte[] data, byte[] pattern, int startIndex)
-    {
-        for (int i = startIndex; i <= data.Length - pattern.Length; i++)
-        {
-            bool found = true;
-            for (int j = 0; j < pattern.Length; j++)
-            {
-                if (data[i + j] != pattern[j])
-                {
-                    found = false;
-                    break;
-                }
-            }
-            if (found)
-                return i;
-        }
-        return -1;
-    }
-
-    /// <summary>
-    /// Replaces a string in place, padding with nulls if the replacement is shorter.
-    /// </summary>
-    private static void ReplaceStringInPlace(byte[] data, int offset, int originalLength, byte[] replacement)
-    {
-        // Copy the replacement bytes
-        for (int i = 0; i < replacement.Length && (offset + i) < data.Length; i++)
-        {
-            data[offset + i] = replacement[i];
-        }
-
-        // If replacement is shorter, pad with null bytes
-        for (int i = replacement.Length; i < originalLength && (offset + i) < data.Length; i++)
-        {
-            data[offset + i] = 0x00;
-        }
     }
 
     /// <summary>
@@ -694,9 +470,8 @@ public static class FastFileConverter
     /// Xbox 360: techset=0x08, image=0x09, rawfile=0x21, stringtable=0x22
     /// PS3:      vertexshader=0x08, techset=0x09, image=0x0A, rawfile=0x22, stringtable=0x23
     /// Both platforms use [4-byte type][4-byte ptr] field order - NO swap needed.
-    /// Returns the first asset body offset when the full inline table has been validated.
     /// </summary>
-    private static int ConvertAssetTypeIDs(byte[] zoneData, FastFileInfo sourceInfo, Platform targetPlatform)
+    private static void ConvertAssetTypeIDs(byte[] zoneData, FastFileInfo sourceInfo, Platform targetPlatform)
     {
         GameVersion gameVersion = sourceInfo.GameVersion;
         bool sourceIsPC = sourceInfo.IsPC;
@@ -709,58 +484,31 @@ public static class FastFileConverter
         // No-op when source and target use the same asset enum: nothing to shift.
         int sourceEnumKey = EnumKey(sourceIsXbox360, sourceIsPC, sourceIsWii);
         int targetEnumKey = EnumKey(targetIsXbox360, targetIsPC, targetIsWii);
-        if (sourceEnumKey == targetEnumKey) return 0;
+        if (sourceEnumKey == targetEnumKey) return;
 
         if (gameVersion == GameVersion.WaW && !sourceInfo.IsSigned && !sourceIsPC && !sourceIsWii &&
             (targetPlatform == Platform.PS3 || targetPlatform == Platform.Xbox360))
-            return RemapWaWConsoleAssetTable(zoneData, sourceIsXbox360, sourceEnumKey, targetEnumKey);
-
-        // Locate AssetCount + AssetsPtr using the source's layout offsets, and read AssetCount
-        // in the source's endianness. Without these the asset pool walker can't bound its loop.
-        int assetCountOffset = FastFileConstants.GetAssetCountOffset(
-            gameVersion, sourceIsXbox360, sourceIsPC, sourceIsWii);
-        if (assetCountOffset + 4 > zoneData.Length) return 0;
-        int assetCount = (int)ReadUInt32(zoneData, assetCountOffset, sourceIsPC);
-        if (assetCount <= 0 || assetCount > 100_000) return 0;
-
-        // Asset pool starts immediately after the header (or after the script string region,
-        // when ScriptStringCount > 0). Pattern-scan for it using the source's byte order:
-        //   BE source: [00 00 00 XX] [FF FF FF FF]  (type word + ptr)
-        //   LE source: [XX 00 00 00] [FF FF FF FF]
-        // Scanning two consecutive records reduces false positives on padding bytes.
-        int assetPoolStart = FindAssetPoolStart(zoneData, sourceIsPC, scanMax: 0x4000);
-        if (assetPoolStart < 0) return 0;
-
-        // For each entry, remap the type ID from source enum to target enum, then write it back
-        // in the target's endianness. (Source and target type-byte positions differ when
-        // endianness differs — BE puts the type ID at offset+3, LE puts it at offset+0.)
-        int offset = assetPoolStart;
-        for (int i = 0; i < assetCount; i++)
         {
-            if (offset + 8 > zoneData.Length) break;
-
-            byte srcType = sourceIsPC ? zoneData[offset] : zoneData[offset + 3];
-            int? dstType = RemapAssetTypeId(srcType, gameVersion, sourceEnumKey, targetEnumKey);
-            if (dstType is not null)
-            {
-                // Clear all four type-word bytes, then write the new type ID at the position
-                // the target endianness uses. Avoids leaving stale high bytes from the source.
-                zoneData[offset]     = 0;
-                zoneData[offset + 1] = 0;
-                zoneData[offset + 2] = 0;
-                zoneData[offset + 3] = 0;
-                zoneData[targetIsPC ? offset : offset + 3] = (byte)dstType.Value;
-            }
-            // If dstType is null the source type doesn't exist on the target (e.g. PS3
-            // vertexshader on Xbox 360); leave the slot as-is. The asset itself will likely
-            // be invalid post-conversion, which is documented as a Convert() limitation.
-
-            offset += 8;
+            RemapWaWConsoleAssetTable(zoneData, sourceIsXbox360, sourceEnumKey, targetEnumKey);
+            return;
         }
-        return 0;
+
+        if (!ZoneAssetPool.TryLocate(zoneData, gameVersion, sourceIsXbox360, sourceIsPC, sourceIsWii, out _, out int pool))
+            throw new InvalidDataException("Could not validate the inline script strings and asset table for conversion.");
+        int countOffset = FastFileConstants.GetAssetCountOffset(gameVersion, sourceIsXbox360, sourceIsPC, sourceIsWii);
+        uint count = ReadUInt32(zoneData, countOffset, sourceIsPC);
+        for (int i = 0; i < count; i++)
+        {
+            int slot = pool + i * ZoneAssetPool.RecordSize;
+            if (!ZoneAssetPool.TryReadSlot(zoneData, slot, gameVersion, sourceIsXbox360, sourceIsPC, out uint type, out var order) ||
+                RemapAssetTypeId((byte)type, gameVersion, sourceEnumKey, targetEnumKey) is not int target)
+                throw new InvalidDataException($"Cannot convert asset #{i + 1} at 0x{slot:X} to {targetPlatform}.");
+            int field = order == AssetRecordOrder.TypeFirst ? slot : slot + sizeof(uint);
+            WriteUInt32(zoneData, field, (uint)target, targetIsPC);
+        }
     }
 
-    private static int RemapWaWConsoleAssetTable(byte[] zoneData, bool sourceIsXbox360,
+    private static void RemapWaWConsoleAssetTable(byte[] zoneData, bool sourceIsXbox360,
         int sourceEnumKey, int targetEnumKey)
     {
         if (!WaWZoneAssetList.TryLocate(zoneData, sourceIsXbox360, out _, out int tableStart))
@@ -789,7 +537,6 @@ public static class FastFileConverter
         for (int i = 0; i < assetCount; i++)
             WriteUInt32(zoneData, tableStart + i * ZoneAssetPool.RecordSize, targetTypes[i], isLE: false);
 
-        return tableStart + assetCount * ZoneAssetPool.RecordSize;
     }
 
     /// <summary>
@@ -798,34 +545,6 @@ public static class FastFileConverter
     /// </summary>
     private static int EnumKey(bool isXbox360, bool isPC, bool isWii)
         => isPC || isWii ? 2 : isXbox360 ? 1 : 0;
-
-    /// <summary>
-    /// Scans for the start of the zone's asset pool. Each pool entry is 8 bytes:
-    /// [type word 4B][ptr 4B = FFFFFFFF]. We look for two consecutive entries to reduce
-    /// false positives on stray markers in the script-string region.
-    /// </summary>
-    private static int FindAssetPoolStart(byte[] zoneData, bool isLE, int scanMax)
-    {
-        int end = Math.Min(zoneData.Length - 16, scanMax);
-        for (int i = 0x40; i < end; i++)
-        {
-            if (!LooksLikeAssetEntry(zoneData, i, isLE)) continue;
-            if (!LooksLikeAssetEntry(zoneData, i + 8, isLE)) continue;
-            return i;
-        }
-        return -1;
-    }
-
-    private static bool LooksLikeAssetEntry(byte[] zoneData, int offset, bool isLE)
-    {
-        // This walker assumes the [type word][FFFFFFFF] (TypeFirst) layout, since the type-id
-        // read and write-back below index that way. Accept only TypeFirst records whose id is
-        // in the real asset-type-id range; the shared primitive enforces the FFFFFFFF pointer
-        // half and the high-bytes-zero rule.
-        return ZoneAssetPool.TryReadRecord(zoneData, offset, isLE, out uint typeId, out var order)
-            && order == AssetRecordOrder.TypeFirst
-            && typeId >= 0x01 && typeId <= 0x2A;
-    }
 
     /// <summary>
     /// Maps a single asset type ID from the source enum to the target enum, per game.

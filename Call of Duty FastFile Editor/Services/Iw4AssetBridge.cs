@@ -7,77 +7,11 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.Services
 {
-    public sealed class Iw4BridgeResult
-    {
-        public List<RawFileNode> RawFileNodes { get; } = new();
-        public List<LocalizedEntry> LocalizedEntries { get; } = new();
-        public List<StringTable> StringTables { get; } = new();
-        public List<WeaponAsset> Weapons { get; } = new();
-        public List<TechSetAsset> TechSets { get; } = new();
-        public List<MenuList> MenuLists { get; } = new();
-        public List<StructuredDataDefAsset> StructuredDataDefs { get; } = new();
-        public List<MaterialAsset> Materials { get; } = new();
-
-        /// <summary>True when the IW4 walk read every asset body (no stop / no error).</summary>
-        public bool Complete { get; set; }
-        public required FastFileLib.Iw4.Iw4ZoneReadResult Walk { get; init; }
-
-        /// <summary>Number of localize-typed pool entries the zone declares (resolved or not).</summary>
-        public int DeclaredLocalizeCount { get; set; }
-
-        /// <summary>Number of material-typed pool entries the zone declares (resolved or not).</summary>
-        public int DeclaredMaterialCount { get; set; }
-    }
-
-    /// <summary>
-    /// Bridges <see cref="FastFileLib.Iw4.Iw4ZoneReader"/> (the MW2 PS3 pointer-following reader,
-    /// ported from Jacob Schroeder's FastFile — https://github.com/jacob-schroeder/FastFile) to the
-    /// editor's <see cref="RawFileNode"/> / <see cref="LocalizedEntry"/> models, so the editor reads
-    /// rawfile/localize by following the IW pointer conventions instead of pattern-scanning for
-    /// <c>FF FF FF FF</c> markers.
-    ///
-    /// The IW4 rawfile <c>Offset</c> (header) and <c>DataOffset</c> match what <c>RawFileScanner</c>
-    /// produces, so the editor's in-place save path (which writes at <see cref="RawFileNode.CodeStartPosition"/>
-    /// and rewrites the header at <see cref="RawFileNode.StartOfFileHeader"/>) keeps working unchanged.
-    ///
-    /// Beyond rawfile/localize, every other top-level asset type the IW4 walk reads is mapped to its
-    /// editor model so the dedicated tabs (StringTables, Weapons, TechSets) and the Asset Pool list
-    /// view are populated from the authoritative pointer-walk instead of pattern-scanning. The IW4
-    /// top-level reader registry covers rawfile/localize/stringtable/menufile/structureddatadef/
-    /// techset/weapon; image/material/xmodel are only sub-assets (the walk stops at a top-level image),
-    /// so any zone whose full walk completes contains none of those as pool entries — menus and images
-    /// stay on the existing processor path. Pool identities come from the original IW4 pointer slots.
-    /// </summary>
+    /// <summary>Maps complete inline IW4 bodies by pool slot, including the prefix of a partial walk.</summary>
     public static class Iw4AssetBridge
     {
-        /// <summary>
-        /// Walks the zone with the IW4 reader. Returns null (caller keeps the pattern-scan result)
-        /// if the walk doesn't fully complete — a partial walk would be missing assets past the stop.
-        /// </summary>
-        public static Iw4BridgeResult? TryRead(ZoneFile zone)
+        public static void Populate(ZoneFile zone, FastFileLib.Iw4.Iw4ZoneReadResult walk, AssetRecordCollection result)
         {
-            if (zone?.Data == null)
-                return null;
-
-            FastFileLib.Iw4.Iw4ZoneReadResult walk;
-            try
-            {
-                walk = new FastFileLib.Iw4.Iw4ZoneReader(zone.Data).Read();
-            }
-            catch
-            {
-                return null;
-            }
-
-            // A complete walk replaces the pattern scanner wholesale; a partial walk (stopped at an
-            // un-ported type) is still usable for any asset type it read IN FULL — see the caller.
-            var result = new Iw4BridgeResult
-            {
-                Walk = walk,
-                Complete = walk.Error == null && walk.StoppedAtType == null,
-                DeclaredLocalizeCount = walk.AssetList.Assets.Count(a => a.Type == FastFileLib.Iw4.XAssetType.Localize),
-                DeclaredMaterialCount = walk.AssetList.Assets.Count(a => a.Type == FastFileLib.Iw4.XAssetType.Material),
-            };
             var iw4MenuLists = new List<FastFileLib.Iw4.MenuList>();
 
             // Every top-level asset body's start offset. The byte spans of inline data (e.g. a
@@ -85,21 +19,18 @@ namespace Call_of_Duty_FastFile_Editor.Services
             // stream order, so this sorted set lets us bound each menu's data without re-scanning.
             var bodyOffsets = new SortedSet<int>();
 
-            // Editor material ↔ IW4 material pairs, so we can fill in the technique-set link after all
-            // techsets are read (materials usually precede techsets in pool order).
-            var materialRefs = new List<(MaterialAsset Editor, FastFileLib.Iw4.Material Iw4)>();
-
-            foreach (var asset in walk.AssetList.Assets)
+            foreach (var entry in result.Catalog.Entries)
             {
+                if (entry.Body is not { Verified: true } range || entry.Index >= walk.AssetList.Assets.Length)
+                    continue;
+                var asset = walk.AssetList.Assets[entry.Index];
                 var body = asset.XAssetPtr?.Result;
-                if (body is { Offset: > 0 })
-                    bodyOffsets.Add(body.Offset);
-
+                if (asset.PoolOffset != entry.PoolOffset || body?.Offset != range.StartOffset)
+                    continue;
+                bodyOffsets.Add(range.StartOffset);
+                bodyOffsets.Add(range.EndOffset);
                 switch (body)
                 {
-                    case FastFileLib.Iw4.RawFile rf:
-                        result.RawFileNodes.Add(ToRawFileNode(rf));
-                        break;
                     case FastFileLib.Iw4.LocalizeEntry le:
                         result.LocalizedEntries.Add(ToLocalizedEntry(le));
                         break;
@@ -115,7 +46,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     case FastFileLib.Iw4.Material mat:
                         var editorMat = ToMaterial(mat);
                         result.Materials.Add(editorMat);
-                        materialRefs.Add((editorMat, mat));
                         break;
                     case FastFileLib.Iw4.MenuList ml:
                         iw4MenuLists.Add(ml);
@@ -126,20 +56,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 }
             }
 
-            // Technique-set link. A material points at its techset via an ALIAS offset pointer — the
-            // decoded offset lands on a 4-byte alias cell that the engine fills at load time, and that
-            // cell is empty in the serialized zone, so the link can't be followed from the bytes. But
-            // when the walk read exactly one techset, every material that references a techset uses it,
-            // so attribute it (only to materials whose TechniqueSet is actually a non-null reference).
-            if (result.TechSets.Count == 1 && !string.IsNullOrEmpty(result.TechSets[0].Name))
-            {
-                string only = result.TechSets[0].Name;
-                foreach (var (editorMat, iw4Mat) in materialRefs)
-                    if (string.IsNullOrEmpty(editorMat.TechniqueSetName)
-                        && iw4Mat.TechniqueSet is { Kind: FastFileLib.Iw4.PointerKind.Offset })
-                        editorMat.TechniqueSetName = only;
-            }
-
             // Add every menuDef's offset to the boundary set so consecutive menus inside one list
             // bound each other (the last menu in a list is bounded by the next top-level asset body).
             foreach (var ml in iw4MenuLists)
@@ -147,11 +63,10 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     if (def.Offset > 0)
                         bodyOffsets.Add(def.Offset);
 
-            int zoneEnd = zone.Data.Length;
+            int zoneEnd = walk.EndOffset;
             foreach (var ml in iw4MenuLists)
                 result.MenuLists.Add(ToMenuList(ml, bodyOffsets, zoneEnd));
 
-            return result;
         }
 
         /// <summary>Resolved menuDefs of an IW4 menulist, in serialized (offset) order.</summary>
@@ -281,30 +196,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
             }
         }
 
-        private static RawFileNode ToRawFileNode(FastFileLib.Iw4.RawFile rf)
-        {
-            byte[] onDisk = rf.BufferPtr?.Result ?? Array.Empty<byte>();
-            byte[] data = rf.CompressedLen > 0
-                ? CompressionHelper.DecompressZlib(onDisk)
-                : onDisk;
-
-            return new RawFileNode
-            {
-                FileName = rf.Name,
-                StartOfFileHeader = rf.Offset,
-                HeaderSize = 16,                 // MW2 16-byte rawfile header
-                MaxSize = rf.Len,                // uncompressed length
-                IsCompressed = rf.CompressedLen > 0,
-                CompressedSize = rf.CompressedLen,
-                CodeStartPosition = rf.DataOffset,
-                RawFileBytes = data,
-                RawFileContent = Encoding.UTF8.GetString(data),
-                RawFileEndPosition = rf.DataOffset + rf.OnDiskSize + (rf.CompressedLen == 0 ? 1 : 0),
-                PatternIndexPosition = rf.Offset,
-                AdditionalData = "IW4 pointer-walk",
-            };
-        }
-
         private static LocalizedEntry ToLocalizedEntry(FastFileLib.Iw4.LocalizeEntry le)
         {
             // Zone localize layout: [valuePtr][namePtr] then any *inline* value / key C strings.
@@ -325,6 +216,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
             return new LocalizedEntry
             {
+                IsSharedTextSource = !valueInline || !keyInline,
                 Key = le.Name,
                 LocalizedText = le.Value,
                 StartOfFileHeader = le.Offset,

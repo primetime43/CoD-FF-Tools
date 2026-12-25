@@ -194,78 +194,62 @@ public static class GhostsZoneLayout
     /// <summary>
     /// Locate the asset pool start. Returns -1 if no pool can be found.
     ///
-    /// Strategy:
-    /// <list type="number">
-    ///   <item><c>tagCount == 0</c> → pool starts at <c>0x38</c> (patch FFs).</item>
-    ///   <item><c>tagCount &gt; 0</c> → skip tagCount placeholders + tagCount
-    ///         null-terminated strings, then scan a small forward window for the
-    ///         first valid pool entry (some zones have a 4-byte trailing field
-    ///         between the last tag and the pool, e.g.
-    ///         <c>mp_character_room_dlc_updated.zone</c>).</item>
-    ///   <item>Fallback brute scan for the longest run of valid pool entries — used
-    ///         when header counts are missing or the layout is unexpected.</item>
-    /// </list>
+    /// Consume the declared tags and optional DLC trailing field, then validate every slot.
     /// </summary>
     public static int LocatePool(byte[] zone)
     {
-        if (zone == null || zone.Length < PoolEarliestOffset + PoolRecordSize) return -1;
-
-        uint tagCount   = ReadBE32(zone, OffsetTagCount);
-        uint assetCount = ReadBE32(zone, OffsetAssetCount);
-
-        // Candidate A: tagCount == 0 → pool starts at 0x38.
-        if (tagCount == 0 && IsPoolEntry(zone, PoolEarliestOffset))
-            return PoolEarliestOffset;
-
-        // Candidate B: tagCount > 0 → walk past placeholders + tag strings.
-        if (tagCount > 0 && tagCount < 100_000)
+        var (tags, count) = ReadHeaderCounts(zone);
+        if (count == 0 || count > (zone.Length - PoolEarliestOffset) / PoolRecordSize) return -1;
+        int limit = zone.Length - (int)count * PoolRecordSize;
+        int cursor = PoolEarliestOffset;
+        if (tags != 0)
         {
-            int stringsStart = TagPlaceholdersStart + 4 * (int)tagCount;
-            int p = stringsStart;
-            bool stringsOk = true;
-            for (int i = 0; i < tagCount; i++)
+            if (tags > (limit - TagPlaceholdersStart) / 4) return -1;
+            cursor = TagPlaceholdersStart + (int)tags * 4;
+            for (int i = 0; i < tags; i++)
             {
-                while (p < zone.Length && zone[p] != 0) p++;
-                if (p >= zone.Length) { stringsOk = false; break; }
-                p++; // skip null
+                if (!AllFF(zone, TagPlaceholdersStart + 4 * i, 4) || cursor >= limit) return -1;
+                int end = Array.IndexOf(zone, (byte)0, cursor, limit - cursor);
+                if (end < 0) return -1;
+                cursor = end + 1;
             }
-            if (stringsOk)
-            {
-                // Probe 32 bytes forward for the first valid pool entry —
-                // covers any small trailing field / alignment between the
-                // tag-string region and the pool.
-                for (int probe = p; probe <= p + 32 && probe + PoolRecordSize <= zone.Length; probe++)
-                {
-                    if (IsPoolEntry(zone, probe))
-                        return probe;
-                }
-            }
+            // Known DLC variant has a 0x30 word between the last tag and the table.
+            if (cursor <= limit - 4 && ReadBE32(zone, cursor) == 0x30 && !IsPoolEntry(zone, cursor))
+                cursor += 4;
         }
+        for (int i = 0; i < count; i++)
+            if (!IsPoolEntry(zone, cursor + PoolRecordSize * i)) return -1;
+        return cursor;
+    }
 
-        // Candidate C: fallback brute scan — find a run starting at any 4-byte
-        // aligned offset in the first MB.
-        int scanLimit = Math.Min(zone.Length - PoolRecordSize, 1_000_000);
-        int targetRun = assetCount > 0 && assetCount < 1_000_000
-            ? Math.Max(2, (int)assetCount - 1)
-            : 2;
-        int bestStart = -1, bestRun = 0;
-        for (int candidate = PoolEarliestOffset; candidate <= scanLimit; candidate += 4)
+    internal static IEnumerable<ZoneAssetBody> ReadBodies(byte[] zone, int table, int count)
+    {
+        int cursor = table + count * PoolRecordSize;
+        for (int index = 0; index < count; index++)
         {
-            int run = 0, q = candidate;
-            while (q + PoolRecordSize <= zone.Length && IsPoolEntry(zone, q))
+            int slot = table + index * PoolRecordSize;
+            if (!IsPoolEntry(zone, slot) || !AllFF(zone, slot, 4)) yield break;
+            var type = (GhostsAssetTypePS3)zone[slot + 7];
+            int start = cursor;
+            string name;
+            if (type == GhostsAssetTypePS3.luafile)
             {
-                run++;
-                q += PoolRecordSize;
-                if (assetCount > 0 && run >= assetCount) break;
+                if (!TryReadLuaFileHeader(zone, start, out int size, out name, out int data) ||
+                    size > zone.Length - data || size < LuaSignature.Length || !StartsWith(zone, data, LuaSignature))
+                    yield break;
+                cursor = data + size;
             }
-            if (run > bestRun)
+            else if ((IsWrappedType(type) || type == GhostsAssetTypePS3.image) &&
+                TryParseHeader(zone, start, out var header))
             {
-                bestRun = run;
-                bestStart = candidate;
-                if (bestRun >= targetRun) break;
+                if (header.DecompressedLen > zone.Length - header.NameEnd - 1) yield break;
+                name = header.Name;
+                cursor = header.NameEnd + 1 + header.DecompressedLen;
             }
+            else yield break;
+
+            yield return new(slot, (uint)type, start, cursor, name, Verified: true, Detail: "IW6 inline body");
         }
-        return bestRun >= 2 ? bestStart : -1;
     }
 
     /// <summary>

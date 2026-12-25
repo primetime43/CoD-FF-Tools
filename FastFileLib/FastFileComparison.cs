@@ -203,9 +203,11 @@ public static class FastFileComparison
             ? BinaryPrimitives.ReadUInt32BigEndian(zone.AsSpan(countOffset, sizeof(uint))) : 0;
         var last = verified != null && verified.VerifiedAssetCount == declared
             ? verified.AssetRanges.LastOrDefault() : default;
+        var catalog = verified == null ? ZoneAssetCatalog.FromZone(zone, info) : null;
         IReadOnlyList<RawFileLocation> raw = verified != null
             ? RawFileScanner.ReadWaWPs3RawFiles(zone, verified)
-            : RawFileScanner.FindRawFiles(zone, info.GameVersion, info.IsPC);
+            : RawFileScanner.ReadVerified(zone, catalog!,
+                info.GameVersion, info.IsPC, includeFooter: false);
         var assets = new List<FastFileComparisonAsset>();
         foreach (var file in raw)
         {
@@ -217,7 +219,11 @@ public static class FastFileComparison
         }
         coverage = null;
         if (verified == null)
+        {
+            if (catalog!.Total.Total == 0 || catalog.Total.Total != catalog.Total.Verified)
+                coverage = $"{catalog.Total.Verified:N0} of {catalog.Total.Total:N0} asset entries verified";
             return assets;
+        }
 
         if (declared != verified.VerifiedAssetCount || verified.VerifiedEndOffset == 0)
             coverage = $"{verified.VerifiedAssetCount:N0} of {declared:N0} asset entries verified";

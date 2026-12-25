@@ -43,6 +43,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// If true, full zone rebuild would lose these assets.
         /// </summary>
         private bool _hasUnsupportedAssets;
+        private bool _canRebuildFromDecodedAssets;
 
         /// <summary>
         /// Tracks whether any modifications have been made that require saving.
@@ -72,11 +73,6 @@ namespace Call_of_Duty_FastFile_Editor
         private readonly Button _viewTechSetButton = new() { Text = "View slots…", AutoSize = true, Enabled = false };
 
         /// <summary>
-        /// List of XAnim assets extracted from the zone file.
-        /// </summary>
-        private List<XAnimParts> _xanims;
-
-        /// <summary>
         /// List of Weapon assets extracted from the zone file.
         /// </summary>
         private List<WeaponAsset> _weapons;
@@ -97,8 +93,7 @@ namespace Call_of_Duty_FastFile_Editor
         private List<StructuredDataDefAsset> _structuredDataDefs = new();
 
         /// <summary>
-        /// List of Material (shader) assets. Names come from the pattern scan for every game;
-        /// the MW2 PS3 IW4 walk enriches them with texture/constant counts and detail.
+        /// Materials supplied by the structured zone readers.
         /// </summary>
         private List<MaterialAsset> _materials = new();
 
@@ -164,6 +159,7 @@ namespace Call_of_Duty_FastFile_Editor
         public MainWindowForm(IRawFileService rawFileService)
         {
             InitializeComponent();
+            reloadRawFilesPatternMatchingToolStripMenuItem.Available = false;
             var compareFastFiles = new ToolStripMenuItem("Compare FastFiles…");
             compareFastFiles.Click += (_, _) =>
             {
@@ -654,7 +650,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>
         /// Parses and processes the asset records from the opened Fast File's zone.
         /// </summary>
-        private void LoadAssetRecordsData(bool forcePatternMatching = false)
+        private void LoadAssetRecordsData()
         {
             var zone = _openedFastFile.OpenedFastFileZone;
             increaseFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize File" : "Increase File Size";
@@ -666,128 +662,35 @@ namespace Call_of_Duty_FastFile_Editor
             // Set these so it's shorter/easier to use them later
             _assetPoolStartOffset = zone.AssetPoolStartOffset;
             _assetPoolEndOffset = zone.AssetPoolEndOffset;
-            FastFileLib.Iw4.Iw4ZoneReadResult? iw4Walk = null;
-
-            // Ghosts: walk the (already inflated) zone using the pool's type IDs as a
-            // schedule, striding from one header to the next with a byte-scan fallback.
-            // This pairs every pool entry with its located header so non-rawfile types
-            // (scriptfile, stringtable, weapon, image, …) get named in the asset-pool
-            // tab alongside rawfiles. The shared MW2-style AssetRecordProcessor doesn't
-            // recognise IW6 asset shapes, so we bypass it entirely.
-            if (_openedFastFile.IsGhostsFile)
-            {
-                _processResult = new AssetRecordCollection();
-                _menuLists = new List<MenuList>();
-
-                if (_zoneAssetRecords != null && _zoneAssetRecords.Count > 0)
-                {
-                    var walk = GhostsAssetWalker.Walk(zone.Data, _zoneAssetRecords.ToList(), scanStart: _assetPoolEndOffset);
-                    _rawFileNodes = walk.RawFileNodes;
-                }
-                else
-                {
-                    _rawFileNodes = new List<RawFileNode>();
-                }
-                RawFileNode.CurrentZone = zone;
-                _localizedEntries = new List<LocalizedEntry>();
-                _techSets = new List<TechSetAsset>();
-                _xanims = new List<XAnimParts>();
-                _weapons = new List<WeaponAsset>();
-                _images = new List<ImageAsset>();
-                _stringTables = new List<StringTable>();
-                _structuredDataDefs = new List<StructuredDataDefAsset>();
-                _materials = new List<MaterialAsset>();
-                _hasUnsupportedAssets = true;       // IW6 has many types we don't parse
-                _assetCatalog = FastFileLib.ZoneAssetCatalog.Read(zone.Data, _assetPoolStartOffset,
-                    _zoneAssetRecords?.Count ?? 0, _openedFastFile.GameVersionEnum);
-                _originalLocalizeCount = 0;
-                _hasUnsavedChanges = false;
-                _localizeNeedsRebuild = false;
-                return;
-            }
-
-            _processResult = AssetRecordProcessor.ProcessAssetRecords(_openedFastFile, _zoneAssetRecords, forcePatternMatching);
-
-            // Keep parsed data available regardless of which tabs are shown.
-            _menuLists = _processResult.MenuLists ?? new List<MenuList>();
-
-            // Filter out rawfiles that are actually MenuList names (they have same .txt name but are menu
-            // data). Use the full menu list so hiding its tab has no effect on the Raw Files list.
-            var menuListNames = new HashSet<string>(
-                (_processResult.MenuLists ?? new List<MenuList>()).Select(m => m.Name),
-                StringComparer.OrdinalIgnoreCase);
-            _rawFileNodes = _processResult.RawFileNodes.Where(r => IsWaWPs3Open || !menuListNames.Contains(r.FileName)).ToList();
+            _processResult = AssetRecordProcessor.ProcessAssetRecords(_openedFastFile, _zoneAssetRecords);
+            _assetCatalog = _processResult.Catalog;
+            _zoneAssetRecords = _processResult.UpdatedRecords;
             RawFileNode.CurrentZone = zone;
+            _rawFileNodes = _processResult.RawFileNodes;
+            _menuLists = _processResult.MenuLists;
             _localizedEntries = _processResult.LocalizedEntries;
-            _techSets = _processResult.TechSets ?? new List<TechSetAsset>();
-            _xanims = _processResult.XAnims ?? new List<XAnimParts>();
-            _weapons = _processResult.Weapons ?? new List<WeaponAsset>();
-            _images = _processResult.Images ?? new List<ImageAsset>();
-            _stringTables = _processResult.StringTables ?? new List<StringTable>();
-            _materials = _processResult.Materials ?? new List<MaterialAsset>();
-            _structuredDataDefs = new List<StructuredDataDefAsset>(); // only the IW4 walk (MW2 PS3) produces these
-
-            // MW2 PS3: prefer the IW4 pointer-following reader over pattern matching for every asset
-            // type it walks (rawfile, localize, stringtable, weapon, techset), but only when the full
-            // IW4 walk succeeds (a partial walk would miss assets). The catalog can also use a verified prefix.
-            // The IW4 reader classifies .csv files as stringtables rather than rawfiles, so any scanner
-            // rawfile the IW4 walk didn't produce (e.g. the .csv tables) is kept from the scanner so it
-            // stays editable in the Raw Files tab.
-            if (_openedFastFile.IsMW2File && !_openedFastFile.IsPC && !_openedFastFile.IsXbox360)
-            {
-                var iw4 = Iw4AssetBridge.TryRead(zone);
-                iw4Walk = iw4?.Walk;
-                if (iw4 != null)
-                {
-                    if (iw4.Complete)
-                    {
-                        // A complete walk is authoritative for every type it covers — replace the scan.
-                        var iw4Names = new HashSet<string>(iw4.RawFileNodes.Select(n => n.FileName), StringComparer.OrdinalIgnoreCase);
-                        var scannerOnly = _rawFileNodes.Where(n => !iw4Names.Contains(n.FileName)).ToList();
-                        _rawFileNodes = iw4.RawFileNodes
-                            .Where(r => !menuListNames.Contains(r.FileName))
-                            .Concat(scannerOnly)
-                            .ToList();
-                        _localizedEntries = iw4.LocalizedEntries;
-                        _stringTables = iw4.StringTables;
-                        _weapons = iw4.Weapons;
-                        _techSets = iw4.TechSets;
-                        if (iw4.MenuLists.Count > 0)
-                            _menuLists = iw4.MenuLists;
-                        _structuredDataDefs = iw4.StructuredDataDefs;
-                    }
-                    else if (iw4.LocalizedEntries.Count > 0
-                             && iw4.LocalizedEntries.Count == iw4.DeclaredLocalizeCount)
-                    {
-                        // Partial walk, but it read EVERY declared localize entry before stopping
-                        // (e.g. code_post_gfx_mp.ff: the whole localize block sits before the first
-                        // un-ported type, Sound). Use the pointer-walk localize instead of the
-                        // FF-marker pattern scan. Other types stay on the scanner for this zone.
-                        _localizedEntries = iw4.LocalizedEntries;
-                    }
-
-                    // Materials surface from a full read of the material pool — a complete walk, or a
-                    // partial walk that still resolved every declared material (the multi-block reader
-                    // reads standalone materials/techsets/shaders correctly, e.g. mp_favela_load).
-                    if (iw4.Materials.Count > 0
-                        && (iw4.Complete || iw4.Materials.Count == iw4.DeclaredMaterialCount))
-                        _materials = iw4.Materials;
-                }
-            }
+            _techSets = _processResult.TechSets;
+            _weapons = _processResult.Weapons;
+            _images = _processResult.Images;
+            _stringTables = _processResult.StringTables;
+            _materials = _processResult.Materials;
+            _structuredDataDefs = _processResult.StructuredDataDefs;
 
             // Track unsupported assets and original counts for safe save detection
-            _hasUnsupportedAssets = !ZoneFileBuilder.ContainsOnlySupportedAssets(zone, _openedFastFile);
+            _hasUnsupportedAssets = _openedFastFile.IsGhostsFile || _assetCatalog.Total.Verified != zone.AssetCount ||
+                !ZoneFileBuilder.ContainsOnlySupportedAssets(zone, _openedFastFile);
+            // Capture completeness before edits can add or remove entries.
+            _canRebuildFromDecodedAssets = !_openedFastFile.IsGhostsFile &&
+                _assetCatalog.Total.Total == zone.AssetCount &&
+                _assetCatalog.Entries.All(e => e.TypeId.HasValue &&
+                    (e.TypeName is not ("rawfile" or "localize") || e.Level == FastFileLib.AssetParseLevel.Full)) &&
+                _assetCatalog.Entries.Count(e => e.TypeName == "rawfile" && !e.IsZoneFooter) == _rawFileNodes.Count &&
+                _assetCatalog.Entries.Count(e => e.TypeName == "localize") == _localizedEntries.Count;
             _originalLocalizeCount = _localizedEntries?.Count ?? 0;
             _hasUnsavedChanges = false; // Reset - no changes made yet
             _pendingWaWValues.Clear();
             _directZoneValueEdits = 0;  // Reset - no in-place value edits yet
             _localizeNeedsRebuild = false; // Reset - no rebuild needed yet
-
-            // also store updated records
-            _zoneAssetRecords = _processResult.UpdatedRecords;
-            _assetCatalog = _processResult.WaWStructure?.Catalog ?? FastFileLib.ZoneAssetCatalog.FromTable(
-                zone.Data, _assetPoolStartOffset, _zoneAssetRecords.Count, _openedFastFile.GameVersionEnum,
-                _openedFastFile.IsXbox360, _openedFastFile.IsPC, _openedFastFile.IsWii, iw4Walk);
         }
 
         /// <summary>
@@ -795,7 +698,6 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void LoadZoneDataToUI()
         {
-            reloadRawFilesPatternMatchingToolStripMenuItem.Available = !IsWaWPs3Open;
             // Load the asset pool into the ListView
             // The data LoadAssetRecordsData gets
             LoadAssetPoolIntoListView();
@@ -1772,24 +1674,16 @@ namespace Call_of_Duty_FastFile_Editor
                     string selectedFilePath = ofd.FileName;
                     string rawFileName = Path.GetFileName(selectedFilePath);
 
-                    // Detect if file has zone header or is a plain file
-                    bool hasZoneHeader = DetectZoneHeader(selectedFilePath);
+                    byte[] record = File.ReadAllBytes(selectedFilePath);
+                    var raw = RawFileScanner.TryParseAt(record, 0, _openedFastFile.GameVersionEnum, _openedFastFile.IsPC);
 
                     string rawFileNameFromHeader;
                     byte[] rawFileContent;
                     int newFileMaxSize;
 
-                    if (hasZoneHeader)
+                    if (raw != null && raw.EndOffset == record.Length)
                     {
-                        // Parse the file to obtain expected header details.
-                        var parsedNodes = RawFileParser.ExtractAllRawFilesSizeAndName(selectedFilePath);
-                        if (parsedNodes == null || parsedNodes.Count == 0)
-                        {
-                            MessageBox.Show("Failed to parse the file header. The file may be corrupted.",
-                                "Parse Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                            return;
-                        }
-                        RawFileNode newRawFileNode = parsedNodes[0];
+                        var newRawFileNode = RawFileParser.ToRawFileNode(raw);
                         rawFileNameFromHeader = newRawFileNode.FileName;
                         rawFileContent = newRawFileNode.RawFileBytes;
                         newFileMaxSize = newRawFileNode.MaxSize;
@@ -1805,7 +1699,7 @@ namespace Call_of_Duty_FastFile_Editor
                             return;
                         }
                         rawFileNameFromHeader = gamePath;
-                        rawFileContent = File.ReadAllBytes(selectedFilePath);
+                        rawFileContent = record;
                         newFileMaxSize = rawFileContent.Length;
                     }
 
@@ -1875,41 +1769,9 @@ namespace Call_of_Duty_FastFile_Editor
                     }
 
                     RefreshZoneData();
-                    ReloadAllRawFileNodesAndUI();
                     MessageBox.Show($"File '{rawFileName}' was successfully injected and saved to the FastFile.",
                         "Inject Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
-            }
-        }
-
-        /// <summary>
-        /// Detects if a file has a zone header (FF FF FF FF markers).
-        /// </summary>
-        private bool DetectZoneHeader(string filePath)
-        {
-            try
-            {
-                byte[] header = new byte[12];
-                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read))
-                {
-                    if (fs.Length < 12)
-                        return false;
-                    fs.Read(header, 0, 12);
-                }
-
-                // Check for first marker (FF FF FF FF) at offset 0
-                bool hasFirstMarker = header[0] == 0xFF && header[1] == 0xFF &&
-                                       header[2] == 0xFF && header[3] == 0xFF;
-
-                // Check for second marker (FF FF FF FF) at offset 8
-                bool hasSecondMarker = header[8] == 0xFF && header[9] == 0xFF &&
-                                        header[10] == 0xFF && header[11] == 0xFF;
-
-                return hasFirstMarker && hasSecondMarker;
-            }
-            catch
-            {
-                return false;
             }
         }
 
@@ -2043,7 +1905,7 @@ namespace Call_of_Duty_FastFile_Editor
                     "Save Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
 
-            ReloadAllRawFileNodesAndUI();
+            RefreshZoneData();
         }
 
         /// <summary>
@@ -2784,9 +2646,7 @@ namespace Call_of_Duty_FastFile_Editor
         private void PopulateXAnims()
         {
             var verified = _processResult?.WaWAssetRanges.Where(range => range.Animation != null).ToArray() ?? [];
-            int verifiedEnd = _processResult?.WaWVerifiedEndOffset ?? 0;
-            var scanned = _xanims?.Where(animation => animation.StartOffset >= verifiedEnd).ToArray() ?? [];
-            if (verified.Length == 0 && scanned.Length == 0)
+            if (verified.Length == 0)
             {
                 mainTabControl.TabPages.Remove(xAnimsTabPage); // hide the tab page if there's no data to show
                 return;
@@ -2827,9 +2687,6 @@ namespace Call_of_Duty_FastFile_Editor
                     animation.FrameRate, animation.Duration, animation.BoneCount, animation.Loops, animation.HasDelta,
                     range.StartOffset, range.EndOffset);
             }
-            foreach (var animation in scanned)
-                AddRow(animation, animation.Name, animation.NumFrames, animation.Framerate, animation.Duration,
-                    animation.TotalBoneCount, animation.IsLooping, animation.HasDelta, animation.StartOffset, animation.EndOffset);
 
             void AddRow(object tag, string name, ushort frames, float rate, double? duration, int bones,
                 bool loops, bool delta, int start, int end)
@@ -3031,7 +2888,6 @@ namespace Call_of_Duty_FastFile_Editor
             var selectedItem = xAnimsListView.SelectedItems[0];
             var (name, start, end, frames, rate) = selectedItem.Tag switch
             {
-                XAnimParts xanim => (xanim.Name, xanim.StartOffset, xanim.EndOffset, xanim.NumFrames, xanim.Framerate),
                 WaWAssetRange { Animation: { } xanim } asset => (asset.Name, asset.StartOffset, asset.EndOffset, xanim.FrameCount, xanim.FrameRate),
                 _ => (null, -1, -1, (ushort)0, 0f)
             };
@@ -3434,10 +3290,6 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
-        // Code-built "Materials" tab (shader materials). Built lazily so it only appears for zones
-        // that have material assets. Names come from the pattern scan for every game; the MW2 PS3
-        // IW4 walk adds texture/constant/state-bit counts, the technique-set name, and per-texture /
-        // per-constant detail (double-click).
         private TabPage? _materialsTabPage;
         private ListView? _materialsListView;
         private TextBox? _materialsSearchBox;
@@ -3565,7 +3417,7 @@ namespace Call_of_Duty_FastFile_Editor
             var zone = _openedFastFile.OpenedFastFileZone;
             var ranges = _processResult?.WaWAssetRanges ?? [];
             WaWAssetRange[] geometry = ranges.Where(range => range.CollisionMap.HasValue).ToArray();
-            var verifiedMaterials = !IsWaWPs3Open ? null : geometry
+            var verifiedMaterials = geometry
                 .SelectMany(range => range.CollisionMap.GetValueOrDefault().ReadMaterials(zone.Data)).ToArray();
             var entitySources = ranges.Select(range => (range.Name, Body: range.CollisionMap?.MapEntities ?? range.MapEntities))
                 .Where(source => source.Body is { TextLength: > 0 })
@@ -3580,9 +3432,7 @@ namespace Call_of_Duty_FastFile_Editor
                         if (pending.Positions.TryGetValue(entity.SourceOffset - data.DataStartOffset, out var position))
                             entity.Properties["origin"] = position;
             }
-            _mapEntsData = IsWaWPs3Open
-                ? entitySources.FirstOrDefault().Data
-                : ClipMapParser.ParseMapEnts(zone);
+            _mapEntsData = entitySources.FirstOrDefault().Data;
             _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, verifiedMaterials, _mapEntsData);
             bool hasEntities = _mapEntsData != null;
             bool hasMaterials = _clipMapAsset?.Materials?.Count > 0;
@@ -4674,9 +4524,18 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
+        private bool CanRebuildFromDecodedAssets()
+        {
+            if (_canRebuildFromDecodedAssets) return true;
+            MessageBox.Show("The asset table, raw files or localized strings could not be fully decoded. " +
+                "Rebuilding could discard data. Check Asset Pool → Coverage.",
+                "Rebuild unavailable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
         private bool RebuildZoneWithCurrentData()
         {
-            if (_openedFastFile == null)
+            if (_openedFastFile == null || !CanRebuildFromDecodedAssets())
                 return false;
             if (HasPendingMapEdits)
                 throw new InvalidOperationException("The zone rebuild cannot preserve pending entity moves. Export the entity file before rebuilding.");
@@ -5258,7 +5117,9 @@ namespace Call_of_Duty_FastFile_Editor
             int blockCursor = _processResult?.WaWVerifiedEndBlockOffset ?? 0;
             bool blockSizeDiffers = hasWaWRangeVerification && verifiedRanges.Count == declaredAssets &&
                 verifiedEnd > 0 && blockCursor != declaredBlockSize;
-            pool.SubItems.Add(blockSizeDiffers ? "Block 4 size differs from header" : "");
+            var firstUnverified = _assetCatalog.Entries.FirstOrDefault(e => !e.Verified);
+            pool.SubItems.Add(blockSizeDiffers ? "Block 4 size differs from header" :
+                firstUnverified == null ? "" : $"First unverified #{firstUnverified.Index + 1} ({firstUnverified.TypeName})");
             if (blockSizeDiffers)
                 pool.ToolTipText = $"Block 4 cursor: 0x{blockCursor:X}. Header size: 0x{declaredBlockSize:X}.";
             pool.Font = new System.Drawing.Font(assetPoolListView.Font, System.Drawing.FontStyle.Bold);
@@ -5473,6 +5334,7 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.Items.Clear();
             assetPoolListView.Columns.Clear();
             _assetCatalog = FastFileLib.ZoneAssetCatalog.Empty;
+            _canRebuildFromDecodedAssets = false;
             _allAssetPoolItems.Clear();
             ClearAssetTabs();
             ClearDependencyGraph();
@@ -5512,7 +5374,6 @@ namespace Call_of_Duty_FastFile_Editor
             _rawFileNodes?.Clear();
             _localizedEntries?.Clear();
             _techSets?.Clear();
-            _xanims?.Clear();
             _weapons?.Clear();
             _images?.Clear();
             _stringTables?.Clear();
@@ -5674,6 +5535,8 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
+            if (!CanRebuildFromDecodedAssets()) return;
+
             // Show warning about how this feature works
             var warningResult = MessageBox.Show(
                 "WARNING: Increasing Raw File Size\n\n" +
@@ -5746,7 +5609,6 @@ namespace Call_of_Duty_FastFile_Editor
                             "Size Increase Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                         RefreshZoneData();
-                        ReloadAllRawFileNodesAndUI();
 
                         // Clean up zone file if keep option is not checked (skip when the
                         // zone was loaded directly rather than extracted from an .ff)
@@ -5795,6 +5657,7 @@ namespace Call_of_Duty_FastFile_Editor
                             return;
                         }
                         bool useInPlace = transferForm.UseInPlaceTransfer;
+                        if (!useInPlace && !CanRebuildFromDecodedAssets()) return;
 
                         // Store old values in case we need to revert
                         int oldDonorSize = donor.MaxSize;
@@ -5866,7 +5729,6 @@ namespace Call_of_Duty_FastFile_Editor
                             "Transfer Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                         RefreshZoneData();
-                        ReloadAllRawFileNodesAndUI();
 
                         // Clean up zone file if keep option is not checked (skip when the
                         // zone was loaded directly rather than extracted from an .ff)
@@ -6071,31 +5933,8 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
-        // There's a lot of duplicate code around this issue. This needs revisited & fixed/cleaned up
-        private void ReloadAllRawFileNodesAndUI()
-        {
-            if (IsWaWPs3Open)
-            {
-                RefreshZoneData();
-                return;
-            }
-            // Reparse the raw file nodes from disk
-            _rawFileNodes = RawFileParser.ExtractAllRawFilesSizeAndName(_openedFastFile.ZoneFilePath);
-            RawFileNode.CurrentZone = _openedFastFile.OpenedFastFileZone;
-
-            // Rebuild UI for files list
-            LoadRawFilesTreeView();
-        }
-
-        private void reloadRawFilesPatternMatchingToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (IsWaWPs3Open)
-                return;
-
-            ResetAllViews();
-            LoadAssetRecordsData(forcePatternMatching: true);
-            LoadZoneDataToUI();
-        }
+        // The designer still wires this hidden legacy command. Never reload by scanning bytes.
+        private void reloadRawFilesPatternMatchingToolStripMenuItem_Click(object sender, EventArgs e) { }
 
         private void reportIssuesToolStripMenuItem_Click(object sender, EventArgs e)
         {
@@ -6255,6 +6094,14 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
+            if (!CanRebuildFromDecodedAssets()) return;
+            if (_hasUnsupportedAssets)
+            {
+                MessageBox.Show("Deleting a raw file would also discard other asset types in this zone.",
+                    "Delete unavailable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             // Confirm deletion
             var result = MessageBox.Show(
                 $"Are you sure you want to delete '{selectedFileName}'?\n\nThis action will rebuild the zone file and cannot be undone.",
@@ -6298,7 +6145,7 @@ namespace Call_of_Duty_FastFile_Editor
                 MessageBox.Show($"Successfully deleted '{selectedFileName}'.\n\nThe zone file has been rebuilt.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 // Reload to ensure everything is in sync
-                ReloadAllRawFileNodesAndUI();
+                RefreshZoneData();
 
                 // Clean up zone file if keep option is not checked (skip when the
                 // zone was loaded directly rather than extracted from an .ff)

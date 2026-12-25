@@ -69,6 +69,8 @@ internal static class RawFileReader
             Len = context.ReadInt32(),
         };
 
+        if (asset.CompressedLen < 0 || asset.Len < 0)
+            throw new InvalidDataException($"Negative rawfile size at 0x{asset.Offset:X}.");
         asset.BufferPtr = context.ReadPointer<byte[]>(
             (ref ZoneReadContext pointerContext, ZonePointer<byte[]> pointer) =>
             {
@@ -84,8 +86,8 @@ internal static class RawFileReader
                         // (EBOOT reads Len+1, e.g. savedata/icon0.png). Consume that null so the
                         // next asset stays aligned; it's not part of the content. Compressed buffers
                         // (CompressedLen > 0) are exactly CompressedLen bytes with no trailing null.
-                        if (asset.CompressedLen == 0)
-                            bufferContext.ReadByte();
+                        if (asset.CompressedLen == 0 && bufferContext.ReadByte() != 0)
+                            throw new InvalidDataException($"Missing rawfile terminator at 0x{bufferContext.Position - 1:X}.");
                         return bytes;
                     });
                 pointer.SetResult(value);

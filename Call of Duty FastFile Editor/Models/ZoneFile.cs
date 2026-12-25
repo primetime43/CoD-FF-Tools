@@ -35,15 +35,11 @@ namespace Call_of_Duty_FastFile_Editor.Models
             var z = new ZoneFile(path, fastFile);
             z.LoadData();
 
-            // Ghosts (IW6) uses a different XFile header layout than CoD4/WaW/MW2 PS3,
-            // and the AssetCount/ScriptStringCount fields aren't at PS3 offsets. Use a
-            // dedicated pool walker that doesn't depend on those header fields. Per-asset
-            // content parsing (rawfile bodies, weapon structs, etc.) isn't implemented
-            // yet — the pool walker only populates ZoneFileAssets.ZoneAssetRecords so
-            // the asset-pool tab can list types + offsets.
+            // Ghosts uses a different XFile header and tag layout.
             if (fastFile.IsGhostsFile)
             {
                 z.HeaderFieldValues = new Dictionary<string, uint>();
+                (z.ScriptStringCount, z.AssetCount) = FastFileLib.GhostsZoneLayout.ReadHeaderCounts(z.Data);
                 new GhostsZoneParser(z).Parse();
                 return z;
             }
@@ -127,7 +123,9 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <summary>Parses the zone's asset pool into ZoneFileAssets & offsets.</summary>
         public void ParseAssetPool()
         {
-            // Use structure-based parsing first (uses header counts)
+            // A failed reload must not leave offsets from the previous byte buffer.
+            ZoneFileAssets.ZoneAssetRecords = [];
+            TagSectionStartOffset = TagSectionEndOffset = AssetPoolStartOffset = AssetPoolEndOffset = 0;
             var structureParser = new StructureBasedZoneParser(this);
             bool success = structureParser.Parse();
 

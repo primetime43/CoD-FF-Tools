@@ -14,6 +14,7 @@ public sealed record ZoneAssetEntry(int Index, int PoolOffset, uint? TypeId, str
 {
     public AssetParseLevel Level => Body == null ? AssetParseLevel.Unsupported :
         !IsReference && Body is { Verified: true, Full: true } ? AssetParseLevel.Full : AssetParseLevel.Partial;
+    public bool IsZoneFooter { get; init; }
     public bool Editable => Verified && !IsReference && Body?.Editable == true;
     public bool Verified => Body?.Verified == true;
     public bool IsReference => TypeName != "localize" && Body?.Name is { Length: > 1 } name && name[0] == ',';
@@ -134,13 +135,45 @@ public sealed class ZoneAssetCatalog
             if (furthest == null || row.Body!.EndOffset > furthest.Body!.EndOffset)
                 furthest = row;
         }
+        // ZoneBuilder supplies this final metadata record on rebuild.
+        var last = entries[^1];
+        if (last is { TypeName: "rawfile", IsReference: false, Body: { Full: true, Name: { Length: > 0 } name } footer } &&
+            Path.GetExtension(name).Length == 0 && RawFileScanner.ReadBody(zone, footer, game, isPC) is { DataSize: 0 })
+        {
+            const string detail = "Zone footer (empty raw file)";
+            entries[^1] = last with { IsZoneFooter = true, Detail = detail, Body = footer with { Editable = false, Detail = detail } };
+        }
         return new(entries);
     }
+
+    public static ZoneAssetCatalog FromZone(byte[] zone, FastFileInfo info) =>
+        FromZone(zone, info.GameVersion, info.Platform == "Xbox 360", info.IsPC, info.IsWii);
+
+    public static ZoneAssetCatalog FromZone(byte[] zone, GameVersion game, bool xbox, bool pc, bool wii)
+    {
+        if (game == GameVersion.Ghosts)
+            return FromTable(zone, GhostsZoneLayout.LocatePool(zone), (int)GhostsZoneLayout.ReadHeaderCounts(zone).assetCount,
+                game, xbox, pc, wii);
+        if (!ZoneAssetPool.TryLocate(zone, game, xbox, pc, wii, out _, out int table))
+            return Empty;
+        int offset = FastFileConstants.GetAssetCountOffset(game, xbox, pc, wii);
+        int count = (int)FastFileConstants.ReadUInt32(zone, offset, pc);
+        return FromTable(zone, table, count, game, xbox, pc, wii);
+    }
+
+    // ZoneBuilder's first console rawfile has an additional word before the IW4 header.
+    // Only select this layout at the start of the declared body stream.
+    public static bool HasExtendedMw2Header(byte[] zone, int start, int count, bool xbox) =>
+        count > 0 && ZoneAssetPool.TryReadRecord(zone, start, false, out uint type, out _) &&
+        type == FastFileConstants.GetRawFileAssetType(GameVersion.MW2, xbox, false) &&
+        ZoneAssetPool.IsEndMarker(zone, start + count * ZoneAssetPool.RecordSize);
 
     /// <summary>Build a catalog for a located table, reusing the editor's IW4 walk if available.</summary>
     public static ZoneAssetCatalog FromTable(byte[] zone, int start, int count, GameVersion game,
         bool xbox, bool pc, bool wii, Iw4.Iw4ZoneReadResult? iw4 = null)
     {
+        if (start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / ZoneAssetPool.RecordSize)
+            return Empty;
         if (game == GameVersion.WaW && !xbox && !pc && !wii)
             return WaWPs3Validator.VerifyStructure(zone, out _).Catalog;
         if (game == GameVersion.WaW && xbox)
@@ -150,17 +183,18 @@ public sealed class ZoneAssetCatalog
                 return Read(zone, start, count, game, xbox, bodies: references.DescribeBodies(xbox));
         }
         if (game == GameVersion.Ghosts)
-            return Read(zone, start, count, game);
-        if (game == GameVersion.MW2 && !xbox && !pc)
+            return Read(zone, start, count, game, bodies: GhostsZoneLayout.ReadBodies(zone, start, count));
+        if (game == GameVersion.MW2 && !xbox && !pc && !HasExtendedMw2Header(zone, start, count, xbox))
         {
             iw4 ??= new Iw4.Iw4ZoneReader(zone).Read();
             if (iw4.AssetList.Assets is [var first, ..] && first.PoolOffset == start)
-                return Read(zone, start, count, game, bodies: Iw4Bodies(iw4));
+                return Read(zone, start, count, game, bodies: Iw4Bodies(zone, iw4));
+            return Read(zone, start, count, game);
         }
         return Read(zone, start, count, game, xbox, pc, wii, ReadInlinePrefix(zone, start, count, game, xbox, pc, wii));
     }
 
-    private static IEnumerable<ZoneAssetBody> Iw4Bodies(Iw4.Iw4ZoneReadResult walk)
+    private static IEnumerable<ZoneAssetBody> Iw4Bodies(byte[] zone, Iw4.Iw4ZoneReadResult walk)
     {
         // SourceLength covers just the root struct. Queued strings and children finish
         // immediately before the next top-level inline pointer. A failing last body has no end.
@@ -181,17 +215,21 @@ public sealed class ZoneAssetCatalog
             bool full = !string.IsNullOrEmpty(name) && value switch
             {
                 Iw4.LocalizeEntry entry => entry.ValuePtr?.Result != null,
-                Iw4.RawFile raw => raw.BufferPtr?.Result?.Length == raw.OnDiskSize && raw.CompressedLen == 0,
+                Iw4.RawFile raw => raw.BufferPtr is { Kind: Iw4.PointerKind.Inline, IsResolved: true } &&
+                    RawFileScanner.TryParseAt(zone, pointer.SourceOffset, GameVersion.MW2, false) is { } file &&
+                    file.EndOffset == end && file.Name == name && file.DataOffset == raw.DataOffset,
                 _ => false
             };
             bool editable = !string.IsNullOrEmpty(name) && !name.StartsWith(',') && value switch
             {
-                Iw4.LocalizeEntry entry => entry.ValuePtr is { Kind: Iw4.PointerKind.Inline, IsResolved: true },
-                Iw4.RawFile raw => raw.BufferPtr is { Kind: Iw4.PointerKind.Inline, IsResolved: true },
+                Iw4.LocalizeEntry entry => full && entry.ValuePtr is { Kind: Iw4.PointerKind.Inline, IsResolved: true } &&
+                    entry.NamePtr is { Kind: Iw4.PointerKind.Inline, IsResolved: true },
+                Iw4.RawFile => full,
                 _ => asset.Type == Iw4.XAssetType.Weapon
             };
             yield return new(asset.PoolOffset, (uint)asset.Type, pointer.SourceOffset,
-                end, name, true, full, editable, "IW4 pointer walk");
+                end, name, true, full, editable, value is Iw4.RawFile && !full
+                    ? "IW4 range verified, raw file payload unavailable" : "IW4 pointer walk");
         }
     }
 
@@ -207,14 +245,24 @@ public sealed class ZoneAssetCatalog
             if (!ZoneAssetPool.TryReadRecord(zone, pool, pc, out uint type, out _)) yield break;
             int body = cursor;
             string name;
-            switch (TypeName(type, game, xbox, pc, wii))
+            string label = TypeName(type, game, xbox, pc, wii);
+            switch (label)
             {
                 case "rawfile":
                     var raw = RawFileScanner.TryParseAt(zone, cursor, game, pc);
-                    if (raw == null || raw.HeaderOffset != cursor) yield break;
+                    if (raw == null || raw.HeaderOffset != cursor || (raw.HeaderSize == 20 && i != 0)) yield break;
                     name = raw.Name;
-                    cursor = raw.DataOffset + (raw.WasCompressed ? raw.CompressedSize : raw.DataSize + 1);
-                    if (cursor > zone.Length || (!raw.WasCompressed && zone[cursor - 1] != 0)) yield break;
+                    cursor = raw.EndOffset;
+                    break;
+                case "techset" when game == GameVersion.MW2 && (xbox || pc):
+                case "techset" when game == GameVersion.WaW && (wii || pc):
+                    int size = game == GameVersion.MW2 ? (xbox ? 0x90 : 0xCC) : (wii ? 0xD8 : 0xF8);
+                    if (!TryReadNamedReference(zone, body, size, out name, out cursor)) yield break;
+                    break;
+                case "material" when game == GameVersion.WaW && (wii || pc):
+                    if (!TryReadNamedReference(zone, body, wii ? 0x60 : 0x70, out name, out cursor) &&
+                        !TryReadLoadMaterial(zone, body, wii, out name, out cursor))
+                        yield break;
                     break;
                 case "localize":
                     if (!ZoneAssetPool.IsEndMarker(zone, cursor)) yield break;
@@ -228,8 +276,73 @@ public sealed class ZoneAssetCatalog
                 default:
                     yield break;
             }
-            yield return new(pool, type, body, cursor, name, true, true, true, "Inline body read");
+            bool decoded = label is "rawfile" or "localize";
+            yield return new(pool, type, body, cursor, name, true, decoded, decoded, "Inline body read");
         }
+    }
+
+    // WaW load-screen materials with a packed technique set, one texture, no constants and one state.
+    // The texture and image records are serialized directly after the material name.
+    private static bool TryReadLoadMaterial(byte[] zone, int start, bool wii, out string name, out int end)
+    {
+        name = string.Empty;
+        end = start;
+        uint Word(int offset) => FastFileConstants.ReadUInt32(zone, offset, !wii);
+        int headerSize = wii ? 0x60 : 0x70;
+        if (start > zone.Length - headerSize || Word(start) != uint.MaxValue) return false;
+        int text = start + headerSize;
+        int fields = text - 16;
+        if (zone[fields - 5] != 1 || zone[fields - 4] != 0 || zone[fields - 3] != 1 ||
+            (Word(fields) >> 29) != 4 || Word(fields + 4) != uint.MaxValue ||
+            Word(fields + 8) != 0 || Word(fields + 12) != uint.MaxValue)
+            return false;
+
+        int nul = Array.IndexOf(zone, (byte)0, text);
+        int imageSize = wii ? 0x54 : 0x24;
+        if (nul <= text || nul > zone.Length - 1 - 16 - imageSize) return false;
+        int texture = nul + 1;
+        int image = texture + 16;
+        int imageName = image + imageSize;
+        if (zone[texture + 7] != 0 || Word(texture + 8) != 0 || Word(texture + 12) != uint.MaxValue ||
+            Word(image) != 3 || Word(imageName - 4) != uint.MaxValue)
+            return false;
+        int imageEnd = Array.IndexOf(zone, (byte)0, imageName);
+        if (imageEnd <= imageName || imageEnd > zone.Length - 1 - 8) return false;
+        int data = imageEnd + 1;
+        if (wii)
+        {
+            // Inline texture pixels precede the state bits.
+            uint bytes = Word(image + 0x38);
+            if (Word(image + 0x44) != uint.MaxValue || bytes == 0 || bytes > zone.Length - data - 8)
+                return false;
+            end = data + (int)bytes + 8;
+        }
+        else
+        {
+            // Streamed PC image with a 16-byte load definition and no embedded pixels.
+            if (Word(image + 4) != uint.MaxValue - 1 || data > zone.Length - 24 || Word(data + 12) != 0)
+                return false;
+            end = data + 16 + 8;
+        }
+        name = Encoding.Latin1.GetString(zone, text, nul - text);
+        return true;
+    }
+
+    // Empty technique/material records have only an inline name and no child pointers.
+    internal static bool TryReadNamedReference(byte[] zone, int offset, int headerSize, out string name, out int end)
+    {
+        name = string.Empty;
+        end = offset;
+        if (offset < 0 || offset >= zone.Length - headerSize ||
+            FastFileConstants.ReadUInt32BigEndian(zone, offset) != uint.MaxValue ||
+            zone.AsSpan(offset + 4, headerSize - 4).ContainsAnyExcept((byte)0))
+            return false;
+        int start = offset + headerSize;
+        int nul = Array.IndexOf(zone, (byte)0, start);
+        if (zone[start] != ',' || nul <= start + 1) return false;
+        name = Encoding.Latin1.GetString(zone, start, nul - start);
+        end = nul + 1;
+        return true;
     }
 
     public static string TypeName(uint type, GameVersion game, bool xbox, bool pc, bool wii)
