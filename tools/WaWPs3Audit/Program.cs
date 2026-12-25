@@ -124,6 +124,20 @@ void Audit(string path, byte[] zone)
         if (a.Name == null || (a.Name == "" && a.ImpactEffects == null))
             Console.Error.WriteLine($"{path}  unnamed {entry.TypeName} #{entry.Index + 1}");
         Probe("Nonempty definition name", !string.IsNullOrEmpty(a.Name));
+        if (a.WeaponPreview is { } weapon)
+        {
+            var header = WaWWeaponDefinition.Header(zone, a);
+            Probe("Weapon name binding", weapon.FieldNames.GetValueOrDefault(0) == a.Name);
+            foreach (var field in WaWWeaponDefinition.Fields)
+            {
+                if (!field.Editable) continue;
+                int bits = field.ReadBits(header);
+                bool matches = field.TryEncode(field.Format(bits), out int encoded) && encoded == bits;
+                Probe("Weapon scalar round trip", matches);
+                if (!matches)
+                    Console.Error.WriteLine($"{path}  {a.Name}  +0x{field.Offset:X}  {field.Name}  0x{bits:X8}");
+            }
+        }
         if (a.Animation is { } anim)
         {
             Probe("Animation bone count", anim.Bones.Count == anim.BoneCount);

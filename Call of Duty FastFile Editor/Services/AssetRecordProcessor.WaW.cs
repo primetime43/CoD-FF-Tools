@@ -74,32 +74,42 @@ public static partial class AssetRecordProcessor
         return result;
     }
 
-    internal static WeaponAsset ReadWaWWeapon(byte[] zone, WaWAssetRange range)
+    internal static WeaponAsset ReadWaWWeapon(byte[] zone, WaWAssetRange range, WeaponAsset? existing = null)
     {
-        int Field(int offset) => BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(range.StartOffset + offset));
+        var header = WaWWeaponDefinition.Header(zone, range);
+        var weapon = existing ?? new WeaponAsset();
+        weapon.InternalName = range.Name ?? string.Empty;
+        weapon.DisplayName = range.WeaponDisplayName ?? string.Empty;
+        weapon.StartOffset = range.StartOffset;
+        weapon.EndOffset = range.EndOffset;
+        weapon.HeaderSize = header.Length;
+        weapon.HasVerifiedOffset = true;
+        weapon.AdditionalData = "PS3 WeaponDef";
 
-        return new WeaponAsset
-        {
-            InternalName = range.Name ?? string.Empty,
-            DisplayName = range.WeaponDisplayName ?? string.Empty,
-            StartOffset = range.StartOffset,
-            EndOffset = range.EndOffset,
-            HeaderSize = 0x9AC,
-            HasVerifiedOffset = true,
-            WeapType = (WeaponType)Field(0x144),
-            WeapClass = (WeaponClass)Field(0x148),
-            PenetrateType = (PenetrateType)Field(0x14C),
-            ImpactType = (ImpactType)Field(0x150),
-            InventoryType = (WeaponInventoryType)Field(0x154),
-            FireType = (WeaponFireType)Field(0x158),
-            Damage = Field(0x3EC),
-            MaxAmmo = Field(0x404),
-            ClipSize = Field(0x408),
-            MinDamage = -1,
-            MeleeDamage = -1,
-            FireTime = -1,
-            AdditionalData = "Structure-based (COD5)"
-        };
+        int Read(int offset) => WaWWeaponDefinition.Field(offset).ReadBits(zone.AsSpan(range.StartOffset));
+        float Float(int offset) => BitConverter.Int32BitsToSingle(Read(offset));
+        weapon.WeapType = (WeaponType)Read(0x144);
+        weapon.WeapClass = (WeaponClass)Read(0x148);
+        weapon.PenetrateType = (PenetrateType)Read(0x14C);
+        weapon.ImpactType = (ImpactType)Read(WaWWeaponDefinition.Impact);
+        weapon.ImpactName = WaWWeaponDefinition.Field(WaWWeaponDefinition.Impact).Format((int)weapon.ImpactType);
+        weapon.InventoryType = (WeaponInventoryType)Read(0x154);
+        weapon.FireType = (WeaponFireType)Read(0x158);
+        weapon.StartingAmmo = Read(WaWWeaponDefinition.StartingAmmo);
+        weapon.MaxAmmo = Read(WaWWeaponDefinition.MaxAmmo);
+        weapon.ClipSize = Read(WaWWeaponDefinition.ClipSize);
+        weapon.Damage = Read(WaWWeaponDefinition.Damage);
+        weapon.MinDamage = Read(WaWWeaponDefinition.MinDamage);
+        weapon.MeleeDamage = Read(WaWWeaponDefinition.MeleeDamage);
+        weapon.FireTime = Read(WaWWeaponDefinition.FireTime);
+        weapon.ReloadAddTime = Read(0x470);
+        weapon.ReloadEmptyAddTime = Read(0x474);
+        weapon.AdsTransInTime = Read(0x570);
+        weapon.AdsZoomFov = Float(0x510);
+        weapon.HipSpreadMin = Float(0x53C);
+        weapon.HipSpreadMax = Float(0x548);
+        weapon.MoveSpeedScale = Float(0x504);
+        return weapon;
     }
 
     private static ImageAsset ReadWaWImage(byte[] zone, WaWAssetRange range)

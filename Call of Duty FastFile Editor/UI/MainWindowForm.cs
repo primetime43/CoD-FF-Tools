@@ -2742,6 +2742,13 @@ namespace Call_of_Duty_FastFile_Editor
             weaponsListView.Columns.Add("Damage", 55);
             weaponsListView.Columns.Add("Clip Size", 60);
             weaponsListView.Columns.Add("Max Ammo", 65);
+            if (IsWaWPs3Open)
+            {
+                weaponsListView.Columns.Add("Start Ammo", 80);
+                weaponsListView.Columns.Add("Min Damage", 85);
+                weaponsListView.Columns.Add("Melee Damage", 95);
+                weaponsListView.Columns.Add("Fire Interval (ms)", 110);
+            }
             weaponsListView.Columns.Add("Start Offset", 85);
             weaponsListView.Columns.Add("End Offset", 85);
 
@@ -2774,13 +2781,21 @@ namespace Call_of_Duty_FastFile_Editor
                     lvi.SubItems.Add(weapon.Damage >= 0 ? weapon.WeapClass.ToString() : "N/A");
                     lvi.SubItems.Add(weapon.Damage >= 0 ? weapon.FireType.ToString() : "N/A");
                     lvi.SubItems.Add(weapon.Damage >= 0 ? weapon.PenetrateType.ToString() : "N/A");
-                    lvi.SubItems.Add(weapon.Damage >= 0 ? weapon.ImpactType.ToString() : "N/A");
+                    lvi.SubItems.Add(weapon.HasVerifiedOffset ? weapon.ImpactName :
+                        weapon.Damage >= 0 ? weapon.ImpactType.ToString() : "N/A");
                     lvi.SubItems.Add(weapon.Damage >= 0 ? weapon.InventoryType.ToString() : "N/A");
                     lvi.SubItems.Add(weapon.Damage >= 0 ? weapon.Damage.ToString() : "N/A");
                     lvi.SubItems.Add(weapon.ClipSize >= 0 ? weapon.ClipSize.ToString() : "N/A");
                     lvi.SubItems.Add(weapon.MaxAmmo >= 0 ? weapon.MaxAmmo.ToString() : "N/A");
                 }
 
+                if (IsWaWPs3Open)
+                {
+                    lvi.SubItems.Add(weapon.StartingAmmo.ToString());
+                    lvi.SubItems.Add(weapon.MinDamage.ToString());
+                    lvi.SubItems.Add(weapon.MeleeDamage.ToString());
+                    lvi.SubItems.Add(weapon.FireTime.ToString());
+                }
                 lvi.SubItems.Add($"0x{weapon.StartOffset:X}");
                 lvi.SubItems.Add($"0x{weapon.EndOffset:X}");
 
@@ -3003,6 +3018,12 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
+            if (IsWaWPs3Open)
+            {
+                EditWaWWeapon(selectedItem, weapon, advanced: true);
+                return;
+            }
+
             // Open the advanced weapon editor dialog
             byte[] zoneData = _openedFastFile.OpenedFastFileZone.Data;
             var gameDefinition = GameDefinitions.GameDefinitionFactory.GetDefinition(_openedFastFile);
@@ -3012,10 +3033,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (editorForm.ShowDialog(this) == DialogResult.OK && editorForm.ChangesSaved)
                 {
                     // Update the ListView item with new values (re-read from zone data)
-                    var updatedWeapon = weapon.HasVerifiedOffset
-                        ? AssetRecordProcessor.ReadWaWWeapon(zoneData,
-                            _processResult!.WaWAssetRanges.First(range => range.StartOffset == weapon.StartOffset))
-                        : gameDefinition.ParseWeapon(zoneData, weapon.StartOffset);
+                    var updatedWeapon = gameDefinition.ParseWeapon(zoneData, weapon.StartOffset);
                     if (updatedWeapon != null)
                     {
                         // Update the weapon object with new values
@@ -3030,7 +3048,6 @@ namespace Call_of_Duty_FastFile_Editor
                         weapon.MaxAmmo = updatedWeapon.MaxAmmo;
                     }
 
-                    TrackWaWWeaponEdit(weapon);
                     UpdateWeaponListViewItem(selectedItem, weapon);
 
                     // Mark as modified
@@ -3057,6 +3074,12 @@ namespace Call_of_Duty_FastFile_Editor
             {
                 MessageBox.Show("Could not get weapon data.", "Error",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (IsWaWPs3Open)
+            {
+                EditWaWWeapon(selectedItem, weapon, advanced: false);
                 return;
             }
 
@@ -3095,7 +3118,6 @@ namespace Call_of_Duty_FastFile_Editor
                 if (editorForm.ShowDialog(this) == DialogResult.OK && editorForm.ChangesSaved)
                 {
                     // Update the ListView item with new values
-                    TrackWaWWeaponEdit(weapon);
                     UpdateWeaponListViewItem(selectedItem, weapon);
 
                     // Mark as modified
@@ -3106,6 +3128,24 @@ namespace Call_of_Duty_FastFile_Editor
                                    "Weapon Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
+        }
+
+        private void EditWaWWeapon(ListViewItem item, WeaponAsset weapon, bool advanced)
+        {
+            var range = _processResult!.WaWAssetRanges.FirstOrDefault(r => r.StartOffset == weapon.StartOffset);
+            if (!weapon.HasVerifiedOffset || range.WeaponPreview == null || range.EndOffset != weapon.EndOffset)
+            {
+                MessageBox.Show(this, "No verified PS3 weapon definition was found for this row.", "Weapon");
+                return;
+            }
+            var zone = _openedFastFile.OpenedFastFileZone.Data;
+            using var editor = new WaWWeaponEditorForm(zone, range, advanced);
+            if (editor.ShowDialog(this) != DialogResult.OK) return;
+
+            AssetRecordProcessor.ReadWaWWeapon(zone, range, weapon);
+            TrackWaWWeaponEdit(weapon);
+            UpdateWeaponListViewItem(item, weapon);
+            _hasUnsavedChanges = true;
         }
 
         /// <summary>
@@ -3119,11 +3159,18 @@ namespace Call_of_Duty_FastFile_Editor
             item.SubItems[3].Text = weapon.WeapClass.ToString();
             item.SubItems[4].Text = weapon.FireType.ToString();
             item.SubItems[5].Text = weapon.PenetrateType.ToString();
-            item.SubItems[6].Text = weapon.ImpactType.ToString();
+            item.SubItems[6].Text = weapon.HasVerifiedOffset ? weapon.ImpactName : weapon.ImpactType.ToString();
             item.SubItems[7].Text = weapon.InventoryType.ToString();
             item.SubItems[8].Text = weapon.Damage.ToString();
             item.SubItems[9].Text = weapon.ClipSize.ToString();
             item.SubItems[10].Text = weapon.MaxAmmo.ToString();
+            if (IsWaWPs3Open)
+            {
+                item.SubItems[11].Text = weapon.StartingAmmo.ToString();
+                item.SubItems[12].Text = weapon.MinDamage.ToString();
+                item.SubItems[13].Text = weapon.MeleeDamage.ToString();
+                item.SubItems[14].Text = weapon.FireTime.ToString();
+            }
         }
 
         private SplitContainer _stringTablesSplit = null!;

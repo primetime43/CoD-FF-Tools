@@ -1,0 +1,214 @@
+using FastFileLib;
+
+namespace Call_of_Duty_FastFile_Editor.UI;
+
+internal sealed class WaWWeaponEditorForm : Form
+{
+    private const int ValueColumn = 2;
+    private static readonly int[] Overview =
+    [
+        0x144, 0x148, 0x158, WaWWeaponDefinition.StartingAmmo, WaWWeaponDefinition.MaxAmmo,
+        WaWWeaponDefinition.ClipSize, 0x40C, WaWWeaponDefinition.Damage, WaWWeaponDefinition.MinDamage,
+        0x42C, WaWWeaponDefinition.MeleeDamage, WaWWeaponDefinition.FireTime, 0x464, 0x46C,
+        0x504, 0x510, 0x53C, 0x548, 0x570, 0x5D4, 0x60C, 0x638, 0x64C, 0x7F4, 0x830, 0x83C
+    ];
+
+    private readonly byte[] _zone;
+    private readonly WaWAssetRange _range;
+    private readonly Dictionary<int, string> _changes = [];
+    private readonly ListBox _groups = new() { Dock = DockStyle.Fill, IntegralHeight = false };
+    private readonly TextBox _search = new() { Dock = DockStyle.Fill, PlaceholderText = "Search all fields, names or offsets" };
+    private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly Button _apply = new() { AutoSize = true, Text = "Apply changes", Enabled = false };
+    private readonly DataGridView _grid = new()
+    {
+        Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+        AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false,
+        BackgroundColor = SystemColors.Window, EditMode = DataGridViewEditMode.EditOnEnter,
+        CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, GridColor = SystemColors.ControlLight
+    };
+
+    public WaWWeaponEditorForm(byte[] zone, WaWAssetRange range, bool advanced)
+    {
+        _zone = zone;
+        _range = range;
+        Text = $"Weapon  •  {range.Name}  •  World at War PS3";
+        StartPosition = FormStartPosition.CenterParent;
+        MinimumSize = new Size(830, 450);
+        Size = new Size(1100, 720);
+
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), ColumnCount = 2, RowCount = 3 };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Controls.Add(panel);
+        panel.Controls.Add(new Label { Text = $"Header  0x{range.StartOffset:X}", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        panel.Controls.Add(_search, 1, 0);
+        panel.Controls.Add(_groups, 0, 1);
+        panel.Controls.Add(_grid, 1, 1);
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4 };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var reset = new Button { AutoSize = true, Text = "Reset field" };
+        var cancel = new Button { AutoSize = true, Text = "Cancel", DialogResult = DialogResult.Cancel, CausesValidation = false };
+        footer.Controls.Add(_status);
+        footer.Controls.Add(reset);
+        footer.Controls.Add(_apply);
+        footer.Controls.Add(cancel);
+        panel.Controls.Add(footer, 0, 2);
+        panel.SetColumnSpan(footer, 2);
+        CancelButton = cancel;
+
+        _grid.Columns.Add("Group", "Group");
+        _grid.Columns.Add("Field", "Field");
+        _grid.Columns.Add("Proposed", "Value");
+        _grid.Columns.Add("Original", "Original");
+        _grid.Columns.Add("Kind", "Format");
+        _grid.Columns.Add("Offset", "Offset");
+        int[] widths = [115, 230, 185, 118, 88, 75];
+        foreach (DataGridViewColumn column in _grid.Columns)
+        {
+            column.ReadOnly = column.Index != ValueColumn;
+            column.SortMode = DataGridViewColumnSortMode.NotSortable;
+            column.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            column.FillWeight = widths[column.Index];
+            column.MinimumWidth = widths[column.Index] * 3 / 4;
+        }
+
+        _groups.Items.AddRange(["Overview", "All fields", "Modified"]);
+        foreach (string group in WaWWeaponDefinition.Fields.Select(f => f.Group).Distinct().Order())
+            _groups.Items.Add(group);
+        _groups.SelectedIndex = advanced ? 1 : 0;
+        _groups.SelectedIndexChanged += (_, _) =>
+        {
+            if (_search.TextLength > 0) _search.Clear();
+            else Populate();
+        };
+        _search.TextChanged += (_, _) => Populate();
+        _grid.CellValueChanged += ValueChanged;
+        _grid.CurrentCellDirtyStateChanged += (_, _) =>
+        {
+            if (_grid.IsCurrentCellDirty && _grid.CurrentCell is DataGridViewComboBoxCell)
+                _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+            else
+                _apply.Enabled = _grid.IsCurrentCellDirty || _changes.Count > 0;
+        };
+        reset.Click += (_, _) =>
+        {
+            if (_grid.CurrentRow is { Tag: WaWWeaponField field } row && !row.Cells[ValueColumn].ReadOnly)
+            {
+                _grid.CancelEdit();
+                row.Cells[ValueColumn].Value = field.Format(field.ReadBits(Header));
+            }
+        };
+        _apply.Click += (_, _) =>
+        {
+            if (!_grid.EndEdit() || _changes.Count == 0) return;
+            try
+            {
+                if (WaWWeaponDefinition.Apply(_zone, _range, _changes))
+                    DialogResult = DialogResult.OK;
+            }
+            catch (InvalidDataException ex)
+            {
+                MessageBox.Show(this, ex.Message, "Weapon", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        Populate();
+    }
+
+    private ReadOnlySpan<byte> Header => WaWWeaponDefinition.Header(_zone, _range);
+
+    private void Populate()
+    {
+        _grid.EndEdit();
+        _grid.SuspendLayout();
+        _grid.Rows.Clear();
+        string query = _search.Text.Trim();
+        var fields = WaWWeaponDefinition.Fields.AsEnumerable();
+        if (query.Length == 0)
+            fields = _groups.SelectedIndex switch
+            {
+                0 => Overview.Select(WaWWeaponDefinition.Field),
+                1 => fields,
+                2 => fields.Where(f => _changes.ContainsKey(f.Offset)),
+                _ => fields.Where(f => f.Group == _groups.Text)
+            };
+        string? readOnlyReason = WaWWeaponDefinition.CanEdit(_range) ? null : "External weapon reference";
+        var rows = new List<DataGridViewRow>();
+        foreach (var field in fields)
+        {
+            int bits = field.ReadBits(Header);
+            string original = field.Format(bits);
+            string offset = $"+0x{field.Offset:X3}";
+            var name = _range.WeaponPreview!.FieldNames.GetValueOrDefault(field.Offset);
+            if (query.Length != 0 && !$"{field.Group} {field.Name} {offset} {name} {original}"
+                    .Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+
+            bool known = field.Options == null || (uint)bits < field.Options.Count;
+            bool editable = field.Editable && known && readOnlyReason == null;
+            string format = field.Kind switch
+            {
+                WaWWeaponKind.Milliseconds => "ms",
+                WaWWeaponKind.Count or WaWWeaponKind.Signed => "Integer",
+                WaWWeaponKind.ScriptId => "Script ID",
+                _ => field.Kind.ToString()
+            };
+            var row = new DataGridViewRow();
+            row.CreateCells(_grid);
+            if (editable && field.Options != null)
+            {
+                var choice = new DataGridViewComboBoxCell { DisplayStyleForCurrentCellOnly = true, FlatStyle = FlatStyle.Flat };
+                foreach (string option in field.Options) choice.Items.Add(option);
+                row.Cells[ValueColumn] = choice;
+            }
+            string value = _changes.GetValueOrDefault(field.Offset) ?? name ?? original;
+            string raw = field.Size == 2 ? $"0x{bits:X4}" : $"0x{bits:X8}";
+            row.SetValues(field.Group, field.Name, value, editable ? original : raw, format, offset);
+            row.Tag = field;
+            var cell = row.Cells[ValueColumn];
+            cell.ReadOnly = !editable;
+            cell.ToolTipText = $"Zone 0x{_range.StartOffset + field.Offset:X}  •  {field.Size} bytes  •  " +
+                (editable ? "Edit this value" : readOnlyReason ?? $"Read-only  •  {original}");
+            if (!editable) cell.Style.ForeColor = SystemColors.GrayText;
+            if (_changes.ContainsKey(field.Offset)) cell.Style.BackColor = Color.LightGoldenrodYellow;
+            rows.Add(row);
+        }
+        if (rows.Count > 0) _grid.Rows.AddRange(rows.ToArray());
+        _grid.ResumeLayout();
+        UpdateStatus();
+    }
+
+    private void ValueChanged(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.ColumnIndex != ValueColumn || e.RowIndex < 0) return;
+        var row = _grid.Rows[e.RowIndex];
+        if (row.Tag is not WaWWeaponField field || !field.Editable) return;
+        var cell = row.Cells[ValueColumn];
+        var value = cell.Value?.ToString() ?? "";
+        if (!field.TryEncode(value, out int bits))
+        {
+            cell.Value = _changes.GetValueOrDefault(field.Offset) ?? field.Format(field.ReadBits(Header));
+            string expected = field.Kind switch
+            {
+                WaWWeaponKind.Float => "a finite number using a decimal point",
+                WaWWeaponKind.Signed => "a whole number",
+                _ => "a non-negative whole number"
+            };
+            MessageBox.Show(this, $"Enter {expected} for {field.Name}. The previous value was kept.", "Invalid value");
+            return;
+        }
+        if (bits == field.ReadBits(Header)) _changes.Remove(field.Offset);
+        else _changes[field.Offset] = value;
+        cell.Style.BackColor = _changes.ContainsKey(field.Offset) ? Color.LightGoldenrodYellow : Color.Empty;
+        UpdateStatus();
+    }
+
+    private void UpdateStatus()
+    {
+        _apply.Enabled = _changes.Count > 0;
+        string scope = string.IsNullOrWhiteSpace(_search.Text) ? "" : "Search across all groups   •   ";
+        _status.Text = $"{scope}{_grid.Rows.Count} fields   •   {_changes.Count} modified   •   Gray values are read-only. Use File > Save after applying.";
+    }
+}

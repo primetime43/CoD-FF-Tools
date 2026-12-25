@@ -95,6 +95,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public int MaxAmmo { get; set; }
 
+        public int StartingAmmo { get; set; }
+
         /// <summary>
         /// ADS (aim down sight) transition time in milliseconds.
         /// </summary>

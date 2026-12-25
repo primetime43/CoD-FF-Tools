@@ -945,13 +945,15 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool AssetName(CoD5AssetTypePS3 type, uint pointer, bool lookup = false)
+    private bool AssetName(CoD5AssetTypePS3 type, uint pointer, bool lookup = false) =>
+        AssetName(type, pointer, out _, lookup);
+
+    private bool AssetName(CoD5AssetTypePS3 type, uint pointer, out WaWMenuText name, bool lookup)
     {
-        if (_namedAssets == null || pointer == 0)
-            return XString(pointer);
-        if (!MenuText(pointer, out var name))
+        if (!MenuText(pointer, out name))
             return false;
-        _namedAssets.Add(new WaWNamedAsset(type, name, lookup));
+        if (pointer != 0)
+            _namedAssets?.Add(new WaWNamedAsset(type, name, lookup));
         return true;
     }
 

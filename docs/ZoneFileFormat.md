@@ -681,6 +681,39 @@ The XAnim viewer looks for companion FastFiles beside the open file, in recent f
 
 **Export GLB** includes the selected preview's assembled mesh, skeleton, skin weights, and available color textures. The export converts Z-up coordinates to Y-up and uses 0.0254 meters per game unit. It samples at the clip's frame rate and bakes root motion when **Root motion** is checked. Each animation's `extras.notetracks` array stores event names, script IDs, normalized times, frames, and seconds. The loop flag is in `extras.loops`.
 
+### WaW PS3 weapon definitions
+
+Asset `0x1A` starts with a big-endian `0x9AC`-byte header. Offsets are relative to the verified body start, which can be unaligned in the file. [WaWWeaponDefinition.cs](../FastFileLib/WaWWeaponDefinition.cs) lists the 643 individual slots in order, including array elements. [WaWPs3AssetReader.Weapons.cs](../FastFileLib/WaWPs3AssetReader.Weapons.cs) consumes the associated inline data in loader order and preserves slot offsets when resolving names.
+
+| Offset | Contents |
+| --- | --- |
+| `000–00B` | Internal, display and overlay names |
+| `00C–04F` | 16 view models and hands |
+| `050–0DF` | 35 animation names through `0xD8`, then a mode string at `0xDC` |
+| `0E0–13F` | 16-bit script IDs for eight hidden tags and 20 notetrack key/value pairs |
+| `144/148/154/158` | Weapon type, class, inventory and fire mode. Mode 1 is semi-automatic. |
+| `274/278/27C` | Mounted weapon names for standing, crouching and prone |
+| `384–3D7` | 16 world models followed by clip, rocket, knife, world knife and mounted model |
+| `3EC/404/408/40C` | Starting ammo, max ammo, clip size and shot count. `3F0/3F8/410` are string pointers. |
+| `420/42C/430` | Base, player and melee damage |
+| `438/448/464/46C` | Fire delay, fire interval, normal and empty reload times in milliseconds |
+| `504/508/50C/510` | Movement, aimed movement and sprint scales, then zoom FOV |
+| `53C–568` | Hip spread limits, decay and modifiers |
+| `570/574` | Aim down sights (ADS) entry and exit times in milliseconds |
+| `598–5C8` | Hip and ADS sway |
+| `4F4/5D4/60C/638/64C` | Mountable, bolt action, bayonet, alternate weapon name pointer and silenced |
+| `680/6C4/740` | Projectile model and two arrays of 31 bounce coefficients |
+| `7EC–82C/830/834–874` | ADS recoil, ADS spread and hip recoil |
+| `880–8A7` | Accuracy graph names, knot pointers and counts. Original arrays use the same two load counts at `898/89C`. |
+| `914/918/91C/920` | Minimum damage, minimum player damage and the two damage range floats |
+| `930–97B` | 19 hit multipliers, with helmet at `934` and head at `938` |
+
+**Quick Edit** opens Overview. **Advanced Edit** opens All fields. Search accepts names, resolved references or offsets. **Modified** shows pending changes across groups. **Apply changes** updates the in-memory zone. **File > Save** or **Save As** runs the verified save. A named reference has no editable local definition. Alternate and mounted weapons are separate definitions. Changing a flag cannot add an attachment, model or dependency.
+
+The PS3 multiplayer getters in WaW Online Research (`ghidra/reports/mp/weapon-asset-fields.md`) establish type, class, inventory, semi-auto, starting and maximum ammo, clip size, fire interval and bolt action. Remaining labels use the [T4 layout](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h) and [loader rules](https://github.com/Laupetin/OpenAssetTools/blob/main/src/ZoneCode/Game/T4/XAssets/WeaponDef.txt), checked against the PS3 stream boundaries and sample values. Values at `424/428` resembled floats in the flamethrower samples despite the integer declarations. They remain raw and read-only, alongside protected pointers, IDs, derived values and graph counts.
+
+The sample audit covered 486 definitions across 23 FastFiles. All 376 editable values per definition round-tripped through display and parsing with identical bits. Temporary copies with nine changed words per weapon passed verified save and reopen. This checks serialization. Individual field semantics, valid gameplay combinations and runtime behavior still need in-game confirmation.
+
 ### WaW PS3 sounds
 
 A sound alias list (`0x0B`) has a `0x0C`-byte header containing the name pointer, alias array pointer, and variant count. Each `0xB8`-byte alias has a name at `+0x00`, a SoundFile pointer at `+0x14`, volume min/max at `+0x1C/+0x20`, pitch min/max at `+0x24/+0x28`, and flags at `+0x84`. Volume and pitch are big-endian floats.

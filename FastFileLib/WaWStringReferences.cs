@@ -233,7 +233,7 @@ public sealed class WaWStringReferences
                     detail = "Sound driver settings decoded";
                 }
                 else
-                    editable = range.WeaponPreview != null || range.PrimaryLights?.Count > 0 ||
+                    editable = WaWWeaponDefinition.CanEdit(range) || range.PrimaryLights?.Count > 0 ||
                         range.Navigation?.CanEditLinks == true ||
                         range.MenuList?.Slots.Any(slot => slot.Menu is { Items.Count: > 0 }) == true ||
                         (range.MapEntities ?? range.CollisionMap?.MapEntities) is { TextLength: > 0 } entities &&
@@ -668,19 +668,43 @@ public sealed class WaWStringReferences
                 }
                 else if (range.WeaponPreviewReferences is { } weapon && models != null)
                 {
+                    var names = new Dictionary<int, string>();
+                    void Include(int offset, string? name)
+                    {
+                        if (!string.IsNullOrEmpty(name))
+                            names[offset] = name;
+                    }
+
+                    foreach (var (offset, text) in weapon.Strings)
+                        Include(offset, ResolveText(text));
+                    foreach (var (offset, model) in weapon.Models)
+                        Include(offset, ModelName(model, models));
+                    foreach (var (offset, binding) in weapon.Materials)
+                        Include(offset, ResolveMaterial(binding, models).Name);
+                    foreach (var (offset, weaponEffect) in weapon.Effects)
+                    {
+                        uint pointer = ReadWord(zone, weapon.Header + offset);
+                        if (weaponEffect is { } target || models.EffectAliases.TryGetValue(pointer, out target))
+                            Include(offset, ResolveText(target.Name));
+                    }
+                    for (int offset = 0xE0; offset < 0x140; offset += 2)
+                    {
+                        ushort id = BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(weapon.Header + offset));
+                        if (id != 0) Include(offset, ReadScriptString(id));
+                    }
+
+                    IReadOnlyList<string> Slots(int start, int count) =>
+                        Names(Enumerable.Range(0, count).Select(slot => names.GetValueOrDefault(start + slot * 4)));
                     assetRanges[i] = range with
                     {
                         WeaponPreviewReferences = null,
-                        WeaponDisplayName = weapon.DisplayName is { InlineOffset: >= 0 } text
-                            ? Encoding.Latin1.GetString(zone, text.InlineOffset, text.InlineLength)
-                            : ReadMappedString(weapon.DisplayName.Pointer),
+                        WeaponDisplayName = names.GetValueOrDefault(4),
                         WeaponPreview = new WaWWeaponPreview(
-                            Names(weapon.Animations.Select(reference => reference.Name ?? ReadMappedString(reference.Pointer))),
-                            ModelName(weapon.ViewAndHandModels[^1], models),
-                            Names(weapon.ViewAndHandModels.Take(16).Select(reference => ModelName(reference, models))),
-                            Names(weapon.WorldModels.Select(reference => ModelName(reference, models))))
+                            Slots(80, WaWWeaponDefinition.AnimationCount), names.GetValueOrDefault(76),
+                            Slots(12, 16), Slots(900, 16))
                         {
-                            EmbeddedModels = Array.AsReadOnly(weapon.ViewAndHandModels.Concat(weapon.WorldModels)
+                            FieldNames = names,
+                            EmbeddedModels = Array.AsReadOnly(weapon.Models.Values
                                 .Select(reference => (Name: ModelName(reference, models), Model: ResolveModel(reference, models)))
                                 .Where(binding => binding.Name != null && binding.Model is { Surfaces.Count: > 0 })
                                 .Select(binding => (binding.Name!, binding.Model!)).Distinct().ToArray())
@@ -782,6 +806,10 @@ public sealed class WaWStringReferences
             ? text with { Value = ReadMappedString(text.Pointer) }
             : text;
 
+        string? ResolveText(WaWMenuText text) => text.InlineOffset >= 0
+            ? Encoding.Latin1.GetString(zone, text.InlineOffset, text.InlineLength)
+            : ReadMappedString(text.Pointer);
+
         WaWImpactEffectSlot ResolveImpactEffect(WaWImpactEffectSlot slot, WaWModelReadContext context)
         {
             var target = slot.Target;
@@ -790,12 +818,10 @@ public sealed class WaWStringReferences
             if (target is not { } effect)
                 return slot;
 
-            var name = effect.Name;
             return slot with
             {
                 Target = null,
-                EffectName = name.InlineOffset >= 0 ? Encoding.Latin1.GetString(zone, name.InlineOffset, name.InlineLength)
-                    : ReadMappedString(name.Pointer),
+                EffectName = ResolveText(effect.Name),
                 EffectOffset = effect.Offset
             };
         }
