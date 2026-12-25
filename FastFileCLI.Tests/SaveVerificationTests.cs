@@ -6,6 +6,82 @@ namespace FastFileCLI.Tests;
 
 public class SaveVerificationTests
 {
+    [Fact]
+    public void WholeZoneBlock4_SaveAsRepairsOnlyTheAllocationAndReopensTheFastFile()
+    {
+        using var dir = new TempDir();
+        var builder = new ZoneBuilder(GameVersion.WaW, "custom", "PS3");
+        for (int i = 0; i < 53; i++)
+            builder.AddRawFile(new RawFile($"maps/test_{i}.gsc", "test"u8.ToArray()));
+        byte[] expected = builder.Build();
+        byte[] data = (byte[])expected.Clone();
+        uint end = (uint)FastFileConstants.ReadBigEndianInt32(data, 0) + 0x24;
+        FastFileConstants.WriteUInt32BigEndian(data, 0x18, end);
+        string source = dir.Write("source.zone", data);
+        var before = WaWPs3Validator.VerifyStructure(data, out _);
+        Assert.True(before.UsesWholeZoneBlock4);
+        Assert.Equal(700L, (long)before.DeclaredBlock4 - before.VerifiedBlock4);
+        var warning = Assert.Single(before.Issues);
+        Assert.Equal("block4-whole-zone", warning.Code);
+        Assert.Equal(WaWValidationSeverity.Warning, warning.Severity);
+        Assert.Equal(0x18, warning.ZoneOffset);
+
+        var plan = new WaWPs3SavePlan(source, before.Catalog, new Dictionary<int, byte[]>());
+        string ff = Path.Combine(dir.Path, "copy.ff");
+        string zone = Path.Combine(dir.Path, "copy.zone");
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(data, zone, ff, plan));
+        Assert.False(File.Exists(ff));
+        Assert.False(File.Exists(zone));
+        plan.RepairWholeZoneBlock4(data);
+        Assert.Equal(expected, data);
+        Assert.Equal(54, WaWPs3VerifiedSave.Save(data, zone, ff, plan));
+        Assert.Equal(expected, File.ReadAllBytes(zone));
+        string reopened = Path.Combine(dir.Path, "reopened.zone");
+        Assert.True(FastFileProcessor.TryDecompress(ff, reopened, out _, out var error), error);
+        Assert.Equal(expected, File.ReadAllBytes(reopened));
+        Assert.Empty(WaWPs3Validator.VerifyStructure(data).Issues);
+        Assert.Equal((int)end, FastFileConstants.ReadBigEndianInt32(File.ReadAllBytes(source), 0x18));
+    }
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("abc")]
+    [InlineData("longer")]
+    public void WholeZoneBlock4_RawEditRestoresExactAllocation(string content)
+    {
+        byte[] data = new ZoneBuilder(GameVersion.WaW, "custom", "PS3")
+            .AddRawFile(new RawFile("test.gsc", "abc"u8.ToArray())).Build();
+        var before = WaWPs3Validator.VerifyStructure(data);
+        FastFileConstants.WriteUInt32BigEndian(data, 0x18, (uint)before.AssetDataEnd);
+        byte[] edited = WaWPs3RawFileEditor.Replace(data, before.Catalog.Entries[0].Body!.StartOffset,
+            System.Text.Encoding.ASCII.GetBytes(content));
+        var after = WaWPs3Validator.VerifyStructure(edited);
+        Assert.Empty(after.Issues);
+        Assert.Equal(before.VerifiedBlock4 + content.Length - 3, (int)after.DeclaredBlock4);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    public void WholeZoneBlock4_RejectsNearMissesAndMixedAssets(int difference, bool mixed)
+    {
+        using var dir = new TempDir();
+        var builder = new ZoneBuilder(GameVersion.WaW, "custom", "PS3")
+            .AddRawFile(new RawFile("test.gsc", "abc"u8.ToArray()));
+        if (mixed) builder.AddLocalizedEntry(new LocalizedEntry("KEY", "text"));
+        byte[] data = builder.Build();
+        int end = WaWPs3Validator.VerifyStructure(data).AssetDataEnd;
+        FastFileConstants.WriteUInt32BigEndian(data, 0x18, (uint)(end + difference));
+        var check = WaWPs3Validator.VerifyStructure(data);
+        Assert.False(check.UsesLegacyAllocation);
+        Assert.Contains(check.Issues, issue => issue.Code == "block4-end" && issue.Severity == WaWValidationSeverity.Error);
+        var plan = new WaWPs3SavePlan(dir.Write("bad.zone", data), check.Catalog, new Dictionary<int, byte[]>());
+        Assert.Throws<InvalidDataException>(() => plan.RepairWholeZoneBlock4(data));
+        Assert.Throws<InvalidDataException>(() => WaWPs3RawFileEditor.Replace(data,
+            check.Catalog.Entries[0].Body!.StartOffset, "longer"u8.ToArray()));
+    }
+
     [Theory]
     [InlineData(GameVersion.CoD4, "PS3")]
     [InlineData(GameVersion.CoD4, "Xbox360")]

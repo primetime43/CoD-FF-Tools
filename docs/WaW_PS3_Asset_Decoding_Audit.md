@@ -15,7 +15,7 @@ The catalog's 40,453 Partial records split into Fields, Range only and Reference
 
 ## Findings and follow-up
 
-1. **One allocation discrepancy.** In `custom_patch_mp.ff` all 54 records decoded, but the observed block 4 end was `0x15D572` against `0x15D82E` declared. The validator reported `block4-end` (700 bytes). Check the writer and allocation accounting before deciding which value is correct. The other 46 files had no structural issues reported.
+1. **Block 4 allocation corrected.** In `custom_patch_mp.ff` the declared `0x15D82E` included the 52-byte zone header and 54 temporary rawfile headers of 12 bytes each. The measured allocation was `0x15D572`, exactly 700 bytes smaller. The [rawfile-only repair](ZoneFileFormat.md#waw-ps3-rawfile-only-block-4-repair) changed only the allocation word at `0x18` in the decompressed zone. All 54 records verified after recompression and reopening.
 2. **Two opaque sound driver records.** Both are named `singleton`. [SoundDriverGlobals](../FastFileLib/WaWPs3AssetReader.cs) consumes a fixed `0x5C04` bytes and follows the name pointer. The body after the name pointer still needs a field layout. The ranges below include the inline string and exclude the end offset.
    - `code_post_gfx_mp.ff` record 81 spans `[0x290FE, 0x2ED0C)`.
    - `code_post_gfx.ff` record 2,656 spans `[0x6446A, 0x6A078)`.
@@ -72,6 +72,6 @@ The tool scans folders recursively, filters by detected game and platform, and d
 
 [VerifyStructure](../FastFileLib/WaWPs3Validation.cs) supplies metadata and the [asset catalog](../FastFileLib/ZoneAssetCatalog.cs). The audit checks consecutive offsets starting after the pool, matches type and range to the reader, and uses [ReadVerified](../FastFileLib/RawFileScanner.cs) for raw files. It never searches for another plausible header after a failed read. These checks exercise the shared reader and its consumers. They are not an independent game loader.
 
-Standard output contains the coverage table and preview counts. Diagnostics on standard error include local file paths and one-based record numbers where available. Exit 1 means no matching file, a read failure, an unverified record or a validator issue. Exit 2 means no arguments. Limited preview coverage alone does not change the exit code. This sample returned 1 for the block 4 issue.
+Standard output contains the coverage table and preview counts. Diagnostics on standard error include local file paths and one-based record numbers where available. Exit 1 means no matching file, a read failure, an unverified record or a validator issue. Exit 2 means no arguments. Limited preview coverage alone does not change the exit code. The original sample returns 1 for the block 4 warning. Substituting the repaired copy gave exit 0 with the same 49,012 records across 47 files.
 
 For a smaller check, the tested English multiplayer patch had 381 records (186 Full, 120 Fields, 75 Reference). The tested `mp_makin_day.ff` had 862 (13 Full, 826 Fields, 23 Reference).

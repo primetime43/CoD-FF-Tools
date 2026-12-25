@@ -17,6 +17,19 @@ public sealed class WaWPs3SavePlan
         _rawFiles = rawFiles;
     }
 
+    // Save As can repair a raw-only file even when there are no payload edits.
+    // Verify the original independently before allowing this single header change.
+    public void RepairWholeZoneBlock4(byte[] data)
+    {
+        var original = WaWPs3Validator.VerifyStructure(_expected);
+        if (_rawFiles.Count != 0 || !original.UsesWholeZoneBlock4 || !_expected.AsSpan().SequenceEqual(data))
+            throw new InvalidDataException("Block 4 repair requires the unchanged rawfile-only zone with a whole-zone allocation.");
+
+        const int offset = FastFileConstants.BlockSizeLargeOffset;
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(offset), (uint)original.VerifiedBlock4);
+        BinaryPrimitives.WriteUInt32BigEndian(_expected.AsSpan(offset), (uint)original.VerifiedBlock4);
+    }
+
     public void ExpectBytes(int offset, ReadOnlySpan<byte> bytes)
     {
         var asset = _original.Entries.FirstOrDefault(a => a.Body is { Verified: true } body &&

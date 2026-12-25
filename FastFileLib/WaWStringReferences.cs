@@ -80,6 +80,7 @@ public sealed class WaWStringReferences
     /// <summary>The block 4 allocation cursor at that same point.</summary>
     public int VerifiedEndBlockOffset { get; }
     internal bool HasLegacyRawAllocation { get; private init; }
+    internal bool UsesWholeZoneBlock4 { get; private init; }
     internal WaWStreamedImageSizes? StreamSizes { get; private init; }
     internal WaWReadFailure? ReadFailure { get; private init; }
 
@@ -104,6 +105,12 @@ public sealed class WaWStringReferences
                 endBlock != ReadWord(zone, FastFileConstants.BlockSizeLargeOffset)) &&
             IsLegacyRawZoneCandidate(zone, out int table, out int assetCount))
         {
+            if (count == assetCount && IsWholeZoneRawAllocation(zone, assetRanges, table, end, endBlock))
+            {
+                return new WaWStringReferences(zone, strings, techSets, assetRanges.AsReadOnly(), count, end, endBlock)
+                    { HasLegacyRawAllocation = true, UsesWholeZoneBlock4 = true, StreamSizes = context?.StreamSizes };
+            }
+
             var legacyRanges = new List<WaWAssetRange>();
             var legacyStrings = MapStrings(zone, false, tables, lastLocalizeOffset, null, legacyRanges,
                 out int legacyCount, out int legacyEnd, out int legacyBlock, out _, useFullBlockLimit: true);
@@ -124,6 +131,21 @@ public sealed class WaWStringReferences
         return new WaWStringReferences(zone, strings, techSets,
             assetRanges is null ? [] : assetRanges.AsReadOnly(), count, end, endBlock)
             { StreamSizes = context?.StreamSizes, ReadFailure = context?.ReadFailure };
+    }
+
+    // Some raw-only builds include the zone header and every temporary RawFile
+    // header in block 4. Require an exact overcount and an inline empty footer.
+    private static bool IsWholeZoneRawAllocation(byte[] zone, List<WaWAssetRange> ranges, int table, int end, int endBlock)
+    {
+        if (end != ReadWord(zone, FastFileConstants.BlockSizeLargeOffset) ||
+            end - endBlock != table + ranges.Count * FastFileConstants.RawFileHeaderSize_Standard ||
+            ReadWord(zone, 0) != end - 0x24 || ReadWord(zone, 0x10) != 0 || ReadWord(zone, 0x14) != 0)
+            return false;
+
+        var footer = ranges[^1];
+        return footer.Name is { Length: > 0 } name && name[0] != ',' && !Path.HasExtension(name) &&
+            ReadWord(zone, footer.StartOffset + 4) == 0 &&
+            ranges.All(a => a.TypeId == (uint)CoD5AssetTypePS3.rawfile && ReadWord(zone, a.StartOffset) == InlinePointer);
     }
 
     private static bool IsLegacyRawZoneCandidate(byte[] zone, out int table, out int count)

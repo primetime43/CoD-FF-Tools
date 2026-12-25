@@ -175,10 +175,15 @@ public partial class MainWindowForm
         int menus = _menuLists?.Sum(list => list.Menus.Count(menu => menu.HasUnsavedChanges)) ?? 0;
         if (menus != 0)
             ApplyMenuFileChangesToZone(data, plan);
+        bool repairBlock4 = _processResult?.WaWStructure?.UsesWholeZoneBlock4 == true;
         if (rawFiles.Count != 0)
             data = WaWPs3RawFileEditor.Replace(data, rawFiles);
+        else if (repairBlock4)
+            plan.RepairWholeZoneBlock4(data);
 
         var verifiedEdits = new List<string>();
+        if (repairBlock4)
+            verifiedEdits.Add("Block 4 size corrected");
         Add(rawFiles.Count, "raw files");
         Add(_pendingWaWLocalize.Count, "localized strings");
         Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");

@@ -230,6 +230,8 @@ public static class ZoneHeaderInspector
             return ("Declared only", ZoneFieldSeverity.Normal);
         if (check.Issues.Any(i => i.Code == "block-size" && i.ZoneOffset == 8 + index * 4))
             return ("Exceeds address space", ZoneFieldSeverity.Critical);
+        if (index == 4 && check.UsesWholeZoneBlock4)
+            return ($"Includes headers · {check.DeclaredBlock4 - check.VerifiedBlock4:N0} bytes extra", ZoneFieldSeverity.Warning);
         if (index == 4 && check.UsesLegacyAllocation)
             return ("Legacy allocation", ZoneFieldSeverity.Warning);
         if (index == 4 && check.Issues.Any(i => i.Code == "block4-start"))

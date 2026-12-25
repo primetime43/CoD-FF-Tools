@@ -37,6 +37,7 @@ public sealed record WaWZoneValidation(uint DeclaredAssets, int VerifiedAssets, 
     [System.Text.Json.Serialization.JsonIgnore]
     public ZoneAssetCatalog Catalog { get; init; } = ZoneAssetCatalog.Empty;
     public AssetCoverage Coverage => Catalog.Total;
+    public bool UsesWholeZoneBlock4 { get; init; }
     public WaWZoneHeader? Header { get; init; }
     public WaWStreamedImageSizes? StreamedImages { get; init; }
     public IReadOnlyList<WaWBlockUsage> Blocks { get; init; } = [];
@@ -277,6 +278,11 @@ public static class WaWPs3Validator
                     issues.Add(new("asset-range-unverified", WaWValidationSeverity.Incomplete,
                         $"{record}. The reader could not verify this layout. Stopped before reading subsequent records.", start));
             }
+            else if (ranges.UsesWholeZoneBlock4)
+                issues.Add(new("block4-whole-zone", WaWValidationSeverity.Warning,
+                    $"Block 4 includes the entire unpadded zone (0x{block:X}). The asset table, names and payloads " +
+                    $"require 0x{ranges.VerifiedEndBlockOffset:X} bytes. The zone and rawfile headers account for " +
+                    $"the extra {block - ranges.VerifiedEndBlockOffset:N0} bytes.", FastFileConstants.BlockSizeLargeOffset));
             else if (ranges.HasLegacyRawAllocation)
                 issues.Add(new("block4-legacy", WaWValidationSeverity.Warning,
                     "The zone uses the recognized legacy rawfile allocation layout."));
@@ -326,6 +332,7 @@ public static class WaWPs3Validator
             Catalog = ranges == null ? ZoneAssetCatalog.Empty :
                 ZoneAssetCatalog.Read(zone, pool, (int)declared, GameVersion.WaW, bodies: ranges.DescribeBodies()),
             Header = header,
+            UsesWholeZoneBlock4 = ranges?.UsesWholeZoneBlock4 == true,
             VerifiedAssetAliases = streams.CheckedTableAliases,
             VerifiedNestedAliases = streams.CheckedNestedAliases,
             VerifiedDirectPointers = streams.CheckedDirectPointers,

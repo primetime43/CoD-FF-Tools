@@ -358,6 +358,14 @@ The reader reaches the declared block 4 size for the retail PS3 multiplayer patc
 
 The [shared-name rawfile samples](#waw-ps3-rawfile-with-a-shared-name) also verify through the final record and match the declared block 4 size. After a rawfile resize, the tool recalculates the block 4 size, including downstream alignment.
 
+#### WaW PS3 rawfile-only block 4 repair
+
+Some custom builds store the entire unpadded zone length in the block 4 word at `0x18`. In a zone containing only inline rawfiles, with no script strings, block 4 holds the pool, names and payloads including their terminators. The 52-byte zone header and the 12-byte temporary header of each rawfile are outside that allocation. Count the final empty rawfile when calculating the excess.
+
+The reader reports `block4-whole-zone` only after all records have been read, with inline names and payloads, no delayed image bytes and an empty extensionless footer. The body end must equal both the declared block 4 size and the XFile size plus `0x24`. The difference from the measured allocation must equal `52 + 12 × record count`. Unrecognized size discrepancies still fail validation.
+
+**File → Save As** corrects this layout without requiring a payload edit. The editor checks the original bytes, writes the measured allocation as a big-endian word and verifies the reopened copy. Rawfile edits also recalculate the allocation. The verified save rejects output that still contains the whole-zone size.
+
 #### Saving WaW PS3 edits in the editor
 
 Raw file text and allocation changes, supported weapon, menu and localization edits, and map entity, light, and navigation edits stay pending until **Save** or **Save As**. **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
