@@ -13,13 +13,13 @@ The reader reached every pool entry in 47 distinct PS3 FastFiles. **Only three t
 
 The catalog's 40,453 Partial records split into Fields, Range only and Reference. The 7,906 Editable records overlap those classifications and Full. Editable means the editor exposes at least one edit. This audit did not test saves, script compilation, external providers or in-game loading.
 
-## Findings to investigate
+## Findings and follow-up
 
 1. **One allocation discrepancy.** In `custom_patch_mp.ff` all 54 records decoded, but the observed block 4 end was `0x15D572` against `0x15D82E` declared. The validator reported `block4-end` (700 bytes). Check the writer and allocation accounting before deciding which value is correct. The other 46 files had no structural issues reported.
 2. **Two opaque sound driver records.** Both are named `singleton`. [SoundDriverGlobals](../FastFileLib/WaWPs3AssetReader.cs) consumes a fixed `0x5C04` bytes and follows the name pointer. The body after the name pointer still needs a field layout. The ranges below include the inline string and exclude the end offset.
    - `code_post_gfx_mp.ff` record 81 spans `[0x290FE, 0x2ED0C)`.
    - `code_post_gfx.ff` record 2,656 spans `[0x6446A, 0x6A078)`.
-3. **Model data availability.** All 25,979 surfaces yielded meshes and skin data. Only 22,672 yielded UVs. The 3,307 remaining surfaces had no secondary vertex offset available. Check the buffer conditions and shared offsets in [ModelSurface](../FastFileLib/WaWPs3AssetReader.Models.cs) before assuming UVs exist. All 54,106 bones had script IDs, but 272 lacked a nonempty resolved name.
+3. **Model UVs and bone names resolved.** [ModelSurface](../FastFileLib/WaWPs3AssetReader.Models.cs) now follows shared block 6 secondary vertex buffers. UV coverage rose from 22,672 to 25,979 of 25,979 surfaces. Mesh and skin reads also succeeded for every surface. Texture display still depends on the material and image. All 54,106 bone-name slots resolved. Of these, 53,834 contained text and 272 contained an empty string. Each empty string belonged to the only bone in a single-root model. The viewer labels these **Unnamed root**.
 4. **Zero-bone animations.** [DecodePose](../FastFileLib/WaWXAnimDecoder.cs) returned poses for 3,511 of 3,521 clips. The ten exceptions are `player_mantle_up_*` and `player_mantle_over_*` in `code_post_gfx.ff`. Each declares zero bones. Check motion and event streams independently for these clips. Bone and event counts agreed with the headers for all clips.
 5. **Unnamed impact tables.** Seven of eight `impactfx` roots had no nonempty name. The reader returned impact metadata for all eight. Check the serialized name pointers before assigning labels.
 

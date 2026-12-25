@@ -142,18 +142,23 @@ internal ref partial struct WaWPs3AssetReader
         int secondaryOffset = -1;
         if (_zone[surface + 1] == 0 && Word(surface + 0x30) == 1)
         {
-            const string kind = "secondary vertices";
+            const WaWModelBufferKind kind = WaWModelBufferKind.SecondaryVertices;
             int bytes = (int)vertices * 0x10;
             if (secondaryVertices == Inline)
             {
                 secondaryOffset = _file;
-                if (!TakeBuffer(bytes, 16, kind: kind))
+                if (!TakeBuffer(bytes, 16, out long start))
                     return false;
+                _models?.Register(kind, start, secondaryOffset, (int)vertices, block: 6);
             }
             else if (secondaryVertices == Insert)
                 return false;
-            else if (secondaryVertices != 0)
-                Streams?.CheckData(secondaryVertices, surface + 0x24, _block, kind, bytes, 16, block: 6);
+            else if (secondaryVertices != 0 && _models != null)
+            {
+                secondaryOffset = _models.Resolve(kind, secondaryVertices, (int)vertices, block: 6);
+                Streams?.CheckData(secondaryVertices, surface + 0x24, _block, "secondary vertices", bytes, 16,
+                    resolved: secondaryOffset >= 0, block: 6);
+            }
         }
         else if (!ModelArray(surface + 0x24, vertices, 0x10, 16, WaWModelBufferKind.SecondaryVertices, out secondaryOffset))
             return false;

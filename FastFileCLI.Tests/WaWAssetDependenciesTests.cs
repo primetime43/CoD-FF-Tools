@@ -464,6 +464,43 @@ public class WaWAssetDependenciesTests
     }
 
     [Fact]
+    public void SharedBlockSixUvsUseTheEarlierModelsBufferInBothReaderModes()
+    {
+        byte[] Body(string name, uint pointer)
+        {
+            byte[] model = Named(0xD4, name);
+            model[6] = 1;
+            Write(model, 0x20, uint.MaxValue);
+            byte[] surface = new byte[0x50];
+            surface[3] = 1;
+            Write(surface, 0x24, pointer);
+            Write(surface, 0x30, 1);
+            return [.. model, .. surface];
+        }
+
+        byte[] vertices = new byte[16];
+        Write(vertices, 4, 0x34003800); // Big-endian half floats 0.25, 0.5
+        byte[] zone = Build(
+            (CoD5AssetTypePS3.xmodel, [.. Body("first", uint.MaxValue), .. new byte[16]]),
+            (CoD5AssetTypePS3.xmodel, [.. Body("second", uint.MaxValue), .. vertices]),
+            (CoD5AssetTypePS3.xmodel, Body("shared", 0xC0000011)));
+        Write(zone, 0x20, 32);
+
+        var check = WaWPs3Validator.VerifyStructure(zone, out var validated);
+        Assert.Empty(check.Issues);
+        var preview = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        foreach (var reader in new[] { validated!, preview })
+        {
+            var source = Assert.Single(reader.AssetRanges[1].Model!.Surfaces);
+            var shared = Assert.Single(reader.AssetRanges[2].Model!.Surfaces);
+            Assert.Equal(source.SecondaryVertexOffset, shared.SecondaryVertexOffset);
+            Assert.True(shared.TryReadTextureCoordinates(zone, out var uv));
+            Assert.Equal(new System.Numerics.Vector2(0.25f, 0.5f), Assert.Single(uv));
+            Assert.Equal(zone.Length, reader.VerifiedEndOffset);
+        }
+    }
+
+    [Fact]
     public void Validator_ChecksStreamedModelVerticesAgainstTheirOwnBlockSixBuffer()
     {
         byte[] model = Named(0xD4, "model");
@@ -484,10 +521,11 @@ public class WaWAssetDependenciesTests
         // The enlarged read fits block 6, but would spill into the next buffer.
         int third = 0x3C + model.Length + 0xA0;
         zone[third + 3] = 2;
-        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(zone).Issues);
+        var issue = Assert.Single(WaWPs3Validator.VerifyStructure(zone, out var invalid).Issues);
         Assert.Equal("pointer-target", issue.Code);
         Assert.Equal(third + 0x24, issue.ZoneOffset);
         Assert.Contains("block 6", issue.Message);
+        Assert.False(invalid!.AssetRanges[0].Model!.Surfaces[2].TryReadTextureCoordinates(zone, out _));
     }
 
     [Fact]

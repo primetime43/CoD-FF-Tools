@@ -1000,14 +1000,14 @@ internal ref partial struct WaWPs3AssetReader
             Streams.AllocateRuntime(count, stride, alignment, field);
     }
 
-    private bool TakeBuffer(long size, int alignment, int block = 6, string? kind = null)
+    private bool TakeBuffer(long size, int alignment, int block = 6) =>
+        TakeBuffer(size, alignment, out _, block);
+
+    private bool TakeBuffer(long size, int alignment, out long start, int block = 6)
     {
-        long? start = Streams?.Allocate(block, size, alignment, _file);
+        start = _models?.AllocateBuffer(block, size, alignment, _file) ?? -1;
         if (size > int.MaxValue) return FailedRead(size);
-        if (!ReadBytes((int)size, out _)) return false;
-        if (start.HasValue && kind != null)
-            Streams!.DefineData(start.Value, kind, size, block);
-        return true;
+        return ReadBytes((int)size, out _);
     }
 
     private bool FailedRead(long size)

@@ -523,7 +523,13 @@ The `0xD4`-byte header starts in block 0. Bytes `+0x04` through `+0x06` give the
 
 Four `0x18`-byte LOD records start at `+0x28`. Each has a big-endian float distance and 16-bit surface count and first surface index at `+0x04` and `+0x06`. The `0x50`-byte surface records use big-endian XYZ floats at the start of each 16-byte position record (`+0x18` pointer) and three big-endian 16-bit vertex indices per triangle (`+0x08` pointer). In the secondary stream (`+0x24` pointer), the UV pair at vertex offset `+0x04` uses big-endian half floats. The model has one material slot per surface. Packed references can reuse an earlier slot. A material texture entry with semantic `2` identifies its color map.
 
+When the surface byte at `+0x01` is zero and the word at `+0x30` is one, the secondary vertices use block 6. Otherwise they use block 4. Each inline array occupies 16 bytes per vertex at a 16-byte aligned block address. Block 6 also holds audio, image and world buffers. Their allocations affect the address of the next array. Alignment applies to the block cursor. The packed zone file has its own cursor.
+
+A packed pointer at `+0x24` reuses a previously loaded secondary array, including one from an earlier model. Subtract one, take the high three bits as the block and the low 29 as the offset. For example, `0xC0000011` addresses block 6 at `0x10`. The reader requires the expected block, an exact array start and enough vertices in that array. A shared read consumes no new bytes.
+
 Select a model in **XModels** to preview its color maps, switch LODs, or inspect the bind-pose skeleton. **Textures** toggles the base-color preview. **Surfaces** lists the material and color-map names and opens individual meshes. Double-clicking a verified model in **Asset Pool** opens the same viewer in a separate window.
+
+In **Bones**, **Unnamed root** and **Unnamed bone** indicate a script slot containing a zero-length string. **Unavailable** indicates that the reader could not resolve the name. Display labels never replace the script ID or participate in animation matching.
 
 Use the type dropdown in **Asset Pool** to narrow the inventory to one asset type. Search within that type by name or offset.
 

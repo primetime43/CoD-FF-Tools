@@ -170,10 +170,12 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
         Allocate(1, count * stride, alignment, field);
     }
 
+    internal static long Align(long cursor, int alignment) => (cursor + alignment - 1) & -(long)alignment;
+
     public long Allocate(int index, long bytes, int alignment, int zoneOffset)
     {
         long cursor = index == 0 ? _temporary : _used[index];
-        long start = (cursor + alignment - 1) & -(long)alignment;
+        long start = Align(cursor, alignment);
         long end = checked(start + bytes);
         if (index == 0) _temporary = end;
         if (end > sizes[index] && _used[index] <= sizes[index])

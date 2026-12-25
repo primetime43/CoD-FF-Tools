@@ -8,6 +8,36 @@ namespace FastFileCLI.Tests;
 
 public class WaWModelTests
 {
+    [Fact]
+    public void EmptyRootNamePreservesTheSerializedSlotAndDiffersFromAnUnresolvedName()
+    {
+        byte[] prefix = new byte[0x38];
+        Word(prefix, 0x18, 0x400);
+        Word(prefix, 0x24, 1);
+        Word(prefix, 0x28, uint.MaxValue);
+        Word(prefix, 0x2C, 1);
+        Word(prefix, 0x30, uint.MaxValue);
+        Word(prefix, 0x34, uint.MaxValue);
+        byte[] record = new byte[8];
+        Word(record, 0, (uint)CoD5AssetTypePS3.xmodel);
+        Word(record, 4, uint.MaxValue);
+        byte[] header = new byte[0xD4];
+        Word(header, 0, uint.MaxValue);
+        header[4] = header[5] = 1;
+        Word(header, 8, uint.MaxValue);
+        byte[] zone = [.. prefix, 0, .. record, .. header, .. "static_model\0"u8, 0, 0];
+        Word(zone, 0, (uint)zone.Length - 0x24);
+        var refs = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        var model = Assert.Single(refs.AssetRanges).Model!;
+        var bone = Assert.Single(model.ReadBones(zone));
+        Assert.Equal((ushort)0, bone.ScriptStringId);
+        Assert.Equal("", bone.Name);
+        Assert.Equal("Unnamed root", bone.GetDisplayName(model.RootCount));
+        var unresolved = Assert.Single(model.ReadBones(zone, []));
+        Assert.Null(unresolved.Name);
+        Assert.Equal("Unavailable", unresolved.GetDisplayName(model.RootCount));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

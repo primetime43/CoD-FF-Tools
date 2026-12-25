@@ -79,6 +79,13 @@ public readonly record struct WaWModelLod(int Index, float Distance, int FirstSu
 public readonly record struct WaWModelBone(int Index, int? Parent, ushort? ScriptStringId, string? Name, Vector3? Position)
 {
     public Quaternion? BindRotation { get; init; }
+    public string GetDisplayName(int rootCount) => Name switch
+    {
+        null => "Unavailable",
+        "" when Index < rootCount => "Unnamed root",
+        "" => "Unnamed bone",
+        _ => Name
+    };
 }
 
 /// <summary>Preview metadata captured while reading a PS3 WaW XModel in asset-pool order.</summary>
@@ -204,16 +211,30 @@ internal sealed class WaWModelReadContext
     public readonly Dictionary<uint, WaWLoadedSound> LoadedSounds = new();
     public readonly Dictionary<uint, uint> LoadedSoundSlots = new();
 
-    public void Register(WaWModelBufferKind kind, int blockOffset, int fileOffset, int count)
+    // Preview-only walks have no validator. All block 6 allocations, including
+    // audio and images, still advance the addresses used by shared vertex data.
+    private long _bufferEnd;
+    public long AllocateBuffer(int block, long bytes, int alignment, int fileOffset)
     {
-        if (count > 0)
-            _buffers[(kind, Block4Pointer(blockOffset))] = (fileOffset, count);
+        if (Streams != null) return Streams.Allocate(block, bytes, alignment, fileOffset);
+        if (block != 6) return -1;
+        long start = WaWZoneStreams.Align(_bufferEnd, alignment);
+        _bufferEnd = checked(start + bytes);
+        return start;
     }
 
-    public int Resolve(WaWModelBufferKind kind, uint pointer, int count) =>
-        _buffers.TryGetValue((kind, pointer), out var buffer) && count <= buffer.Count ? buffer.Offset : -1;
+    public void Register(WaWModelBufferKind kind, long blockOffset, int fileOffset, int count, int block = 4)
+    {
+        if (count > 0 && blockOffset is >= 0 and < 0x20000000)
+            _buffers[(kind, PackedPointer(block, (int)blockOffset))] = (fileOffset, count);
+    }
 
-    public static uint Block4Pointer(int offset) => 0x80000001u + (uint)offset;
+    public int Resolve(WaWModelBufferKind kind, uint pointer, int count, int block = 4) =>
+        (pointer - 1) >> 29 == block && _buffers.TryGetValue((kind, pointer), out var buffer) &&
+        count <= buffer.Count ? buffer.Offset : -1;
+
+    private static uint PackedPointer(int block, int offset) => ((uint)block << 29) + (uint)offset + 1;
+    public static uint Block4Pointer(int offset) => PackedPointer(4, offset);
 
     public void AddStreamedImage(int stream, long size, WaWModelImage image)
     {

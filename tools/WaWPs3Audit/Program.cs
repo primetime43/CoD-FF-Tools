@@ -128,7 +128,10 @@ void Audit(string path, byte[] zone)
             Probe("Model has surfaces", model.Surfaces.Count > 0);
             foreach (var bone in model.ReadBones(zone, strings))
             {
-                Probe("Bone name", !string.IsNullOrEmpty(bone.Name));
+                Probe("Bone name slot resolved", bone.Name != null);
+                Probe("Nonempty bone name", !string.IsNullOrEmpty(bone.Name));
+                if (bone.Name == "")
+                    Probe("Empty name belongs to a single root", model.BoneCount == 1 && model.RootCount == 1);
                 Probe("Bone script ID available", bone.ScriptStringId.HasValue);
             }
             foreach (var surface in model.Surfaces)

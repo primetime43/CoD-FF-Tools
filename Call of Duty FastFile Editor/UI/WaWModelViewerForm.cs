@@ -125,7 +125,7 @@ internal sealed class WaWModelViewer : UserControl
         {
             string parent = bone.Index < model.RootCount ? "Root" : bone.Parent?.ToString() ?? "Unavailable";
             string position = bone.Position is Vector3 p ? $"{p.X:0.###}, {p.Y:0.###}, {p.Z:0.###}" : "—";
-            boneList.Items.Add(new ListViewItem([bone.Index.ToString(), bone.Name ?? "—", parent,
+            boneList.Items.Add(new ListViewItem([bone.Index.ToString(), bone.GetDisplayName(model.RootCount), parent,
                 bone.ScriptStringId?.ToString() ?? "—", position]));
         }
         bonesTab.Controls.Add(boneList);
