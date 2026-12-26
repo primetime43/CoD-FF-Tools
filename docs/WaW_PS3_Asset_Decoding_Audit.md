@@ -20,7 +20,7 @@ The catalog's 40,451 Partial records split into Fields, Range only and Reference
    - `code_post_gfx_mp.ff` record 81 spans `[0x290FE, 0x2ED0C)`.
    - `code_post_gfx.ff` record 2,656 spans `[0x6446A, 0x6A078)`.
 3. **Model UVs and bone names resolved.** [ModelSurface](../FastFileLib/WaWPs3AssetReader.Models.cs) now follows shared block 6 secondary vertex buffers. UV coverage rose from 22,672 to 25,979 of 25,979 surfaces. Mesh and skin reads also succeeded for every surface. Texture display still depends on the material and image. All 54,106 bone-name slots resolved. Of these, 53,834 contained text and 272 contained an empty string. Each empty string belonged to the only bone in a single-root model. The viewer labels these **Unnamed root**.
-4. **Zero-bone animations.** [DecodePose](../FastFileLib/WaWXAnimDecoder.cs) returned poses for 3,511 of 3,521 clips. The ten exceptions are `player_mantle_up_*` and `player_mantle_over_*` in `code_post_gfx.ff`. Each declares zero bones. Check motion and event streams independently for these clips. Bone and event counts agreed with the headers for all clips.
+4. **Zero-bone animations.** The original run returned poses for 3,511 of 3,521 clips. The ten exceptions were `player_mantle_up_*` and `player_mantle_over_*` in `code_post_gfx.ff`. These clips store root motion and events independently of the skeleton. The [follow-up](#xanim-follow-up) covers the corrected reader.
 5. **All eight impact table names resolved.** Both `nazi_zombie_factory.ff` samples hold an inline empty string. The four `mp_drum.ff` and `nazi_zombie_sumpf.ff` samples plus `code_post_gfx_mp.ff` point to shared empty strings. Only `code_post_gfx.ff` stores the name `default`. The viewer preserves the empty names and identifies their storage.
 
 ## Image follow-up
@@ -70,6 +70,10 @@ The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefi
 - Standalone `map_ents` (0x12) and `menu` (0x18) have reader branches but no top-level examples here. Nested entities and menus exercise different entry paths.
 - [Standalone readers](ZoneFileFormat.md#waw-ps3-standalone-asset-readers) now cover `xmodelpieces` (0x00), `pixelshader` (0x07), `vertexshader` (0x08), `loaded_sound` (0x0C) and `packindex` (0x24). [Synthetic zones](../FastFileCLI.Tests/WaWStandaloneAssetTests.cs) exercise inline data, shared pointers, record boundaries and truncated payloads. A follow-up run verified all 48,514 ranges across 44 distinct files with the existing block 4 warning. It contained no standalone examples of these five types.
 - The retail PS3 SP and MP dispatchers have no standalone loader for `ui_map` (0x15), `aitype` (0x1E), `mptype` (0x1F), `character` (0x20) or `xmodelalias` (0x21). The validator reports these IDs explicitly. All 32 dispatched IDs now have a reader path. Decoding coverage within those paths varies by type.
+
+### XAnim follow-up
+
+The [decoder](../FastFileLib/WaWXAnimDecoder.cs) returned poses for all 3,507 animations in the 44-file follow-up. All ten motion-only clips yielded a resolved event within the clip and finite samples at all 158 integer frame positions including endpoints. The seven climb clips ended about 16 units forward and 21, 27, 33, 39, 45, 51 or 57 units higher. The three over clips ended 31 units forward and 18 units lower. These observations are checks on the data, never inputs to decoding. The editor played all ten and jumped to their final samples without an XModel.
 
 ### XModel follow-up
 

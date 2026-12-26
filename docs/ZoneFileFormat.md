@@ -754,6 +754,14 @@ The PS3 rotation groups at `+0x12`–`+0x18` specify identity, keyed two-byte, k
 
 The four translation groups at `+0x19`–`+0x1C` specify byte keys, halfword keys, constants, and bind translations. Keyed translations store per-axis minima and steps. Asset type `2` at `+0x1F` applies nonroot keys as offsets from the local bind position. First-person clips of type `1` supply the local position directly. Root-motion tracks are stored separately under the pointer at `+0x58`.
 
+**Root motion without bones.** A zero total at `+0x1D` is valid for a motion-only clip. The eight-byte delta record at the `+0x58` pointer contains separate translation and rotation pointers. Either branch can exist alone. WaW Online Research identifies the PS3 `Load_XAnimDeltaPart` routines at SP `0x001A7DC8` and MP `0x0021D1C0`.
+
+- Each branch starts with a four-byte header. The first big-endian halfword is the key count minus one. Zero selects a constant XYZ float vector or a signed 16-bit ZW quaternion pair.
+- A keyed translation has a 28-byte record with XYZ minima, XYZ steps and a sample pointer. Byte 2 of its four-byte header selects unsigned byte components when nonzero and unsigned halfwords otherwise. A keyed rotation stores a sample pointer and signed ZW pairs.
+- The key indices follow the record, before the samples. Indices are bytes through 255 frames and big-endian halfwords above that. The decoder checks increasing indices, frame bounds and sample availability. Events remain independent of motion.
+
+For motion-only clips, **Preview** shows the stored path with a gold current position and skips model searches. **Tracks** lists interpolated XYZ and yaw at each integer frame, including the endpoint. A dash indicates an absent channel. Opening Tracks pauses playback. Double-click a frame row to return to Preview at that position.
+
 The XAnim preview matches decoded poses to XModel bones by name and animates the highest-detail mesh with its available textures. PS3 rigid vertex groups bind each run of vertices to one bone. The blend stream stores up to four bone offsets per vertex with 16-bit secondary weights. Both layouts store bone offsets in 64-byte units. Use **Bones** to show the skeleton over the mesh.
 
 Track coverage shows how many clip bones the assembled model supplies. The picker suggests player bodies for third-person clips and first-person meshes for viewmodel clips. **Other bone matches** shows alternate rigs. **Add Model File** makes models from another WaW PS3 FastFile or zone available.

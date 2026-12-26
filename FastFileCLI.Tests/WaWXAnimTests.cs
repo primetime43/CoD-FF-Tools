@@ -123,6 +123,96 @@ public class WaWXAnimTests
     }
 
     [Fact]
+    public void RootOnlyClipInterpolatesSparseTranslationsAndRetainsItsEvent()
+    {
+        var track = new byte[32];
+        track[1] = 2; // Three keys with 16-bit XYZ values.
+        WriteWord(track, 4, BitConverter.SingleToUInt32Bits(-2));
+        WriteWord(track, 16, BitConverter.SingleToUInt32Bits(.5f));
+        WriteWord(track, 24, BitConverter.SingleToUInt32Bits(1));
+        WriteWord(track, 28, uint.MaxValue);
+        var zone = RootZone(5, [.. track, 0, 2, 5,
+            0, 4, 0, 0, 0, 0, 0, 8, 0, 0, 0, 6, 0, 14, 0, 0, 0, 15], null);
+        var clip = ReadClip(zone);
+        Assert.Empty(clip.Bones);
+        Assert.Equal(5d, Assert.Single(clip.Notifies).Frame(clip.FrameCount));
+        var pose = Assert.IsType<WaWXAnimPose>(clip.DecodePose(zone, out var error));
+        Assert.Null(error);
+        Assert.True(pose.HasRootMotion);
+        Assert.Equal(new ushort[] { 0, 2, 5 }, pose.RootTranslationFrames.ToArray());
+        Assert.Equal(Vector3.Zero, pose.SampleRoot(0).Translation);
+        Assert.Equal(new Vector3(3.5f, 0, 10.5f), pose.SampleRoot(3.5f).Translation);
+        Assert.Equal(new Vector3(5, 0, 15), pose.SampleRoot(5).Translation);
+        Assert.Null(pose.SampleRoot(5).Rotation);
+        Assert.Null(clip.DecodePose(zone[..^1], out error));
+        Assert.NotNull(error);
+        zone[^19] = 2; // Duplicate frame index.
+        Assert.Null(clip.DecodePose(zone, out error));
+        Assert.Contains("Invalid frame", error);
+    }
+
+    [Fact]
+    public void RotationOnlyClipUsesWideFrameIndicesAndSignedComponents()
+    {
+        var zone = RootZone(300, null, [0, 1, 0, 0, 255, 255, 255, 255,
+            0, 0, 1, 44, 0, 0, 127, 255, 128, 1, 0, 0]);
+        var pose = Assert.IsType<WaWXAnimPose>(ReadClip(zone).DecodePose(zone, out _));
+        Assert.True(pose.RootTranslationFrames.IsEmpty);
+        Assert.Null(pose.SampleRoot(0).Translation);
+        Assert.Equal(Quaternion.Identity, pose.SampleRoot(0).Rotation);
+        Assert.Equal(-MathF.Sqrt(.5f), pose.SampleRoot(150).Rotation!.Value.Z, 5);
+        Assert.Equal(-1f, pose.SampleRoot(300).Rotation!.Value.Z);
+    }
+
+    [Fact]
+    public void MissingMotionCannotProduceAValidEmptyPose()
+    {
+        var empty = RootZone(3, null, null);
+        Assert.Null(ReadClip(empty).DecodePose(empty, out var error));
+        Assert.Contains("no readable", error);
+        // A constant translation does not make a broken rotation track valid.
+        var zone = RootZone(3, new byte[16], [0, 1, 0, 0, 0, 0, 0, 0, 0, 3]);
+        Assert.Null(ReadClip(zone).DecodePose(zone, out error));
+        Assert.Contains("rotation track is missing", error);
+        var unresolved = RootZone(3, new byte[16], null);
+        unresolved[0x3C + 0x1D] = 1;
+        Assert.Null(ReadClip(unresolved).DecodePose(unresolved, out error));
+        Assert.Contains("bone tracks", error);
+    }
+
+    private static byte[] RootZone(ushort frames, byte[]? translation, byte[]? rotation)
+    {
+        var prefix = new byte[0x3C];
+        WriteWord(prefix, 0x18, 0x1000);
+        WriteWord(prefix, 0x2C, 1);
+        WriteWord(prefix, 0x30, uint.MaxValue);
+        WriteWord(prefix, 0x34, 4);
+        WriteWord(prefix, 0x38, uint.MaxValue);
+        var header = new byte[0x5C];
+        WriteWord(header, 0, uint.MaxValue);
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(0x0E), frames);
+        header[0x11] = 1;
+        header[0x1E] = 1;
+        WriteWord(header, 0x2C, BitConverter.SingleToUInt32Bits(30));
+        WriteWord(header, 0x54, uint.MaxValue);
+        WriteWord(header, 0x58, uint.MaxValue);
+        var delta = new byte[8];
+        if (translation != null) WriteWord(delta, 0, uint.MaxValue);
+        if (rotation != null) WriteWord(delta, 4, uint.MaxValue);
+        byte[] zone = [.. prefix, .. header, .. "motion\0"u8, 0, 0, 0, 0, 0x3F, 0x80, 0, 0,
+            .. delta, .. translation ?? [], .. rotation ?? []];
+        WriteWord(zone, 0, (uint)zone.Length - 0x24);
+        return zone;
+    }
+
+    private static WaWXAnim ReadClip(byte[] zone)
+    {
+        var range = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges);
+        Assert.Equal(zone.Length, range.EndOffset);
+        return Assert.IsType<WaWXAnim>(range.Animation);
+    }
+
+    [Fact]
     public void Rig_AcceptsAWeaponPartWithItsOwnTracks()
     {
         var clip = new WaWXAnim(20, 30, false, false, 3, 0,

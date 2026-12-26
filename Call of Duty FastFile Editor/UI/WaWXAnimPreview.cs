@@ -98,17 +98,22 @@ internal sealed class WaWXAnimPreview(WaWXAnimPose pose, int frameCount) : UserC
         const int samples = 25;
         var min = new Vector2(float.PositiveInfinity);
         var max = new Vector2(float.NegativeInfinity);
-        trail = rootMotion && pose.HasRootMotion && (rig == null || !followRoot) ? new PointF[samples] : [];
-        for (int i = 0; i < samples; i++)
+        trail = [];
+        if (rootMotion && pose.HasRootMotion && (rig == null || !followRoot))
         {
-            float sample = frameCount * i / (float)(samples - 1);
-            if (trail.Length > 0)
+            var keys = pose.RootTranslationFrames;
+            trail = new PointF[Math.Max(1, keys.Length)];
+            for (int i = 0; i < trail.Length; i++)
             {
-                trail[i] = Project(pose.SampleRoot(sample).Translation ?? Vector3.Zero);
+                trail[i] = Project(pose.SampleRoot(keys.IsEmpty ? 0 : keys[i]).Translation ?? Vector3.Zero);
                 Include(trail[i]);
             }
-            if (rig != null)
+        }
+        if (rig != null)
+        {
+            for (int i = 0; i < samples; i++)
             {
+                float sample = frameCount * i / (float)(samples - 1);
                 var origin = ViewOrigin(sample);
                 rig.Sample(pose, sample, rootMotion, joints, rotations);
                 if (mesh != null)
@@ -124,9 +129,14 @@ internal sealed class WaWXAnimPreview(WaWXAnimPose pose, int frameCount) : UserC
                 }
             }
         }
-        bounds = float.IsFinite(min.X) && float.IsFinite(max.X)
-            ? new RectangleF(min.X, min.Y, Math.Max(1, max.X - min.X), Math.Max(1, max.Y - min.Y))
-            : RectangleF.Empty;
+        bounds = RectangleF.Empty;
+        var extent = max - min;
+        if (float.IsFinite(extent.X) && float.IsFinite(extent.Y))
+        {
+            var size = Vector2.Max(Vector2.One, extent);
+            var corner = min - (size - extent) * .5f;
+            bounds = new RectangleF(corner.X, corner.Y, size.X, size.Y);
+        }
         Invalidate();
 
         void Include(PointF point)
@@ -168,12 +178,19 @@ internal sealed class WaWXAnimPreview(WaWXAnimPose pose, int frameCount) : UserC
         if (trail.Length > 0)
         {
             using var path = new Pen(Color.FromArgb(117, 132, 155), 1.5f) { DashStyle = DashStyle.Dash };
-            g.DrawLines(path, trail.Select(Screen).ToArray());
-            PointF root = Screen(Project(pose.SampleRoot(frame).Translation ?? Vector3.Zero));
-            g.FillEllipse(Brushes.Gold, root.X - 4, root.Y - 4, 8, 8);
-            if (rig == null)
+            if (trail.Length > 1)
             {
-                Quaternion rotation = pose.SampleRoot(frame).Rotation ?? Quaternion.Identity;
+                var keyPoints = trail.Select(Screen).ToArray();
+                g.DrawLines(path, keyPoints);
+                if (rig == null)
+                    foreach (var key in keyPoints)
+                        g.FillEllipse(Brushes.LightSteelBlue, key.X - 2, key.Y - 2, 4, 4);
+            }
+            var sample = pose.SampleRoot(frame);
+            PointF root = Screen(Project(sample.Translation ?? Vector3.Zero));
+            g.FillEllipse(Brushes.Gold, root.X - 4, root.Y - 4, 8, 8);
+            if (rig == null && sample.Rotation is Quaternion rotation)
+            {
                 Vector3 forward = Vector3.Transform(Vector3.UnitX, rotation);
                 PointF direction = Project(forward);
                 float length = MathF.Sqrt(direction.X * direction.X + direction.Y * direction.Y);

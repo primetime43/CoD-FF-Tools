@@ -929,12 +929,10 @@ internal ref partial struct WaWPs3AssetReader
                 if (!TakeBlock(28, out int frames) || !TakeBlock((int)(count + 1) * indexSize, out int keys))
                     return false;
                 int width = _zone[translation + 2] == 0 ? 2 : 1;
-                if (Word(frames + 24) != 0)
-                {
-                    if (!Array(count + 1, 3 * width, out int values, out _, width == 2 ? 4 : 1))
-                        return false;
-                    move = new WaWXAnimRootStream(frames, keys, values, (int)count + 1, width);
-                }
+                int values = -1;
+                if (Word(frames + 24) != 0 && !Array(count + 1, 3 * width, out values, out _, width == 2 ? 4 : 1))
+                    return false;
+                move = new WaWXAnimRootStream(frames, keys, values, (int)count + 1, width);
             }
         }
 
@@ -952,12 +950,10 @@ internal ref partial struct WaWPs3AssetReader
         }
         if (!TakeBlock(4, out int quaternionFrames) || !TakeBlock((int)(rotations + 1) * indexSize, out int indices))
             return false;
-        if (Word(quaternionFrames) != 0)
-        {
-            if (!Array(rotations + 1, 4, out int values, out _))
-                return false;
-            turn = new WaWXAnimRootStream(quaternionFrames, indices, values, (int)rotations + 1, 2);
-        }
+        int samples = -1;
+        if (Word(quaternionFrames) != 0 && !Array(rotations + 1, 4, out samples, out _))
+            return false;
+        turn = new WaWXAnimRootStream(quaternionFrames, indices, samples, (int)rotations + 1, 2);
         return true;
     }
 

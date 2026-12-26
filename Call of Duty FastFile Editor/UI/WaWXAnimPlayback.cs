@@ -6,6 +6,9 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWXAnimPlayback : UserControl
 {
+    public WaWXAnimPose? Pose { get; }
+    public Action StopPlayback { get; } = () => { };
+
     private sealed record ModelChoice(WaWXAnimModelSource.Model Model, WaWXAnimRig Rig, int TrackCount,
         WaWXAnimModelSource Source, bool Suggested)
     {
@@ -18,6 +21,7 @@ internal sealed class WaWXAnimPlayback : UserControl
         RecentFiles? dependencyFolders, WaWWeaponPreview? selectedWeapon = null)
     {
         var pose = animation.DecodePose(current.Zone, out string? error);
+        Pose = pose;
         if (pose == null)
         {
             Controls.Add(new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = error });
@@ -27,38 +31,10 @@ internal sealed class WaWXAnimPlayback : UserControl
         var view = new WaWXAnimPreview(pose, animation.FrameCount) { Dock = DockStyle.Fill };
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
         var play = new Button { Text = "Play", AutoSize = true, Enabled = false };
-        var models = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList, Width = 218, AccessibleName = "Compatible XModel"
-        };
-        var browse = new Button { Text = "Add Model File…", AutoSize = true };
-        var chooseFolder = new Button { Text = "Search Folder…", AutoSize = true };
-        var export = new Button { Text = "Export GLB…", AutoSize = true, Enabled = false };
-        var exportTip = new ToolTip();
-        exportTip.SetToolTip(export, "Export the assembled model and animation. Root motion follows the preview setting.");
-        Disposed += (_, _) => exportTip.Dispose();
-        WaWXAnimRig? exportRig = null;
-        WaWXAnimMesh? exportMesh = null;
-        bool exporting = false;
         var direction = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 104, AccessibleName = "Preview view" };
         direction.Items.AddRange(["Isometric", "Front (XZ)", "Side (YZ)", "Top (XY)"]);
         direction.SelectedIndex = 0;
-        var root = new CheckBox { Text = "Root motion", AutoSize = true, Checked = pose.HasRootMotion, Enabled = pose.HasRootMotion,
-            Anchor = AnchorStyles.Left };
-        var follow = new CheckBox { Text = "Follow root", AutoSize = true, Checked = true, Enabled = false,
-            Anchor = AnchorStyles.Left };
-        var bones = new CheckBox { Text = "Bones", AutoSize = true, Enabled = false, Anchor = AnchorStyles.Left };
-        var otherModels = new CheckBox { Text = "Other bone matches", AutoSize = true, Anchor = AnchorStyles.Left, Visible = false };
-        var choices = new List<ModelChoice>();
-        var sources = new List<WaWXAnimModelSource>();
-        var assembly = new WaWXAnimAssembly(clipName, animation, sources, selectedWeapon);
-        var held = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, DropDownWidth = 330,
-            AccessibleName = "Held weapon", Visible = false
-        };
         var status = new Label { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6) };
-        toolbar.Controls.AddRange([play, models, browse, chooseFolder, export, direction, root, follow, bones, held, otherModels]);
         Controls.Add(view);
         Controls.Add(toolbar);
         Controls.Add(status);
@@ -68,6 +44,13 @@ internal sealed class WaWXAnimPlayback : UserControl
         var lifetime = new CancellationTokenSource();
         var cancellation = lifetime.Token;
         float startFrame = 0;
+        StopPlayback = () =>
+        {
+            timer.Stop();
+            clock.Stop();
+            view.SetPlaying(false);
+            play.Text = "Play";
+        };
         Disposed += (_, _) =>
         {
             lifetime.Cancel();
@@ -113,6 +96,45 @@ internal sealed class WaWXAnimPlayback : UserControl
             view.SetPlaying(true);
             timer.Start();
         };
+        direction.SelectedIndexChanged += (_, _) => view.SetView(direction.SelectedIndex);
+        if (animation.BoneCount == 0)
+        {
+            // The delta is the entire animation. No model lookup or mesh export applies.
+            toolbar.Controls.AddRange([play, direction]);
+            direction.SelectedIndex = 1;
+            play.Enabled = slider.Enabled && animation.Duration > 0;
+            status.Text = "Root motion only  •  Gold marks the current frame. See Tracks for frame values.";
+            return;
+        }
+
+        var models = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList, Width = 218, AccessibleName = "Compatible XModel"
+        };
+        var browse = new Button { Text = "Add Model File…", AutoSize = true };
+        var chooseFolder = new Button { Text = "Search Folder…", AutoSize = true };
+        var export = new Button { Text = "Export GLB…", AutoSize = true, Enabled = false };
+        var exportTip = new ToolTip();
+        exportTip.SetToolTip(export, "Export the assembled model and animation. Root motion follows the preview setting.");
+        Disposed += (_, _) => exportTip.Dispose();
+        WaWXAnimRig? exportRig = null;
+        WaWXAnimMesh? exportMesh = null;
+        bool exporting = false;
+        var root = new CheckBox { Text = "Root motion", AutoSize = true, Checked = pose.HasRootMotion, Enabled = pose.HasRootMotion,
+            Anchor = AnchorStyles.Left };
+        var follow = new CheckBox { Text = "Follow root", AutoSize = true, Checked = true, Enabled = false,
+            Anchor = AnchorStyles.Left };
+        var bones = new CheckBox { Text = "Bones", AutoSize = true, Enabled = false, Anchor = AnchorStyles.Left };
+        var otherModels = new CheckBox { Text = "Other bone matches", AutoSize = true, Anchor = AnchorStyles.Left, Visible = false };
+        var choices = new List<ModelChoice>();
+        var sources = new List<WaWXAnimModelSource>();
+        var assembly = new WaWXAnimAssembly(clipName, animation, sources, selectedWeapon);
+        var held = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, DropDownWidth = 330,
+            AccessibleName = "Held weapon", Visible = false
+        };
+        toolbar.Controls.AddRange([play, models, browse, chooseFolder, export, direction, root, follow, bones, held, otherModels]);
         bool updatingChoices = false;
         models.SelectedIndexChanged += (_, _) =>
         {
@@ -160,7 +182,6 @@ internal sealed class WaWXAnimPlayback : UserControl
                     UpdatePlaybackAvailability();
             }
         };
-        direction.SelectedIndexChanged += (_, _) => view.SetView(direction.SelectedIndex);
         root.CheckedChanged += (_, _) =>
         {
             view.SetRootMotion(root.Checked);
@@ -284,14 +305,6 @@ internal sealed class WaWXAnimPlayback : UserControl
                     chooseFolder.Enabled = true;
                 }
             }
-        }
-
-        void StopPlayback()
-        {
-            timer.Stop();
-            clock.Stop();
-            view.SetPlaying(false);
-            play.Text = "Play";
         }
 
         void UpdatePlaybackAvailability()

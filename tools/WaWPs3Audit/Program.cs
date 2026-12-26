@@ -196,9 +196,24 @@ void Audit(string path, byte[] zone)
         {
             Probe("Animation bone count", anim.Bones.Count == anim.BoneCount);
             Probe("Animation event count", anim.Notifies.Count == anim.NotifyCount);
-            bool decoded = anim.DecodePose(zone, out var error) != null;
-            Probe("Animation pose", decoded);
-            if (!decoded) Console.Error.WriteLine($"{path}  {a.Name}  {anim.BoneCount} bones  {error}");
+            var pose = anim.DecodePose(zone, out var error);
+            Probe("Animation pose", pose != null);
+            if (pose == null) Console.Error.WriteLine($"{path}  {a.Name}  {anim.BoneCount} bones  {error}");
+            if (anim.BoneCount == 0)
+            {
+                Probe("Animation root-only motion", pose?.HasRootMotion == true);
+                foreach (var marker in anim.Notifies)
+                    Probe("Animation root-only event", marker.Frame(anim.FrameCount).HasValue && marker.Name != null);
+                if (pose is { HasRootMotion: true })
+                {
+                    for (int frame = 0; frame <= anim.FrameCount; frame++)
+                    {
+                        var sample = pose.SampleRoot(frame);
+                        Probe("Animation root-only sample", (sample.Translation is not Vector3 p || float.IsFinite(p.LengthSquared())) &&
+                            (sample.Rotation is not Quaternion q || Math.Abs(q.LengthSquared() - 1) < .001f));
+                    }
+                }
+            }
         }
         if (a.Model is { } model)
         {

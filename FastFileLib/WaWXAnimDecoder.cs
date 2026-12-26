@@ -22,6 +22,7 @@ public sealed class WaWXAnimPose
     }
 
     public bool HasRootMotion => rootTranslation != null || rootRotation != null;
+    public ReadOnlySpan<ushort> RootTranslationFrames => rootTranslation?.Frames;
     public WaWXAnimTransform SampleBone(int bone, float frame) =>
         new(rotations[bone]?.Sample(frame, Quaternion.Slerp), translations[bone]?.Sample(frame, Vector3.Lerp));
     public WaWXAnimTransform SampleRoot(float frame) =>
@@ -50,14 +51,21 @@ internal static class WaWXAnimDecoder
     public static WaWXAnimPose? Decode(WaWXAnim clip, byte[] zone, out string? error)
     {
         error = null;
-        if (clip.Streams is not { } streams || clip.Bones.Count != clip.BoneCount || clip.BoneCount == 0)
+        if (clip.Streams is not { } streams || clip.Bones.Count != clip.BoneCount)
         {
             error = "The animation has no resolved bone tracks.";
             return null;
         }
         try
         {
-            return ReadPose(clip, zone, streams);
+            var pose = ReadPose(clip, zone, streams);
+            if (clip.BoneCount == 0 && !pose.HasRootMotion)
+            {
+                error = clip.HasDelta ? "The clip declares root motion but has no readable movement data." :
+                    "This clip has no bone or root motion tracks.";
+                return null;
+            }
+            return pose;
         }
         catch (InvalidDataException ex)
         {
@@ -218,13 +226,18 @@ internal static class WaWXAnimDecoder
     {
         var value = width == 1 ? new Vector3(cursor.Byte(), cursor.Byte(), cursor.Byte())
             : new Vector3(cursor.Half(), cursor.Half(), cursor.Half());
-        return min + step * value;
+        var result = min + step * value;
+        if (!float.IsFinite(result.X) || !float.IsFinite(result.Y) || !float.IsFinite(result.Z))
+            throw new InvalidDataException("A decoded translation is not finite.");
+        return result;
     }
 
     private static WaWXAnimTrack<Vector3>? ReadRootTranslation(ushort frames, ReadOnlySpan<byte> zone, WaWXAnimRootStream stream)
     {
         if (stream.Count == 0)
             return null;
+        if (stream.Values < 0)
+            throw new InvalidDataException("The root translation track is missing its samples.");
         var info = new Cursor(zone[stream.Header..]);
         var min = info.Vector();
         if (stream.Indices == 0)
@@ -241,6 +254,8 @@ internal static class WaWXAnimDecoder
     {
         if (stream.Count == 0)
             return null;
+        if (stream.Values < 0)
+            throw new InvalidDataException("The root rotation track is missing its samples.");
         var cursor = new Cursor(zone[stream.Values..]);
         var keys = new Quaternion[stream.Count];
         for (int i = 0; i < keys.Length; i++)
