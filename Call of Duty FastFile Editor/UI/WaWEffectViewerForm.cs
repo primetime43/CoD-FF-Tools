@@ -20,6 +20,7 @@ internal sealed class WaWEffectViewerForm : Form
     private WaWAssetRange _current;
     private readonly WaWSoundPreviewSource _preview;
     private readonly WaWEffectPreview _particles = new();
+    private readonly WaWEffectDetails _details;
     private readonly WaWEffectMaterials _materials = new();
     private readonly Label _sourceInfo = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly CheckBox _solo = new() { Text = "Selected emitter only", AutoSize = true, Anchor = AnchorStyles.Left };
@@ -65,13 +66,14 @@ internal sealed class WaWEffectViewerForm : Form
         bar.Controls.AddRange([_edit, _solo, _locate, _sourceInfo]);
         details.Panel1.Controls.Add(_emitters);
         details.Panel1.Controls.Add(bar);
-        details.Panel2.Controls.Add(WithHeader(_referenceSummary, _open, _references));
+        _details = new WaWEffectDetails(WithHeader(_referenceSummary, _open, _references));
+        details.Panel2.Controls.Add(_details);
         split.Panel2.Controls.Add(details);
         Controls.Add(WithHeader(_summary, _back, split));
         Shown += (_, _) =>
         {
             split.SplitterDistance = split.Height * 55 / 100;
-            details.SplitterDistance = details.Height * 59 / 100;
+            details.SplitterDistance = details.Height / 2;
         };
 
         _emitters.CurrentCellChanged += (_, _) =>
@@ -210,6 +212,7 @@ internal sealed class WaWEffectViewerForm : Form
 
     private void DisplayReferences()
     {
+        _details.ShowElement(_preview.Zone, _current.Effect!, _emitters.CurrentRow?.Tag as WaWEffectElement);
         _references.Rows.Clear();
         _edit.Enabled = _emitters.CurrentRow?.Tag is WaWEffectElement;
         _open.Enabled = false;
@@ -274,8 +277,9 @@ internal sealed class WaWEffectViewerForm : Form
         0 => "Billboard sprite",
         1 => "Oriented sprite",
         2 => "Tail",
-        3 => "Trail",
-        4 => "Cloud",
+        3 => "Line",
+        4 => "Trail",
+        5 => "Cloud",
         6 => "Model",
         7 => "Light",
         8 => "Spotlight",

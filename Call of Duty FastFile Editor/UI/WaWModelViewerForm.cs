@@ -238,7 +238,7 @@ internal sealed class WaWModelViewer : UserControl
             e.Item = model.Surfaces[picker.SelectedIndex].TryReadVertex(zone, e.ItemIndex, out var v)
                 ? new ListViewItem([index, XYZ(v.Position), $"{v.UV.X:0.####}, {v.UV.Y:0.####}", XYZ(v.Normal),
                     XYZ(v.Tangent), $"0x{v.Color:X8}", $"0x{v.PositionWord0C:X8}"])
-                : new ListViewItem([index, "Buffer unavailable"]);
+                : new ListViewItem([index, "Buffer unavailable", "", "", "", "", ""]);
         };
         for (int i = 0; i < model.Surfaces.Count; i++)
             picker.Items.Add($"Surface {i}  •  {model.Surfaces[i].VertexCount:N0} vertices");

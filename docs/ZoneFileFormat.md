@@ -635,21 +635,33 @@ The structural reader completed all 1,156 asset ranges in `mp_bgate.ff`, all 1,2
 
 ### WaW PS3 effects
 
-The `fx` asset (type `0x1C`) has a `0x24`-byte header. The name pointer is at `+0x00`, the looping, one-shot, and emission counts are at `+0x10`, `+0x14`, and `+0x18`, and the element array pointer is at `+0x20`. The array stores those groups in order, with a `0x100`-byte stride.
+The `fx` asset (type `0x1C`) has a `0x24`-byte header. The name pointer is at `+0x00`. Flags, declared size and looping lifetime in milliseconds follow at `+0x04`, `+0x08` and `+0x0C`. The looping, one-shot and emission counts are at `+0x10`, `+0x14` and `+0x18`. Priority is a byte at `+0x1C`. The element array pointer at `+0x20` is required when any group has elements. The array stores those groups in order, with a `0x100`-byte stride.
 
 | Element offset | Field |
 | --- | --- |
 | `+0x00` | Flags |
 | `+0x04`, `+0x08` | Loop interval in milliseconds and repeat count for looping elements. One-shot elements store burst count and variation instead. |
+| `+0x0C`, `+0x14`, `+0x1C` | Spawn, fade-in and fade-out ranges. Float ranges are big-endian base and amplitude pairs. |
+| `+0x24` | Frustum cull radius |
 | `+0x28`, `+0x30` | Spawn delay and lifetime as signed 32-bit base and amplitude pairs in milliseconds |
 | `+0x38`, `+0x40`, `+0x48` | X, Y and Z spawn origin ranges |
-| `+0x90`, `+0x98` | Initial rotation and gravity ranges |
+| `+0x50`, `+0x58` | Spawn offset radius and height ranges |
+| `+0x60`, `+0x78` | Spawn angles and angular velocity, each with three axis ranges |
+| `+0x90`, `+0x98`, `+0xA0` | Initial rotation, gravity and reflection ranges |
 | `+0xA8` | Atlas behavior, starting index, frame rate, loop count, column and row bit counts, then a big-endian 16-bit entry count |
-| `+0xB4`, `+0xB5` | Visual type and count |
+| `+0xB0` | Wind influence |
+| `+0xB4`, `+0xB5` | Visual type and count. Types 3, 4 and 5 are line, trail and cloud. |
 | `+0xB6`–`+0xBC` | Velocity and appearance sample interval counts and pointers. An inline array contains one more sample than its interval count, at strides `0x60` and `0x30`. |
 | `+0xC0` | Visual union. One direct pointer or an array for multiple visuals. Decal type 10 uses an array of two material pointers per visual. Type 6 uses models, types 7–8 have no visual asset, and types 9 and 11 use sound-alias and child-effect names. Other types use materials. |
-| `+0xDC`, `+0xE0`, `+0xE4` | Child-effect names stored as XStrings |
+| `+0xC4`, `+0xD0` | Minimum and maximum XYZ collision bounds |
+| `+0xDC`, `+0xE0`, `+0xE4` | Impact, death and emitted effect names stored as XStrings |
+| `+0xE8`, `+0xF0` | Emission distance and distance variance ranges |
 | `+0xF8` | Trail data pointer |
+| `+0xFC`–`+0xFE` | Sort order, lighting fraction and item clip bytes |
+
+WaW Online Research identifies `Load_FxTrailDef` at SP `0x001A63B0` and MP `0x0021B7A8`. The `0x1C`-byte trail record contains signed scroll time in milliseconds, repeat distance and split distance, then vertex and index count/pointer pairs at `+0x0C` and `+0x14`. Each `0x14`-byte vertex stores five floats for XY position, XY normal and one texture coordinate. Each index is a big-endian unsigned halfword. The reader rejects missing arrays with nonzero counts, truncated buffers and indices outside the vertex array. Field names follow the [OpenAssetTools T4 FX structures](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h#L3974-L4123).
+
+Select an emitter to inspect **Settings**, **Velocity** and **Appearance**. Velocity has local and world rows per sample. Appearance has base and variation rows. **Trail** appears when the selected emitter has a trail definition. These tables read the same stored values as the sprite preview and are read-only. The preview still approximates trails as sprites.
 
 Packed model and material references can target a scalar visual slot or an array entry in block 4. The reader tracks those slots while walking effects.
 

@@ -1,7 +1,62 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using static FastFileLib.WaWGraphicsWorld;
+
 namespace FastFileLib;
 
 public sealed record WaWEffect(int LoopingCount, int OneShotCount, int EmissionCount,
-    IReadOnlyList<WaWEffectElement> Elements);
+    IReadOnlyList<WaWEffectElement> Elements)
+{
+    public uint Flags { get; init; }
+    public uint TotalSize { get; init; }
+    public int LoopingLife { get; init; }
+    public byte Priority { get; init; }
+}
+
+public readonly record struct WaWEffectRange(float Base, float Amplitude);
+public readonly record struct WaWEffectAxes(WaWEffectRange X, WaWEffectRange Y, WaWEffectRange Z);
+public readonly record struct WaWEffectAtlas(byte Behavior, byte Index, byte Fps, byte LoopCount,
+    byte ColumnBits, byte RowBits, ushort EntryCount);
+
+public readonly record struct WaWEffectVelocity(Vector3 Velocity, Vector3 VelocityVariation,
+    Vector3 Displacement, Vector3 DisplacementVariation)
+{
+    internal static WaWEffectVelocity Read(ReadOnlySpan<byte> data) =>
+        new(ReadVector(data), ReadVector(data[12..]), ReadVector(data[24..]), ReadVector(data[36..]));
+}
+
+public readonly record struct WaWEffectAppearance(uint Rgba, float RotationDelta, float RotationTotal,
+    Vector2 Size, float Scale)
+{
+    public Vector4 Color => new Vector4(Rgba >> 24, (Rgba >> 16) & 255, (Rgba >> 8) & 255, Rgba & 255) / 255f;
+    internal static WaWEffectAppearance Read(ReadOnlySpan<byte> data) => new(BinaryPrimitives.ReadUInt32BigEndian(data),
+        BinaryPrimitives.ReadSingleBigEndian(data[4..]), BinaryPrimitives.ReadSingleBigEndian(data[8..]),
+        new(BinaryPrimitives.ReadSingleBigEndian(data[12..]), BinaryPrimitives.ReadSingleBigEndian(data[16..])),
+        BinaryPrimitives.ReadSingleBigEndian(data[20..]));
+}
+
+public readonly record struct WaWTrailVertex(Vector2 Position, Vector2 Normal, float TexCoord);
+public sealed record WaWEffectTrail(int Offset, int ScrollMilliseconds, int RepeatDistance, int SplitDistance,
+    int VertexOffset, int VertexCount, int IndexOffset, int IndexCount)
+{
+    internal const int VertexStride = 0x14;
+    public WaWTrailVertex ReadVertex(ReadOnlySpan<byte> zone, int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, VertexCount);
+        var data = zone.Slice(VertexOffset + index * VertexStride, VertexStride);
+        return new(new(BinaryPrimitives.ReadSingleBigEndian(data), BinaryPrimitives.ReadSingleBigEndian(data[4..])),
+            new(BinaryPrimitives.ReadSingleBigEndian(data[8..]), BinaryPrimitives.ReadSingleBigEndian(data[12..])),
+            BinaryPrimitives.ReadSingleBigEndian(data[16..]));
+    }
+
+    public ushort ReadIndex(ReadOnlySpan<byte> zone, int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, IndexCount);
+        return BinaryPrimitives.ReadUInt16BigEndian(zone[(IndexOffset + index * 2)..]);
+    }
+}
 
 public enum WaWEffectElementGroup { Looping, OneShot, Emission }
 
@@ -18,6 +73,48 @@ public sealed record WaWEffectElement(int Index, int Offset, WaWEffectElementGro
     public int AppearanceOffset { get; init; } = -1;
     public int SpawnCount { get; init; }
     public int SpawnVariation { get; init; }
+    public WaWEffectRange SpawnRange { get; init; }
+    public WaWEffectRange FadeIn { get; init; }
+    public WaWEffectRange FadeOut { get; init; }
+    public float CullRadius { get; init; }
+    public WaWEffectAxes Origin { get; init; }
+    public WaWEffectRange OffsetRadius { get; init; }
+    public WaWEffectRange OffsetHeight { get; init; }
+    public WaWEffectAxes Angles { get; init; }
+    public WaWEffectAxes AngularVelocity { get; init; }
+    public WaWEffectRange InitialRotation { get; init; }
+    public WaWEffectRange Gravity { get; init; }
+    public WaWEffectRange Reflection { get; init; }
+    public WaWEffectAtlas Atlas { get; init; }
+    public float WindInfluence { get; init; }
+    public Vector3 CollisionMin { get; init; }
+    public Vector3 CollisionMax { get; init; }
+    public WaWEffectRange EmissionDistance { get; init; }
+    public WaWEffectRange EmissionVariance { get; init; }
+    public WaWEffectTrail? Trail { get; init; }
+    public byte SortOrder { get; init; }
+    public byte LightingFraction { get; init; }
+    public byte UseItemClip { get; init; }
+
+    internal const int VelocityStride = 0x60, AppearanceStride = 0x30;
+    public int VelocityCount { get; init; }
+    public int AppearanceCount { get; init; }
+
+    public (WaWEffectVelocity Local, WaWEffectVelocity World) ReadVelocity(ReadOnlySpan<byte> zone, int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, VelocityCount);
+        var data = zone.Slice(VelocityOffset + index * VelocityStride, VelocityStride);
+        return (WaWEffectVelocity.Read(data), WaWEffectVelocity.Read(data[0x30..]));
+    }
+
+    public (WaWEffectAppearance Base, WaWEffectAppearance Variation) ReadAppearance(ReadOnlySpan<byte> zone, int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, AppearanceCount);
+        var data = zone.Slice(AppearanceOffset + index * AppearanceStride, AppearanceStride);
+        return (WaWEffectAppearance.Read(data), WaWEffectAppearance.Read(data[0x18..]));
+    }
 }
 
 public enum WaWEffectReferenceKind { Material, Model, SoundAlias, Effect }

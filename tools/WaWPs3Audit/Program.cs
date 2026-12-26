@@ -308,7 +308,33 @@ void Audit(string path, byte[] zone)
                     Probe(image.IsCubemap ? "Cubemap face mip" : "Image mip", image.DecodeMip(zone, level, face) != null);
         if (a.CollisionMap is { } map) Probe("Collision geometry", map.TryReadGeometry(zone, out _, out _, out _));
         if (a.GraphicsWorld is { } world) Probe("World mesh", world.ReadMesh(zone) != null);
-        if (a.Effect is { } fx) Probe("FX element count", fx.Elements.Count == fx.LoopingCount + fx.OneShotCount + fx.EmissionCount);
+        if (a.Effect is { } fx)
+        {
+            Probe("FX element count", fx.Elements.Count == fx.LoopingCount + fx.OneShotCount + fx.EmissionCount);
+            foreach (var e in fx.Elements)
+            {
+                for (int i = 0; i < e.VelocityCount; i++)
+                {
+                    var velocity = e.ReadVelocity(zone, i);
+                    Probe("FX velocity samples", FiniteVelocity(velocity.Local) && FiniteVelocity(velocity.World));
+                }
+                for (int i = 0; i < e.AppearanceCount; i++)
+                {
+                    var (first, second) = e.ReadAppearance(zone, i);
+                    Probe("FX appearance samples", FiniteAppearance(first) && FiniteAppearance(second));
+                }
+                if (e.Trail is not { } trail) continue;
+                Probe("FX trail type", e.Type == 4);
+                for (int i = 0; i < trail.VertexCount; i++)
+                {
+                    var v = trail.ReadVertex(zone, i);
+                    Probe("FX trail vertex", float.IsFinite(v.Position.LengthSquared()) &&
+                        float.IsFinite(v.Normal.LengthSquared()) && float.IsFinite(v.TexCoord));
+                }
+                for (int i = 0; i < trail.IndexCount; i++)
+                    Probe("FX trail index", trail.ReadIndex(zone, i) < trail.VertexCount);
+            }
+        }
         if (a.MenuList is { } menus) Probe("Menu slot count", menus.Slots.Count == menus.DeclaredCount);
         if (a.Font is { } font) Probe("Glyph count", font.Glyphs.Count == font.GlyphCount);
         if (refs.TechSets.TryGetValue(entry.Index, out var set)) Probe("TechSet slot count", set.Techniques.Count == 51);
@@ -336,6 +362,13 @@ void Audit(string path, byte[] zone)
         fileProbes[label] = (ok + (passed ? 1 : 0), total + 1);
     }
 }
+
+static bool FiniteVelocity(WaWEffectVelocity sample) =>
+    float.IsFinite(sample.Velocity.LengthSquared()) && float.IsFinite(sample.VelocityVariation.LengthSquared()) &&
+    float.IsFinite(sample.Displacement.LengthSquared()) && float.IsFinite(sample.DisplacementVariation.LengthSquared());
+
+static bool FiniteAppearance(WaWEffectAppearance sample) => float.IsFinite(sample.RotationDelta) &&
+    float.IsFinite(sample.RotationTotal) && float.IsFinite(sample.Size.LengthSquared()) && float.IsFinite(sample.Scale);
 
 static bool TableComplete(WaWStringTable table) =>
     table.Cells.Count == (long)table.RowCount * table.ColumnCount && !table.Cells.Any(cell => cell.IsUnresolved);

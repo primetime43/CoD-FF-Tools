@@ -486,27 +486,27 @@ internal ref partial struct WaWPs3AssetReader
         uint oneShot = Word(header + 0x14);
         uint emission = Word(header + 0x18);
         ulong count = (ulong)looping + oneShot + emission;
-        if (Word(header + 0x20) == 0)
-        {
-            if (collect)
-                _models!.Effect = new WaWEffect(0, 0, 0, []);
-            return true;
-        }
+        bool hasElements = Word(header + 0x20) != 0;
+        if (!hasElements && count != 0 && !_xboxEffects)
+            return InvalidEffect(header + 0x20, $"FX declares {count} elements without an element array.");
         int blockStart = (_block + 3) & ~3;
-        if (count > uint.MaxValue || !Array((uint)count, FxElementSize, out int elements, out int end))
+        int elements = _file, end = _file;
+        if (count > uint.MaxValue || hasElements && !Array((uint)count, FxElementSize, out elements, out end))
             return false;
         List<WaWEffectElement>? records = collect ? new((int)count) : null;
         for (int element = elements; element < end; element += FxElementSize)
         {
             List<WaWEffectReference>? references = collect ? [] : null;
             int velocity = -1, appearance = -1;
-            if (Word(element + 0xB8) != 0 && !Array((uint)_zone[element + 0xB6] + 1, 0x60, out velocity, out _) ||
-                Word(element + 0xBC) != 0 && !Array((uint)_zone[element + 0xB7] + 1, 0x30, out appearance, out _) ||
+            int velocityCount = _zone[element + 0xB6] + 1, appearanceCount = _zone[element + 0xB7] + 1;
+            WaWEffectTrail? trail = null;
+            if (Word(element + 0xB8) != 0 && !Array((uint)velocityCount, WaWEffectElement.VelocityStride, out velocity, out _) ||
+                Word(element + 0xBC) != 0 && !Array((uint)appearanceCount, WaWEffectElement.AppearanceStride, out appearance, out _) ||
                 !EffectVisuals(element, blockStart + element - elements, references) ||
-                !EffectString(element + 0xDC, WaWEffectReferenceKind.Effect, "Child at +0xDC", references) ||
-                !EffectString(element + 0xE0, WaWEffectReferenceKind.Effect, "Child at +0xE0", references) ||
-                !EffectString(element + 0xE4, WaWEffectReferenceKind.Effect, "Child at +0xE4", references) ||
-                (Word(element + 0xF8) != 0 && !EffectTrail()))
+                !EffectString(element + 0xDC, WaWEffectReferenceKind.Effect, "On impact", references) ||
+                !EffectString(element + 0xE0, WaWEffectReferenceKind.Effect, "On death", references) ||
+                !EffectString(element + 0xE4, WaWEffectReferenceKind.Effect, "Emitted effect", references) ||
+                (Word(element + 0xF8) != 0 && !EffectTrail(collect, out trail)))
                 return false;
 
             if (records != null)
@@ -522,13 +522,33 @@ internal ref partial struct WaWPs3AssetReader
                 {
                     VelocityOffset = velocity,
                     AppearanceOffset = appearance,
+                    VelocityCount = velocity < 0 ? 0 : velocityCount,
+                    AppearanceCount = appearance < 0 ? 0 : appearanceCount,
+                    SpawnRange = FxRange(element + 0x0C), FadeIn = FxRange(element + 0x14), FadeOut = FxRange(element + 0x1C),
+                    CullRadius = Single(element + 0x24), Origin = FxAxes(element + 0x38),
+                    OffsetRadius = FxRange(element + 0x50), OffsetHeight = FxRange(element + 0x58),
+                    Angles = FxAxes(element + 0x60), AngularVelocity = FxAxes(element + 0x78),
+                    InitialRotation = FxRange(element + 0x90), Gravity = FxRange(element + 0x98),
+                    Reflection = FxRange(element + 0xA0),
+                    Atlas = new(_zone[element + 0xA8], _zone[element + 0xA9], _zone[element + 0xAA], _zone[element + 0xAB],
+                        _zone[element + 0xAC], _zone[element + 0xAD], HalfWord(element + 0xAE)),
+                    WindInfluence = Single(element + 0xB0),
+                    CollisionMin = WaWGraphicsWorld.ReadVector(_zone[(element + 0xC4)..]),
+                    CollisionMax = WaWGraphicsWorld.ReadVector(_zone[(element + 0xD0)..]),
+                    EmissionDistance = FxRange(element + 0xE8), EmissionVariance = FxRange(element + 0xF0),
+                    Trail = trail, SortOrder = _zone[element + 0xFC], LightingFraction = _zone[element + 0xFD],
+                    UseItemClip = _zone[element + 0xFE],
                     SpawnCount = group == WaWEffectElementGroup.OneShot ? (int)Word(element + 4) : 0,
                     SpawnVariation = group == WaWEffectElementGroup.OneShot ? (int)Word(element + 8) : 0
                 });
             }
         }
         if (records != null)
-            _models!.Effect = new WaWEffect((int)looping, (int)oneShot, (int)emission, records.AsReadOnly());
+            _models!.Effect = new WaWEffect((int)looping, (int)oneShot, (int)emission, records.AsReadOnly())
+            {
+                Flags = Word(header + 4), TotalSize = Word(header + 8),
+                LoopingLife = (int)Word(header + 12), Priority = _zone[header + 0x1C]
+            };
         return true;
     }
 
@@ -677,12 +697,44 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool EffectTrail()
+    private WaWEffectRange FxRange(int offset) => new(Single(offset), Single(offset + 4));
+    private WaWEffectAxes FxAxes(int offset) => new(FxRange(offset), FxRange(offset + 8), FxRange(offset + 16));
+
+    private bool EffectTrail(bool collect, out WaWEffectTrail? result)
     {
+        result = null;
         if (!Align(4) || !TakeBlock(0x1C, out int trail))
             return false;
-        return (Word(trail + 0x10) == 0 || Array(Word(trail + 0x0C), 0x14, out _, out _)) &&
-            (Word(trail + 0x18) == 0 || Array(Word(trail + 0x14), 2, out _, out _));
+        uint vertices = Word(trail + 0x0C), indices = Word(trail + 0x14);
+        int vertexOffset = -1, indexOffset = -1;
+        if (!_xboxEffects && vertices != 0 && Word(trail + 0x10) == 0)
+            return InvalidEffect(trail + 0x10, $"FX trail declares {vertices} vertices without a vertex array.");
+        if (!_xboxEffects && indices != 0 && Word(trail + 0x18) == 0)
+            return InvalidEffect(trail + 0x18, $"FX trail declares {indices} indices without an index array.");
+        if (Word(trail + 0x10) != 0 && !Array(vertices, WaWEffectTrail.VertexStride, out vertexOffset, out _) ||
+            Word(trail + 0x18) != 0 && !Array(indices, 2, out indexOffset, out _))
+            return false;
+        if (!_xboxEffects)
+        {
+            for (int i = 0; i < indices; i++)
+            {
+                int field = indexOffset + 2 * i;
+                ushort vertex = HalfWord(field);
+                if (vertex >= vertices)
+                    return InvalidEffect(field, $"FX trail index {i} selects vertex {vertex} with only {vertices} vertices.");
+            }
+        }
+        if (collect)
+            result = new(trail, (int)Word(trail), (int)Word(trail + 4), (int)Word(trail + 8),
+                vertexOffset, (int)vertices, indexOffset, (int)indices);
+        return true;
+    }
+
+    private bool InvalidEffect(int offset, string message)
+    {
+        if (_models != null)
+            _models.ReadFailure = new(offset, message);
+        return false;
     }
 
     private bool SoundPointer(int field)

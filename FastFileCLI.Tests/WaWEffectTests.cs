@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using FastFileLib;
 using Xunit;
 
@@ -65,6 +66,112 @@ public class WaWEffectTests
         Assert.Empty(clip.Sample(110));
         Assert.Equal(particle, Assert.Single(clip.Sample(60)));
         Assert.Empty(new WaWEffectPlayback(zone, [elements[0] with { Group = WaWEffectElementGroup.Emission }]).Sample(60));
+    }
+
+    [Fact]
+    public void ReadsEffectSettingsAndSamplePairsInStreamOrder()
+    {
+        var zone = SpriteZone();
+        const int p = 0x64, velocity = p + 0x100, appearance = velocity + 0xC0;
+        WriteWord(zone, 0x40, 0x100);
+        WriteWord(zone, 0x44, 700);
+        zone[0x58] = 3;
+        void Float(int offset, float value) => BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(offset), value);
+        Float(p + 0x14, 2);
+        Float(p + 0x18, 5);
+        Float(p + 0x48, 7);
+        Float(p + 0x84, -1.5f);
+        Float(p + 0xB0, .25f);
+        Float(p + 0xD8, 12);
+        Float(p + 0xF4, .125f);
+        WriteWord(zone, p + 0xA8, 0x00011402);
+        WriteWord(zone, p + 0xAC, 0x02010008);
+        WriteWord(zone, p + 0xFC, 0x01800100);
+        Float(velocity + 0x30 + 4, 4);
+        Float(velocity + 0x30 + 36, 3);
+        Float(appearance + 24 + 20, .5f);
+
+        var effect = Read(zone).Effect!;
+        Assert.Equal(0x100u, effect.Flags);
+        Assert.Equal(700u, effect.TotalSize);
+        Assert.Equal(3, effect.Priority);
+        var emitter = Assert.Single(effect.Elements);
+        Assert.Equal(new WaWEffectRange(2, 5), emitter.FadeIn);
+        Assert.Equal(7, emitter.Origin.Z.Base);
+        Assert.Equal(-1.5f, emitter.AngularVelocity.Y.Amplitude);
+        Assert.Equal(new WaWEffectAtlas(0, 1, 20, 2, 2, 1, 8), emitter.Atlas);
+        Assert.Equal(.25f, emitter.WindInfluence);
+        Assert.Equal(12, emitter.CollisionMax.Z);
+        Assert.Equal(.125f, emitter.EmissionVariance.Amplitude);
+        Assert.Equal(128, emitter.LightingFraction);
+        Assert.Equal(2, emitter.VelocityCount);
+        Assert.Equal(2, emitter.AppearanceCount);
+        Assert.Equal(4, emitter.ReadVelocity(zone, 0).World.Velocity.Y);
+        Assert.Equal(3, emitter.ReadVelocity(zone, 0).World.DisplacementVariation.X);
+        Assert.Equal(.1f, emitter.ReadVelocity(zone, 1).Local.Displacement.X);
+        Assert.Equal(.5f, emitter.ReadAppearance(zone, 0).Variation.Scale);
+        Assert.Equal(0x0000FFFFu, emitter.ReadAppearance(zone, 1).Base.Rgba);
+        Assert.Throws<ArgumentOutOfRangeException>(() => emitter.ReadVelocity(zone, 2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => emitter.ReadAppearance(zone, -1));
+        var particle = Assert.Single(new WaWEffectPlayback(zone, effect.Elements).Sample(60));
+        Assert.Equal(7, particle.Position.Z);
+        Assert.Equal(2, particle.Frame);
+    }
+
+    private static byte[] TrailZone()
+    {
+        var sprite = SpriteZone();
+        int trail = sprite.Length;
+        byte[] zone = [.. sprite, .. new byte[0x1C + 2 * 0x14 + 4]];
+        WriteWord(zone, 0, (uint)zone.Length - 0x24);
+        WriteWord(zone, 0x18, 556 + 72);
+        zone[0x64 + 0xB4] = 4;
+        WriteWord(zone, 0x64 + 0xF8, uint.MaxValue);
+        WriteWord(zone, trail, unchecked((uint)-10000));
+        WriteWord(zone, trail + 4, 256);
+        WriteWord(zone, trail + 8, 512);
+        WriteWord(zone, trail + 12, 2);
+        WriteWord(zone, trail + 16, uint.MaxValue);
+        WriteWord(zone, trail + 20, 2);
+        WriteWord(zone, trail + 24, uint.MaxValue);
+        int second = trail + 0x1C + 0x14;
+        BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(second), -1);
+        BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(second + 12), 1);
+        BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(second + 16), .5f);
+        zone[^1] = 1;
+        return zone;
+    }
+
+    [Fact]
+    public void TrailPreservesSignedScrollAndIndexedCrossSection()
+    {
+        var zone = TrailZone();
+        var asset = Read(zone);
+        Assert.Equal(zone.Length, asset.EndOffset);
+        var trail = Assert.IsType<WaWEffectTrail>(Assert.Single(asset.Effect!.Elements).Trail);
+        Assert.Equal(-10000, trail.ScrollMilliseconds);
+        Assert.Equal(256, trail.RepeatDistance);
+        Assert.Equal(512, trail.SplitDistance);
+        Assert.Equal(2, trail.VertexCount);
+        Assert.Equal(2, trail.IndexCount);
+        Assert.Equal(1, trail.ReadIndex(zone, 1));
+        Assert.Equal(new WaWTrailVertex(-Vector2.UnitX, Vector2.UnitY, .5f), trail.ReadVertex(zone, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => trail.ReadIndex(zone, 2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => trail.ReadVertex(zone, -1));
+    }
+
+    [Fact]
+    public void InvalidTrailDataStopsTheStructuralRead()
+    {
+        var zone = TrailZone();
+        int trail = zone.Length - 72;
+        Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
+        zone[^1] = 2;
+        Assert.Contains(WaWPs3Validator.VerifyStructure(zone).Issues, i => i.Message.Contains("FX trail index 1"));
+        WriteWord(zone, trail + 16, 0);
+        Assert.Contains(WaWPs3Validator.VerifyStructure(zone).Issues, i => i.Message.Contains("without a vertex array"));
+        WriteWord(zone, 0x5C, 0);
+        Assert.Contains(WaWPs3Validator.VerifyStructure(zone).Issues, i => i.Message.Contains("without an element array"));
     }
 
     [Fact]
