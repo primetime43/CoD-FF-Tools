@@ -16,6 +16,9 @@ internal sealed class WaWEffectPreview : UserControl
     private readonly TrackBar _time = new() { Dock = DockStyle.Bottom, TickStyle = TickStyle.None, AutoSize = false, Height = 25 };
     private readonly Button _play = new() { AutoSize = true, Text = "Pause" };
     private readonly CheckBox _slow = new() { AutoSize = true, Text = "¼ speed", Anchor = AnchorStyles.Left };
+    private readonly Label _path = new() { Text = "Straight path (units/s)", AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly NumericUpDown _speed = new() { Minimum = 1, Maximum = 4096, Value = 512, Increment = 128,
+        Width = 65, Anchor = AnchorStyles.Left, AccessibleName = "Straight path speed in units per second" };
     private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 33 };
     private readonly Stopwatch _clock = new();
@@ -23,8 +26,9 @@ internal sealed class WaWEffectPreview : UserControl
     private WaWEffectPlayback? _clip;
     private byte[] _zone = [];
     private WaWEffectMaterials? _materials;
-    private float _extent, _zoom = 1;
-    private Vector2 _center;
+    private WaWTrailRenderer? _trails;
+    private float _zoom = 1;
+    private Vector2 _center, _extent;
     private int _start;
     private string _empty = "";
 
@@ -34,7 +38,8 @@ internal sealed class WaWEffectPreview : UserControl
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
         var restart = new Button { Text = "Restart", AutoSize = true };
         var fit = new Button { Text = "Fit", AutoSize = true };
-        bar.Controls.AddRange([_play, restart, fit, _slow, _status]);
+        bar.Controls.AddRange([_play, restart, fit, _slow, _path, _speed, _status]);
+        _speed.ValueChanged += (_, _) => Fit();
         Controls.AddRange([_canvas, _time, bar]);
         _canvas.Paint += Draw;
         _canvas.MouseWheel += (_, e) =>
@@ -59,7 +64,7 @@ internal sealed class WaWEffectPreview : UserControl
     {
         _start = _time.Value;
         _clock.Restart();
-        _timer.Enabled = running && _clip?.SpriteEmitters > 0;
+        _timer.Enabled = running && _clip?.HasPreview == true;
         _play.Text = _timer.Enabled ? "Pause" : "Play";
     }
 
@@ -68,27 +73,49 @@ internal sealed class WaWEffectPreview : UserControl
         if (!ReferenceEquals(_zone, zone)) ClearTextures();
         _zone = zone;
         _materials = materials;
-        _empty = empty ?? "No standalone sprite data in this selection. See the emitter list and references.";
+        _empty = empty ?? "No previewable sprites or trails in this selection. See the emitter list and references.";
         _clip = new WaWEffectPlayback(zone, elements.Select(materials.Resolve));
+        _trails?.Dispose();
+        _trails = _clip.TrailEmitters > 0 ? new WaWTrailRenderer() : null;
+        _path.Visible = _speed.Visible = _trails != null;
         _time.Maximum = Math.Max(350, _clip.Duration + 150) - 1;
         _time.Value = 0;
-        _time.Enabled = _play.Enabled = _slow.Enabled = _clip.SpriteEmitters > 0;
+        _time.Enabled = _play.Enabled = _slow.Enabled = _clip.HasPreview;
+        Fit();
+        Play(true);
+    }
+
+    private void Fit()
+    {
+        if (_clip == null) return;
         _zoom = 1;
         var min = Vector2.Zero;
         var max = Vector2.Zero;
         for (int i = 0; i < 24; i++)
         {
-            foreach (var particle in _clip.Sample(_clip.Duration * i / 24))
+            int time = (_clip.Duration - 1) * i / 23;
+            foreach (var particle in _clip.Sample(time))
             {
-                var point = Project(particle.Position);
-                min = Vector2.Min(min, point - particle.Radius);
-                max = Vector2.Max(max, point + particle.Radius);
+                Include(particle.Position, particle.Radius);
+            }
+            foreach (var quad in _clip.SampleTrails(time, (int)_speed.Value))
+            {
+                Include(quad.A.Position);
+                Include(quad.B.Position);
+                Include(quad.C.Position);
+                Include(quad.D.Position);
             }
         }
         _center = (min + max) / 2;
-        _extent = Math.Max(0.1f, Math.Max(max.X - min.X, max.Y - min.Y));
+        _extent = Vector2.Max(new Vector2(0.1f), max - min);
         UpdateFrame();
-        Play(true);
+
+        void Include(Vector3 position, Vector2 radius = default)
+        {
+            var point = Project(position);
+            min = Vector2.Min(min, point - radius);
+            max = Vector2.Max(max, point + radius);
+        }
     }
 
     private static Vector2 Project(Vector3 point) => new(point.X * 0.8f - point.Y * 0.6f,
@@ -98,32 +125,35 @@ internal sealed class WaWEffectPreview : UserControl
     {
         if (_clip == null) return;
         string warning = _clip.Limited ? "  •  Preview capped" : "";
-        _status.Text = _clip.SpriteEmitters == 0 ? "" :
-            $"{Math.Min(_time.Value, _clip.Duration):N0} / {_clip.Duration:N0} ms  •  {_clip.SpriteEmitters} sprite emitters  •  Wheel to zoom{warning}";
+        string trails = _clip.TrailEmitters > 0 ? $"  •  Trails {_clip.TrailEmitters}" : "";
+        _status.Text = !_clip.HasPreview ? "" :
+            $"{Math.Min(_time.Value, _clip.Duration):N0} / {_clip.Duration:N0} ms  •  Sprite emitters {_clip.SpriteEmitters}{trails}  •  Wheel to zoom{warning}";
         _canvas.Invalidate();
     }
 
     private void Draw(object? sender, PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Color.FromArgb(29, 33, 40));
+        var background = Color.FromArgb(29, 33, 40);
+        g.Clear(background);
         var bounds = _canvas.ClientRectangle;
         if (_clip == null || bounds.Width < 1 || bounds.Height < 1) return;
-        if (_clip.SpriteEmitters == 0)
+        if (!_clip.HasPreview)
         {
             TextRenderer.DrawText(g, _empty, Font, bounds, Color.Gainsboro,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
             return;
         }
-        float scale = 0.86f * Math.Min(bounds.Width, bounds.Height) / _extent * _zoom;
+        float scale = 0.86f * Math.Min(bounds.Width / _extent.X, bounds.Height / _extent.Y) * _zoom;
         var origin = new Vector2(bounds.Width / 2f, bounds.Height / 2f) - _center * scale;
+        bool missing = _trails?.Draw(g, bounds.Size, background, _clip.SampleTrails(_time.Value, (int)_speed.Value),
+            point => origin + Project(point) * scale, Decode) == true;
         using var axis = new Pen(Color.FromArgb(60, 70, 85));
         g.DrawLine(axis, origin.X - 6, origin.Y, origin.X + 6, origin.Y);
         g.DrawLine(axis, origin.X, origin.Y - 6, origin.X, origin.Y + 6);
         using var attributes = new ImageAttributes();
         var tint = new ColorMatrix();
         int count = 0;
-        bool missing = false;
         foreach (var particle in _clip.Sample(_time.Value))
         {
             var point = origin + Project(particle.Position) * scale;
@@ -153,15 +183,18 @@ internal sealed class WaWEffectPreview : UserControl
             }
             g.ResetTransform();
         }
-        string caption = "Sprite preview" + (missing ? "  •  Outlines indicate unavailable textures" : "") +
+        string caption = (_trails == null ? "Sprite preview" : "Simulated straight path") +
+            (missing ? "  •  Outlines indicate unavailable textures" : "") +
             (count > 384 ? "  •  Draw limit reached" : "");
         TextRenderer.DrawText(g, caption, Font, new Point(9, 8), Color.LightSteelBlue);
     }
 
+    private WaWModelTexture? Decode(WaWModelImage image) => _materials?.Texture(image) ?? image.DecodeBaseMip(_zone);
+
     private Bitmap? Texture(WaWModelImage image, bool additive)
     {
         if (!_textures.TryGetValue((image, additive), out var bitmap))
-            _textures[(image, additive)] = bitmap = (_materials?.Texture(image) ?? image.DecodeBaseMip(_zone)) is { } decoded
+            _textures[(image, additive)] = bitmap = Decode(image) is { } decoded
                 ? WaWTextureBitmap.Create(decoded, additive) : null;
         return bitmap;
     }
@@ -174,7 +207,7 @@ internal sealed class WaWEffectPreview : UserControl
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _timer.Dispose(); ClearTextures(); }
+        if (disposing) { _timer.Dispose(); _trails?.Dispose(); ClearTextures(); }
         base.Dispose(disposing);
     }
 }

@@ -161,6 +161,89 @@ public class WaWEffectTests
     }
 
     [Fact]
+    public void TrailSweepsIndexedProfileWithSignedScrollAndInterpolatedCurves()
+    {
+        var zone = TrailZone();
+        var element = Assert.Single(Read(zone).Effect!.Elements);
+        var clip = new WaWEffectPlayback(zone, [element]);
+        Assert.True(clip.HasPreview);
+        Assert.Equal(1, clip.TrailEmitters);
+        Assert.Equal(0, clip.SpriteEmitters);
+        Assert.Empty(clip.Sample(60));
+        Assert.Empty(clip.SampleTrails(10));
+        Assert.Empty(clip.SampleTrails(110));
+
+        var quad = Assert.Single(clip.SampleTrails(60, 1000));
+        Assert.Equal(Vector3.Zero, quad.A.Position);
+        Assert.Equal(new Vector3(0, -2, 0), quad.B.Position);
+        // 50 units of travel, plus 5 units of integrated displacement.
+        Assert.Equal(new Vector3(-45, -4, 0), quad.C.Position);
+        Assert.Equal(new Vector4(.5f, 0, .5f, 1), quad.C.Color);
+        Assert.Equal(50f / 256 - .005f, quad.A.UV.X, 5);
+        Assert.Equal(new Vector2(-.005f, .5f), quad.C.UV);
+        Assert.Null(quad.Image);
+        Assert.Equal(-20, Assert.Single(clip.SampleTrails(60, 500)).C.Position.X);
+        Assert.Equal(quad, Assert.Single(clip.SampleTrails(60, 1000)));
+    }
+
+    [Fact]
+    public void TrailUsesDistanceSplitsAndLeavesCapacityForSprites()
+    {
+        var zone = TrailZone();
+        var element = Assert.Single(Read(zone).Effect!.Elements);
+        var looping = element with
+        {
+            Group = WaWEffectElementGroup.Looping, LoopInterval = 1, RepeatCount = int.MaxValue,
+            Trail = element.Trail! with { SplitDistance = 20, ScrollMilliseconds = 0 }
+        };
+        var sprite = element with { Type = 0, Trail = null };
+        var clip = new WaWEffectPlayback(zone, [looping, sprite]);
+        Assert.Single(clip.Sample(60));
+        var quads = clip.SampleTrails(60, 1000).ToArray();
+        Assert.Equal(3, quads.Length);
+        Assert.Equal(40f / 256, quads[0].D.UV.X);
+        Assert.Equal(quads[0].D, quads[1].A);
+        Assert.Equal(quads[1].C, quads[2].B);
+        Assert.Equal(0, quads[2].D.UV.X);
+        Assert.Equal(5, clip.SampleTrails(210, 1000).Count());
+        Assert.Equal(quads, clip.SampleTrails(60, 1000));
+
+        var finite = new WaWEffectPlayback(zone, [looping with { RepeatCount = 41 }]);
+        Assert.Equal(150, finite.Duration);
+        Assert.Equal(-9, finite.SampleTrails(60, 1000).First().A.Position.X);
+        Assert.Empty(finite.SampleTrails(150));
+    }
+
+    [Fact]
+    public void TrailRespectsIndexOrderAndDrawsMatchingBackFacesOnce()
+    {
+        var zone = TrailZone();
+        var element = Assert.Single(Read(zone).Effect!.Elements);
+        byte[] bothSides = [.. zone[..^4], 0, 1, 0, 0, 0, 0, 0, 1];
+        var profile = element.Trail! with { IndexCount = 4 };
+        var clip = new WaWEffectPlayback(bothSides, [element with { Trail = profile }]);
+        var quad = Assert.Single(clip.SampleTrails(60));
+        Assert.Equal(-2, quad.A.Position.Y);
+        Assert.Equal(0, quad.B.Position.Y);
+        Assert.Equal(.5f, quad.A.UV.Y);
+    }
+
+    [Fact]
+    public void TrailBoundsWorkAndSkipsUnusableProfiles()
+    {
+        var zone = TrailZone();
+        var element = Assert.Single(Read(zone).Effect!.Elements);
+        var dense = element with { Trail = element.Trail! with { SplitDistance = 1 }, Lifetime = new(5000, 0) };
+        var clip = new WaWEffectPlayback(zone, [dense]);
+        Assert.Equal(WaWEffectPlayback.MaxTrailQuads, clip.SampleTrails(4500, 1000).Count());
+        Assert.Throws<ArgumentOutOfRangeException>(() => clip.SampleTrails(60, 0).ToArray());
+        foreach (var trail in new[] { null, dense.Trail with { SplitDistance = 0 },
+            dense.Trail with { RepeatDistance = 0 }, dense.Trail with { IndexCount = 1 } })
+            Assert.False(new WaWEffectPlayback(zone, [element with { Trail = trail }]).HasPreview);
+        Assert.False(new WaWEffectPlayback(zone[..^1], [element]).HasPreview);
+    }
+
+    [Fact]
     public void InvalidTrailDataStopsTheStructuralRead()
     {
         var zone = TrailZone();

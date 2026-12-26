@@ -75,6 +75,8 @@ The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefi
 
 The 44-file PS3 run covered 1,969 top-level FX definitions and 692 named references. The group counts matched for every definition. All 54,710 velocity samples and 87,415 appearance samples passed the finite-value checks. All 44 trail records belonged to type 4. All 496 trail vertices had finite coordinates and all 496 indices were in bounds. The [FX inspector](ZoneFileFormat.md#waw-ps3-effects) was checked on all eight emitters in `maps/zombie/fx_zombie_tesla_electric_bolt` in `nazi_zombie_factory.ff`. Rendering in the game and external reference resolution remain separate checks.
 
+All 44 isolated trail previews produced finite positions, texture coordinates and colors, with nonzero surface area at the midpoint of playback. The WinForms preview rendered both Tesla bolt trails with textures at 512 and 1,024 units per second. These checks use simulated straight travel. They do not verify the in-game trajectory.
+
 ### XAnim follow-up
 
 The [decoder](../FastFileLib/WaWXAnimDecoder.cs) returned poses for all 3,507 animations in the 44-file follow-up. All ten motion-only clips yielded a resolved event within the clip and finite samples at all 158 integer frame positions including endpoints. The seven climb clips ended about 16 units forward and 21, 27, 33, 39, 45, 51 or 57 units higher. The three over clips ended 31 units forward and 18 units lower. These observations are checks on the data, never inputs to decoding. The editor played all ten and jumped to their final samples without an XModel.

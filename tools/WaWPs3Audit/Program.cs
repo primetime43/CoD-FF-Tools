@@ -333,6 +333,14 @@ void Audit(string path, byte[] zone)
                 }
                 for (int i = 0; i < trail.IndexCount; i++)
                     Probe("FX trail index", trail.ReadIndex(zone, i) < trail.VertexCount);
+                if (e.Group != WaWEffectElementGroup.Emission)
+                {
+                    var playback = new WaWEffectPlayback(zone, [e]);
+                    var quads = playback.SampleTrails(playback.Duration / 2).ToArray();
+                    Probe("FX trail preview geometry", quads.Length > 0 &&
+                        quads.All(q => FinitePoint(q.A) && FinitePoint(q.B) && FinitePoint(q.C) && FinitePoint(q.D)) &&
+                        quads.Any(q => Vector3.Cross(q.B.Position - q.A.Position, q.D.Position - q.A.Position).LengthSquared() > 0));
+                }
             }
         }
         if (a.MenuList is { } menus) Probe("Menu slot count", menus.Slots.Count == menus.DeclaredCount);
@@ -366,6 +374,9 @@ void Audit(string path, byte[] zone)
 static bool FiniteVelocity(WaWEffectVelocity sample) =>
     float.IsFinite(sample.Velocity.LengthSquared()) && float.IsFinite(sample.VelocityVariation.LengthSquared()) &&
     float.IsFinite(sample.Displacement.LengthSquared()) && float.IsFinite(sample.DisplacementVariation.LengthSquared());
+
+static bool FinitePoint(WaWTrailPoint p) => float.IsFinite(p.Position.LengthSquared()) &&
+    float.IsFinite(p.UV.LengthSquared()) && float.IsFinite(p.Color.LengthSquared());
 
 static bool FiniteAppearance(WaWEffectAppearance sample) => float.IsFinite(sample.RotationDelta) &&
     float.IsFinite(sample.RotationTotal) && float.IsFinite(sample.Size.LengthSquared()) && float.IsFinite(sample.Scale);
