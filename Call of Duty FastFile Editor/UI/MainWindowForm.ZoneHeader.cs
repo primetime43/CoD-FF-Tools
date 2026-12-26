@@ -79,6 +79,25 @@ public partial class MainWindowForm
         grid.Columns["Offset"].DefaultCellStyle.Font = mono;
         grid.Columns["Hex"].DefaultCellStyle.Font = mono;
         grid.Columns["Decimal"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+        grid.CellFormatting += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.CellStyle is not { } style ||
+                grid.Rows[e.RowIndex].Tag is not ZoneHeaderField field) return;
+            if (field.Severity == ZoneFieldSeverity.Section)
+            {
+                style.BackColor = style.SelectionBackColor = SystemInformation.HighContrast
+                    ? SystemColors.Control : ThemeManager.InfoBackground;
+                style.ForeColor = style.SelectionForeColor = SystemInformation.HighContrast
+                    ? SystemColors.ControlText : ThemeManager.IsDark ? ThemeManager.Accent : Color.FromArgb(33, 70, 112);
+            }
+            else if (e.ColumnIndex == grid.Columns["Status"].Index)
+            {
+                style.ForeColor = CheckColor(field.Severity);
+                if (!SystemInformation.HighContrast && field.Severity is ZoneFieldSeverity.Warning or ZoneFieldSeverity.Critical)
+                    style.BackColor = field.Severity == ZoneFieldSeverity.Warning
+                        ? ThemeManager.WarningBackground : ThemeManager.ErrorBackground;
+            }
+        };
         raw.CheckedChanged += (_, _) =>
         {
             grid.Columns["Value"].Visible = !raw.Checked;
@@ -100,10 +119,10 @@ public partial class MainWindowForm
     private static Color CheckColor(ZoneFieldSeverity severity) =>
         SystemInformation.HighContrast ? SystemColors.WindowText : severity switch
         {
-            ZoneFieldSeverity.Critical => Color.FromArgb(165, 34, 34),
-            ZoneFieldSeverity.Warning => Color.FromArgb(139, 83, 0),
-            ZoneFieldSeverity.Good => Color.FromArgb(24, 105, 72),
-            _ => Color.FromArgb(73, 86, 103)
+            ZoneFieldSeverity.Critical => ThemeManager.IsDark ? ThemeManager.Error : Color.FromArgb(165, 34, 34),
+            ZoneFieldSeverity.Warning => ThemeManager.IsDark ? ThemeManager.Warning : Color.FromArgb(139, 83, 0),
+            ZoneFieldSeverity.Good => ThemeManager.IsDark ? ThemeManager.Success : Color.FromArgb(24, 105, 72),
+            _ => ThemeManager.IsDark ? ThemeManager.Muted : Color.FromArgb(73, 86, 103)
         };
 
     private void LoadZoneHeaderValues(ZoneFile zone)
@@ -131,23 +150,12 @@ public partial class MainWindowForm
             row.Tag = field;
             if (field.Severity == ZoneFieldSeverity.Section)
             {
-                var style = row.DefaultCellStyle;
-                style.Font = grid.ColumnHeadersDefaultCellStyle.Font;
-                style.BackColor = style.SelectionBackColor = SystemInformation.HighContrast
-                    ? SystemColors.Control : Color.FromArgb(231, 239, 248);
-                style.ForeColor = style.SelectionForeColor = SystemInformation.HighContrast
-                    ? SystemColors.ControlText : Color.FromArgb(33, 70, 112);
+                row.DefaultCellStyle.Font = grid.ColumnHeadersDefaultCellStyle.Font;
                 continue;
             }
 
-            var status = row.Cells["Status"].Style;
-            status.ForeColor = CheckColor(field.Severity);
             if (field.Severity is ZoneFieldSeverity.Warning or ZoneFieldSeverity.Critical)
-            {
-                status.Font = grid.ColumnHeadersDefaultCellStyle.Font;
-                if (!SystemInformation.HighContrast)
-                    status.BackColor = field.Severity == ZoneFieldSeverity.Warning ? Color.FromArgb(255, 246, 216) : Color.MistyRose;
-            }
+                row.Cells["Status"].Style.Font = grid.ColumnHeadersDefaultCellStyle.Font;
             string tip = $"{field.DisplayName} at zone offset {field.Offset}\n{field.Decimal}  ·  {field.Hex}\n{field.Meaning}\n{field.Status}";
             foreach (DataGridViewCell cell in row.Cells)
                 cell.ToolTipText = tip;

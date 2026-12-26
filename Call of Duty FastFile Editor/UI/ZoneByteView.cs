@@ -1,4 +1,5 @@
 using FastFileLib;
+using Call_of_Duty_FastFile_Editor.UI;
 
 namespace Call_of_Duty_FastFile_Editor;
 
@@ -50,6 +51,11 @@ internal sealed class ZoneByteView : Control
     {
         if (SystemInformation.HighContrast) return SystemColors.Window;
         var color = Palette[index % Palette.Length];
+        if (ThemeManager.IsDark)
+        {
+            int scale = index < 3 ? 5 : 9;
+            return Color.FromArgb(25 + color.R / scale, 31 + color.G / scale, 40 + color.B / scale);
+        }
         // Keep long stretches of data close to paper white so the bytes remain legible.
         int Lighten(int channel) => 255 - (255 - channel) / (index < 3 ? 6 : 13);
         return Color.FromArgb(Lighten(color.R), Lighten(color.G), Lighten(color.B));
@@ -162,22 +168,24 @@ internal sealed class ZoneByteView : Control
         base.OnPaint(e);
         var g = e.Graphics;
         int height = LineHeight;
-        Color ink = SystemColors.WindowText;
+        Color ink = ThemeManager.Text;
         void TextAt(string text, int x, int right, int y, Color color) =>
             TextRenderer.DrawText(g, text, Font, new Rectangle(x, y, right - x, height), color, Flags);
 
-        g.FillRectangle(SystemBrushes.Control, 0, 0, Width, height);
-        TextAt("Offset", 0, X(0, false), 0, SystemColors.ControlText);
-        TextAt("ASCII", X(0, true), X(Columns, true), 0, SystemColors.ControlText);
+        using var header = new SolidBrush(ThemeManager.Surface);
+        using var highlight = new SolidBrush(ThemeManager.Selection);
+        g.FillRectangle(header, 0, 0, Width, height);
+        TextAt("Offset", 0, X(0, false), 0, ink);
+        TextAt("ASCII", X(0, true), X(Columns, true), 0, ink);
         for (int i = 0; i < Columns; i++)
-            TextAt(Hex[i], X(i, false), X(i + 1, false), 0, SystemColors.ControlText);
+            TextAt(Hex[i], X(i, false), X(i + 1, false), 0, ink);
 
         for (int y = height, line = _scroll.Value; y < Height && line <= _scroll.Maximum; y += height, line++)
         {
             int start = line * Columns;
             if (start >= _data.Length) break;
             int count = Math.Min(Columns, _data.Length - start);
-            TextAt(start.ToString("X8"), 0, X(0, false), y, SystemColors.GrayText);
+            TextAt(start.ToString("X8"), 0, X(0, false), y, ThemeManager.Muted);
             for (int index = 0; index < _sections.Count; index++)
             {
                 var section = _sections[index];
@@ -196,7 +204,7 @@ internal sealed class ZoneByteView : Control
                     int first = Math.Max(left, SelectionStart - start);
                     int after = Math.Min(right, SelectionStart + SelectionLength - start);
                     if (first < after)
-                        g.FillRectangle(SystemBrushes.Highlight, X(first, ascii), y, X(after, ascii) - X(first, ascii), height);
+                        g.FillRectangle(highlight, X(first, ascii), y, X(after, ascii) - X(first, ascii), height);
 
                     // Trace the perimeter across wrapped rows, including partial first and last lines.
                     int bottom = y + height - 1;

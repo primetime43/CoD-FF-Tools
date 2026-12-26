@@ -225,18 +225,23 @@ namespace Call_of_Duty_FastFile_Editor
             };
 
             // Reflect the persisted theme in the View > Dark Mode toggle.
-            darkModeToolStripMenuItem.Checked = ThemeManager.IsDark;
+            darkModeToolStripMenuItem.Checked = ThemeManager.Current == AppTheme.Dark;
 
             // Re-color the raw-files tree (extension-based colors) when the theme changes
             // live, so its node colors switch to the readable light/dark variants.
-            ThemeManager.ThemeChanged += () =>
+            ThemeManager.ThemeChanged += RefreshEditorColors;
+            Disposed += (_, _) => ThemeManager.ThemeChanged -= RefreshEditorColors;
+            void RefreshEditorColors()
             {
+                darkModeToolStripMenuItem.Checked = ThemeManager.Current == AppTheme.Dark;
+                if (_zoneHeader != null) _zoneHealth.ForeColor = CheckColor(_zoneHeader.OverallSeverity);
                 if (filesTreeView.Nodes.Count > 0)
                     UIManager.SetRawFileTreeNodeColors(filesTreeView);
-            };
+            }
 
             // Create loading panel
             CreateLoadingPanel();
+            ThemeManager.ApplyTheme(this);
         }
 
         private void darkModeToolStripMenuItem_Click(object sender, EventArgs e)
@@ -4323,7 +4328,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (prop.Key.Equals("classname", StringComparison.OrdinalIgnoreCase))
                 {
                     dataGridView.Rows[rowIndex].Cells["Key"].ReadOnly = true;
-                    dataGridView.Rows[rowIndex].Cells["Key"].Style.BackColor = Color.FromArgb(230, 230, 250);
+                    dataGridView.Rows[rowIndex].Cells["Key"].Style.BackColor = ThemeManager.InfoBackground;
                 }
             }
 
@@ -5139,7 +5144,7 @@ namespace Call_of_Duty_FastFile_Editor
                 string status = current > originalLength ? " (will rebuild zone)" :
                                current < originalLength ? " (will pad with spaces)" : "";
                 charCountLabel.Text = $"Characters: {current} / Original: {originalLength}{status}";
-                charCountLabel.ForeColor = current > originalLength ? Color.OrangeRed : SystemColors.ControlText;
+                charCountLabel.ForeColor = current > originalLength ? ThemeManager.Error : ThemeManager.Text;
             }
 
             textbox.TextChanged += (s, e) => UpdateCharCount();

@@ -293,12 +293,12 @@ internal sealed class WaWWeaponEditorForm : Form
                 string reason = readOnlyReason ?? (targets != null ? "Companion choices show the file the game must load" :
                     bits is -1 or -2 ? "Shared or embedded data is locked. Add a companion for equal-length names" :
                     "No compatible target available at this slot");
-                cell.Style.ForeColor = editable ? SystemColors.HotTrack : SystemColors.GrayText;
+                cell.Style.ForeColor = editable ? ThemeManager.Accent : ThemeManager.Muted;
                 cell.ToolTipText = $"{name}  •  {original}  •  {reason}. Double-click to preview the current link.";
                 row.Cells[OriginalColumn].ToolTipText = $"{name}  •  {raw}";
             }
-            else if (!editable) cell.Style.ForeColor = SystemColors.GrayText;
-            if (_changes.ContainsKey(field.Offset)) cell.Style.BackColor = Color.LightGoldenrodYellow;
+            else if (!editable) cell.Style.ForeColor = ThemeManager.Muted;
+            if (_changes.ContainsKey(field.Offset)) cell.Style.BackColor = ThemeManager.WarningBackground;
             rows.Add(row);
         }
         if (rows.Count > 0) _grid.Rows.AddRange(rows.ToArray());
@@ -332,7 +332,7 @@ internal sealed class WaWWeaponEditorForm : Form
         else unchanged = bits == field.ReadBits(Header);
         if (unchanged) _changes.Remove(field.Offset);
         else _changes[field.Offset] = value;
-        cell.Style.BackColor = _changes.ContainsKey(field.Offset) ? Color.LightGoldenrodYellow : Color.Empty;
+        cell.Style.BackColor = _changes.ContainsKey(field.Offset) ? ThemeManager.WarningBackground : Color.Empty;
         UpdateStatus();
     }
 

@@ -129,8 +129,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             if (!dark)
                 dataGridView.BackgroundColor = SystemColors.Window;
-            if (dataGridView.VirtualMode)
-                dataGridView.AlternatingRowsDefaultCellStyle.BackColor = dark ? Color.Empty : SystemColors.Control;
+            if (!dark && dataGridView.VirtualMode)
+                dataGridView.AlternatingRowsDefaultCellStyle.BackColor = SystemColors.Control;
         }
 
         private void ResizeWaWColumns()

@@ -367,8 +367,8 @@ internal sealed class FastFileComparisonForm : Form
         var line = lines[e.RowIndex];
         if (line.Change != FastFileLineChange.Equal)
             e.CellStyle.BackColor = e.ColumnIndex < 2
-                ? line.OriginalNumber.HasValue ? Color.MistyRose : SystemColors.Control
-                : line.PatchNumber.HasValue ? Color.Honeydew : SystemColors.Control;
+                ? line.OriginalNumber.HasValue ? ThemeManager.ErrorBackground : ThemeManager.Surface
+                : line.PatchNumber.HasValue ? ThemeManager.SuccessBackground : ThemeManager.Surface;
     }
 
     private static string StatusText(FastFileComparisonStatus status) => status switch

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using System.Xml;
 using Be.Windows.Forms;
 using Call_of_Duty_FastFile_Editor.Constants;
@@ -26,25 +27,51 @@ namespace Call_of_Duty_FastFile_Editor.UI
     public static class ThemeManager
     {
         public static AppTheme Current { get; private set; } = AppTheme.Light;
-        public static bool IsDark => Current == AppTheme.Dark;
+        private static bool _highContrast = SystemInformation.HighContrast;
+        public static bool IsDark => Current == AppTheme.Dark && !_highContrast;
 
         /// <summary>Raised after the active theme changes (forms already re-themed).</summary>
         public static event Action? ThemeChanged;
 
-        // Dark palette (VS-ish).
-        private static readonly Color DarkWindow = Color.FromArgb(30, 30, 30);
-        private static readonly Color DarkSurface = Color.FromArgb(37, 37, 38);
-        private static readonly Color DarkControl = Color.FromArgb(45, 45, 48);
-        private static readonly Color DarkBorder = Color.FromArgb(63, 63, 70);
-        private static readonly Color DarkText = Color.FromArgb(241, 241, 241);
-        private static readonly Color DarkTextDim = Color.FromArgb(153, 153, 153);
-        private static readonly Color DarkSelection = Color.FromArgb(9, 71, 113);
+        private static readonly Color DarkWindow = Color.FromArgb(23, 27, 34);
+        private static readonly Color DarkSurface = Color.FromArgb(35, 42, 53);
+        private static readonly Color DarkControl = Color.FromArgb(29, 35, 44);
+        private static readonly Color DarkAlternate = Color.FromArgb(32, 39, 49);
+        private static readonly Color DarkBorder = Color.FromArgb(57, 69, 84);
+        private static readonly Color DarkHover = Color.FromArgb(49, 63, 80);
+        private static readonly Color DarkText = Color.FromArgb(232, 237, 244);
+        private static readonly Color DarkTextDim = Color.FromArgb(169, 182, 199);
+        private static readonly Color DarkSelection = Color.FromArgb(32, 83, 132);
         private static readonly Color DarkSelectionText = Color.White;
+        internal static Color Text => IsDark ? DarkText : SystemColors.WindowText;
+        internal static Color Muted => IsDark ? DarkTextDim : SystemColors.GrayText;
+        internal static Color Surface => IsDark ? DarkSurface : SystemColors.Control;
+        internal static Color Accent => IsDark ? Color.FromArgb(115, 191, 255) : SystemColors.HotTrack;
+        internal static Color Selection => IsDark ? DarkSelection : SystemColors.Highlight;
+        internal static Color Success => IsDark ? Color.FromArgb(109, 216, 166) : Color.DarkGreen;
+        internal static Color Warning => IsDark ? Color.FromArgb(255, 202, 113) : Color.DarkOrange;
+        internal static Color Error => IsDark ? Color.FromArgb(255, 142, 148) : Color.Firebrick;
+        internal static Color InfoBackground => IsDark ? Color.FromArgb(37, 59, 83) : Color.FromArgb(231, 239, 248);
+        internal static Color WarningBackground => IsDark ? Color.FromArgb(75, 57, 30) : Color.FromArgb(255, 246, 216);
+        internal static Color ErrorBackground => IsDark ? Color.FromArgb(80, 40, 49) : Color.MistyRose;
+        internal static Color SuccessBackground => IsDark ? Color.FromArgb(27, 65, 51) : Color.Honeydew;
 
-        // Forms we've already wired FormClosed cleanup for (so Idle themes each once).
-        private static readonly HashSet<Form> _seenForms = new();
-        // Controls whose owner-draw event handlers are already attached.
-        private static readonly HashSet<Control> _wired = new();
+        // A tab can be detached and reattached or disposed without closing its form.
+        // Keep its original light settings without holding the entire control tree alive.
+        private sealed class ControlState
+        {
+            public string? Highlighting;
+            public bool GridLines;
+            public bool VisualHeaders;
+            public Color GridBackground;
+            public Color GridLinesColor;
+            public Color Alternate;
+            public BorderStyle Border;
+            public FlatStyle FlatStyle;
+            public DrawMode ComboDrawMode;
+            public Color LabelColor;
+        }
+        private static readonly ConditionalWeakTable<Control, ControlState> States = new();
 
         private static bool _initialized;
 
@@ -64,9 +91,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             if (Current == theme) return;
             Current = theme;
-            ApplyToolStripRenderer();
             PersistTheme(theme);
+            RefreshTheme();
+        }
 
+        private static void RefreshTheme()
+        {
+            ApplyToolStripRenderer();
             foreach (Form form in Application.OpenForms.Cast<Form>().ToArray())
             {
                 ApplyTheme(form);
@@ -76,38 +107,41 @@ namespace Call_of_Duty_FastFile_Editor.UI
             ThemeChanged?.Invoke();
         }
 
-        public static void Toggle() => SetTheme(IsDark ? AppTheme.Light : AppTheme.Dark);
+        public static void Toggle() => SetTheme(Current == AppTheme.Dark ? AppTheme.Light : AppTheme.Dark);
 
         private static void OnApplicationIdle(object? sender, EventArgs e)
         {
+            if (_highContrast != SystemInformation.HighContrast)
+            {
+                _highContrast = SystemInformation.HighContrast;
+                RefreshTheme();
+                return;
+            }
             foreach (Form form in Application.OpenForms.Cast<Form>().ToArray())
             {
-                if (_seenForms.Contains(form)) continue;
-                _seenForms.Add(form);
-                form.FormClosed += (_, _) => { _seenForms.Remove(form); };
-                ApplyTheme(form);
+                if (!States.TryGetValue(form, out _)) ApplyTheme(form);
             }
         }
 
         /// <summary>Applies the current theme to a control and all of its descendants.</summary>
         public static void ApplyTheme(Control root)
         {
-            if (root == null) return;
-
-            if (root is Form form)
-                UseImmersiveDarkTitleBar(form, IsDark);
-
+            if (root == null || root.IsDisposed || root.Disposing) return;
             ApplyToControl(root);
         }
 
         private static void ApplyToControl(Control control)
         {
             bool dark = IsDark;
+            var state = States.GetValue(control, WireControl);
+            ApplyNativeTheme(control);
+            if (control is not ToolStrip && control.ContextMenuStrip is { } context)
+                ApplyTheme(context);
 
             switch (control)
             {
                 case TextEditorControlEx editor:
-                    ThemeTextEditor(editor, dark);
+                    ThemeTextEditor(editor, dark, state);
                     return; // don't recurse into the editor's internal child controls
 
                 case HexBox hex:
@@ -115,24 +149,21 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     hex.ForeColor = dark ? DarkText : SystemColors.WindowText;
                     return;
 
-                case MenuStrip menu:
-                    menu.BackColor = dark ? DarkSurface : SystemColors.Control;
-                    menu.ForeColor = dark ? DarkText : SystemColors.ControlText;
-                    break;
-
-                case StatusStrip status:
-                    status.BackColor = dark ? DarkSurface : SystemColors.Control;
-                    status.ForeColor = dark ? DarkText : SystemColors.ControlText;
-                    break;
+                case ToolStrip strip:
+                    strip.BackColor = Surface;
+                    strip.ForeColor = dark ? DarkText : SystemColors.ControlText;
+                    foreach (ToolStripItem item in strip.Items) ThemeItem(item);
+                    return;
 
                 case ListView listView:
-                    ThemeListView(listView, dark);
+                    ThemeListView(listView, dark, state);
                     break;
 
                 case TreeView tree:
                     tree.BackColor = dark ? DarkControl : SystemColors.Window;
                     tree.ForeColor = dark ? DarkText : SystemColors.WindowText;
-                    tree.BorderStyle = dark ? BorderStyle.FixedSingle : BorderStyle.Fixed3D;
+                    tree.BorderStyle = dark ? BorderStyle.FixedSingle : state.Border;
+                    tree.LineColor = dark ? DarkBorder : SystemColors.GrayText;
                     break;
 
                 case TabControl tab:
@@ -140,31 +171,58 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     break;
 
                 case DataGridView grid:
-                    ThemeDataGridView(grid, dark);
-                    break;
+                    ThemeDataGridView(grid, dark, state);
+                    return;
 
                 case Button button:
-                    button.BackColor = dark ? DarkControl : SystemColors.Control;
+                    button.FlatStyle = dark ? FlatStyle.Flat : state.FlatStyle;
+                    button.FlatAppearance.BorderColor = dark ? Color.FromArgb(76, 93, 114) : SystemColors.ControlDark;
+                    button.FlatAppearance.MouseOverBackColor = dark ? DarkHover : Color.Empty;
+                    button.FlatAppearance.MouseDownBackColor = dark ? DarkSelection : Color.Empty;
+                    button.BackColor = Surface;
+                    button.UseVisualStyleBackColor = !dark;
                     button.ForeColor = dark ? DarkText : SystemColors.ControlText;
-                    button.FlatStyle = dark ? FlatStyle.Flat : FlatStyle.Standard;
-                    button.FlatAppearance.BorderColor = dark ? DarkBorder : SystemColors.ControlDark;
                     break;
 
                 case LinkLabel link: // must precede Label (LinkLabel : Label)
                     link.BackColor = Color.Transparent;
-                    link.LinkColor = dark ? Color.FromArgb(86, 156, 214) : SystemColors.HotTrack;
+                    link.LinkColor = Accent;
+                    link.VisitedLinkColor = dark ? Color.Plum : Color.Purple;
                     link.ActiveLinkColor = dark ? Color.FromArgb(120, 180, 230) : SystemColors.HotTrack;
+                    break;
+
+                case Label:
+                    control.BackColor = Color.Transparent;
+                    control.ForeColor = dark ? ReadableText(state.LabelColor) : state.LabelColor;
                     break;
 
                 case CheckBox:
                 case RadioButton:
-                case Label:
                     control.BackColor = Color.Transparent;
                     control.ForeColor = dark ? DarkText : SystemColors.ControlText;
                     break;
 
+                case PropertyGrid properties:
+                    properties.ViewBackColor = dark ? DarkControl : SystemColors.Window;
+                    properties.ViewForeColor = Text;
+                    properties.LineColor = dark ? DarkBorder : SystemColors.InactiveBorder;
+                    properties.HelpBackColor = properties.CategorySplitterColor = Surface;
+                    properties.HelpForeColor = properties.CategoryForeColor = Text;
+                    properties.SelectedItemWithFocusBackColor = Selection;
+                    properties.SelectedItemWithFocusForeColor = SystemColors.HighlightText;
+                    properties.BackColor = Surface;
+                    properties.ForeColor = Text;
+                    return;
+
+                case ComboBox combo:
+                    combo.FlatStyle = dark ? FlatStyle.Flat : state.FlatStyle;
+                    if (combo.DropDownStyle == ComboBoxStyle.DropDownList && state.ComboDrawMode == DrawMode.Normal)
+                        combo.DrawMode = dark ? DrawMode.OwnerDrawFixed : DrawMode.Normal;
+                    combo.BackColor = dark ? DarkControl : SystemColors.Window;
+                    combo.ForeColor = Text;
+                    break;
+
                 case TextBoxBase:
-                case ComboBox:
                 case NumericUpDown:
                 case ListBox:
                     control.BackColor = dark ? DarkControl : SystemColors.Window;
@@ -177,12 +235,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     split.Panel2.BackColor = dark ? DarkWindow : SystemColors.Control;
                     break;
 
-                case Panel: // also covers TabPage (TabPage : Panel)
-                case GroupBox:
-                case UserControl:
-                case Form:
-                    control.BackColor = dark ? DarkWindow : SystemColors.Control;
-                    control.ForeColor = dark ? DarkText : SystemColors.ControlText;
+                case TabPage page:
+                    page.UseVisualStyleBackColor = false;
+                    page.BackColor = dark ? DarkWindow : SystemColors.Control;
+                    page.ForeColor = dark ? DarkText : SystemColors.ControlText;
                     break;
 
                 default:
@@ -191,47 +247,182 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     break;
             }
 
-            // Theme any attached context menu's items text via the manager renderer; the
-            // renderer (ToolStripManager.Renderer) handles backgrounds globally.
             foreach (Control child in control.Controls)
                 ApplyToControl(child);
 
             if (control is StringTableViewer tableViewer)
                 tableViewer.ApplyGridTheme(dark);
+            if (control is WaWDependencyGraph graph)
+                graph.ApplyNodeColors();
+            if (control is ZoneByteView) control.Invalidate();
         }
 
-        #region ListView (dark column headers via owner-draw)
+        private static ControlState WireControl(Control control)
+        {
+            var state = new ControlState();
+            if (control is Form or Panel or GroupBox or TabControl or UserControl or SplitContainer &&
+                control is not TextEditorControlEx)
+                control.ControlAdded += (_, e) =>
+                {
+                    if (e.Control != null) ApplyTheme(e.Control);
+                };
+            if (control is Form or ListView or TreeView or TextBoxBase or ComboBox or ListBox or DataGridView)
+                control.HandleCreated += (_, _) => ApplyNativeTheme(control);
+            switch (control)
+            {
+                case ToolStrip strip:
+                    strip.ItemAdded += (_, e) => { if (e.Item != null) ThemeItem(e.Item); };
+                    break;
+                case Label label:
+                    state.LabelColor = label.ForeColor == DarkText ? SystemColors.ControlText : label.ForeColor;
+                    // Status labels change color after validation, loading or editing.
+                    label.ForeColorChanged += (_, _) =>
+                    {
+                        if (label.ForeColor == (IsDark ? ReadableText(state.LabelColor) : state.LabelColor)) return;
+                        state.LabelColor = label.ForeColor;
+                        if (IsDark) label.ForeColor = ReadableText(state.LabelColor);
+                    };
+                    break;
+                case ComboBox combo:
+                    state.FlatStyle = combo.FlatStyle;
+                    state.ComboDrawMode = combo.DrawMode;
+                    if (combo.DrawMode == DrawMode.Normal) combo.DrawItem += Combo_DrawItem;
+                    break;
+                case Button button:
+                    state.FlatStyle = button.FlatStyle;
+                    button.Paint += PaintDisabledButton;
+                    break;
+                case TreeView tree:
+                    state.Border = tree.BorderStyle;
+                    break;
+                case TabControl tab:
+                    tab.DrawItem += TabControl_DrawItem;
+                    _ = new TabFrame(tab);
+                    break;
+                case ListView list:
+                    state.GridLines = list.GridLines;
+                    state.Border = list.BorderStyle;
+                    list.DrawColumnHeader += ListView_DrawColumnHeader;
+                    list.DrawItem += (_, e) => e.DrawDefault =
+                        list.View != View.Details || list.CheckBoxes || list.SmallImageList != null;
+                    list.DrawSubItem += ListView_DrawSubItem;
+                    break;
+                case DataGridView grid:
+                    state.GridBackground = grid.BackgroundColor;
+                    state.GridLinesColor = grid.GridColor;
+                    state.VisualHeaders = grid.EnableHeadersVisualStyles;
+                    state.Alternate = grid.AlternatingRowsDefaultCellStyle.BackColor;
+                    state.Border = grid.BorderStyle;
+                    grid.EditingControlShowing += (_, e) => ApplyTheme(e.Control);
+                    break;
+            }
+            return state;
+        }
 
-        private static void ThemeListView(ListView listView, bool dark)
+        private static void ThemeItem(ToolStripItem item)
+        {
+            if (item is ToolStripControlHost host)
+                ApplyTheme(host.Control);
+            if (item is ToolStripDropDownItem { HasDropDownItems: true } menu)
+                ApplyTheme(menu.DropDown);
+        }
+
+        private static Color ReadableText(Color color)
+        {
+            if (color == Color.DarkGreen || color == Color.Green) return Success;
+            if (color == Color.DarkRed || color == Color.Red || color == Color.Firebrick || color == Color.OrangeRed) return Error;
+            if (color == Color.DarkOrange) return Warning;
+            if (color == Color.Blue || color == Color.DarkBlue || color == SystemColors.HotTrack) return Accent;
+            if (color == SystemColors.GrayText || color == Color.Gray || color == Color.DarkGray ||
+                color == Color.DimGray) return DarkTextDim;
+            return color.GetBrightness() > .6f ? color : DarkText;
+        }
+
+        private static void PaintDisabledButton(object? sender, PaintEventArgs e)
+        {
+            // The flat WinForms button draws disabled text in a fixed shadow color.
+            if (!IsDark || sender is not Button { Enabled: false, Image: null, BackgroundImage: null,
+                TextAlign: ContentAlignment.MiddleCenter } button || button.Text.Length == 0) return;
+            int border = button.FlatAppearance.BorderSize;
+            var bounds = Rectangle.Inflate(button.ClientRectangle, -border, -border);
+            using var fill = new SolidBrush(DarkControl);
+            e.Graphics.FillRectangle(fill, bounds);
+            TextRenderer.DrawText(e.Graphics, button.Text, button.Font, bounds, DarkTextDim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak |
+                (button.UseMnemonic ? TextFormatFlags.HidePrefix : TextFormatFlags.NoPrefix));
+        }
+
+        private static void Combo_DrawItem(object? sender, DrawItemEventArgs e)
+        {
+            if (sender is not ComboBox combo) return;
+            bool selected = e.State.HasFlag(DrawItemState.Selected);
+            using var fill = new SolidBrush(selected ? Selection : combo.BackColor);
+            e.Graphics.FillRectangle(fill, e.Bounds);
+            if ((uint)e.Index < combo.Items.Count)
+                TextRenderer.DrawText(e.Graphics, combo.GetItemText(combo.Items[e.Index]), e.Font, e.Bounds,
+                    !combo.Enabled ? Muted : selected ? SystemColors.HighlightText : Text,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            if (e.State.HasFlag(DrawItemState.Focus)) e.DrawFocusRectangle();
+        }
+
+        #region ListView
+
+        private static void ThemeListView(ListView listView, bool dark, ControlState state)
         {
             listView.BackColor = dark ? DarkControl : SystemColors.Window;
             listView.ForeColor = dark ? DarkText : SystemColors.WindowText;
-            listView.BorderStyle = dark ? BorderStyle.FixedSingle : BorderStyle.Fixed3D;
-
-            if (_wired.Add(listView))
-            {
-                listView.DrawColumnHeader += ListView_DrawColumnHeader;
-                listView.DrawItem += (s, e) =>
-                {
-                    if (((ListView)s!).View != View.Details) e.DrawDefault = true;
-                };
-                listView.DrawSubItem += (s, e) => e.DrawDefault = true;
-            }
-
-            // Owner-draw only in dark mode (to recolor headers); default rendering in light.
+            listView.BorderStyle = dark ? BorderStyle.FixedSingle : state.Border;
+            listView.GridLines = !dark && state.GridLines;
             listView.OwnerDraw = dark;
+        }
+
+        private static TextFormatFlags ColumnFlags(ColumnHeader? column) =>
+            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.EndEllipsis | (column?.TextAlign switch
+            {
+                HorizontalAlignment.Right => TextFormatFlags.Right,
+                HorizontalAlignment.Center => TextFormatFlags.HorizontalCenter,
+                _ => TextFormatFlags.Left
+            });
+
+        private static void ListView_DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
+        {
+            if (sender is not ListView list || !IsDark ||
+                e.Item is not { } item || e.SubItem == null)
+            {
+                e.DrawDefault = true;
+                return;
+            }
+            bool selected = item.Selected && (list.Focused || !list.HideSelection) &&
+                (list.FullRowSelect || e.ColumnIndex == 0);
+            Color background = item.BackColor;
+            if (selected) background = DarkSelection;
+            else if (background == list.BackColor || background == SystemColors.Window)
+                background = (e.ItemIndex & 1) == 0 ? DarkControl : DarkAlternate;
+            else if (background.GetBrightness() > .5f)
+            {
+                // Preserve category tints in the hex and collision material lists.
+                int min = Math.Min(background.R, Math.Min(background.G, background.B));
+                background = Color.FromArgb(32 + (background.R - min) / 3,
+                    38 + (background.G - min) / 3, 48 + (background.B - min) / 3);
+            }
+            using var fill = new SolidBrush(background);
+            e.Graphics.FillRectangle(fill, e.Bounds);
+            if (e.Bounds.Width <= 6) return;
+            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, item.Font, Rectangle.Inflate(e.Bounds, -3, 0),
+                selected ? DarkSelectionText : ReadableText(item.ForeColor), ColumnFlags(e.Header));
         }
 
         private static void ListView_DrawColumnHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
         {
-            using var back = new SolidBrush(DarkSurface);
+            using var back = new SolidBrush(e.State.HasFlag(ListViewItemStates.Hot) ? DarkHover : DarkSurface);
             e.Graphics.FillRectangle(back, e.Bounds);
             using (var pen = new Pen(DarkBorder))
                 e.Graphics.DrawLine(pen, e.Bounds.Right - 1, e.Bounds.Top, e.Bounds.Right - 1, e.Bounds.Bottom);
 
-            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis;
             var textBounds = Rectangle.Inflate(e.Bounds, -4, 0);
-            TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? string.Empty, e.Font, textBounds, DarkText, flags);
+            if (textBounds.Width > 0)
+                TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? string.Empty, e.Font, textBounds, DarkText, ColumnFlags(e.Header));
         }
 
         #endregion
@@ -242,22 +433,27 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             tab.BackColor = dark ? DarkWindow : SystemColors.Control;
 
-            if (_wired.Add(tab))
-                tab.DrawItem += TabControl_DrawItem;
-
             tab.DrawMode = dark ? TabDrawMode.OwnerDrawFixed : TabDrawMode.Normal;
+            tab.Invalidate();
         }
 
         private static void TabControl_DrawItem(object? sender, DrawItemEventArgs e)
         {
             var tab = (TabControl)sender!;
+            if ((uint)e.Index >= tab.TabCount) return;
             var page = tab.TabPages[e.Index];
             bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
 
             using (var back = new SolidBrush(selected ? DarkControl : DarkSurface))
                 e.Graphics.FillRectangle(back, e.Bounds);
 
-            var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+            if (selected)
+            {
+                using var accent = new SolidBrush(Accent);
+                int line = tab.LogicalToDeviceUnits(2);
+                e.Graphics.FillRectangle(accent, e.Bounds.Left, e.Bounds.Top, e.Bounds.Width, line);
+            }
+            var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(e.Graphics, page.Text, e.Font, e.Bounds,
                 selected ? DarkText : DarkTextDim, flags);
         }
@@ -266,14 +462,15 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         #region DataGridView
 
-        private static void ThemeDataGridView(DataGridView grid, bool dark)
+        private static void ThemeDataGridView(DataGridView grid, bool dark, ControlState state)
         {
+            grid.AlternatingRowsDefaultCellStyle.BackColor = dark ? DarkAlternate : state.Alternate;
             if (dark)
             {
                 grid.EnableHeadersVisualStyles = false;
                 grid.BackgroundColor = DarkWindow;
                 grid.GridColor = DarkBorder;
-                grid.BorderStyle = BorderStyle.FixedSingle;
+                grid.BorderStyle = state.Border == BorderStyle.None ? BorderStyle.None : BorderStyle.FixedSingle;
 
                 grid.DefaultCellStyle.BackColor = DarkControl;
                 grid.DefaultCellStyle.ForeColor = DarkText;
@@ -283,22 +480,26 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 grid.ColumnHeadersDefaultCellStyle.BackColor = DarkSurface;
                 grid.ColumnHeadersDefaultCellStyle.ForeColor = DarkText;
                 grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = DarkSurface;
+                grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = DarkText;
                 grid.RowHeadersDefaultCellStyle.BackColor = DarkSurface;
                 grid.RowHeadersDefaultCellStyle.ForeColor = DarkText;
                 grid.RowHeadersDefaultCellStyle.SelectionBackColor = DarkSelection;
             }
             else
             {
-                grid.EnableHeadersVisualStyles = true;
-                grid.BackgroundColor = SystemColors.AppWorkspace;
-                grid.GridColor = SystemColors.ControlDark;
-                grid.BorderStyle = BorderStyle.FixedSingle;
+                grid.EnableHeadersVisualStyles = state.VisualHeaders;
+                grid.BackgroundColor = state.GridBackground;
+                grid.GridColor = state.GridLinesColor;
+                grid.BorderStyle = state.Border;
                 grid.DefaultCellStyle.BackColor = SystemColors.Window;
                 grid.DefaultCellStyle.ForeColor = SystemColors.WindowText;
                 grid.DefaultCellStyle.SelectionBackColor = SystemColors.Highlight;
                 grid.DefaultCellStyle.SelectionForeColor = SystemColors.HighlightText;
                 grid.ColumnHeadersDefaultCellStyle.BackColor = SystemColors.Control;
                 grid.ColumnHeadersDefaultCellStyle.ForeColor = SystemColors.ControlText;
+                grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = SystemColors.Highlight;
+                grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = SystemColors.HighlightText;
+                grid.RowHeadersDefaultCellStyle.SelectionBackColor = SystemColors.Highlight;
                 grid.RowHeadersDefaultCellStyle.BackColor = SystemColors.Control;
                 grid.RowHeadersDefaultCellStyle.ForeColor = SystemColors.ControlText;
             }
@@ -310,29 +511,23 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private const string DarkHighlightingName = "C# Dark";
 
-        // Remembers each editor's light-mode syntax highlighter so it can be restored.
-        private static readonly Dictionary<TextEditorControlEx, string> _editorBaseHighlighting = new();
         private static bool _darkSyntaxRegistered;
 
-        private static void ThemeTextEditor(TextEditorControlEx editor, bool dark)
+        private static void ThemeTextEditor(TextEditorControlEx editor, bool dark, ControlState state)
         {
             editor.BackColor = dark ? DarkControl : SystemColors.Window;
 
             // Capture the editor's normal (light) highlighter the first time we see it.
-            if (!_editorBaseHighlighting.TryGetValue(editor, out string? baseHl))
-            {
-                baseHl = string.IsNullOrEmpty(editor.SyntaxHighlighting) ? "C#" : editor.SyntaxHighlighting;
-                _editorBaseHighlighting[editor] = baseHl;
-            }
+            state.Highlighting ??= string.IsNullOrEmpty(editor.SyntaxHighlighting) ? "C#" : editor.SyntaxHighlighting;
 
             // The stock "C#" token colors were authored for a white background (dark-blue
             // keywords, etc.) and become unreadable on dark. Swap to the dark-recolored
             // "C# Dark" definition in dark mode, and back to the original in light mode.
-            string targetHl = dark ? DarkHighlightingName : baseHl!;
+            string targetHl = dark ? DarkHighlightingName : state.Highlighting;
             try
             {
                 if (!string.Equals(editor.SyntaxHighlighting, targetHl, StringComparison.OrdinalIgnoreCase))
-                    editor.SetHighlighting(targetHl);
+                    editor.SyntaxHighlighting = targetHl;
             }
             catch { /* unknown highlighter name — keep current */ }
 
@@ -347,7 +542,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 {
                     Set("Default", DarkText, DarkControl);
                     Set("LineNumbers", DarkTextDim, DarkSurface);
-                    Set("CaretMarker", Color.FromArgb(50, 50, 53), Color.FromArgb(50, 50, 53));
+                    Set("CaretMarker", DarkHover, DarkHover);
                     Set("Selection", DarkSelectionText, DarkSelection);
                     Set("VRuler", DarkBorder, DarkControl);
                     Set("FoldLine", DarkTextDim, DarkSurface);
@@ -419,7 +614,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private static void ApplyToolStripRenderer()
         {
-            bool dark = IsDark && !SystemInformation.HighContrast;
+            bool dark = IsDark;
             ToolStripManager.Renderer = new ThemedToolStripRenderer(
                 dark ? new DarkColorTable() : new ProfessionalColorTable(), dark);
         }
@@ -462,15 +657,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     return;
                 }
 
-                // Respect an explicitly-assigned color (e.g. the red "over max size"
-                // status label); otherwise use the theme's text color.
-                Color fore = e.Item.ForeColor;
-                bool explicitColor = fore != Color.Empty
-                    && fore != SystemColors.ControlText
-                    && fore != DarkText;
-
-                if (dark && !explicitColor)
-                    e.TextColor = e.Item.Enabled ? DarkText : DarkTextDim;
+                if (dark)
+                    e.TextColor = e.Item.Enabled ? ReadableText(e.Item.ForeColor) : DarkTextDim;
 
                 base.OnRenderItemText(e);
             }
@@ -493,6 +681,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
             public override Color StatusStripGradientBegin => DarkSurface;
             public override Color StatusStripGradientEnd => DarkSurface;
             public override Color ToolStripDropDownBackground => DarkControl;
+            public override Color ToolStripBorder => DarkBorder;
+            public override Color CheckBackground => DarkSelection;
+            public override Color CheckSelectedBackground => DarkHover;
+            public override Color CheckPressedBackground => DarkSelection;
+            public override Color GripDark => DarkBorder;
+            public override Color GripLight => DarkSurface;
+            public override Color ToolStripContentPanelGradientBegin => DarkWindow;
+            public override Color ToolStripContentPanelGradientEnd => DarkWindow;
             public override Color ImageMarginGradientBegin => DarkControl;
             public override Color ImageMarginGradientMiddle => DarkControl;
             public override Color ImageMarginGradientEnd => DarkControl;
@@ -516,7 +712,33 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         #endregion
 
-        #region Win32 dark title bar
+        #region Native controls
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string? appName, string? idList);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
+        private static void ApplyNativeTheme(Control control)
+        {
+            if (!control.IsHandleCreated || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763)) return;
+            if (control is Form form)
+                UseImmersiveDarkTitleBar(form, IsDark);
+            else if (control is ListView or TreeView or TextBoxBase or ListBox or ComboBox or DataGridView)
+            {
+                // Native scrollbars, combo buttons and the empty end of a report header
+                // are outside the regions painted by WinForms.
+                SetWindowTheme(control.Handle, IsDark ? "DarkMode_Explorer" : null, null);
+                if (control is ListView { View: View.Details })
+                {
+                    const int LvmGetHeader = 0x101F;
+                    var header = SendMessage(control.Handle, LvmGetHeader, IntPtr.Zero, IntPtr.Zero);
+                    if (header != IntPtr.Zero)
+                        SetWindowTheme(header, IsDark ? "DarkMode_ItemsView" : null, null);
+                }
+            }
+        }
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -526,13 +748,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private static void UseImmersiveDarkTitleBar(Form form, bool dark)
         {
-            if (!form.IsHandleCreated)
-            {
-                // Defer until the handle exists, otherwise the attribute is lost.
-                form.HandleCreated += (_, _) => UseImmersiveDarkTitleBar(form, IsDark);
-                return;
-            }
-
             int value = dark ? 1 : 0;
             if (DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref value, sizeof(int)) != 0)
                 DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ref value, sizeof(int));

@@ -56,7 +56,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     // Section header row: bold the value cell holding the section name.
                     int idx = grid.Rows.Add(string.Empty, value);
                     var row = grid.Rows[idx];
-                    row.DefaultCellStyle.BackColor = SystemColors.ControlLight;
+                    row.DefaultCellStyle.BackColor = ThemeManager.IsDark ? ThemeManager.InfoBackground : SystemColors.ControlLight;
                     row.DefaultCellStyle.Font = new Font(grid.Font, FontStyle.Bold);
                 }
                 else

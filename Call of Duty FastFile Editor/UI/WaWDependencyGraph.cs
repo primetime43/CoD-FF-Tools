@@ -211,16 +211,23 @@ internal sealed class WaWDependencyGraph : UserControl
         }
     }
 
+    internal void ApplyNodeColors()
+    {
+        foreach (Button node in _canvas.Controls)
+        {
+            bool selected = Equals(node.Tag, _selectedGroup);
+            node.BackColor = selected ? ThemeManager.Selection : ThemeManager.Surface;
+            node.UseVisualStyleBackColor = !ThemeManager.IsDark && !selected;
+            node.ForeColor = selected ? SystemColors.HighlightText : ThemeManager.Text;
+            if (ThemeManager.IsDark)
+                node.FlatAppearance.BorderColor = selected ? ThemeManager.Accent : Color.FromArgb(76, 93, 114);
+        }
+    }
+
     private void ShowRows(IEnumerable<GraphRow> rows, string? key)
     {
         _selectedGroup = key;
-        foreach (Button node in _canvas.Controls)
-        {
-            bool selected = Equals(node.Tag, key);
-            node.UseVisualStyleBackColor = !selected;
-            node.BackColor = selected ? SystemColors.Highlight : SystemColors.Control;
-            node.ForeColor = selected ? SystemColors.HighlightText : SystemColors.ControlText;
-        }
+        ApplyNodeColors();
         _details.BeginUpdate();
         try
         {
@@ -313,7 +320,7 @@ internal sealed class WaWDependencyGraph : UserControl
 
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using var arrow = new System.Drawing.Drawing2D.AdjustableArrowCap(4, 5);
-            using var pen = new Pen(SystemColors.GrayText, 1.4f) { CustomEndCap = arrow };
+            using var pen = new Pen(ThemeManager.Muted, 1.4f) { CustomEndCap = arrow };
             var root = Controls[0].Bounds;
             var start = new Point(root.Right, root.Top + root.Height / 2);
             for (int i = 1; i < Controls.Count; i++)

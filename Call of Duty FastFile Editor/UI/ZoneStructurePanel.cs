@@ -30,10 +30,13 @@ internal sealed class ZoneStructurePanel : TableLayoutPanel
         {
             int index = _sections.Rows.Add($"0x{section.Start:X2}", section.Name, $"{section.End - section.Start:N0}");
             var row = _sections.Rows[index];
-            row.DefaultCellStyle.BackColor = ZoneByteView.Tint(index);
             foreach (DataGridViewCell cell in row.Cells)
                 cell.ToolTipText = $"{section.Name}  ·  0x{section.Start:X} – 0x{section.End - 1:X} inclusive";
         }
+        _sections.CellFormatting += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.CellStyle != null) e.CellStyle.BackColor = ZoneByteView.Tint(e.RowIndex);
+        };
         Connect(_sections, i =>
         {
             var section = ranges[i];
@@ -53,9 +56,13 @@ internal sealed class ZoneStructurePanel : TableLayoutPanel
         {
             var row = _fields.Rows[_fields.Rows.Add(field.Offset, field.DisplayName, field.Value)];
             row.Tag = field;
-            row.DefaultCellStyle.BackColor = ZoneByteView.Tint(SectionAt(field.ByteOffset));
             foreach (DataGridViewCell cell in row.Cells) cell.ToolTipText = field.Meaning;
         }
+        _fields.CellFormatting += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.CellStyle != null && _fields.Rows[e.RowIndex].Tag is ZoneHeaderField field)
+                e.CellStyle.BackColor = ZoneByteView.Tint(SectionAt(field.ByteOffset));
+        };
         Connect(_fields, i => RangeRequested?.Invoke(((ZoneHeaderField)_fields.Rows[i].Tag!).ByteOffset, sizeof(uint)));
     }
 

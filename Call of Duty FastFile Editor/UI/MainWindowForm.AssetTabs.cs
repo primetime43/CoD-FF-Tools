@@ -155,11 +155,11 @@ public partial class MainWindowForm
             if (i == 0)
             {
                 row.Frozen = true;
-                row.DefaultCellStyle.BackColor = Color.FromArgb(226, 238, 250);
+                row.DefaultCellStyle.BackColor = ThemeManager.InfoBackground;
             }
-            else if (i % 2 == 0) row.DefaultCellStyle.BackColor = Color.FromArgb(246, 248, 250);
+            else if (!ThemeManager.IsDark && i % 2 == 0) row.DefaultCellStyle.BackColor = Color.FromArgb(246, 248, 250);
             foreach (DataGridViewCell cell in row.Cells)
-                if (cell.Value is 0) cell.Style.ForeColor = SystemColors.GrayText;
+                if (cell.Value is 0) cell.Style.ForeColor = ThemeManager.Muted;
         }
         grid.CellDoubleClick += (_, e) => DrillDown(e.RowIndex, e.ColumnIndex);
         grid.KeyDown += (_, e) =>
