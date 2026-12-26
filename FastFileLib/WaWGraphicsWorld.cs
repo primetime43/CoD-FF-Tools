@@ -48,9 +48,9 @@ public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
             !float.IsFinite(scale) || scale <= 0)
             return false;
 
-        Vector3 x = ReadAxis(record[0x10..]);
-        Vector3 y = ReadAxis(record[0x14..]);
-        Vector3 z = ReadAxis(record[0x18..]);
+        Vector3 x = WaWGraphicsWorld.ReadPackedDirection(record[0x10..]);
+        Vector3 y = WaWGraphicsWorld.ReadPackedDirection(record[0x14..]);
+        Vector3 z = WaWGraphicsWorld.ReadPackedDirection(record[0x18..]);
         if (Vector3.Dot(Vector3.Cross(x, y), z) < 0.98f)
             return false;
 
@@ -62,15 +62,16 @@ public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
         return true;
     }
 
-    private static Vector3 ReadAxis(ReadOnlySpan<byte> bytes)
-    {
-        int packed = BinaryPrimitives.ReadInt32BigEndian(bytes);
-        return new Vector3((packed << 21 >> 21) / 1023f, (packed << 10 >> 21) / 1023f, (packed >> 22) / 511f);
-    }
 }
 
 public sealed class WaWGraphicsWorld
 {
+    internal static Vector3 ReadPackedDirection(ReadOnlySpan<byte> bytes)
+    {
+        int packed = BinaryPrimitives.ReadInt32BigEndian(bytes);
+        return new Vector3((packed << 21 >> 21) / 1023f, (packed << 10 >> 21) / 1023f, (packed >> 22) / 511f);
+    }
+
     private readonly WaWWorldLightGrid? _lightGrid;
 
     internal WaWGraphicsWorld(int positionOffset, int vertexCount, int layerOffset, int layerSize, int indexOffset,

@@ -9,6 +9,24 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
     int SecondaryVertexOffset)
 {
     internal WaWModelSkin? Skin { get; init; }
+    public IReadOnlyList<WaWRigidGroup> RigidGroups { get; init; } = [];
+
+    public bool TryReadVertex(ReadOnlySpan<byte> zone, int index, out WaWModelVertex vertex)
+    {
+        vertex = default;
+        if ((uint)index >= (uint)VertexCount || !WaWModel.Contains(zone, PositionOffset, VertexCount, 16) ||
+            !WaWModel.Contains(zone, SecondaryVertexOffset, VertexCount, 16))
+            return false;
+        var pos = zone[(PositionOffset + 16 * index)..];
+        var attributes = zone[(SecondaryVertexOffset + 16 * index)..];
+        vertex = new(WaWGraphicsWorld.ReadVector(pos), BinaryPrimitives.ReadUInt32BigEndian(pos[12..]),
+            BinaryPrimitives.ReadUInt32BigEndian(attributes), ReadUv(attributes),
+            WaWGraphicsWorld.ReadPackedDirection(attributes[8..]), WaWGraphicsWorld.ReadPackedDirection(attributes[12..]));
+        return true;
+    }
+
+    private static Vector2 ReadUv(ReadOnlySpan<byte> attributes) => new(
+        (float)BinaryPrimitives.ReadHalfBigEndian(attributes[4..]), (float)BinaryPrimitives.ReadHalfBigEndian(attributes[6..]));
 
     public bool TryReadSkin(ReadOnlySpan<byte> zone, int boneCount, out WaWVertexSkin[] weights)
     {
@@ -57,17 +75,18 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
         var result = new Vector2[VertexCount];
         for (int i = 0; i < result.Length; i++)
         {
-            var uv = zone[(SecondaryVertexOffset + 16 * i + 4)..];
-            var u = (float)BinaryPrimitives.ReadHalfBigEndian(uv);
-            var v = (float)BinaryPrimitives.ReadHalfBigEndian(uv[2..]);
-            if (!float.IsFinite(u) || !float.IsFinite(v))
+            var uv = ReadUv(zone[(SecondaryVertexOffset + 16 * i)..]);
+            if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y))
                 return false;
-            result[i] = new Vector2(u, v);
+            result[i] = uv;
         }
         coordinates = result;
         return true;
     }
 }
+
+public readonly record struct WaWModelVertex(Vector3 Position, uint PositionWord0C, uint Color, Vector2 UV,
+    Vector3 Normal, Vector3 Tangent);
 
 public readonly record struct WaWModelMaterial(uint Pointer, string? Name, WaWModelImage? ColorImage = null)
 {
@@ -79,6 +98,10 @@ public readonly record struct WaWModelLod(int Index, float Distance, int FirstSu
 public readonly record struct WaWModelBone(int Index, int? Parent, ushort? ScriptStringId, string? Name, Vector3? Position)
 {
     public Quaternion? BindRotation { get; init; }
+    public Quaternion? LocalRotation { get; init; }
+    public Vector3? LocalTranslation { get; init; }
+    public byte? Classification { get; init; }
+    public WaWBoneInfo? Info { get; init; }
     public string GetDisplayName(int rootCount) => Name switch
     {
         null => "Unavailable",
@@ -111,6 +134,17 @@ public sealed class WaWModel
     internal int BoneNameOffset { get; }
     internal int ParentOffset { get; }
     internal int BonePoseOffset { get; }
+    internal int RotationOffset { get; init; } = -1;
+    internal int TranslationOffset { get; init; } = -1;
+    internal int ClassificationOffset { get; init; } = -1;
+    internal int BoneInfoOffset { get; init; } = -1;
+    public WaWModelBounds Bounds { get; internal init; }
+    public float Radius { get; internal init; }
+    public int CollisionLod { get; internal init; }
+    public uint Contents { get; internal init; }
+    public IReadOnlyList<WaWModelCollisionSurface> CollisionSurfaces { get; internal init; } = [];
+    public WaWGeometryList? PhysicsGeometry { get; internal init; }
+    public WaWGeometryList? CollisionGeometry { get; internal init; }
     public IReadOnlyList<WaWModelSurface> Surfaces { get; }
     public IReadOnlyList<WaWModelMaterial> Materials { get; internal set; }
     public int MaterialTableOffset { get; internal init; } = -1;
@@ -127,6 +161,10 @@ public sealed class WaWModel
         bool hasNames = Contains(zone, BoneNameOffset, BoneCount, 2);
         bool hasParents = Contains(zone, ParentOffset, BoneCount - RootCount, 1);
         bool hasPose = Contains(zone, BonePoseOffset, BoneCount, 0x20);
+        bool hasRotations = Contains(zone, RotationOffset, BoneCount - RootCount, 8);
+        bool hasTranslations = Contains(zone, TranslationOffset, BoneCount - RootCount, 16);
+        bool hasClasses = Contains(zone, ClassificationOffset, BoneCount, 1);
+        bool hasInfo = Contains(zone, BoneInfoOffset, BoneCount, 0x28);
         var bones = new WaWModelBone[BoneCount];
         for (int i = 0; i < BoneCount; i++)
         {
@@ -159,7 +197,24 @@ public sealed class WaWModel
                 if (float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z))
                     position = new Vector3(x, y, z);
             }
-            bones[i] = new WaWModelBone(i, parent, id, name, position) { BindRotation = orientation };
+            int child = i - RootCount;
+            Quaternion? rotation = null;
+            if (child >= 0 && hasRotations)
+            {
+                var q = zone.AsSpan(RotationOffset + child * 8, 8);
+                var local = new Quaternion(BinaryPrimitives.ReadInt16BigEndian(q), BinaryPrimitives.ReadInt16BigEndian(q[2..]),
+                    BinaryPrimitives.ReadInt16BigEndian(q[4..]), BinaryPrimitives.ReadInt16BigEndian(q[6..]));
+                if (local.LengthSquared() > 0) rotation = Quaternion.Normalize(local);
+            }
+            bones[i] = new WaWModelBone(i, parent, id, name, position)
+            {
+                BindRotation = orientation, LocalRotation = rotation,
+                // The PS3 allocation holds four floats per child, but the XYZ triples are contiguous.
+                LocalTranslation = child >= 0 && hasTranslations
+                    ? WaWGraphicsWorld.ReadVector(zone.AsSpan(TranslationOffset + child * 12)) : null,
+                Classification = hasClasses ? zone[ClassificationOffset + i] : null,
+                Info = hasInfo ? WaWBoneInfo.Read(zone.AsSpan(BoneInfoOffset + i * 0x28)) : null
+            };
         }
         return bones;
     }
@@ -168,7 +223,11 @@ public sealed class WaWModel
         offset >= 0 && offset <= zone.Length && count >= 0 && count <= (zone.Length - offset) / stride;
 }
 
-internal enum WaWModelBufferKind { BoneNames, Parents, BonePose, Positions, SecondaryVertices, Indices, Blend, Rigid, WeaponKnots }
+internal enum WaWModelBufferKind
+{
+    BoneNames, Parents, BonePose, Rotations, Translations, Classifications,
+    Positions, SecondaryVertices, Indices, Blend, Rigid, WeaponKnots, BrushVertices, BrushPlanes
+}
 
 public sealed record WaWStreamedImageSizes(long Block2, long Block3, int? UnknownDescriptorOffset);
 internal sealed record WaWReadFailure(int Offset, string Message);
@@ -180,6 +239,10 @@ internal sealed class WaWModelReadContext
     public readonly Dictionary<uint, WaWModelMaterial> Materials = new();
     public readonly Dictionary<uint, WaWModelImage> Images = new();
     public readonly Dictionary<uint, WaWModel> ModelAliases = new();
+    public readonly Dictionary<int, IReadOnlyList<WaWRigidGroup>> RigidGroups = new();
+    public readonly Dictionary<uint, WaWSurfaceTree> SurfaceTrees = new();
+    public readonly Dictionary<uint, WaWGeometryList> GeometryLists = new();
+    public readonly Dictionary<uint, WaWModelBrush> ModelBrushes = new();
     public readonly Dictionary<uint, WaWEffectReference> EffectVisualSlots = new();
     public readonly Dictionary<uint, WaWEffectIdentity> EffectAliases = new();
     public readonly Dictionary<uint, IReadOnlyList<WaWFontGlyph>> FontGlyphs = new();

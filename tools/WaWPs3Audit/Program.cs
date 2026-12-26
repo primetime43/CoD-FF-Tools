@@ -1,4 +1,5 @@
 using FastFileLib;
+using System.Numerics;
 using System.Security.Cryptography;
 
 // Read-only corpus audit. Keep pool coverage separate from tests of derived preview data.
@@ -202,16 +203,78 @@ void Audit(string path, byte[] zone)
         if (a.Model is { } model)
         {
             Probe("Model has surfaces", model.Surfaces.Count > 0);
-            foreach (var bone in model.ReadBones(zone, strings))
+            var bones = model.ReadBones(zone, strings);
+            bool hasOffsets = bones.Any(b => b.LocalTranslation is Vector3 t && t != Vector3.Zero);
+            foreach (var bone in bones)
             {
+                Probe("Bone metadata", bone.Classification.HasValue && bone.Info.HasValue);
+                if (bone.Index >= model.RootCount)
+                {
+                    Probe("Bone local transform", bone.LocalRotation.HasValue && bone.LocalTranslation.HasValue);
+                    if (bone.Parent is int parent && bones[parent].BindRotation is Quaternion rotation)
+                    {
+                        if (hasOffsets && bones[parent].Position is Vector3 origin && bone.LocalTranslation is Vector3 translation &&
+                            bone.Position is Vector3 position)
+                            Probe("Bone bind position", Vector3.Distance(position, origin + Vector3.Transform(translation, rotation)) < .02f);
+                        if (bone.LocalRotation is Quaternion local && bone.BindRotation is Quaternion bind)
+                            Probe("Bone bind rotation", Math.Abs(Quaternion.Dot(rotation * local, bind)) > .999f);
+                    }
+                }
                 Probe("Bone name slot resolved", bone.Name != null);
                 Probe("Nonempty bone name", !string.IsNullOrEmpty(bone.Name));
                 if (bone.Name == "")
                     Probe("Empty name belongs to a single root", model.BoneCount == 1 && model.RootCount == 1);
                 Probe("Bone script ID available", bone.ScriptStringId.HasValue);
             }
+            foreach (var collision in model.CollisionSurfaces)
+                Probe("Model collision bone", (uint)collision.Bone < model.BoneCount);
+            foreach (var list in new[] { model.PhysicsGeometry, model.CollisionGeometry }.OfType<WaWGeometryList>())
+            foreach (var geometry in list.Entries)
+            {
+                if (geometry.BrushPointer != 0) Probe("Geometry brush", geometry.Brush != null);
+                if (geometry.Brush is { } brush)
+                {
+                    int edges = brush.ReadEdges(zone).Length;
+                    foreach (var side in brush.AxialSides)
+                        if (side.EdgeCount != 0)
+                            Probe("Brush axial edges", side.FirstAdjacentSide >= 0 && side.FirstAdjacentSide + side.EdgeCount <= edges);
+                    if (brush.Sides.Count > 0) Probe("Brush plane array", brush.Planes.Count == brush.Sides.Count);
+                    foreach (var side in brush.Sides)
+                    {
+                        if (side.PlanePointer != 0) Probe("Brush side plane", side.Plane.HasValue);
+                        if (side.EdgeCount != 0)
+                            Probe("Brush side edges", side.FirstAdjacentSide >= 0 && side.FirstAdjacentSide + side.EdgeCount <= edges);
+                    }
+                }
+            }
             foreach (var surface in model.Surfaces)
             {
+                bool directions = true;
+                for (int v = 0; v < surface.VertexCount; v++)
+                    directions &= surface.TryReadVertex(zone, v, out var vertex) &&
+                        Math.Abs(vertex.Normal.LengthSquared() - 1) < .03f && Math.Abs(vertex.Tangent.LengthSquared() - 1) < .03f;
+                Probe("Surface vertex directions", directions);
+                foreach (var group in surface.RigidGroups)
+                {
+                    Probe("Rigid group range", group.FirstTriangle + group.TriangleCount <= surface.TriangleCount);
+                    if (group.TreePointer == 0) continue;
+                    Probe("Rigid tree resolved", group.Tree != null);
+                    if (group.Tree is not { } tree) continue;
+                    for (int n = 0; n < tree.NodeCount; n++)
+                    {
+                        var node = tree.ReadNode(zone, n);
+                        Probe("Tree child range", node.FirstChild + node.ChildCount <= (node.PointsToLeaves ? tree.LeafCount : tree.NodeCount));
+                    }
+                    int totalTriangles = 0;
+                    for (int l = 0; l < tree.LeafCount; l++)
+                    {
+                        var leaf = tree.ReadLeaf(zone, l);
+                        Probe("Tree leaf range", leaf.FirstTriangle >= group.FirstTriangle &&
+                            leaf.FirstTriangle + leaf.TriangleCount <= group.FirstTriangle + group.TriangleCount);
+                        totalTriangles += leaf.TriangleCount;
+                    }
+                    Probe("Tree triangle total", totalTriangles == group.TriangleCount);
+                }
                 Probe("Surface mesh", surface.TryReadMesh(zone, out _, out _));
                 Probe("Surface skin", surface.TryReadSkin(zone, model.BoneCount, out _));
                 Probe("Secondary vertex offset available", surface.SecondaryVertexOffset >= 0);

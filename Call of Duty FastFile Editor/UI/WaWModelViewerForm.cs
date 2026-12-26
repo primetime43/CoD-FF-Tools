@@ -120,16 +120,25 @@ internal sealed class WaWModelViewer : UserControl
         tabs.TabPages.Add(surfacesTab);
 
         var bonesTab = new TabPage("Bones");
-        var boneList = CreateList(("Bone", 70), ("Name", 280), ("Parent", 85), ("Script string", 90), ("Bind position", 255));
+        var boneList = CreateList(("Bone", 55), ("Name", 180), ("Parent", 75), ("Script string", 90), ("Class", 55),
+            ("Bind position", 190), ("Bind rotation (XYZW)", 230), ("Local translation", 190), ("Local rotation (XYZW)", 230),
+            ("Minimum", 190), ("Maximum", 190), ("Offset", 190), ("Radius²", 90));
         foreach (var bone in bones)
         {
             string parent = bone.Index < model.RootCount ? "Root" : bone.Parent?.ToString() ?? "Unavailable";
-            string position = bone.Position is Vector3 p ? $"{p.X:0.###}, {p.Y:0.###}, {p.Z:0.###}" : "—";
             boneList.Items.Add(new ListViewItem([bone.Index.ToString(), bone.GetDisplayName(model.RootCount), parent,
-                bone.ScriptStringId?.ToString() ?? "—", position]));
+                bone.ScriptStringId?.ToString() ?? "—", bone.Classification?.ToString() ?? "—",
+                XYZ(bone.Position), Rotation(bone.BindRotation), XYZ(bone.LocalTranslation), Rotation(bone.LocalRotation),
+                XYZ(bone.Info?.Bounds.Min), XYZ(bone.Info?.Bounds.Max), XYZ(bone.Info?.Offset),
+                bone.Info?.RadiusSquared.ToString("0.###") ?? "—"]));
         }
         bonesTab.Controls.Add(boneList);
         tabs.TabPages.Add(bonesTab);
+        if (model.Surfaces.Count > 0)
+            tabs.TabPages.Add(VertexTab(model, zone));
+        if (model.BoneCount > 0 || model.Surfaces.Count > 0 || model.CollisionSurfaces.Count > 0 ||
+            model.PhysicsGeometry != null || model.CollisionGeometry != null)
+            tabs.TabPages.Add(CollisionTab(model, bones));
 
         Controls.Add(tabs);
 
@@ -209,6 +218,104 @@ internal sealed class WaWModelViewer : UserControl
             counts.Text = model.Surfaces.Count == 0 && model.BoneCount == 0 && asset.Name?.StartsWith(',') == true
                 ? "Asset reference. Open its definition to preview the model."
                 : $"{visibleSurfaces} / {count} surfaces  •  {indices.Count / 3:N0} triangles  •  {bones.Length} bones";
+        }
+    }
+
+    private static string XYZ(Vector3? value) => value is Vector3 p ? $"{p.X:0.###}, {p.Y:0.###}, {p.Z:0.###}" : "—";
+    private static string Rotation(Quaternion? value) => value is Quaternion q
+        ? $"{q.X:0.####}, {q.Y:0.####}, {q.Z:0.####}, {q.W:0.####}" : "—";
+
+    private static TabPage VertexTab(WaWModel model, byte[] zone)
+    {
+        var tab = new TabPage("Vertices");
+        var picker = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Vertex surface" };
+        var list = CreateList(("Vertex", 65), ("Position", 185), ("UV", 130), ("Normal", 170), ("Tangent", 170),
+            ("Color word", 100), ("Position +0x0C", 115));
+        list.VirtualMode = true;
+        list.RetrieveVirtualItem += (_, e) =>
+        {
+            string index = e.ItemIndex.ToString();
+            e.Item = model.Surfaces[picker.SelectedIndex].TryReadVertex(zone, e.ItemIndex, out var v)
+                ? new ListViewItem([index, XYZ(v.Position), $"{v.UV.X:0.####}, {v.UV.Y:0.####}", XYZ(v.Normal),
+                    XYZ(v.Tangent), $"0x{v.Color:X8}", $"0x{v.PositionWord0C:X8}"])
+                : new ListViewItem([index, "Buffer unavailable"]);
+        };
+        for (int i = 0; i < model.Surfaces.Count; i++)
+            picker.Items.Add($"Surface {i}  •  {model.Surfaces[i].VertexCount:N0} vertices");
+        picker.SelectedIndexChanged += (_, _) =>
+        {
+            list.VirtualListSize = 0;
+            list.VirtualListSize = model.Surfaces[picker.SelectedIndex].VertexCount;
+        };
+        picker.SelectedIndex = 0;
+        tab.Controls.Add(list);
+        tab.Controls.Add(picker);
+        return tab;
+    }
+
+    private static TabPage CollisionTab(WaWModel model, WaWModelBone[] bones)
+    {
+        var tab = new TabPage("Collision");
+        var summary = new Label
+        {
+            Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6),
+            Text = $"Bounds   {XYZ(model.Bounds.Min)}   to   {XYZ(model.Bounds.Max)}\n" +
+                $"Radius   {model.Radius:0.###}     •     Collision LOD   {(model.CollisionLod < 0 ? "—" : model.CollisionLod)}" +
+                $"     •     Contents   0x{model.Contents:X8}"
+        };
+        var list = CreateList(("Source", 135), ("Bone / type", 155), ("Minimum", 175), ("Maximum", 175),
+            ("Contents", 95), ("Flags", 95), ("Brush offset", 100), ("Sides incl. axial", 110), ("Vertices", 75),
+            ("Edge bytes", 85), ("Origin", 175), ("Half lengths", 175), ("Center of mass", 175));
+        string BoneName(int index) => (uint)index < bones.Length
+            ? $"{index}  {bones[index].GetDisplayName(model.RootCount)}" : index.ToString();
+        foreach (var c in model.CollisionSurfaces)
+            list.Items.Add(new ListViewItem(["Collision surface", BoneName(c.Bone), XYZ(c.Bounds.Min), XYZ(c.Bounds.Max),
+                $"0x{c.Contents:X8}", $"0x{c.SurfaceFlags:X8}"]));
+        AddGeometry("Physics", model.PhysicsGeometry);
+        AddGeometry("Collision", model.CollisionGeometry);
+        if (list.Items.Count == 0)
+            list.Items.Add(new ListViewItem("No collision shapes"));
+        var groups = CreateList(("Surface", 65), ("Bone", 175), ("Vertices", 75), ("First triangle", 100),
+            ("Triangles", 80), ("Nodes", 70), ("Leaves", 70), ("Tree offset", 100), ("Translation", 180), ("Scale", 180));
+        for (int i = 0; i < model.Surfaces.Count; i++)
+        foreach (var group in model.Surfaces[i].RigidGroups)
+        {
+            var tree = group.Tree;
+            groups.Items.Add(new ListViewItem([i.ToString(), group.Bone is int index ? BoneName(index) : "—",
+                group.VertexCount.ToString(), group.FirstTriangle.ToString(), group.TriangleCount.ToString(),
+                tree?.NodeCount.ToString() ?? "—", tree?.LeafCount.ToString() ?? "—",
+                tree != null ? DisplayOffset(tree.Offset) : group.TreePointer == 0 ? "—" : "Unresolved",
+                XYZ(tree?.Translation), XYZ(tree?.Scale)]));
+        }
+        if (groups.Items.Count > 0)
+        {
+            var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
+            split.Panel1.Controls.Add(list);
+            split.Panel2.Controls.Add(groups);
+            split.Panel2.Controls.Add(new Label { Text = "Rigid groups and collision trees", Dock = DockStyle.Top, Padding = new Padding(4) });
+            tab.Controls.Add(split);
+        }
+        else
+        {
+            groups.Dispose();
+            tab.Controls.Add(list);
+        }
+        tab.Controls.Add(summary);
+        return tab;
+
+        void AddGeometry(string source, WaWGeometryList? geometry)
+        {
+            if (geometry == null) return;
+            foreach (var g in geometry.Entries)
+            {
+                var b = g.Brush;
+                string offset = b != null ? DisplayOffset(b.Offset) : g.BrushPointer == 0 ? "—" : "Unresolved";
+                list.Items.Add(new ListViewItem([source, $"Type {g.Type}", XYZ(b?.Bounds.Min), XYZ(b?.Bounds.Max),
+                    b == null ? "—" : $"0x{b.Contents:X8}", "—", offset,
+                    b == null ? "—" : (b.Sides.Count + b.AxialSides.Count).ToString(),
+                    b?.Vertices.Count.ToString() ?? "—", b?.EdgeCount.ToString() ?? "—",
+                    XYZ(g.Origin), XYZ(g.HalfLengths), XYZ(geometry.CenterOfMass)]));
+            }
         }
     }
 

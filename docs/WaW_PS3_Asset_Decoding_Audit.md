@@ -71,6 +71,26 @@ The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefi
 - [Standalone readers](ZoneFileFormat.md#waw-ps3-standalone-asset-readers) now cover `xmodelpieces` (0x00), `pixelshader` (0x07), `vertexshader` (0x08), `loaded_sound` (0x0C) and `packindex` (0x24). [Synthetic zones](../FastFileCLI.Tests/WaWStandaloneAssetTests.cs) exercise inline data, shared pointers, record boundaries and truncated payloads. A follow-up run verified all 48,514 ranges across 44 distinct files with the existing block 4 warning. It contained no standalone examples of these five types.
 - The retail PS3 SP and MP dispatchers have no standalone loader for `ui_map` (0x15), `aitype` (0x1E), `mptype` (0x1F), `character` (0x20) or `xmodelalias` (0x21). The validator reports these IDs explicitly. All 32 dispatched IDs now have a reader path. Decoding coverage within those paths varies by type.
 
+### XModel follow-up
+
+A separate run on 44 distinct PS3 FastFiles verified all 48,514 asset ranges. The existing `block4-whole-zone` warning on one custom patch (700 extra bytes declared) still causes a nonzero exit. The following [XModel checks](ZoneFileFormat.md#ps3-xmodel) cover 3,519 top-level model definitions in that run.
+
+| Check | Passed / checked |
+|---|---:|
+| Mesh, skin, UV and near-unit normal and tangent lengths | 25,937 / 25,937 surfaces |
+| Bone class and bounds data present | 54,067 / 54,067 bones |
+| Composed parent and local rotations agree with bind rotation | 50,528 / 50,528 child bones |
+| Composed positions agree within 0.02 units when local translations are populated | 47,407 / 47,407 child bones |
+| Collision surface bone index in range | 2,170 / 2,170 |
+| Rigid triangle ranges, tree resolution and triangle totals | 15,024 / 15,024 groups |
+| Child ranges within the corresponding node or leaf array | 510,631 / 510,631 nodes |
+| Leaf triangles within the group's surface interval | 3,148,280 / 3,148,280 leaves |
+| Brush references resolved | 1,406 / 1,406 |
+| Plane arrays match side counts for brushes with additional sides | 801 / 801 |
+| Nonempty adjacency ranges within the edge buffer | 6,422 / 6,422 axial and 2,870 / 2,870 additional sides |
+
+Models with entirely zero local translation arrays retain their serialized values and use the stored bind pose for preview. The fourth position word and color channel ordering remain uninterpreted. These checks measure structural consistency. They do not exercise the game's collision response.
+
 ## Reproduce the audit
 
 Run the [read-only audit](../tools/WaWPs3Audit/Program.cs) from the repository root with the .NET 8 SDK or later and the .NET 8 runtime. Pass one or more files or folders.

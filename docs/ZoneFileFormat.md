@@ -553,11 +553,32 @@ Grid samples are spaced 32 units along X/Y and 64 along Z. The preview interpola
 
 The `0xD4`-byte header starts in block 0. Bytes `+0x04` through `+0x06` give the bone, root, and surface counts. The skeleton pointer at `+0x08` supplies big-endian 16-bit script-string slots. The parent array at `+0x0C` stores the backward index distance for each non-root bone. Each `0x20`-byte pose record at `+0x1C` has its model-space translation at `+0x10`.
 
+| Model offset | PS3 interpretation |
+|---|---|
+| `+0x10` | Local rotations for non-root bones. Normalize each group of four signed 16-bit XYZW components. |
+| `+0x14` | Local translations. Consume 16 bytes per child, reading XYZ float triples at 12-byte intervals from the start. Some first-person arm models store all zeros here while retaining a valid model-space pose. |
+| `+0x18` | One classification byte per bone. |
+| `+0x88`, `+0x8C` | Collision surface pointer and count. Each `0x24`-byte record holds minimum and maximum XYZ, bone index, contents and surface flags. |
+| `+0x90`, `+0x94` | Contents and bone information pointer. Each `0x28`-byte bone record holds minimum and maximum XYZ, offset XYZ and squared radius. |
+| `+0x98`, `+0x9C`, `+0xB6` | Radius, minimum and maximum XYZ, then signed 16-bit collision LOD (`-1` for none). |
+| `+0xC8`, `+0xCC` | Physics and collision geometry list pointers. |
+
 Four `0x18`-byte LOD records start at `+0x28`. Each has a big-endian float distance and 16-bit surface count and first surface index at `+0x04` and `+0x06`. The `0x50`-byte surface records use big-endian XYZ floats at the start of each 16-byte position record (`+0x18` pointer) and three big-endian 16-bit vertex indices per triangle (`+0x08` pointer). In the secondary stream (`+0x24` pointer), the UV pair at vertex offset `+0x04` uses big-endian half floats. The model has one material slot per surface. Packed references can reuse an earlier slot. A material texture entry with semantic `2` identifies its color map.
 
 When the surface byte at `+0x01` is zero and the word at `+0x30` is one, the secondary vertices use block 6. Otherwise they use block 4. Each inline array occupies 16 bytes per vertex at a 16-byte aligned block address. Block 6 also holds audio, image and world buffers. Their allocations affect the address of the next array. Alignment applies to the block cursor. The packed zone file has its own cursor.
 
 A packed pointer at `+0x24` reuses a previously loaded secondary array, including one from an earlier model. Subtract one, take the high three bits as the block and the low 29 as the offset. For example, `0xC0000011` addresses block 6 at `0x10`. The reader requires the expected block, an exact array start and enough vertices in that array. A shared read consumes no new bytes.
+
+**Vertices** reads individual records on demand. The secondary stream contains the raw color word, UVs and signed 11/11/10-bit normal and tangent directions at offsets 0, 4, 8 and 12. The fourth word of each position record remains raw. **Collision** shows model bounds, bone-linked collision surfaces, geometry and rigid groups.
+
+Surface offsets `+0x30` and `+0x34` supply the rigid group count and pointer. Each 12-byte group contains four 16-bit values (bone byte offset, vertex count, first triangle and triangle count) and a tree pointer. Divide the bone offset by 64 for the bone index. Each `0x28`-byte tree contains translation and scale vectors followed by count/pointer pairs for nodes and leaves. Block 4 aligns the arrays to 16 and 2 bytes respectively.
+
+- Each 16-byte node holds six unsigned 16-bit quantized bounds, a first child index and a count. The high count bit selects leaves. The low 15 bits give the child count.
+- Each 16-bit leaf indexes triangles relative to the start of the **surface**. The high bit indicates two consecutive triangles when set and one when clear. The audit checks each range and sums triangle counts per group.
+
+The `0x14`-byte geometry list holds count, entries pointer and center of mass. Each `0x44`-byte entry has a brush pointer, type, three orientation axes, origin and half lengths. The `0x60`-byte brush stores bounds, contents, six axial sides, a separate array of `0x0C`-byte additional sides, adjacency bytes, XYZ vertices and `0x14`-byte planes. A packed plane array pointer can reuse consecutive inline planes from the side records. The reader registers that run without advancing either cursor again.
+
+Layout references include the WaW Online Research SP surface loader at `0x001A4758` and geometry loader at `0x001A9568` (MP `0x00219B50` and `0x0021E960`). [OpenAssetTools T4 definitions](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h#L341-L518) provide field names. The PS3 collision surface omits the leading triangle pointer and count in that definition.
 
 Select a model in **XModels** to preview its color maps, switch LODs, or inspect the bind-pose skeleton. **Textures** toggles the base-color preview. **Surfaces** lists the material and color-map names and opens individual meshes. Double-clicking a verified model in **Asset Pool** opens the same viewer in a separate window.
 

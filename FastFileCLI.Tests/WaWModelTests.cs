@@ -149,6 +149,178 @@ public class WaWModelTests
         Assert.Equal(-1, incomplete.Model!.Materials[0].ColorImage!.FileOffset);
     }
 
+    [Fact]
+    public void ChildTranslationsArePackedInsideTheLargerAllocation()
+    {
+        var header = new byte[0xD4];
+        header[4] = 3;
+        header[5] = 1;
+        foreach (int field in new[] { 0x0C, 0x10, 0x14, 0x18, 0x88, 0x94 })
+            Word(header, field, uint.MaxValue);
+        Word(header, 0x8C, 1);
+        Word(header, 0x90, 0x10);
+        Float(header, 0x98, 9);
+        Word(header, 0xB4, 0x0001FFFF);
+        var rotations = new byte[16];
+        Word(rotations, 4, 0x7FFF);
+        Word(rotations, 8, 0x80010000);
+        var translations = new byte[32];
+        Float(translations, 0, 1);
+        Float(translations, 12, 2);
+        Float(translations, 20, 3);
+        Float(translations, 24, 42);
+        var collision = new byte[0x24];
+        Float(collision, 12, 8);
+        Word(collision, 24, 2);
+        Word(collision, 32, 0x8000);
+        var info = new byte[3 * 0x28];
+        Float(info, 2 * 0x28 + 24, 6);
+        Float(info, 2 * 0x28 + 36, 81);
+        byte[] zone = ModelZone(header, [1, 1, .. rotations, .. translations, 4, 5, 6, .. collision, .. info]);
+        var model = ReadModel(zone);
+        var bones = model.ReadBones(zone);
+        Assert.Null(bones[0].LocalTranslation);
+        Assert.Equal(Quaternion.Identity, bones[1].LocalRotation);
+        Assert.Equal(new Quaternion(-1, 0, 0, 0), bones[2].LocalRotation);
+        Assert.Equal(new Vector3(2, 0, 3), bones[2].LocalTranslation);
+        Assert.Equal((byte)6, bones[2].Classification);
+        Assert.Equal(6f, bones[2].Info?.Offset.X);
+        Assert.Equal(81f, bones[2].Info?.RadiusSquared);
+        Assert.Equal(-1, model.CollisionLod);
+        Assert.Equal(9f, model.Radius);
+        Assert.Equal(0x10u, model.Contents);
+        var surface = Assert.Single(model.CollisionSurfaces);
+        Assert.Equal(2, surface.Bone);
+        Assert.Equal(8f, surface.Bounds.Max.X);
+        Assert.Equal(0x8000u, surface.SurfaceFlags);
+    }
+
+    [Fact]
+    public void RigidGroupsShareTreeDataWithoutConsumingAnotherBody()
+    {
+        var header = new byte[0xD4];
+        header[6] = 1;
+        Word(header, 0x20, uint.MaxValue);
+        var surface = new byte[0x50];
+        Word(surface, 4, 2u << 16);
+        Word(surface, 0x30, 2);
+        Word(surface, 0x34, uint.MaxValue);
+        var groups = new byte[24];
+        Word(groups, 0, 64u << 16);
+        Word(groups, 4, 2);
+        Word(groups, 8, uint.MaxValue);
+        // 8 pool + 2 name aligned to 12 + 80 surface + 24 groups.
+        Word(groups, 20, 0x80000075);
+        var tree = new byte[0x28];
+        Float(tree, 0, 1);
+        Float(tree, 12, 2);
+        Word(tree, 24, 1);
+        Word(tree, 28, uint.MaxValue);
+        Word(tree, 32, 1);
+        Word(tree, 36, uint.MaxValue);
+        var node = new byte[16];
+        Word(node, 8, 0xFFFF0001);
+        Word(node, 12, 0x8001);
+        byte[] zone = ModelZone(header, [.. surface, .. groups, .. tree, .. node, 0x80, 0]);
+        var rigid = Assert.Single(ReadModel(zone).Surfaces).RigidGroups;
+        Assert.Equal(1, rigid[0].Bone);
+        var data = Assert.IsType<WaWSurfaceTree>(rigid[0].Tree);
+        Assert.Same(data, rigid[1].Tree);
+        Assert.Equal(2f, data.Scale.X);
+        var root = data.ReadNode(zone, 0);
+        Assert.True(root.PointsToLeaves);
+        Assert.Equal(1, root.ChildCount);
+        Assert.Equal(65535f, root.QuantizedMax.Y);
+        Assert.Equal(2, data.ReadLeaf(zone, 0).TriangleCount);
+        Assert.Throws<ArgumentOutOfRangeException>(() => data.ReadLeaf(zone, 1));
+        Assert.Empty(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
+    }
+
+    [Fact]
+    public void BrushReusesTheContiguousInlineSidePlanes()
+    {
+        var header = new byte[0xD4];
+        Word(header, 0xCC, uint.MaxValue);
+        var list = new byte[0x14];
+        Word(list, 0, 1);
+        Word(list, 4, uint.MaxValue);
+        var entry = new byte[0x44];
+        Word(entry, 0, uint.MaxValue);
+        Float(entry, 44, 7);
+        var brush = new byte[0x60];
+        Word(brush, 0x1C, 2);
+        Word(brush, 0x20, uint.MaxValue);
+        Word(brush, 0x24, 0x000C0000);
+        Word(brush, 0x30, uint.MaxValue);
+        brush[0x40] = 2;
+        Word(brush, 0x48, 1);
+        Word(brush, 0x4C, uint.MaxValue);
+        Word(brush, 0x50, 2);
+        // Block 4 start of the two planes after the pool, name, list, entry, brush and sides.
+        Word(brush, 0x54, 0x800000DD);
+        var sides = new byte[24];
+        Word(sides, 0, uint.MaxValue);
+        Word(sides, 12, uint.MaxValue);
+        var planes = new byte[40];
+        Float(planes, 0, 1);
+        Float(planes, 32, 3);
+        var point = new byte[12];
+        Float(point, 4, -2);
+        byte[] zone = ModelZone(header, [.. list, .. entry, .. brush, .. sides, .. planes, 1, 3, .. point]);
+        var geometry = Assert.Single(ReadModel(zone).CollisionGeometry!.Entries);
+        Assert.Equal(7f, geometry.Origin.X);
+        var body = Assert.IsType<WaWModelBrush>(geometry.Brush);
+        Assert.Equal(new WaWAxialBrushSide(12, 0, 2), body.AxialSides[0]);
+        Assert.Equal(new byte[] { 1, 3 }, body.ReadEdges(zone).ToArray());
+        Assert.Equal(2, body.Planes.Count);
+        Assert.Equal(3f, body.Planes[1].Distance);
+        Assert.Equal(body.Planes[1], body.Sides[1].Plane);
+        Assert.Equal(-2f, Assert.Single(body.Vertices).Y);
+        Word(zone, body.Offset + 0x48, uint.MaxValue);
+        Assert.Empty(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges);
+    }
+
+    [Fact]
+    public void VertexDecodesSignedDirectionsAndPreservesUnknownWords()
+    {
+        var bytes = new byte[32];
+        Word(bytes, 12, 0xBF807B50);
+        Word(bytes, 16, 0x12345678);
+        Word(bytes, 20, 0x38003C00);
+        Word(bytes, 24, 0x7FC00000);
+        Word(bytes, 28, 0x401);
+        var surface = new WaWModelSurface(1, 0, 0, -1, 16);
+        Assert.True(surface.TryReadVertex(bytes, 0, out var vertex));
+        Assert.Equal(Vector3.UnitZ, vertex.Normal);
+        Assert.Equal(-Vector3.UnitX, vertex.Tangent);
+        Assert.Equal(new Vector2(.5f, 1), vertex.UV);
+        Assert.Equal(0x12345678u, vertex.Color);
+        Assert.Equal(0xBF807B50u, vertex.PositionWord0C);
+        Assert.False(surface.TryReadVertex(bytes, 1, out _));
+        Assert.False(surface.TryReadVertex(bytes[..^1], 0, out _));
+    }
+
+    private static byte[] ModelZone(byte[] header, byte[] children)
+    {
+        Word(header, 0, uint.MaxValue);
+        byte[] zone = [.. new byte[0x3C], .. header, .. "m\0"u8, .. children];
+        Word(zone, 0, (uint)zone.Length - 0x24);
+        Word(zone, 0x18, 0x400);
+        Word(zone, 0x2C, 1);
+        Word(zone, 0x30, uint.MaxValue);
+        Word(zone, 0x34, (uint)CoD5AssetTypePS3.xmodel);
+        Word(zone, 0x38, uint.MaxValue);
+        return zone;
+    }
+
+    private static WaWModel ReadModel(byte[] zone)
+    {
+        var refs = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        var range = Assert.Single(refs.AssetRanges);
+        Assert.Equal(zone.Length, range.EndOffset);
+        return Assert.IsType<WaWModel>(range.Model);
+    }
+
     private static void Word(byte[] buffer, int offset, uint value) => BinaryPrimitives.WriteUInt32BigEndian(buffer.AsSpan(offset), value);
     private static void Float(byte[] buffer, int offset, float value) => BinaryPrimitives.WriteSingleBigEndian(buffer.AsSpan(offset), value);
 }

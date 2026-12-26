@@ -6,10 +6,11 @@ namespace FastFileLib;
 internal readonly record struct WaWModelSkin(int BlendOffset, ushort One, ushort Two, ushort Three, ushort Four,
     int RigidOffset, int RigidCount)
 {
+    internal const int BoneStride = 64;
+
     public bool TryRead(ReadOnlySpan<byte> zone, int vertices, int bones, out WaWVertexSkin[] weights)
     {
         const int rigidStride = 12;
-        const int boneStride = 64;
         weights = [];
         if (vertices <= 0 || bones <= 0)
             return false;
@@ -76,7 +77,7 @@ internal readonly record struct WaWModelSkin(int BlendOffset, ushort One, ushort
         int ReadBone(ReadOnlySpan<byte> entry)
         {
             ushort offset = BinaryPrimitives.ReadUInt16BigEndian(entry);
-            return offset % boneStride == 0 && offset / boneStride < bones ? offset / boneStride : -1;
+            return offset % BoneStride == 0 && offset / BoneStride < bones ? offset / BoneStride : -1;
         }
     }
 }
