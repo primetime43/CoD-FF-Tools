@@ -115,12 +115,19 @@ internal ref partial struct WaWPs3AssetReader
                 int count = HalfWord(lod + 4);
                 int first = HalfWord(lod + 6);
                 if (count != 0 && first + count <= surfaceData.Length)
-                    lods.Add(new WaWModelLod(i, BitConverter.UInt32BitsToSingle(Word(lod)), first, count));
+                    lods.Add(new WaWModelLod(i, Single(lod), first, count)
+                    {
+                        PartBits = (Word(lod + 8), Word(lod + 12), Word(lod + 16), Word(lod + 20))
+                    });
             }
             _models!.Model = new WaWModel((int)bones, (int)roots, boneNames, parents, bonePose, surfaceData, materialData, lods)
             {
                 AssetName = Word(model) == Inline ? ReadModelString(nameIndex) : null,
                 MaterialTableOffset = materialTable,
+                LodRampType = _zone[model + 7], DeclaredLods = HalfWord(model + 0xB4),
+                DeclaredSurfaces = _zone[model + 6], DeclaredCollisionSurfaces = Word(model + 0x8C),
+                MemoryUsage = (int)Word(model + 0xBC), Flags = _zone[model + 0xC0], Bad = _zone[model + 0xC1] != 0,
+                PhysicsPresetPointer = Word(model + 0xC4), ConstraintsPointer = Word(model + 0xD0),
                 RotationOffset = rotations, TranslationOffset = translations, ClassificationOffset = classes,
                 BoneInfoOffset = boneInfo, Contents = Word(model + 0x90), Radius = Single(model + 0x98),
                 Bounds = WaWModelBounds.Read(_zone[(model + 0x9C)..]), CollisionLod = (short)HalfWord(model + 0xB6),
@@ -236,6 +243,7 @@ internal ref partial struct WaWPs3AssetReader
             return false;
         data = new WaWModelSurface((int)vertices, (int)triangles, positionOffset, indexOffset, secondaryOffset)
         {
+            TileMode = _zone[surface], Flags = _zone[surface + 1], Word06 = HalfWord(surface + 6),
             RigidGroups = groups,
             Skin = new WaWModelSkin(blendOffset, one, two, three, four, rigidOffset, rigidPointer == 0 ? 0 : (int)rigidCount)
         };
@@ -320,26 +328,37 @@ internal ref partial struct WaWPs3AssetReader
             return false;
 
         var slots = _models == null ? null : new WaWPhysicsConstraint[constraintSlots];
-        int row = header + 8;
-        for (int i = 0; i < constraintSlots; i++, row += constraintSize)
-        {
-            if (!PhysicsConstraintFields(row, out var first, out var second, out var material))
-                return false;
-            if (slots != null)
-                slots[i] = new WaWPhysicsConstraint(row, HalfWord(row), unchecked((int)Word(row + 4)),
-                    new WaWPhysicsEndpoint(unchecked((int)Word(row + 8)), HalfWord(row + 0x10), first),
-                    new WaWPhysicsEndpoint(unchecked((int)Word(row + 0x18)), HalfWord(row + 0x20), second),
-                    unchecked((int)Word(row + 0x60)), unchecked((int)Word(row + 0x64)),
-                    material with { Pointer = Word(row + 0x8C) });
-        }
+        if (!ReadConstraints(header + 8, constraintSlots, slots)) return false;
         if (slots != null)
             (_physicsAssets ??= []).Add(new WaWPhysicsConstraints(header, PhysicsText(Word(header), nameIndex),
                 Word(header + 4), System.Array.AsReadOnly(slots)));
         return true;
     }
 
-    private bool PhysicsConstraintFields(int row) =>
-        PhysicsConstraintFields(row, out _, out _, out _);
+    private bool ReadConstraints(int row, int count, WaWPhysicsConstraint[]? slots)
+    {
+        for (int i = 0; i < count; i++, row += 0x98)
+        {
+            if (!PhysicsConstraintFields(row, out var first, out var second, out var material))
+                return false;
+            if (slots != null)
+                slots[i] = new WaWPhysicsConstraint(row, HalfWord(row), unchecked((int)Word(row + 4)),
+                    new WaWPhysicsEndpoint((int)Word(row + 8), HalfWord(row + 0x10), first) { TargetIndex = (int)Word(row + 0x0C) },
+                    new WaWPhysicsEndpoint((int)Word(row + 0x18), HalfWord(row + 0x20), second) { TargetIndex = (int)Word(row + 0x1C) },
+                    unchecked((int)Word(row + 0x60)), unchecked((int)Word(row + 0x64)),
+                    material with { Pointer = Word(row + 0x8C) })
+                {
+                    AttachmentOffset = ModelVector(row + 0x28), FirstPosition = ModelVector(row + 0x34),
+                    SecondPosition = ModelVector(row + 0x40), Direction = ModelVector(row + 0x4C),
+                    Flags = Word(row + 0x58), Timeout = (int)Word(row + 0x5C),
+                    Distance = Single(row + 0x68), Damping = Single(row + 0x6C), Power = Single(row + 0x70),
+                    Scale = ModelVector(row + 0x74), SpinScale = Single(row + 0x80),
+                    MinimumAngle = Single(row + 0x84), MaximumAngle = Single(row + 0x88),
+                    Handle = (int)Word(row + 0x90), RopeIndex = (int)Word(row + 0x94)
+                };
+        }
+        return true;
+    }
 
     private bool PhysicsConstraintFields(int row, out WaWPhysicsText first, out WaWPhysicsText second,
         out WaWModelMaterial material)

@@ -29,6 +29,14 @@ public class WaWDestructibleTests
         Assert.Equal("glass", parsed.ReadMenuText(first.Name));
         Assert.Equal(3, first.TagId);
         Assert.Equal(27, first.BaseHealth);
+        Assert.True(definition.ClientOnly);
+        Assert.Equal(255, first.ParentPiece);
+        Assert.Equal(2.5f, first.ExplosiveDamageScale);
+        Assert.Equal(.75f, first.Stages[0].BreakHealth);
+        Assert.Equal(0x81u, first.Stages[0].Flags);
+        Assert.Equal("stage text", parsed.ReadMenuText(first.Stages[0].BreakNotify));
+        Assert.Equal("break_first", parsed.ReadMenuText(first.Stages[0].BreakSound));
+        Assert.Equal("break_last", parsed.ReadMenuText(second.Stages[4].BreakSound));
         Assert.Equal(5, first.Stages.Count);
         Assert.Equal(uint.MaxValue, first.Stages[0].EffectPointer);
         Assert.Equal(second.Offset + 4 * 0x28, second.Stages[4].Offset);
@@ -65,7 +73,12 @@ public class WaWDestructibleTests
         Write(header, 0, uint.MaxValue);
         Write(header, 8, 2);
         Write(header, 0x0C, uint.MaxValue);
+        Write(header, 0x10, 1);
         var first = new byte[0xF8];
+        Write(first, 4, BitConverter.SingleToUInt32Bits(.75f));
+        Write(first, 8, 0x81);
+        first[0xCE] = 255;
+        Write(first, 0xD8, BitConverter.SingleToUInt32Bits(2.5f));
         Write(first, 0, uint.MaxValue - 1);
         Write(first, 0x0C, uint.MaxValue);
         Write(first, 0x10, uint.MaxValue);

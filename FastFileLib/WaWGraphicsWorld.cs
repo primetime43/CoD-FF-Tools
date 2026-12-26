@@ -9,6 +9,8 @@ public readonly record struct WaWWorldSurface(uint LayerOffset, uint VertexBase,
     public int LightmapIndex { get; init; } = -1;
 }
 
+public readonly record struct WaWReflectionProbe(Vector3 Origin, uint ImagePointer, WaWModelImage? Image);
+
 public readonly record struct WaWWorldLightmap(WaWModelImage? Primary, WaWModelImage? Secondary)
 {
     /// <summary>Combines the two stored RGB planes for a static lighting preview.</summary>
@@ -90,6 +92,7 @@ public sealed class WaWGraphicsWorld
     }
 
     public int PositionOffset { get; }
+    public WaWWorldData? Data { get; internal init; }
     public int VertexCount { get; }
     public int LayerOffset { get; }
     public int LayerSize { get; }
@@ -98,6 +101,7 @@ public sealed class WaWGraphicsWorld
     public IReadOnlyList<WaWWorldSurface> Surfaces { get; }
     public IReadOnlyList<WaWWorldModel> Models { get; }
     public IReadOnlyList<WaWWorldLightmap> Lightmaps { get; }
+    public IReadOnlyList<WaWReflectionProbe> ReflectionProbes { get; internal init; } = [];
     public bool HasLightGrid => _lightGrid.HasValue;
 
     public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone)

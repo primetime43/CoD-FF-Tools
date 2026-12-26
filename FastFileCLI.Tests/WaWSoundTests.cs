@@ -25,6 +25,14 @@ public class WaWSoundTests
         var aliases = new byte[2 * 0xB8];
         WriteWord(aliases, 0, uint.MaxValue);
         WriteWord(aliases, 0x14, uint.MaxValue);
+        WriteWord(aliases, 4, 0xFA030201);
+        WriteWord(aliases, 8, 0x8000018D);
+        WriteWord(aliases, 12, 0x8000018D);
+        WriteWord(aliases, 16, 0x8000018D);
+        WriteFloat(aliases, 0x30, 300);
+        WriteFloat(aliases, 0x70, .25f);
+        WriteWord(aliases, 0x7C, 320);
+        WriteWord(aliases, 0xA8, 4);
         WriteFloat(aliases, 0x1C, 0.5f);
         WriteFloat(aliases, 0x20, 1.0f);
         WriteFloat(aliases, 0x24, 0.75f);
@@ -34,6 +42,8 @@ public class WaWSoundTests
         WriteWord(aliases, 0xCC, 0x80000191); // Aligned SoundFile after the first name.
         var streamed = new byte[0x14];
         streamed[0] = 2;
+        streamed[1] = 1;
+        WriteWord(streamed, 4, 0x88776655);
         WriteWord(streamed, 8, uint.MaxValue);
         WriteWord(streamed, 12, uint.MaxValue);
 
@@ -64,8 +74,16 @@ public class WaWSoundTests
             var alias = sound.Aliases[0];
             Assert.Equal((0.5f, 1f, 0.75f, 1.25f), (alias.VolumeMin, alias.VolumeMax, alias.PitchMin, alias.PitchMax));
             Assert.Equal(0x40u, alias.Flags);
+            Assert.Equal(0xFA030201u, alias.NameHash);
+            Assert.Equal(("a", "a", "a"), (alias.Subtitle, alias.SecondaryAlias, alias.ChainAlias));
+            Assert.Equal(300, alias.DistanceMax);
+            Assert.Equal(.25f, alias.OcclusionLevel);
+            Assert.Equal(320u, alias.StartDelay);
+            Assert.Equal(4u, alias.RandomizeType);
             var file = Assert.IsType<WaWSoundFile>(alias.File);
             Assert.Equal((2, "ambient", "gust.wav"), ((int)file.Type, file.Directory, file.Name));
+            Assert.True(file.Exists);
+            Assert.Equal(0x88776655u, file.StreamHash);
             Assert.Null(file.EmbeddedBytes);
             Assert.Equal("a", sound.Aliases[1].Name);
             Assert.Equal(file, sound.Aliases[1].File);
@@ -80,6 +98,7 @@ public class WaWSoundTests
                 Assert.Equal(1, file.Type);
                 Assert.Equal("loaded.wav", file.Name);
                 Assert.Equal(3u, file.EmbeddedBytes);
+                Assert.Equal(3u, file.Loaded?.DataSize);
                 Assert.Equal(zone.Length - sharedLoadedFile.Length - 3, file.EmbeddedOffset);
             });
         });

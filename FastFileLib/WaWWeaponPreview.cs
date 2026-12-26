@@ -12,6 +12,8 @@ public sealed record WaWWeaponPreview(IReadOnlyList<string> Animations, string? 
     public IReadOnlyList<(string Name, WaWModel Model)> EmbeddedModels { get; init; } = [];
     /// <summary>Names by header-relative byte offset, preserving sparse slots and repeated bindings.</summary>
     public IReadOnlyDictionary<int, string> FieldNames { get; init; } = new Dictionary<int, string>();
+    /// <summary>Non-null string slots that resolve to the empty string, including shared strings.</summary>
+    public IReadOnlySet<int> EmptyStringOffsets { get; init; } = new HashSet<int>();
     internal IReadOnlyDictionary<int, WaWWeaponAddress> Addresses { get; init; } = new Dictionary<int, WaWWeaponAddress>();
     public IReadOnlyList<WaWWeaponAccuracyCurve> Accuracy { get; init; } = [];
     public IReadOnlyList<WaWFlameTable> FlameTables { get; init; } = [];

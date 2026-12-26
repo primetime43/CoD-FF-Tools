@@ -166,7 +166,7 @@ Open **Asset Pool → Coverage** and double-click a count to filter the pool by 
 | Count | Meaning |
 |---|---|
 | Full | Verified body with decoded content. Examples include inline raw files, resolved localized strings and WaW string tables with all cell values accounted for. |
-| Partial | A known body with limited decoding, a named reference, or unresolved data. Structured previews such as models and weapons belong here. |
+| Partial | A named reference, unresolved data, or a body for which the reader cannot account for the required local content. |
 | Unsupported | Only the pool slot is available. This includes entries after an interrupted walk. |
 | Verified | The reader established the byte range. This count overlaps Full and Partial. |
 | Editable | The editor supports at least one field or payload edit. For example, a weapon can expose editable fields while its full structure remains partial. |
@@ -354,6 +354,22 @@ Asset names come from inline strings and resolved packed references. The Asset P
 TechSets use the layout below. Most fixed headers load in temporary block 0. StringTable headers, names, and persistent arrays allocate in block 4. Sound buffers and some surface vertex buffers consume file bytes in block 6.
 
 Non-streaming images consume packed payload bytes in block 5 or 6. Streamed images allocate in blocks 2 and 3 with 128-byte alignment and store their pixels after the last asset body. The reader resolves those offsets when the asset ranges, both stream sizes, and the declared zone end agree. Mip sizing uses the embedded format, channel remap, dimensions, and mip count, with each cubemap face rounded to 128 bytes. Supported formats include B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45.
+
+### WaW PS3 local content checks
+
+The [catalog builder](../FastFileLib/WaWStringReferences.cs) distinguishes a verified byte range from a decoded definition. After shared strings, tables and aliases have been resolved, [WaWAssetContent](../FastFileLib/WaWAssetContent.cs) checks the records available to the caller. Full means the definition meets its type's local data checks. Metadata-only reads can yield lower coverage. The editor checks editing permissions separately. A top-level comma reference remains Partial even when its entire local stub was read. Nested references may have a known name while the referenced resource still lives in another FastFile.
+
+| Data | What the reader retains and checks |
+|---|---|
+| Sound | Alias settings, subtitle, secondary and chain strings, file type, loaded buffer and table ranges, stream names and prime data. The alias words at `+0x68`, `+0x6C`, `+0x9C`, `+0xA4`, `+0xAC`, `+0xB0` and `+0xB4` retain their numeric values. Their meanings are unconfirmed. The five extra loaded-sound header words are also available as numbers. |
+| Physics and destructibles | Preset flags, 16 constraint slots with target indices, positions, limits, damping, scale and material. A piece has five stages with health, flags, effects, sounds, notifications and model slots. The damage multipliers follow the stage array. |
+| Menus | Item pointers preserve sparse slot numbers. Scripts, key handlers and statement tokens retain their fields and string sources. The type 6 list box spans `0x180` bytes with a column count at `+0x30`, 16 column slots at `+0x34`, a double-click script at `+0x134` and three materials starting at `+0x174`. Edit, multiple-choice and enum data use separate union branches. Expression storage and runtime execution are separate concerns. |
+| Weapons and animation | Empty XStrings have resolved offsets distinct from missing bindings. The reader checks both flame tables by slot, accuracy knots, bone names, events, track groups and pose decoding. XModels expose declared counts, flags, LOD part masks, bone data, rigid groups and surface buffers. The audit reads vertex, skin and index data separately. |
+| Rendering | Material tables and texture links, technique passes and arguments, shader programs, image mip and face spans, FX visual slots, samples and trails. A program with a named external shader has a local identity only. Water texture resources with unsupported layouts still prevent a full material result. |
+| Common and game worlds | Primary lights, water cells, burnable cells and their 32-byte sample sets, navigation state, chains, visibility, path links and tree nodes. Branch children can be inline or packed pointers to another node, including a later root. Only exact block addresses resolve. Removed links occupy a separate tail after visibility bytes. |
+| Collision and graphics worlds | The two readers share the block 4 plane registration. [Map tables](../FastFileLib/WaWMapTables.cs) decode rows on demand from the same decompressed zone. Collision data includes BSP nodes, leaves, brushes, borders, submodels, visibility, model transforms, dynamic entities and constraints. Graphics data includes sky, cells, portals, probes, light regions, shadow geometry and LOD ranges. Runtime allocations remain separate from file offsets. |
+
+These checks do not prove every numeric field's meaning, every shader's behavior or the availability of external files. See the [sample audit](WaW_PS3_Asset_Decoding_Audit.md) for tested coverage. The [OpenAssetTools T4 structures](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h) are useful for field names. PS3 sizes, array counts, big-endian values and pointer handling follow the console layout.
 
 ### WaW PS3 standalone asset readers
 

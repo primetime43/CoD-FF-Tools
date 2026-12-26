@@ -6,9 +6,23 @@ public readonly record struct WaWPrimaryLight(int Index, byte Type, Vector3 Colo
     float Radius, float OuterCosine, float InnerCosine, uint DefinitionNamePointer, string? DefinitionName)
 {
     public int RecordOffset { get; init; } = -1;
+    public bool CanUseShadowMap { get; init; }
+    public byte Exponent { get; init; }
+    public sbyte Priority { get; init; }
+    public short CullDistance { get; init; }
+    public float ExpandedCosine { get; init; }
+    public float RotationLimit { get; init; }
+    public float TranslationLimit { get; init; }
     public bool HasPosition => Type is 2 or 3 && float.IsFinite(Radius) && Radius > 0 &&
         float.IsFinite(Origin.X) && float.IsFinite(Origin.Y) && float.IsFinite(Origin.Z);
 }
 
 public readonly record struct WaWLightDefinition(uint AttenuationPointer, string? AttenuationName, WaWModelImage? AttenuationImage,
     byte SamplerState, int LightmapLookupStart);
+
+public readonly record struct WaWGridBounds(int MinX, int MinY, int MaxX, int MaxY);
+public readonly record struct WaWWaterCell(short Height, sbyte FloorOffset, byte ShoreDistance, uint Color);
+public readonly record struct WaWBurnableCell(int X, int Y, uint SamplesPointer, ReadOnlyMemory<byte> Samples);
+public sealed record WaWCommonWorld(bool InUse, uint LightCount,
+    WaWGridBounds WaterBounds, uint WaterCount, IReadOnlyList<WaWWaterCell> Water,
+    WaWGridBounds BurnableBounds, uint BurnableCount, IReadOnlyList<WaWBurnableCell> Burnable);

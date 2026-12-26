@@ -80,25 +80,41 @@ public sealed class WaWModelImage
 
     internal int[]? DecodeBaseMipPixels(ReadOnlySpan<byte> zone) => IsCubemap ? null : DecodePixels(zone, 0, 0);
 
-    private int[]? DecodePixels(ReadOnlySpan<byte> zone, int level, int face)
+    internal bool CanDecodeAllLevels(ReadOnlySpan<byte> zone)
     {
+        if (Mips.Count == 0) return false;
+        for (int level = 0; level < Mips.Count; level++)
+            for (int face = 0; face < FaceCount; face++)
+                if (!CanDecode(zone, level, face, out _)) return false;
+        return true;
+    }
+
+    private bool CanDecode(ReadOnlySpan<byte> zone, int level, int face, out int bytesPerPixel)
+    {
+        bytesPerPixel = Format switch { 0x81 => 1, 0x8B => 2, 0x85 or 0x9E => 4, _ => 0 };
         int offset = GetMipOffset(level, face);
         if (offset < 0 || Depth != 1 || !WaWModel.Contains(zone, offset, (int)Mips[level].Size, 1))
-            return null;
+            return false;
         var mip = Mips[level];
         int width = mip.Width, height = mip.Height;
-        if (width > 4096 || height > 4096)
-            return null;
+        if (width is < 1 or > 4096 || height is < 1 or > 4096)
+            return false;
 
         bool compressed = Format is 0x86 or 0x87 or 0x88;
-        int bytesPerPixel = Format switch { 0x81 => 1, 0x8B => 2, 0x85 or 0x9E => 4, _ => 0 };
-        if (!compressed && (bytesPerPixel == 0 || (Pitch == 0 &&
-            (!BitOperations.IsPow2(width) || !BitOperations.IsPow2(height))) || (Pitch != 0 && Pitch != Width * bytesPerPixel)))
-            return null;
+        return compressed || bytesPerPixel != 0 && (Pitch == 0
+            ? BitOperations.IsPow2(width) && BitOperations.IsPow2(height)
+            : Pitch == Width * bytesPerPixel);
+    }
 
+    private int[]? DecodePixels(ReadOnlySpan<byte> zone, int level, int face)
+    {
+        if (!CanDecode(zone, level, face, out int bytesPerPixel)) return null;
+        int offset = GetMipOffset(level, face);
+        var mip = Mips[level];
+        int width = mip.Width, height = mip.Height;
         var pixels = new int[width * height];
         var source = zone.Slice(offset, (int)mip.Size);
-        if (compressed)
+        if (bytesPerPixel == 0)
             DecodeBlocks(source, pixels, width, height);
         else
             DecodeTexels(source, pixels, width, height, bytesPerPixel);

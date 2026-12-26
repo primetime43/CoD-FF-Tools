@@ -13,7 +13,18 @@ public readonly record struct WaWCollisionMaterial(string Name, uint SurfaceFlag
 public readonly record struct WaWMapEntities(int HeaderOffset, int TextOffset, int TextLength)
 {
     internal int? AliasBlockOffset { get; init; }
+    public uint DeclaredLength { get; init; }
+    public string? ReadText(ReadOnlySpan<byte> zone) => TextOffset >= 0 && TextLength == DeclaredLength &&
+        WaWModel.Contains(zone, TextOffset, TextLength, 1)
+        ? Encoding.Latin1.GetString(zone.Slice(TextOffset, TextLength).TrimEnd((byte)0)) : null;
 }
+
+public readonly record struct WaWCollisionInstance(ushort NextInSector, uint ModelPointer, Vector3 Origin,
+    Vector3 InverseAxisX, Vector3 InverseAxisY, Vector3 InverseAxisZ, Vector3 Minimum, Vector3 Maximum);
+
+public readonly record struct WaWDynamicEntity(uint Type, Quaternion Rotation, Vector3 Origin, uint ModelPointer,
+    ushort BrushModel, ushort PhysicsBrush, uint EffectPointer, uint PiecesPointer, uint PresetPointer,
+    uint ConstraintIndices, int Health, Vector3 CenterOfMass, uint Flags, uint Contents, ushort TargetName);
 
 /// <summary>Ranges for the previewable data in a verified PS3 WaW collision map.</summary>
 public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount, int TriangleOffset,
@@ -27,6 +38,11 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
     internal int TreeCount { get; init; }
     public uint MapEntitiesPointer { get; internal init; }
     public WaWMapEntities? MapEntities { get; internal init; }
+    public IReadOnlyList<WaWCollisionInstance> StaticModels { get; internal init; } = [];
+    public IReadOnlyList<WaWDynamicEntity> DynamicEntities0 { get; internal init; } = [];
+    public IReadOnlyList<WaWDynamicEntity> DynamicEntities1 { get; internal init; } = [];
+    public WaWCollisionData? Data { get; internal init; }
+    public uint Checksum { get; internal init; }
 
     public WaWCollisionMaterial[] ReadMaterials(ReadOnlySpan<byte> zone)
     {

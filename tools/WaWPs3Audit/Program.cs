@@ -96,6 +96,42 @@ void Audit(string path, byte[] zone)
                 "stringtable" when a.StringTable is { } table => TableComplete(refs.ResolveTables([table])[0]),
                 "snddriverglobals" => a.SoundDriverGlobals is
                     { ReverbPatches.Count: 64, Buses.Count: 64, Curves.Count: 32, SpeakerMaps.Count: 32, MasterEffects.Count: 16 },
+                "image" => a.Image is { } texture && texture.DecodeMip(zone, texture.Mips.Count - 1, texture.FaceCount - 1) != null,
+                "font" => a.Font is { } font && font.GlyphCount == font.Glyphs.Count,
+                "impactfx" => a.ImpactEffects?.Rows.Sum(row => row.Slots.Count) == 16 * 35,
+                "lightdef" => a.LightDefinition is { } light && light.LightmapLookupStart ==
+                    System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(a.StartOffset + 12)),
+                "com_map" => a.CommonWorld is { } common && common.WaterCount == common.Water.Count &&
+                    common.BurnableCount == common.Burnable.Count,
+                "game_map_sp" or "game_map_mp" => a.Navigation is { Data: { } paths } nav && paths.NodeCount == nav.Nodes.Count,
+                "map_ents" => a.MapEntities?.ReadText(zone) != null,
+                "col_map_mp" or "col_map_sp" => a.CollisionMap is { Data: { } bsp } cm &&
+                    bsp.Planes.Complete && bsp.Leaves.Complete && cm.StaticModelCount == cm.StaticModels.Count,
+                "gfx_map" => a.GraphicsWorld?.Data is { } gfx &&
+                    gfx.Planes.Complete && gfx.Cells.All(c => c.Portals.Count == c.PortalCount),
+                "menu" or "menufile" => a.MenuList is { } list && list.DeclaredCount == list.Slots.Count &&
+                    list.Slots.All(s => s.Pointer == 0 || s.Menu is { } menu && menu.Items.All(i =>
+                        i.Slot < menu.ItemPointers.Count && menu.ItemPointers[i.Slot] != 0)),
+                "destructibledef" => a.Destructible is { } d && d.DeclaredPieceCount == d.Pieces.Count &&
+                    d.Pieces.All(p => p.Stages.Count == 5 && p.Stages.All(s => s.ExtraModels.Count == 3)),
+                "xmodel" => a.Model is { } xm && xm.Surfaces.Count == zone[a.StartOffset + 6] &&
+                    xm.Lods.All(l => l.PartBits.Word3 == System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(
+                        zone.AsSpan(a.StartOffset + 0x3C + 0x18 * l.Index))),
+                "xmodelpieces" => a.ModelPieces is { } pieces && pieces.DeclaredCount == pieces.Pieces.Count,
+                "packindex" => a.PackIndex is { } pack && pack.DeclaredCount == pack.Entries.Count,
+                "weapon" => a.WeaponPreview is { } weapon && weapon.FieldNames.GetValueOrDefault(0) == a.Name &&
+                    weapon.Accuracy.All(c => c.Resolved && c.Count == c.Points.Count),
+                "sound" => a.Sound is { } sound && sound.Aliases.Count == sound.DeclaredCount &&
+                    sound.Aliases.All(alias => alias.FilePointer == 0 || alias.File?.Name != null),
+                "loaded_sound" => a.LoadedSound is { } loaded && loaded.Table.Count == loaded.TableCount,
+                "physpreset" => a.TopLevelPhysics is WaWPhysicsPreset,
+                "physconstraints" => a.TopLevelPhysics is WaWPhysicsConstraints { Slots.Count: 16 },
+                "material" => a.Material?.Details is { } mat && mat.Textures.Entries.Count == mat.Textures.DeclaredCount,
+                "techset" => refs.TechSets.TryGetValue(entry.Index, out var set) && set.Techniques.Count == 51,
+                "pixelshader" or "vertexshader" => a.Shader is { } shader && WaWCgProgram.Read(zone, shader.Program, shader.Stage) != null,
+                "fx" => a.Effect is { } fx && fx.Elements.Count == fx.LoopingCount + fx.OneShotCount + fx.EmissionCount,
+                "xanim" => a.Animation is { } animation && animation.TrackGroupCounts.Count == 11 &&
+                    animation.BoneCount == animation.Bones.Count && animation.NotifyCount == animation.Notifies.Count,
                 _ => false
             };
             if (!available)
@@ -299,15 +335,82 @@ void Audit(string path, byte[] zone)
         if (a.Sound is { } sound)
         {
             Probe("Sound alias count", sound.Aliases.Count == sound.DeclaredCount);
-            foreach (var alias in sound.Aliases.Where(x => x.FilePointer != 0))
-                Probe("Sound file name", !string.IsNullOrEmpty(alias.File?.Name));
+            foreach (var alias in sound.Aliases)
+            {
+                if (alias.FilePointer != 0) Probe("Sound file name", !string.IsNullOrEmpty(alias.File?.Name));
+                Probe("Sound alias text", (alias.SubtitleSource.Pointer == 0 || alias.Subtitle != null) &&
+                    (alias.ChainSource.Pointer == 0 || alias.ChainAlias != null) &&
+                    (alias.SecondarySource.Pointer == 0 || alias.SecondaryAlias != null));
+                Probe("Sound distances", float.IsFinite(alias.DistanceMin) && float.IsFinite(alias.DistanceMax) &&
+                    float.IsFinite(alias.ReverbDistanceMax));
+                if (alias.File?.Loaded is { } loaded)
+                    Probe("Loaded sound table", loaded.Table.Count == loaded.TableCount);
+            }
         }
+        if (a.CommonWorld is { } common)
+            Probe("Common world grids", common.Water.Count == common.WaterCount && common.Burnable.Count == common.BurnableCount &&
+                common.Burnable.All(cell => cell.SamplesPointer == 0 || cell.Samples.Length == 32));
+        if (a.Navigation is { Data: { } data } navigation)
+            foreach (var node in data.Tree)
+                if (node.Axis < 0)
+                    Probe("Path tree leaf", node.NodeIndices.Count == node.First && node.NodeIndices.All(i => i < navigation.Nodes.Count));
+                else
+                    Probe("Path tree branch", (node.First == 0 || node.LeftIndex.HasValue) &&
+                        (node.Second == 0 || node.RightIndex.HasValue));
+        if (a.Destructible is { } destructible)
+            foreach (var piece in destructible.Pieces)
+                Probe("Destructible damage", float.IsFinite(piece.BulletDamageScale) && float.IsFinite(piece.ExplosiveDamageScale) &&
+                    piece.Stages.Count == 5 && piece.Stages.All(s => float.IsFinite(s.BreakHealth)));
+        foreach (var slot in a.MenuList?.Slots ?? [])
+            if (slot.Menu is { } menu)
+                foreach (var statement in menu.Statements.Concat(menu.Items.SelectMany(item => item.Statements)))
+                    Probe("Menu expression slots", statement.Tokens.All(t => t.Slot < statement.DeclaredCount &&
+                        (t.Text.Pointer == 0 || refs.ReadMenuText(t.Text) != null)));
         foreach (var image in a.Images ?? [])
             for (int face = 0; face < image.FaceCount; face++)
                 for (int level = 0; level < image.Mips.Count; level++)
                     Probe(image.IsCubemap ? "Cubemap face mip" : "Image mip", image.DecodeMip(zone, level, face) != null);
-        if (a.CollisionMap is { } map) Probe("Collision geometry", map.TryReadGeometry(zone, out _, out _, out _));
-        if (a.GraphicsWorld is { } world) Probe("World mesh", world.ReadMesh(zone) != null);
+        if (a.CollisionMap is { } map)
+        {
+            Probe("Collision geometry", map.TryReadGeometry(zone, out _, out _, out _));
+            Probe("Collision instance count", map.StaticModels.Count == map.StaticModelCount);
+            foreach (var instance in map.StaticModels)
+                Probe("Collision transform", float.IsFinite(instance.Origin.LengthSquared()) && float.IsFinite(instance.InverseAxisX.LengthSquared()));
+        }
+        foreach (var probe in a.GraphicsWorld?.ReflectionProbes ?? [])
+            Probe("Reflection probe", float.IsFinite(probe.Origin.LengthSquared()) && (probe.ImagePointer == 0 || probe.Image != null));
+        if (a.CollisionMap?.Data is { } collisionData)
+        {
+            for (int i = 0; i < collisionData.Planes.Count; i++)
+            {
+                var plane = collisionData.Planes.Read(zone, i);
+                Probe("BSP planes", float.IsFinite(plane.Distance) && float.IsFinite(plane.Normal.LengthSquared()));
+            }
+            for (int i = 0; i < collisionData.Leaves.Count; i++)
+            {
+                var leaf = collisionData.Leaves.Read(zone, i);
+                Probe("BSP leaves", float.IsFinite(leaf.Min.LengthSquared() + leaf.Max.LengthSquared()));
+            }
+        }
+        if (a.GraphicsWorld is { } world)
+        {
+            Probe("World mesh", world.ReadMesh(zone) != null);
+            foreach (var cell in world.Data?.Cells ?? [])
+                foreach (var portal in cell.Portals)
+                {
+                    Probe("Portal planes", float.IsFinite(portal.Normal.LengthSquared()) && float.IsFinite(portal.Distance));
+                    for (int i = 0; i < portal.Vertices.Count; i++)
+                        Probe("Portal vertices", float.IsFinite(portal.Vertices.Read(zone, i).LengthSquared()));
+                }
+            foreach (var region in world.Data?.LightRegions ?? [])
+                foreach (var hull in region.Hulls)
+                    for (int i = 0; i < hull.Axes.Count; i++)
+                    {
+                        var axis = hull.Axes.Read(zone, i);
+                        Probe("Light region axes", float.IsFinite(axis.Direction.LengthSquared()) &&
+                            float.IsFinite(axis.Midpoint) && float.IsFinite(axis.HalfSize));
+                    }
+        }
         if (a.Effect is { } fx)
         {
             Probe("FX element count", fx.Elements.Count == fx.LoopingCount + fx.OneShotCount + fx.EmissionCount);
@@ -401,7 +504,7 @@ static bool HasFields(ZoneAssetEntry entry, WaWAssetRange a, WaWStringReferences
     "sound" => a.Sound != null,
     "snddriverglobals" => a.SoundDriverGlobals != null,
     "col_map_sp" or "col_map_mp" => a.CollisionMap != null,
-    "com_map" => a.PrimaryLights != null,
+    "com_map" => a.CommonWorld != null,
     "game_map_mp" or "game_map_sp" => a.Navigation != null,
     "map_ents" => a.MapEntities != null,
     "gfx_map" => a.GraphicsWorld != null,

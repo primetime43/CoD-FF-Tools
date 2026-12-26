@@ -177,10 +177,13 @@ internal ref partial struct WaWPs3AssetReader
     }
 
     private bool SoundAliasPointer(uint pointer, int field = 0, WaWWeaponPreviewReferences? refs = null)
+        => SoundAliasPointer(pointer, out _, field, refs);
+
+    private bool SoundAliasPointer(uint pointer, out WaWMenuText text, int field = 0, WaWWeaponPreviewReferences? refs = null)
     {
         // A packed wrapper points to a previously allocated pointer slot, not to its string.
         Streams?.RecordReference(pointer);
-        WaWMenuText text;
+        text = new WaWMenuText(0, -1, 0);
         if (pointer == Inline)
         {
             if (!Align(4)) return false;
@@ -193,7 +196,10 @@ internal ref partial struct WaWPs3AssetReader
                 refs.Addresses[field - refs.Header] = new(address, wrapper + 4, address + 4);
         }
         else if (_models == null || !_models.SoundWrappers.TryGetValue(pointer, out text))
+        {
+            text = new WaWMenuText(0, -1, 0);
             return pointer != Insert;
+        }
 
         if (refs != null && text.Pointer != 0)
             refs.Strings[field - refs.Header] = text;

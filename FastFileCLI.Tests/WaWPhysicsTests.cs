@@ -31,6 +31,11 @@ public class WaWPhysicsTests
         Word(constraints, 0, uint.MaxValue);
         Word(constraints, 4, 1);
         Word(constraints, 8 + 4, 8);
+        Word(constraints, 8 + 12, uint.MaxValue);
+        Word(constraints, 8 + 0x28, BitConverter.SingleToUInt32Bits(-1.25f));
+        Word(constraints, 8 + 0x6C, BitConverter.SingleToUInt32Bits(.5f));
+        Word(constraints, 8 + 0x88, BitConverter.SingleToUInt32Bits(35));
+        Word(constraints, 8 + 0x94, 8);
         BinaryPrimitives.WriteUInt16BigEndian(constraints.AsSpan(8 + 0x10), 7);
         Word(constraints, 8 + 0x14, uint.MaxValue);
         Word(constraints, 8 + 0x24, sharedSound);
@@ -55,12 +60,18 @@ public class WaWPhysicsTests
         Assert.Equal(0.25f, main.Mass);
         Assert.Equal(1.5f, main.GravityScale);
         Assert.Equal(1u, main.FlagsWord);
+        Assert.True(main.CanFloat);
         Assert.Equal("physics_metal", main.SoundAliasPrefix.Value);
 
         var definition = Assert.IsType<WaWPhysicsConstraints>(result.AssetRanges[1].TopLevelPhysics);
         Assert.Equal(1u, definition.DeclaredCount);
         Assert.Equal(16, definition.Slots.Count);
         Assert.Equal(8, definition.Slots[0].Type);
+        Assert.Equal(-1, definition.Slots[0].First.TargetIndex);
+        Assert.Equal(-1.25f, definition.Slots[0].AttachmentOffset.X);
+        Assert.Equal(.5f, definition.Slots[0].Damping);
+        Assert.Equal(35, definition.Slots[0].MaximumAngle);
+        Assert.Equal(8, definition.Slots[0].RopeIndex);
         Assert.Equal(7, definition.Slots[0].First.TagId);
         Assert.Equal("chassis", definition.Slots[0].First.Name.Value);
         Assert.Equal("physics_metal", definition.Slots[0].Second.Name.Value);

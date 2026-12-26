@@ -9,6 +9,9 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
     int SecondaryVertexOffset)
 {
     internal WaWModelSkin? Skin { get; init; }
+    public byte TileMode { get; init; }
+    public byte Flags { get; init; }
+    public ushort Word06 { get; init; }
     public IReadOnlyList<WaWRigidGroup> RigidGroups { get; init; } = [];
 
     public bool TryReadVertex(ReadOnlySpan<byte> zone, int index, out WaWModelVertex vertex)
@@ -94,7 +97,10 @@ public readonly record struct WaWModelMaterial(uint Pointer, string? Name, WaWMo
     public WaWModelImage? PreviewImage { get; init; }
     public WaWMaterialDetails? Details { get; init; }
 }
-public readonly record struct WaWModelLod(int Index, float Distance, int FirstSurface, int SurfaceCount);
+public readonly record struct WaWModelLod(int Index, float Distance, int FirstSurface, int SurfaceCount)
+{
+    public (uint Word0, uint Word1, uint Word2, uint Word3) PartBits { get; init; }
+}
 public readonly record struct WaWModelBone(int Index, int? Parent, ushort? ScriptStringId, string? Name, Vector3? Position)
 {
     public Quaternion? BindRotation { get; init; }
@@ -129,6 +135,15 @@ public sealed class WaWModel
 
     public int BoneCount { get; }
     public int RootCount { get; }
+    public byte LodRampType { get; internal init; }
+    public ushort DeclaredLods { get; internal init; }
+    public byte DeclaredSurfaces { get; internal init; }
+    public uint DeclaredCollisionSurfaces { get; internal init; }
+    public int MemoryUsage { get; internal init; }
+    public byte Flags { get; internal init; }
+    public bool Bad { get; internal init; }
+    public uint PhysicsPresetPointer { get; internal init; }
+    public uint ConstraintsPointer { get; internal init; }
     public string? AssetName { get; internal set; }
     internal uint AssetNamePointer { get; init; }
     internal int BoneNameOffset { get; }
@@ -226,7 +241,7 @@ public sealed class WaWModel
 internal enum WaWModelBufferKind
 {
     BoneNames, Parents, BonePose, Rotations, Translations, Classifications,
-    Positions, SecondaryVertices, Indices, Blend, Rigid, WeaponKnots, BrushVertices, BrushPlanes
+    Positions, SecondaryVertices, Indices, Blend, Rigid, WeaponKnots, BrushVertices, BrushPlanes, WorldPlanes
 }
 
 public sealed record WaWStreamedImageSizes(long Block2, long Block3, int? UnknownDescriptorOffset);
@@ -268,6 +283,7 @@ internal sealed class WaWModelReadContext
     public WaWGraphicsWorld? GraphicsWorld { get; set; }
     public WaWNavigationGraph? Navigation { get; set; }
     public WaWPrimaryLight[]? PrimaryLights { get; set; }
+    public WaWCommonWorld? CommonWorld { get; set; }
     public WaWLightDefinition? LightDefinition { get; set; }
     public WaWDestructibleDefinition? Destructible { get; set; }
     public WaWEffect? Effect { get; set; }
@@ -280,6 +296,7 @@ internal sealed class WaWModelReadContext
     public WaWSoundAliasList? Sound { get; set; }
     public WaWSoundDriverGlobals? SoundDriverGlobals { get; set; }
     public readonly Dictionary<uint, IReadOnlyList<WaWSoundAlias>> SoundAliasArrays = new();
+    public readonly Dictionary<uint, WaWPrimedSound> PrimedSounds = new();
     public readonly Dictionary<uint, WaWSoundFile> SoundFiles = new();
     public readonly Dictionary<uint, WaWLoadedSound> LoadedSounds = new();
     public readonly Dictionary<uint, uint> LoadedSoundSlots = new();

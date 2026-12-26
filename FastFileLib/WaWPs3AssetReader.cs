@@ -148,26 +148,48 @@ internal ref partial struct WaWPs3AssetReader
                         BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x2C)..]),
                         BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x30)..]),
                         BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x34)..]),
-                        namePointer, _strings.Count > nameIndex ? ReadModelString(nameIndex) : null) { RecordOffset = light };
+                        namePointer, _strings.Count > nameIndex ? ReadModelString(nameIndex) : null)
+                    {
+                        RecordOffset = light, CanUseShadowMap = _zone[light + 1] != 0,
+                        Exponent = _zone[light + 2], Priority = (sbyte)_zone[light + 3],
+                        CullDistance = (short)HalfWord(light + 4), ExpandedCosine = Single(light + 0x38),
+                        RotationLimit = Single(light + 0x3C), TranslationLimit = Single(light + 0x40)
+                    };
                 }
             }
         }
         if (_models != null)
             _models.PrimaryLights = records;
 
-        if (Word(world + 0x24) != 0 && !Array(Word(world + 0x20), 8, out _, out _))
+        uint waterCount = Word(world + 0x20), burnableCount = Word(world + 0x38);
+        if (!WorldArray(world + 0x24, waterCount, 8, out int waterStart) ||
+            !WorldArray(world + 0x3C, burnableCount, 12, out int burnStart))
             return false;
-        if (Word(world + 0x3C) == 0)
-            return true;
-
-        const int gridEntrySize = 0x0C;
-        if (!Array(Word(world + 0x38), gridEntrySize, out int entries, out int entriesEnd))
-            return false;
-        for (int entry = entries; entry < entriesEnd; entry += gridEntrySize)
-            if (Word(entry + 8) != 0 && !Array(32, 1, out _, out _))
+        WaWWaterCell[] water = _models != null && waterStart >= 0 ? new WaWWaterCell[waterCount] : [];
+        for (int i = 0; i < water.Length; i++)
+        {
+            int cell = waterStart + i * 8;
+            water[i] = new((short)HalfWord(cell), (sbyte)_zone[cell + 2], _zone[cell + 3], Word(cell + 4));
+        }
+        WaWBurnableCell[] burnable = _models != null && burnStart >= 0 ? new WaWBurnableCell[burnableCount] : [];
+        for (int i = 0; burnStart >= 0 && i < burnableCount; i++)
+        {
+            int cell = burnStart + i * 12;
+            if (!WorldArray(cell + 8, 32, 1, out int samples))
                 return false;
+            if (_models != null)
+                burnable[i] = new((int)Word(cell), (int)Word(cell + 4), Word(cell + 8),
+                    samples < 0 ? default : _zone.Slice(samples, 32).ToArray());
+        }
+        if (_models != null)
+            _models.CommonWorld = new(Word(world + 4) != 0, Word(world + 8),
+                GridBounds(world + 0x10), waterCount, System.Array.AsReadOnly(water),
+                GridBounds(world + 0x28), burnableCount, System.Array.AsReadOnly(burnable));
         return true;
     }
+
+    private WaWGridBounds GridBounds(int start) => new((int)Word(start), (int)Word(start + 4),
+        (int)Word(start + 8), (int)Word(start + 12));
 
     private bool MenuList()
     {
@@ -210,25 +232,39 @@ internal ref partial struct WaWPs3AssetReader
     {
         using var frame = Streams?.PushTemporary();
         menu = null;
-        if (!Take(0x138, out int header) || !Window(header, out var name, out _, out var background) ||
-            !Strings(header, [0xA8, 0xDC, 0xE0, 0xE4]) ||
+        List<WaWMenuStatement>? statements = _collectMenus ? [] : null;
+        if (!Take(0x138, out int header) || !Window(header, out var name, out var group, out var background) ||
+            !MenuText(Word(header + 0xA8), out var font) || !MenuText(Word(header + 0xDC), out var open) ||
+            !MenuText(Word(header + 0xE0), out var focus) || !MenuText(Word(header + 0xE4), out var close) ||
             !MenuText(Word(header + 0xE8), out var onEscape) ||
-            !KeyHandlers(Word(header + 0xEC)) || !Statement(header + 0xF0) ||
-            !Strings(header, [0xF8, 0xFC]) ||
-            !Statement(header + 0x124) || !Statement(header + 0x12C))
+            !KeyHandlers(Word(header + 0xEC), out var keys) || !Statement(header + 0xF0, statements, out _, out _) ||
+            !MenuText(Word(header + 0xF8), out var binding) || !MenuText(Word(header + 0xFC), out var sound) ||
+            !Statement(header + 0x124, statements, out _, out _) || !Statement(header + 0x12C, statements, out _, out _))
             return false;
 
         List<WaWMenuItem>? items = _collectMenus ? [] : null;
+        uint[] itemPointers = [];
         if (Word(header + 0x134) != 0)
         {
             if (!Array(Word(header + 0xB0), 4, out int pointers, out int end))
                 return false;
+            if (items != null) itemPointers = new uint[(end - pointers) / 4];
             for (int field = pointers; field < end; field += 4)
-                if (Word(field) != 0 && !MenuItem((field - pointers) / 4, items))
+            {
+                int slot = (field - pointers) / 4;
+                if (items != null) itemPointers[slot] = Word(field);
+                if (Word(field) != 0 && !MenuItem(slot, items))
                     return false;
+            }
         }
         if (items != null)
-            menu = new WaWMenu(header, _file, name, items.AsReadOnly()) { Background = background, OnEscape = onEscape };
+            menu = new WaWMenu(header, _file, name, items.AsReadOnly())
+            {
+                DeclaredItems = Word(header + 0xB0), ItemPointers = System.Array.AsReadOnly(itemPointers),
+                Background = background, OnEscape = onEscape, Group = group, Font = font, OnOpen = open,
+                OnFocus = focus, OnClose = close, AllowedBinding = binding, SoundName = sound,
+                Keys = keys, Statements = statements!.AsReadOnly()
+            };
         return true;
     }
 
@@ -249,24 +285,29 @@ internal ref partial struct WaWPs3AssetReader
         int blockStart = (_block + 3) & ~3;
         if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header, out var name, out var group, out var background) ||
             !MenuText(Word(header + 0x134), out var text) ||
-            !Strings(header, [0x140, 0x144, 0x148, 0x14C]) ||
-            !MenuText(Word(header + 0x150), out var action) || !XString(Word(header + 0x154)) ||
+            !MenuText(Word(header + 0x140), out var enterText) || !MenuText(Word(header + 0x144), out var exitText) ||
+            !MenuText(Word(header + 0x148), out var enter) || !MenuText(Word(header + 0x14C), out var exit) ||
+            !MenuText(Word(header + 0x150), out var action) || !MenuText(Word(header + 0x154), out var accept) ||
             !MenuText(Word(header + 0x158), out var onFocus) ||
             !MenuText(Word(header + 0x15C), out var leaveFocus) ||
-            !MenuText(Word(header + 0x160), out var itemDvar) || !Strings(header, [0x164, 0x168]) ||
-            !KeyHandlers(Word(header + 0x16C)) || !XString(Word(header + 0x170)) ||
+            !MenuText(Word(header + 0x160), out var itemDvar) || !MenuText(Word(header + 0x164), out var test) ||
+            !MenuText(Word(header + 0x168), out var change) || !KeyHandlers(Word(header + 0x16C), out var keys) ||
+            !MenuText(Word(header + 0x170), out var enable) ||
             !SoundPointer(header + 0x178) ||
-            !ItemType(Word(header + 0x108), Word(header + 0x190), itemDvar, out var slider))
+            !ItemType(Word(header + 0x108), Word(header + 0x190), itemDvar, out var slider, out var edit,
+                out var choices, out var enumDvar, out var listBox))
             return false;
         // The first item statement is visibleExp. The visible bit is in each client's dynamicFlags.
         uint conditionCount = Word(header + 0x198);
-        StatementToken[]? conditions = items != null && conditionCount is >= 4 and <= 64
-            ? new StatementToken[conditionCount] : null;
-        if (!Statement(header + 0x198, out bool? constantVisibility, out _, conditions) ||
-            !Statement(header + 0x1A0, out _, out var textExpression))
+        List<WaWMenuStatement>? statements = items == null ? null : [];
+        if (!Statement(header + 0x198, statements, out bool? constantVisibility, out _))
+            return false;
+        var conditions = statements is [{ Tokens: var tokens }] && conditionCount is >= 4 and <= 64 &&
+            tokens.Count == conditionCount ? ReadComparisons(tokens.ToArray()) : null;
+        if (!Statement(header + 0x1A0, statements, out _, out var textExpression))
             return false;
         for (int field = 0x1A8; field <= 0x1D0; field += 8)
-            if (!Statement(header + field))
+            if (!Statement(header + field, statements, out _, out _))
                 return false;
         if (_models != null && background.Pointer != 0 && (background.Name != null || background.NamePointer != 0 ||
             background.ColorImage != null || background.PreviewImage != null))
@@ -284,8 +325,11 @@ internal ref partial struct WaWPs3AssetReader
                 Background = background, Visibility = visibility, TextExpression = textExpression,
                 Group = group, Action = action, OnFocus = onFocus, LeaveFocus = leaveFocus,
                 CanShowOnFocus = constantVisibility != false,
-                VisibilityConditions = ReadComparisons(conditions),
-                Slider = slider
+                VisibilityConditions = conditions, Statements = statements!.AsReadOnly(), Keys = keys,
+                Type = Word(header + 0x108), MouseEnterText = enterText, MouseExitText = exitText,
+                MouseEnter = enter, MouseExit = exit, OnAccept = accept, OnSelectionChange = change,
+                Dvar = itemDvar, DvarTest = test, EnableDvar = enable, EditField = edit, Choices = choices, EnumDvar = enumDvar,
+                Slider = slider, ListBox = listBox
             });
         }
         return true;
@@ -302,12 +346,17 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool ItemType(uint type, uint pointer, WaWMenuText dvar, out WaWMenuSlider? slider)
+    private bool ItemType(uint type, uint pointer, WaWMenuText dvar, out WaWMenuSlider? slider,
+        out WaWMenuEditField? edit, out WaWMenuChoices? choices, out WaWMenuText enumDvar, out WaWMenuListBox? listBox)
     {
+        listBox = null;
         slider = null;
+        edit = null;
+        choices = null;
+        enumDvar = new(0, -1, 0);
         switch (type)
         {
-            case 10:
+            case 0: case 4: case 9: case 10: case 11: case 14: case 16: case 17: case 18:
                 if (pointer == 0)
                     return true;
                 if (!Align(4) || !TakeBlock(0x20, out int editField))
@@ -315,62 +364,90 @@ internal ref partial struct WaWPs3AssetReader
                 float min = BitConverter.UInt32BitsToSingle(Word(editField));
                 float max = BitConverter.UInt32BitsToSingle(Word(editField + 4));
                 float initial = BitConverter.UInt32BitsToSingle(Word(editField + 8));
-                if (dvar.Pointer != 0 && float.IsFinite(min) && float.IsFinite(max - min) &&
+                edit = new(min, max, initial, Single(editField + 12), (int)Word(editField + 16),
+                    (int)Word(editField + 20), (int)Word(editField + 24), (int)Word(editField + 28));
+                if (type == 10 && dvar.Pointer != 0 && float.IsFinite(min) && float.IsFinite(max - min) &&
                     min < max && float.IsFinite(initial) && initial >= min && initial <= max)
                     slider = new WaWMenuSlider(dvar, min, max, initial);
                 return true;
-            case 0: case 4: case 9: case 11: case 14: case 16: case 17: case 18:
-                return pointer == 0 || Align(4) && TakeBlock(0x20, out _);
             case 6:
-                return pointer == 0 || Align(4) && TakeBlock(0x180, out int list) &&
-                    XString(Word(list + 0x134)) && MaterialPointer(list + 0x174) &&
-                    MaterialPointer(list + 0x178) && MaterialPointer(list + 0x17C);
+                if (pointer == 0) return true;
+                if (!Align(4) || !TakeBlock(0x180, out int list) ||
+                    !MenuText(Word(list + 0x134), out var click) || !MaterialPointer(list + 0x174, out var icon) ||
+                    !MaterialPointer(list + 0x178, out var background) || !MaterialPointer(list + 0x17C, out var highlight))
+                    return false;
+                if (_collectMenus)
+                {
+                    var positions = new int[9];
+                    for (int i = 0; i < positions.Length; i++) positions[i] = (int)Word(list + 4 * i);
+                    var columns = new WaWMenuColumn[16];
+                    for (int i = 0; i < columns.Length; i++)
+                    {
+                        int col = list + 0x34 + i * 16;
+                        columns[i] = new((int)Word(col), (int)Word(col + 4), (int)Word(col + 8), (int)Word(col + 12));
+                    }
+                    listBox = new(list, positions, Single(list + 0x24), Single(list + 0x28), (int)Word(list + 0x2C),
+                        (int)Word(list + 0x30), columns, click, Word(list + 0x138) != 0, Word(list + 0x13C) != 0,
+                        Word(list + 0x140) != 0, MenuColor(list + 0x144), MenuColor(list + 0x154),
+                        MenuColor(list + 0x164), icon, background, highlight);
+                }
+                return true;
             case 12:
                 if (pointer == 0)
                     return true;
                 if (!Align(4) || !TakeBlock(0x188, out int multi))
                     return false;
-                for (int field = multi; field < multi + 0x100; field += 4)
-                    if (!XString(Word(field)))
+                Span<WaWMenuText> strings = stackalloc WaWMenuText[64];
+                for (int i = 0; i < strings.Length; i++)
+                    if (!MenuText(Word(multi + i * 4), out strings[i]))
                         return false;
+                if (_collectMenus)
+                {
+                    var slots = new WaWMenuChoice[32];
+                    for (int i = 0; i < slots.Length; i++)
+                        slots[i] = new(strings[i], strings[i + 32], Single(multi + 0x100 + i * 4));
+                    choices = new((int)Word(multi + 0x180), Word(multi + 0x184) != 0, System.Array.AsReadOnly(slots));
+                }
                 return true;
             case 13:
-                return XString(pointer);
+                return MenuText(pointer, out enumDvar);
             default:
                 return true; // The native union loader skips the other item types.
         }
     }
 
-    private bool KeyHandlers(uint pointer)
+    private System.Numerics.Vector4 MenuColor(int offset) =>
+        new(Single(offset), Single(offset + 4), Single(offset + 8), Single(offset + 12));
+
+    private bool KeyHandlers(uint pointer, out IReadOnlyList<WaWMenuKey> keys)
     {
+        keys = [];
+        List<WaWMenuKey>? records = _collectMenus && pointer != 0 ? [] : null;
         while (pointer != 0)
         {
-            if (!Align(4) || !TakeBlock(0x0C, out int handler) || !XString(Word(handler + 4)))
+            if (!Align(4) || !TakeBlock(0x0C, out int handler) || !MenuText(Word(handler + 4), out var script))
                 return false;
+            records?.Add(new((int)Word(handler), script));
             pointer = Word(handler + 8);
         }
+        if (records != null) keys = records.AsReadOnly();
         return true;
     }
 
-    private bool Statement(int header) => Statement(header, out _, out _);
-
-    private readonly record struct StatementToken(uint Kind, uint Type, uint Value, WaWMenuText Text)
-    {
-        public bool IsOperator(uint type) => Kind == 0 && Type == type;
-        public bool IsString => Kind == 1 && Type == 2 && Text.Pointer != 0;
-    }
-
-    private bool Statement(int header, out bool? constantBoolean, out WaWMenuText constantText,
-        StatementToken[]? tokens = null)
+    private bool Statement(int header, List<WaWMenuStatement>? statements, out bool? constantBoolean, out WaWMenuText constantText)
     {
         constantBoolean = null;
         constantText = default;
-        if (Word(header + 4) == 0)
-            return true;
         uint count = Word(header);
+        if (Word(header + 4) == 0)
+        {
+            if (count != 0) statements?.Add(new(header, count, []));
+            return true;
+        }
         if (!Array(count, 4, out int pointers, out int end))
             return false;
         int literalIndex = count == 1 ? 0 : -1;
+        List<WaWMenuToken>? tokens = statements == null ? null : [];
         bool? boolean = null;
         WaWMenuText text = default;
         for (int entry = pointers; entry < end; entry += 4)
@@ -389,8 +466,7 @@ internal ref partial struct WaWPs3AssetReader
             WaWMenuText operand = default;
             if (kind != 0 && type == 2 && !MenuText(Word(token + 8), out operand))
                 return false;
-            if (tokens != null)
-                tokens[index] = new StatementToken(kind, type, Word(token + 8), operand);
+            tokens?.Add(new(index, kind, type, Word(token + 8), operand));
             if (index == literalIndex && kind == 1)
             {
                 if (type == 0)
@@ -402,12 +478,13 @@ internal ref partial struct WaWPs3AssetReader
             else if (count == 3 && literalIndex == 1 && index == 2 && kind == 0 && type == 1)
                 (constantBoolean, constantText) = (boolean, text);
         }
+        statements?.Add(new(header, count, tokens!.AsReadOnly()));
         return true;
     }
 
-    private static IReadOnlyList<WaWMenuComparison>? ReadComparisons(StatementToken[]? tokens)
+    private static IReadOnlyList<WaWMenuComparison>? ReadComparisons(WaWMenuToken[] tokens)
     {
-        if (tokens == null || !tokens[0].IsOperator(0x10))
+        if (!tokens[0].IsOperator(0x10))
             return null;
         var comparisons = new List<WaWMenuComparison>();
         int index = 1;
@@ -446,7 +523,7 @@ internal ref partial struct WaWPs3AssetReader
         return comparisons.Count == 0 ? null : comparisons.AsReadOnly();
     }
 
-    private static bool TryReadBoolean(StatementToken[] tokens, ref int index, out WaWMenuComparison comparison)
+    private static bool TryReadBoolean(WaWMenuToken[] tokens, ref int index, out WaWMenuComparison comparison)
     {
         comparison = default;
         bool inverted = tokens[index].IsOperator(7);
@@ -502,8 +579,10 @@ internal ref partial struct WaWPs3AssetReader
             WaWEffectTrail? trail = null;
             if (Word(element + 0xB8) != 0 && !Array((uint)velocityCount, WaWEffectElement.VelocityStride, out velocity, out _) ||
                 Word(element + 0xBC) != 0 && !Array((uint)appearanceCount, WaWEffectElement.AppearanceStride, out appearance, out _) ||
-                !EffectVisuals(element, blockStart + element - elements, references) ||
-                !EffectString(element + 0xDC, WaWEffectReferenceKind.Effect, "On impact", references) ||
+                !EffectVisuals(element, blockStart + element - elements, references))
+                return false;
+            int visualSlots = references?.Count ?? 0;
+            if (!EffectString(element + 0xDC, WaWEffectReferenceKind.Effect, "On impact", references) ||
                 !EffectString(element + 0xE0, WaWEffectReferenceKind.Effect, "On death", references) ||
                 !EffectString(element + 0xE4, WaWEffectReferenceKind.Effect, "Emitted effect", references) ||
                 (Word(element + 0xF8) != 0 && !EffectTrail(collect, out trail)))
@@ -520,6 +599,7 @@ internal ref partial struct WaWPs3AssetReader
                     group == WaWEffectElementGroup.Looping ? (int)Word(element + 4) : null,
                     group == WaWEffectElementGroup.Looping ? (int)Word(element + 8) : null, references!.AsReadOnly())
                 {
+                    VisualSlotCount = visualSlots,
                     VelocityOffset = velocity,
                     AppearanceOffset = appearance,
                     VelocityCount = velocity < 0 ? 0 : velocityCount,
@@ -559,7 +639,11 @@ internal ref partial struct WaWPs3AssetReader
         using var fixup = AssetPointer(field, CoD5AssetTypePS3.fx, out uint pointer);
         target = null;
         if (pointer < Insert)
+        {
+            if (_models != null && _models.EffectAliases.TryGetValue(pointer, out var resolved))
+                target = resolved;
             return true;
+        }
 
         // Insertion reserves a block 4 alias word before loading the temporary effect header.
         int aliasOffset = (_block + 3) & ~3;
@@ -655,7 +739,7 @@ internal ref partial struct WaWPs3AssetReader
                 if (!ModelPointer(field, out var model))
                     return false;
                 RecordEffectVisual(new WaWEffectReference(slot, field, WaWEffectReferenceKind.Model, pointer, model?.AssetName)
-                    { NamePointer = model?.AssetNamePointer ?? 0 }, blockOffset, references);
+                    { NamePointer = model?.AssetNamePointer ?? 0, Model = model }, blockOffset, references);
                 return true;
             case 7 or 8:
                 return true;
@@ -766,7 +850,8 @@ internal ref partial struct WaWPs3AssetReader
         for (int entry = aliases; entry < end; entry += aliasSize)
         {
             uint namePointer = Word(entry);
-            if (!SoundString(namePointer, out string? name) || !Strings(entry, [8, 12, 16]))
+            if (!SoundString(namePointer, out string? name) || !MenuText(Word(entry + 8), out var subtitle) ||
+                !MenuText(Word(entry + 12), out var secondary) || !MenuText(Word(entry + 16), out var chain))
                 return false;
             uint filePointer = Word(entry + 0x14);
             WaWSoundFile? file = null;
@@ -775,7 +860,46 @@ internal ref partial struct WaWPs3AssetReader
             records?.Add(new WaWSoundAlias(entry, name,
                 BitConverter.UInt32BitsToSingle(Word(entry + 0x1C)), BitConverter.UInt32BitsToSingle(Word(entry + 0x20)),
                 BitConverter.UInt32BitsToSingle(Word(entry + 0x24)), BitConverter.UInt32BitsToSingle(Word(entry + 0x28)),
-                Word(entry + 0x84), filePointer, file) { NamePointer = namePointer });
+                Word(entry + 0x84), filePointer, file)
+            {
+                NamePointer = namePointer, SubtitleSource = subtitle, SecondarySource = secondary, ChainSource = chain,
+                NameHash = Word(entry + 0x04),
+                Sequence = Word(entry + 0x18),
+                DistanceMin = Single(entry + 0x2C),
+                DistanceMax = Single(entry + 0x30),
+                ReverbDistanceMax = Single(entry + 0x34),
+                SlavePercentage = Single(entry + 0x38),
+                Probability = Single(entry + 0x3C),
+                LfePercentage = Single(entry + 0x40),
+                CenterPercentage = Single(entry + 0x44),
+                EnvelopeMin = Single(entry + 0x48),
+                EnvelopeMax = Single(entry + 0x4C),
+                EnvelopePercentage = Single(entry + 0x50),
+                PriorityMin = Single(entry + 0x54),
+                PriorityMax = Single(entry + 0x58),
+                PriorityThresholdMin = Single(entry + 0x5C),
+                PriorityThresholdMax = Single(entry + 0x60),
+                ReverbSend = Single(entry + 0x64),
+                Word68 = Word(entry + 0x68),
+                Word6C = Word(entry + 0x6C),
+                OcclusionLevel = Single(entry + 0x70),
+                OcclusionWetDry = Single(entry + 0x74),
+                MoveTime = Word(entry + 0x78),
+                StartDelay = Word(entry + 0x7C),
+                SpeakerMap = Word(entry + 0x80),
+                VolumeFalloffCurve = Word(entry + 0x88),
+                ReverbFalloffCurve = Word(entry + 0x8C),
+                VolumeMinFalloffCurve = Word(entry + 0x90),
+                ReverbMinFalloffCurve = Word(entry + 0x94),
+                LimitType = Word(entry + 0x98),
+                Word9C = Word(entry + 0x9C),
+                EntityLimitCount = Word(entry + 0xA0),
+                WordA4 = Word(entry + 0xA4),
+                RandomizeType = Word(entry + 0xA8),
+                WordAC = Word(entry + 0xAC),
+                WordB0 = Word(entry + 0xB0),
+                WordB4 = Word(entry + 0xB4),
+            });
         }
         if (records != null)
         {
@@ -803,6 +927,7 @@ internal ref partial struct WaWPs3AssetReader
             {
                 result = new WaWSoundFile(type, null, sound?.Name, sound?.EmbeddedBytes)
                 {
+                    Exists = _zone[file + 1] != 0, Loaded = sound,
                     LoadedSoundPointer = pointer, NamePointer = sound?.NamePointer ?? 0, EmbeddedOffset = sound?.EmbeddedOffset
                 };
                 uint slot = WaWModelReadContext.Block4Pointer(blockStart + 4);
@@ -819,11 +944,13 @@ internal ref partial struct WaWPs3AssetReader
             if (!SoundString(directoryPointer, out string? directory) || !SoundString(namePointer, out string? name))
                 return false;
             uint raw = Word(file + 0x10);
+            WaWPrimedSound? prime = null;
             uint? embeddedBytes = null;
             int? embeddedOffset = null;
             if (raw == Inline)
             {
                 // The header and filename allocate in block 4. The payload uses block 6.
+                int primeBlock = (_block + 3) & ~3;
                 if (!Align(4) || !TakeBlock(0x0C, out int header) || !SoundString(Word(header), out string? blobName))
                     return false;
                 if (Word(header + 4) != 0)
@@ -833,10 +960,10 @@ internal ref partial struct WaWPs3AssetReader
                     if (!TakeBuffer(embeddedBytes.Value, 2048))
                         return false;
                 }
-                if (namePointer == 0)
+                if (_models != null)
                 {
-                    name = blobName;
-                    namePointer = Word(header);
+                    prime = new(Word(header), blobName, Word(header + 4), Word(header + 8), embeddedOffset);
+                    _models.PrimedSounds[WaWModelReadContext.Block4Pointer(primeBlock)] = prime;
                 }
             }
             else if (raw == Insert)
@@ -846,6 +973,7 @@ internal ref partial struct WaWPs3AssetReader
             if (_models != null)
                 result = new WaWSoundFile(type, directory, name, embeddedBytes)
                 {
+                    Exists = _zone[file + 1] != 0, StreamHash = Word(file + 4), PrimePointer = raw, Prime = prime,
                     DirectoryPointer = directoryPointer, NamePointer = namePointer, EmbeddedOffset = embeddedOffset
                 };
         }
@@ -882,8 +1010,13 @@ internal ref partial struct WaWPs3AssetReader
             return false;
         if (_models != null)
         {
+            var words = new uint[table < 0 ? 0 : count];
+            for (int i = 0; i < words.Length; i++) words[i] = Word(table + i * 4);
             result = new WaWLoadedSound(name, Word(header), embeddedBytes, embeddedOffset)
             {
+                DataSize = Word(data), BufferPointer = Word(data + 0x20), TablePointer = Word(data + 0x1C),
+                HeaderWords = [Word(data + 4), Word(data + 8), Word(data + 12), Word(data + 16), Word(data + 20)],
+                Table = System.Array.AsReadOnly(words),
                 TableOffset = table < 0 ? null : table, TableCount = count
             };
             if (pointer == Insert)
@@ -941,7 +1074,8 @@ internal ref partial struct WaWPs3AssetReader
                 boneCount, notifyCount, System.Array.AsReadOnly(boneInfo), System.Array.AsReadOnly(notifyInfo))
             {
                 Streams = new WaWXAnimStreams(header, bytes, shorts, ints, randomShorts, randomBytes, randomInts, indices, translation, rotation),
-                UsesBindTranslationOffsets = _zone[header + 0x1F] == 2
+                UsesBindTranslationOffsets = _zone[header + 0x1F] == 2, AssetType = _zone[header + 0x1F],
+                Frequency = Single(header + 0x30), TrackGroupCounts = System.Array.AsReadOnly(_zone.Slice(header + 0x12, 11).ToArray())
             };
         }
         return true;

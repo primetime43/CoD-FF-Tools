@@ -28,6 +28,10 @@ public class WaWPrimaryLightTests
         Word(world, 0x0C, uint.MaxValue);
         byte[] spot = new byte[0x48];
         spot[0] = 2;
+        spot[1] = 1;
+        spot[2] = 9;
+        spot[3] = 0xFE;
+        Float(spot, 0x40, 2.5f);
         Float(spot, 0x08, 2);
         Float(spot, 0x0C, 1);
         Float(spot, 0x10, 0.5f);
@@ -71,6 +75,10 @@ public class WaWPrimaryLightTests
         Assert.Equal(2, lights.Count);
         Assert.All(lights, light => Assert.Equal("fixture", light.DefinitionName));
         Assert.Equal((byte)2, lights[0].Type);
+        Assert.True(lights[0].CanUseShadowMap);
+        Assert.Equal(9, lights[0].Exponent);
+        Assert.Equal(-2, lights[0].Priority);
+        Assert.Equal(2.5f, lights[0].TranslationLimit);
         Assert.Equal(Vector3.UnitZ, lights[0].Direction);
         Assert.Equal(new Vector3(2, 1, 0.5f), lights[0].Color);
         Assert.Equal(new Vector3(-100, 50, 120), lights[0].Origin);

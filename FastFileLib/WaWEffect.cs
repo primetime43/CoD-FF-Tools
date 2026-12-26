@@ -69,6 +69,7 @@ public sealed record WaWEffectElement(int Index, int Offset, WaWEffectElementGro
     byte VisualCount, uint Flags, WaWEffectTimeRange Delay, WaWEffectTimeRange Lifetime,
     int? LoopInterval, int? RepeatCount, IReadOnlyList<WaWEffectReference> References)
 {
+    public int VisualSlotCount { get; init; }
     public int VelocityOffset { get; init; } = -1;
     public int AppearanceOffset { get; init; } = -1;
     public int SpawnCount { get; init; }
@@ -124,4 +125,5 @@ public readonly record struct WaWEffectReference(string Slot, int Offset, WaWEff
 {
     internal uint NamePointer { get; init; }
     public WaWModelMaterial? Material { get; init; }
+    public WaWModel? Model { get; init; }
 }

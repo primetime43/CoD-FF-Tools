@@ -7,32 +7,33 @@ internal ref partial struct WaWPs3AssetReader
     private bool CollisionMap()
     {
         if (!Take(0x14C, out int map) || !XString(Word(map)) ||
-            !PackedOrArray(map + 0x0C, Word(map + 8), 0x14, 4) ||
-            !CollisionStaticModels(map) ||
+            !ModelArray(map + 0x0C, Word(map + 8), 0x14, 4, WaWModelBufferKind.WorldPlanes, out int planes) ||
+            !CollisionStaticModels(map, out var instances) ||
             !CollisionArray(map + 0x1C, Word(map + 0x18), 0x48, out int materials) ||
-            !CollisionPlaneRecords(map + 0x24, Word(map + 0x20), 0x0C) ||
-            !WorldArray(map + 0x2C, Word(map + 0x28), 1, 1) ||
-            !CollisionPlaneRecords(map + 0x34, Word(map + 0x30), 8) ||
-            !WorldArray(map + 0x3C, Word(map + 0x38), 0x2C) ||
-            !WorldArray(map + 0x4C, Word(map + 0x48), 2, 2) ||
-            !CollisionLeafBrushNodes(map) ||
-            !WorldArray(map + 0x54, Word(map + 0x50), 4) ||
-            !CollisionMeshArrays(map, out int vertices, out int triangles) ||
-            !WorldArray(map + 0x80, Word(map + 0x7C), 0x1C) ||
+            !CollisionPlaneRecords(map + 0x24, Word(map + 0x20), 0x0C, out int sides) ||
+            !WorldArray(map + 0x2C, Word(map + 0x28), 1, out int edges, 1) ||
+            !CollisionPlaneRecords(map + 0x34, Word(map + 0x30), 8, out int nodes) ||
+            !WorldArray(map + 0x3C, Word(map + 0x38), 0x2C, out int leaves) ||
+            !WorldArray(map + 0x4C, Word(map + 0x48), 2, out int leafBrushes, 2) ||
+            !CollisionLeafBrushNodes(map, out int brushNodes) ||
+            !WorldArray(map + 0x54, Word(map + 0x50), 4, out int leafSurfaces) ||
+            !CollisionMeshArrays(map, out int vertices, out int triangles, out int normals, out int indices, out int walkable) ||
+            !WorldArray(map + 0x80, Word(map + 0x7C), 0x1C, out int borders) ||
             !CollisionPartitions(map, out int partitions) ||
             !CollisionArray(map + 0x90, Word(map + 0x8C), 0x20, out int trees, 16) ||
-            !WorldArray(map + 0x98, Word(map + 0x94), 0x48) ||
+            !WorldArray(map + 0x98, Word(map + 0x94), 0x48, out int submodels) ||
             !CollisionBrushes(map, out int brushes))
             return false;
 
+        int visibility = -1;
         ulong visibilityBytes = (ulong)Word(map + 0xA4) * Word(map + 0xA8);
         if ((Word(map + 0xAC) != 0 &&
-            (visibilityBytes > uint.MaxValue || !WorldArray(map + 0xAC, (uint)visibilityBytes, 1, 1))) ||
+            (visibilityBytes > uint.MaxValue || !WorldArray(map + 0xAC, (uint)visibilityBytes, 1, out visibility, 1))) ||
             !MapEntitiesAt(map + 0xB4, out uint entitiesPointer, out var mapEntities) ||
             !CollisionBoxBrush(Word(map + 0xB8)) ||
-            !CollisionDynamicEntities(map + 0x110, HalfWord(map + 0x106)) ||
-            !CollisionDynamicEntities(map + 0x114, HalfWord(map + 0x108)) ||
-            !CollisionConstraints(map))
+            !CollisionDynamicEntities(map + 0x110, HalfWord(map + 0x106), out var first) ||
+            !CollisionDynamicEntities(map + 0x114, HalfWord(map + 0x108), out var second) ||
+            !CollisionConstraints(map, out var constraints))
             return false;
 
         for (int i = 0; i < 2; i++)
@@ -46,7 +47,11 @@ internal ref partial struct WaWPs3AssetReader
             triangles, triangles < 0 ? 0 : (int)Word(map + 0x70),
             brushes, brushes < 0 ? 0 : HalfWord(map + 0x9C), Word(map + 0x10))
         {
+            Data = _models == null ? null : CollisionData(map, planes, sides, edges, nodes, leaves, brushNodes,
+                leafBrushes, leafSurfaces, normals, indices, walkable, borders, submodels, visibility, constraints),
             MaterialOffset = materials,
+            StaticModels = System.Array.AsReadOnly(instances), Checksum = Word(map + 0x148),
+            DynamicEntities0 = System.Array.AsReadOnly(first), DynamicEntities1 = System.Array.AsReadOnly(second),
             MaterialCount = materials < 0 ? 0 : (int)Word(map + 0x18),
             PartitionOffset = partitions,
             PartitionCount = partitions < 0 ? 0 : (int)Word(map + 0x84),
@@ -64,38 +69,51 @@ internal ref partial struct WaWPs3AssetReader
         return Word(pointerField) == 0 || Array(count, stride, out start, out _, alignment);
     }
 
-    private bool CollisionStaticModels(int map)
+    private bool CollisionStaticModels(int map, out WaWCollisionInstance[] instances)
     {
+        instances = [];
         if (Word(map + 0x14) == 0)
             return true;
         const int size = 0x50;
         if (!Array(Word(map + 0x10), size, out int model, out int end))
             return false;
+        int start = model;
+        if (_models != null) instances = new WaWCollisionInstance[Word(map + 0x10)];
         for (; model < end; model += size)
+        {
             if (!ModelPointer(model + 4))
                 return false;
+            if (_models != null)
+                instances[(model - start) / size] = new(HalfWord(model), Word(model + 4), ModelVector(model + 8),
+                    ModelVector(model + 20), ModelVector(model + 32), ModelVector(model + 44),
+                    ModelVector(model + 56), ModelVector(model + 68));
+        }
         return true;
     }
 
-    private bool CollisionPlaneRecords(int pointerField, uint count, int stride)
+    private bool CollisionPlaneRecords(int pointerField, uint count, int stride, out int start)
     {
+        start = -1;
         if (Word(pointerField) == 0)
             return true;
         if (!Array(count, stride, out int record, out int end))
             return false;
+        start = record;
         for (; record < end; record += stride)
             if (!PackedOrArray(record, 1, 0x14, 4))
                 return false;
         return true;
     }
 
-    private bool CollisionLeafBrushNodes(int map)
+    private bool CollisionLeafBrushNodes(int map, out int start)
     {
+        start = -1;
         if (Word(map + 0x44) == 0)
             return true;
         const int size = 0x14;
         if (!Array(Word(map + 0x40), size, out int node, out int end))
             return false;
+        start = node;
         for (; node < end; node += size)
         {
             int count = (short)HalfWord(node + 2);
@@ -105,16 +123,18 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool CollisionMeshArrays(int map, out int vertices, out int triangles)
+    private static uint WalkableBytes(uint triangles) => (uint)(((3UL * triangles + 31) / 32) * 4);
+
+    private bool CollisionMeshArrays(int map, out int vertices, out int triangles, out int normals, out int indices, out int walkable)
     {
-        triangles = -1;
+        triangles = normals = indices = walkable = -1;
         uint triangleCount = Word(map + 0x70);
-        uint walkableBytes = (uint)(((3UL * triangleCount + 31) / 32) * 4);
+        uint walkableBytes = WalkableBytes(triangleCount);
         return CollisionArray(map + 0x5C, Word(map + 0x58), 0x0C, out vertices) &&
-            WorldArray(map + 0x64, Word(map + 0x60), 0x0C) &&
-            WorldArray(map + 0x6C, Word(map + 0x68), 2, 2) &&
+            WorldArray(map + 0x64, Word(map + 0x60), 0x0C, out normals) &&
+            WorldArray(map + 0x6C, Word(map + 0x68), 2, out indices, 2) &&
             CollisionArray(map + 0x74, triangleCount, 6, out triangles, 2) &&
-            WorldArray(map + 0x78, walkableBytes, 1, 1);
+            WorldArray(map + 0x78, walkableBytes, 1, out walkable, 1);
     }
 
     private bool CollisionPartitions(int map, out int partitions)
@@ -189,39 +209,47 @@ internal ref partial struct WaWPs3AssetReader
         if (hasText && !Array(count, 1, out _, out _, 1))
             return false;
 
-        entities = new WaWMapEntities(header, hasText ? textOffset : -1, hasText ? (int)count : 0);
+        entities = new WaWMapEntities(header, hasText ? textOffset : -1, hasText ? (int)count : 0) { DeclaredLength = count };
         return true;
     }
 
-    private bool CollisionDynamicEntities(int pointerField, uint count)
+    private bool CollisionDynamicEntities(int pointerField, uint count, out WaWDynamicEntity[] entities)
     {
+        entities = [];
         if (Word(pointerField) == 0)
             return true;
         const int size = 0x54;
         if (!Array(count, size, out int entity, out int end))
             return false;
+        int start = entity;
+        if (_models != null) entities = new WaWDynamicEntity[count];
         for (; entity < end; entity += size)
         {
             if (!ModelPointer(entity + 0x20) || !EffectPointer(entity + 0x28) ||
                 !CollisionModelPieces(Word(entity + 0x2C)) ||
                 !PhysicsPresetPointer(entity + 0x30))
                 return false;
+            if (_models != null)
+                entities[(entity - start) / size] = new(Word(entity), new(ModelVector(entity + 4), Single(entity + 16)),
+                    ModelVector(entity + 20), Word(entity + 32), HalfWord(entity + 36), HalfWord(entity + 38),
+                    Word(entity + 40), Word(entity + 44), Word(entity + 48), Word(entity + 52), (int)Word(entity + 56),
+                    ModelVector(entity + 60), Word(entity + 72), Word(entity + 76), HalfWord(entity + 80));
         }
         return true;
     }
 
     private bool CollisionModelPieces(uint pointer) => pointer == Inline ? ModelPieces(false) : pointer != Insert;
 
-    private bool CollisionConstraints(int map)
+    private bool CollisionConstraints(int map, out WaWPhysicsConstraint[] constraints)
     {
+        constraints = [];
         if (Word(map + 0x144) == 0)
             return true;
         const int size = 0x98;
         if (!Array(Word(map + 0x140), size, out int constraint, out int end))
             return false;
-        for (; constraint < end; constraint += size)
-            if (!PhysicsConstraintFields(constraint))
-                return false;
-        return true;
+        int count = (end - constraint) / size;
+        if (_models != null) constraints = new WaWPhysicsConstraint[count];
+        return ReadConstraints(constraint, count, _models == null ? null : constraints);
     }
 }

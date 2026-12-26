@@ -22,6 +22,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWGraphicsWorld? GraphicsWorld { get; init; }
     public WaWNavigationGraph? Navigation { get; init; }
     public IReadOnlyList<WaWPrimaryLight>? PrimaryLights { get; init; }
+    public WaWCommonWorld? CommonWorld { get; init; }
     public WaWLightDefinition? LightDefinition { get; init; }
     public WaWDestructibleDefinition? Destructible { get; init; }
     public IReadOnlyList<WaWPhysicsAsset>? PhysicsAssets { get; init; }
@@ -196,6 +197,7 @@ public sealed class WaWStringReferences
         uint localize = FastFileConstants.GetLocalizeAssetType(GameVersion.WaW, xbox, false);
         uint rawfile = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, xbox, false);
         var sharedText = new HashSet<int>();
+        var content = xbox ? null : new WaWAssetContent(_zone, this);
         var sharedConstants = WaWMaterialEditor.SharedValues(AssetRanges.SelectMany(r => r.MaterialDetails ?? []));
         foreach (var range in AssetRanges)
         {
@@ -208,8 +210,9 @@ public sealed class WaWStringReferences
                         sharedText.Add(offset);
         }
 
-        foreach (var range in AssetRanges)
+        for (int index = 0; index < AssetRanges.Count; index++)
         {
+            var range = AssetRanges[index];
             bool reference = range.TypeId != localize && range.Name?.StartsWith(',') == true;
             bool full = false;
             bool editable = false;
@@ -255,6 +258,13 @@ public sealed class WaWStringReferences
                         range.MenuList?.Slots.Any(slot => slot.Menu is { Items.Count: > 0 }) == true ||
                         (range.MapEntities ?? range.CollisionMap?.MapEntities) is { TextLength: > 0 } entities &&
                             entities.TextOffset >= range.StartOffset && entities.TextOffset < range.EndOffset;
+            }
+            if (!full && !reference && range.UnresolvedNamePointer == null &&
+                (!string.IsNullOrEmpty(range.Name) || range.ImpactEffects != null && range.Name == "") &&
+                content?.Complete(range, index) == true)
+            {
+                full = true;
+                if (detail == "Range verified") detail = "Local content decoded";
             }
             yield return new(range.PoolOffset, range.TypeId, range.StartOffset, range.EndOffset,
                 range.Name, true, full, editable, detail);
@@ -604,6 +614,7 @@ public sealed class WaWStringReferences
                     GraphicsWorld = type == (uint)CoD5AssetTypePS3.gfx_map ? models?.GraphicsWorld : null,
                     Navigation = type is (uint)CoD5AssetTypePS3.game_map_sp or (uint)CoD5AssetTypePS3.game_map_mp
                         ? models?.Navigation : null,
+                    CommonWorld = type == (uint)CoD5AssetTypePS3.com_map ? models?.CommonWorld : null,
                     PrimaryLights = type == (uint)CoD5AssetTypePS3.com_map && models?.PrimaryLights is { } lights
                         ? Array.AsReadOnly(lights) : null,
                     LightDefinition = type == (uint)CoD5AssetTypePS3.lightdef ? models?.LightDefinition : null,
@@ -671,6 +682,12 @@ public sealed class WaWStringReferences
                     range = range with { PhysicsAssets = Array.AsReadOnly(physics.Select(asset => ResolvePhysics(asset, models)).ToArray()) };
                     assetRanges[i] = range;
                 }
+                if (range.CollisionMap is { Data: { Constraints.Count: > 0 } data } map && models != null)
+                {
+                    var resolved = data with { Constraints = ResolveConstraints(data.Constraints, models) };
+                    range = range with { CollisionMap = map with { Data = resolved } };
+                    assetRanges[i] = range;
+                }
                 if (range.MenuList is { } menuList && models != null)
                 {
                     assetRanges[i] = range with
@@ -736,10 +753,13 @@ public sealed class WaWStringReferences
                 else if (range.WeaponPreviewReferences is { } weapon && models != null)
                 {
                     var names = new Dictionary<int, string>();
+                    var empty = new HashSet<int>();
                     void Include(int offset, string? name)
                     {
                         if (!string.IsNullOrEmpty(name))
                             names[offset] = name;
+                        else if (name == "")
+                            empty.Add(offset);
                     }
 
                     foreach (var (offset, text) in weapon.Strings)
@@ -795,6 +815,7 @@ public sealed class WaWStringReferences
                             Slots(12, 16), Slots(900, 16))
                         {
                             FieldNames = names,
+                            EmptyStringOffsets = empty,
                             // Only a complete stream walk can identify later users of an inline name.
                             Addresses = weapon.Addresses.ToDictionary(p => p.Key, p =>
                                 streams == null || streams.IsShared(p.Value.Pointer) || streams.IsShared(p.Value.NestedName)
@@ -833,7 +854,13 @@ public sealed class WaWStringReferences
             Background = ResolveMaterial(menu.Background, context),
             Items = Array.AsReadOnly(menu.Items.Select(item => item with
             {
-                Background = ResolveMaterial(item.Background, context)
+                Background = ResolveMaterial(item.Background, context),
+                ListBox = item.ListBox is { } box ? box with
+                {
+                    SelectIcon = ResolveMaterial(box.SelectIcon, context),
+                    Background = ResolveMaterial(box.Background, context),
+                    Highlight = ResolveMaterial(box.Highlight, context)
+                } : null
             }).ToArray())
         };
 
@@ -889,15 +916,18 @@ public sealed class WaWStringReferences
             WaWPhysicsConstraints constraints => constraints with
             {
                 Name = ResolvePhysicsText(constraints.Name),
-                Slots = Array.AsReadOnly(constraints.Slots.Select(slot => slot with
-                {
-                    First = slot.First with { Name = ResolvePhysicsText(slot.First.Name) },
-                    Second = slot.Second with { Name = ResolvePhysicsText(slot.Second.Name) },
-                    Material = ResolveMaterial(slot.Material, context)
-                }).ToArray())
+                Slots = ResolveConstraints(constraints.Slots, context)
             },
             _ => asset
         };
+
+        IReadOnlyList<WaWPhysicsConstraint> ResolveConstraints(IReadOnlyList<WaWPhysicsConstraint> slots,
+            WaWModelReadContext context) => Array.AsReadOnly(slots.Select(slot => slot with
+            {
+                First = slot.First with { Name = ResolvePhysicsText(slot.First.Name) },
+                Second = slot.Second with { Name = ResolvePhysicsText(slot.Second.Name) },
+                Material = ResolveMaterial(slot.Material, context)
+            }).ToArray());
 
         WaWPhysicsText ResolvePhysicsText(WaWPhysicsText text) => text.Value == null
             ? text with { Value = ReadMappedString(text.Pointer) }
@@ -963,7 +993,12 @@ public sealed class WaWStringReferences
                     _ => ReadMappedString(reference.Pointer)
                 };
                 if (name != null)
-                    return original with { Name = name, Material = material };
+                    return original with
+                    {
+                        Name = name, Material = material,
+                        Model = reference.Kind == WaWEffectReferenceKind.Model
+                            ? reference.Model ?? context.ModelAliases.GetValueOrDefault(reference.Pointer) : null
+                    };
                 if (!context.EffectVisualSlots.TryGetValue(reference.Pointer, out var slot) ||
                     slot.Kind != reference.Kind || !(visited ??= []).Add(reference.Pointer))
                     return original;
@@ -976,17 +1011,25 @@ public sealed class WaWStringReferences
             var file = alias.File ?? context.SoundFiles.GetValueOrDefault(alias.FilePointer);
             if (file != null)
             {
-                var loaded = ResolveLoadedSound(file.LoadedSoundPointer, context);
+                var loaded = file.Loaded ?? ResolveLoadedSound(file.LoadedSoundPointer, context);
+                var prime = file.Prime ?? context.PrimedSounds.GetValueOrDefault(file.PrimePointer);
+                if (prime is { Name: null }) prime = prime with { Name = ReadMappedString(prime.NamePointer) };
+                if (loaded is { Name: null }) loaded = loaded with { Name = ReadMappedString(loaded.NamePointer) };
                 file = file with
                 {
+                    Loaded = loaded, Prime = prime,
                     Directory = file.Directory ?? ReadMappedString(file.DirectoryPointer),
-                    Name = file.Name ?? ReadMappedString(file.NamePointer) ?? loaded?.Name
-                        ?? ReadMappedString(loaded?.NamePointer ?? 0),
-                    EmbeddedBytes = file.EmbeddedBytes ?? loaded?.EmbeddedBytes,
-                    EmbeddedOffset = file.EmbeddedOffset ?? loaded?.EmbeddedOffset
+                    Name = file.Name ?? ReadMappedString(file.NamePointer) ?? loaded?.Name ?? (file.NamePointer == 0 ? prime?.Name : null),
+                    EmbeddedBytes = file.EmbeddedBytes ?? loaded?.EmbeddedBytes ?? (prime?.Offset != null ? prime.Size : null),
+                    EmbeddedOffset = file.EmbeddedOffset ?? loaded?.EmbeddedOffset ?? prime?.Offset
                 };
             }
-            return alias with { Name = alias.Name ?? ReadMappedString(alias.NamePointer), File = file };
+            return alias with
+            {
+                Name = alias.Name ?? ReadMappedString(alias.NamePointer), File = file,
+                Subtitle = ResolveText(alias.SubtitleSource), SecondaryAlias = ResolveText(alias.SecondarySource),
+                ChainAlias = ResolveText(alias.ChainSource)
+            };
         }
 
         static WaWLoadedSound? ResolveLoadedSound(uint pointer, WaWModelReadContext context)

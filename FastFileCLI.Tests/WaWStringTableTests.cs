@@ -401,6 +401,11 @@ public class WaWStringTableTests
         var parsedItem = first.Items[0];
         Assert.Equal(prefix.Length + menuList.Length + 5 + slots.Length + menu.Length + 5 + itemPointers.Length, parsedItem.Offset);
         Assert.Equal("Button text", references.ReadMenuText(parsedItem.Text));
+        Assert.Equal(10u, parsedItem.Type);
+        Assert.Equal("r_gamma", references.ReadMenuText(parsedItem.Dvar));
+        Assert.Equal(1.5f, parsedItem.EditField?.Maximum);
+        Assert.Contains(first.Items[1].Statements, s => s.FieldOffset == first.Items[1].Offset + 0x198 &&
+            s.DeclaredCount == s.Tokens.Count);
         var slider = Assert.IsType<WaWMenuSlider>(parsedItem.Slider);
         Assert.Equal("r_gamma", references.ReadMenuText(slider.Dvar));
         Assert.Equal((0.5f, 1.5f, 1f), (slider.Minimum, slider.Maximum, slider.Default));

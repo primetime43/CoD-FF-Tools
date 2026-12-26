@@ -31,7 +31,7 @@ public static class WaWNavigationLinkEditor
             if (!removed.TryGetValue(node, out var byIndex))
                 removed.Add(node, byIndex = new());
             if (!byIndex.TryAdd(record[10], new WaWNavigationLink(target, distance, record[7] != 0)
-                { IsRemoved = true, Offset = offset }))
+                { IsRemoved = true, Offset = offset, DisconnectCount = record[6] }))
                 return null;
         }
         var merged = (WaWNavigationNode[])nodes.Clone();
@@ -59,7 +59,7 @@ public static class WaWNavigationLinkEditor
                 links[key.Link] = links[key.Link] with { IsRemoved = removed };
             nodes[node] = nodes[node] with { Links = Array.AsReadOnly(links) };
         }
-        return new WaWNavigationGraph(nodes, graph.Layout);
+        return new WaWNavigationGraph(nodes, graph.Layout) { Data = graph.Data };
     }
 
     public static byte[] CreatePatch(ReadOnlySpan<byte> zone, WaWNavigationGraph graph,

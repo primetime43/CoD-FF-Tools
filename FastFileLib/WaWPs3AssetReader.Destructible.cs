@@ -8,7 +8,7 @@ internal ref partial struct WaWPs3AssetReader
     {
         if (!Take(0x14, out int header) ||
             !AssetName(CoD5AssetTypePS3.destructibledef, Word(header)) ||
-            !ModelPointer(header + 4))
+            !ModelPointer(header + 4, out var pristine))
             return false;
 
         uint count = Word(header + 8);
@@ -25,7 +25,7 @@ internal ref partial struct WaWPs3AssetReader
 
         if (_models != null)
             _models.Destructible = new WaWDestructibleDefinition(Word(header + 4), count, Word(header + 0x10),
-                details!.AsReadOnly());
+                details!.AsReadOnly()) { PristineModel = pristine };
         return true;
     }
 
@@ -33,35 +33,46 @@ internal ref partial struct WaWPs3AssetReader
     {
         const int stageSize = 0x28;
         const int stageCount = 5;
-        for (int stage = piece; stage < piece + stageSize * stageCount; stage += stageSize)
-            if (!ModelPointer(stage) ||
-                !EffectPointer(stage + 0x0C) ||
-                !SoundAliasPointer(Word(stage + 0x10)) ||
-                !Strings(stage, [0x14, 0x18]) ||
-                !ModelPointer(stage + 0x1C) ||
-                !ModelPointer(stage + 0x20) ||
-                !ModelPointer(stage + 0x24))
+        var stages = details == null ? null : new WaWDestructibleStage[stageCount];
+        for (int i = 0; i < stageCount; i++)
+        {
+            int stage = piece + i * stageSize;
+            if (!ModelPointer(stage, out var model) ||
+                !EffectPointer(stage + 0x0C, out var effect) ||
+                !SoundAliasPointer(Word(stage + 0x10), out var sound) ||
+                !MenuText(Word(stage + 0x14), out var notify) || !MenuText(Word(stage + 0x18), out var loop) ||
+                !ModelPointer(stage + 0x1C, out var extra1) ||
+                !ModelPointer(stage + 0x20, out var extra2) ||
+                !ModelPointer(stage + 0x24, out var extra3))
                 return false;
+            if (stages != null)
+                stages[i] = new WaWDestructibleStage(stage, Word(stage), Word(stage + 0x0C), Word(stage + 0x10),
+                    Word(stage + 0x14), Word(stage + 0x18), Word(stage + 0x1C), Word(stage + 0x20), Word(stage + 0x24))
+                {
+                    BreakHealth = Single(stage + 4), Flags = Word(stage + 8),
+                    Model = model, ExtraModels = [extra1, extra2, extra3], BreakEffect = effect?.Name ?? default,
+                    BreakSound = sound, BreakNotify = notify, LoopSound = loop
+                };
+        }
 
         if (!MenuText(Word(piece + 0xC8), out var name) ||
             !PhysicsConstraintsPointer(piece + 0xE0) ||
-            !SoundAliasPointer(Word(piece + 0xE8)) ||
-            !EffectPointer(piece + 0xEC) ||
-            !SoundAliasPointer(Word(piece + 0xF0)))
+            !SoundAliasPointer(Word(piece + 0xE8), out var damage) ||
+            !EffectPointer(piece + 0xEC, out var burnEffect) ||
+            !SoundAliasPointer(Word(piece + 0xF0), out var burn))
             return false;
 
         if (details != null)
         {
-            var stages = new WaWDestructibleStage[stageCount];
-            for (int i = 0; i < stages.Length; i++)
-            {
-                int stage = piece + i * stageSize;
-                stages[i] = new WaWDestructibleStage(stage, Word(stage), Word(stage + 0x0C), Word(stage + 0x10),
-                    Word(stage + 0x14), Word(stage + 0x18), Word(stage + 0x1C), Word(stage + 0x20), Word(stage + 0x24));
-            }
             details.Add(new WaWDestructiblePiece(piece, name, HalfWord(piece + 0xCC), HalfWord(piece + 0xF4),
                 unchecked((int)Word(piece + 0xE4)), Word(piece + 0xE0), Word(piece + 0xE8), Word(piece + 0xEC),
-                Word(piece + 0xF0), System.Array.AsReadOnly(stages)));
+                Word(piece + 0xF0), System.Array.AsReadOnly(stages!))
+            {
+                ParentPiece = _zone[piece + 0xCE], ParentDamagePercent = Single(piece + 0xD0),
+                BulletDamageScale = Single(piece + 0xD4), ExplosiveDamageScale = Single(piece + 0xD8),
+                EntityDamageTransfer = Single(piece + 0xDC), DamageSound = damage, BurnSound = burn,
+                BurnEffect = burnEffect?.Name ?? default
+            });
         }
         return true;
     }

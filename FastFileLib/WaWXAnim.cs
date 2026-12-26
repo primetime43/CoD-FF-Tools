@@ -6,6 +6,9 @@ public sealed record WaWXAnim(ushort FrameCount, float FrameRate, bool Loops, bo
     public double? Duration => float.IsFinite(FrameRate) && FrameRate > 0 ? FrameCount / (double)FrameRate : null;
     internal WaWXAnimStreams? Streams { get; init; }
     internal bool UsesBindTranslationOffsets { get; init; }
+    public byte AssetType { get; init; }
+    public float Frequency { get; init; }
+    public IReadOnlyList<byte> TrackGroupCounts { get; init; } = [];
 
     public WaWXAnimPose? DecodePose(byte[] zone, out string? error) => WaWXAnimDecoder.Decode(this, zone, out error);
 }

@@ -1,5 +1,36 @@
 # World at War PS3 asset decoding audit
 
+## Current local content audit
+
+The [audit tool](../tools/WaWPs3Audit/Program.cs) checked 44 distinct PS3 FastFiles after skipping 33 duplicates. All 48,514 records had verified ranges. The [local content checks](ZoneFileFormat.md#waw-ps3-local-content-checks) classified **47,207 local definitions as Full**. No local definition remained in Fields or Range only. The catalog still counts 1,307 named references as Partial. These were 692 FX, 588 technique sets and 27 materials. The number of records with at least one supported edit was 7,663.
+
+| Checks on the 44 files | Result |
+|---|---:|
+| Sound aliases with resolved text slots | 54,459 / 54,459 |
+| Loaded sound tables | 33,148 / 33,148 |
+| Menu statements with valid token slots | 23,879 / 23,879 |
+| Weapon scalar round trips | 168,952 / 168,952 |
+| Weapon accuracy arrays and flame tables | 856 / 856 and 16 / 16 |
+| Destructible pieces with finite damage values | 66 / 66 |
+| Navigation branches and leaves | 4,759 / 4,759 and 4,776 / 4,776 |
+| Collision transforms | 27,425 / 27,425 |
+| BSP planes and leaves with finite coordinates | 268,406 / 268,406 and 101,508 / 101,508 |
+| Portal planes and vertices with finite coordinates | 4,852 / 4,852 and 19,414 / 19,414 |
+| Light region axes and reflection probes | 3,470 / 3,470 and 510 / 510 |
+
+The complete run returned exit 1 for a single existing `block4-whole-zone` issue in a custom patch. Its block 4 allocation includes 700 extra bytes of zone and raw-file headers. Both individual runs below returned exit 0.
+
+| File | Records | Local definitions | Named references |
+|---|---:|---:|---:|
+| `patch_mp (1).ff` | 381 | 306 | 75 |
+| `mp_makin_day.ff` | 862 | 839 | 23 |
+
+The sample exercised 25 of the 32 dispatched types at the top level. Seven impact definitions had resolved empty names. The 271 empty model bone names were single roots. The audit distinguishes these from unknown pointers. It does not check provider availability, prove the meaning of opaque numeric fields, compile scripts or run the game.
+
+## Earlier 47-file baseline
+
+The following figures describe a different sample and the earlier catalog rules. Use the 44-file report above for the current classification.
+
 The reader reached every pool entry in 47 distinct PS3 FastFiles. **Four types met the catalog's full-content criteria** in this sample. A verified range means the reader can locate the next asset. It says little about which fields the editor can display or safely change.
 
 | Classification | Records | Evidence |
@@ -33,7 +64,7 @@ The 44-file PS3 run checked standalone and embedded assets. All 11,524 material 
 
 The reader decoded 14,898 vertex and 17,398 pixel Cg program bindings with local payloads. It matched 63,992 vertex arguments and 231,160 pixel arguments to named parameters. Shared shaders count once per use. The [render tests](../FastFileCLI.Tests/WaWRenderTests.cs) cover stage-specific destinations and malformed offsets. These checks establish structural coverage for the sample. They do not verify in-game shader execution. The run still reported a separate block 4 size discrepancy in a custom patch.
 
-## Coverage by top-level type
+## Earlier coverage by top-level type
 
 The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefinitions/CoD5Definition.cs). The final column describes the evidence checked or the data available. A populated collection can be empty. A successful count check does not verify every field, nested pointer, rendered pixel or audio sample.
 
@@ -115,4 +146,4 @@ The tool scans folders recursively, filters by detected game and platform, and d
 
 Standard output contains the coverage table and preview counts. Diagnostics on standard error include local file paths and one-based record numbers where available. Exit 1 means no matching file, a read failure, an unverified record or a validator issue. Exit 2 means no arguments. Limited preview coverage alone does not change the exit code. The original sample returns 1 for the block 4 warning. Substituting the repaired copy gave exit 0 with the same 49,012 records across 47 files.
 
-For a smaller check, the tested English multiplayer patch had 381 records (186 Full, 120 Fields, 75 Reference). The tested `mp_makin_day.ff` had 862 (13 Full, 826 Fields, 23 Reference).
+For a smaller check, use the individual files listed in the current audit above.
