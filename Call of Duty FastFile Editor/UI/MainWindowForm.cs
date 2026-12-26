@@ -3393,16 +3393,17 @@ namespace Call_of_Duty_FastFile_Editor
                 _materialsTabPage.Controls.Add(_materialsListView);
                 _materialsSearchBox = new TextBox
                 {
-                    Dock = DockStyle.Top, PlaceholderText = "Filter by material, TechSet, source, asset using it, or offset",
+                    Dock = DockStyle.Fill, PlaceholderText = "Filter by material, TechSet, source, asset using it, or offset",
                     AccessibleName = "Filter materials"
                 };
                 _materialsSearchBox.TextChanged += (_, _) => RefreshMaterialsList();
-                _materialsTabPage.Controls.Add(_materialsSearchBox);
+                _materialsTabPage.Controls.Add(CreateMaterialsToolbar(_materialsListView, _materialsSearchBox));
                 // The form was already themed before this tab existed, so theme it now (the
                 // auto-themer only walks each form once); no-op in light mode.
                 UI.ThemeManager.ApplyTheme(_materialsTabPage);
             }
 
+            _exportSelectedMaterials.Visible = _exportShownMaterials.Visible = IsWaWPs3Open;
             if (!mainTabControl.TabPages.Contains(_materialsTabPage))
                 AddAssetTab(_materialsTabPage);
 
@@ -3447,6 +3448,9 @@ namespace Call_of_Duty_FastFile_Editor
             finally
             {
                 _materialsListView.EndUpdate();
+                _exportSelectedMaterials.Enabled = _materialsListView.SelectedItems.Count > 0;
+                _exportShownMaterials.Enabled = _materialsListView.Items.Count > 0;
+                _exportShownMaterials.Text = $"Export shown ({_materialsListView.Items.Count:N0})…";
             }
         }
 

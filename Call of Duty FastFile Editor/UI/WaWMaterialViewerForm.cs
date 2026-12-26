@@ -30,8 +30,10 @@ internal sealed partial class WaWMaterialViewerForm : Form
         };
         var technique = new Button { Text = "Open TechSet", AutoSize = true, Enabled = source.TechniqueSet != null };
         technique.Click += (_, _) => openTechSet(source, this);
+        var export = new Button { Text = "Export material…", AutoSize = true };
+        export.Click += async (_, _) => await WaWMaterialExportDialog.ExportAsync(this, zone, [material]);
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(5), WrapContents = true };
-        header.Controls.AddRange([technique, summary]);
+        header.Controls.AddRange([technique, export, summary]);
 
         var tabs = new TabControl { Dock = DockStyle.Fill };
         var textures = CreateList("Texture bindings", ("Slot", 45), ("Role", 110), ("Image", 195),
@@ -50,9 +52,17 @@ internal sealed partial class WaWMaterialViewerForm : Form
         }
 
         var previewStatus = new Label { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
+        var savePng = new Button { Text = "Export texture as PNG…", AutoSize = true, Dock = DockStyle.Bottom, Enabled = false };
+        savePng.Click += (_, _) =>
+        {
+            if (_preview.Image != null && textures.SelectedItems.Count == 1 &&
+                textures.SelectedItems[0].Tag is WaWMaterialTexture { Image: not null } texture)
+                WaWMaterialExportDialog.ExportTexture(this, _preview.Image, WaWMaterialExporter.TextureFileName(source, texture));
+        };
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1000, 550), SplitterDistance = 620 };
         split.Panel1.Controls.Add(textures);
         split.Panel2.Controls.Add(_preview);
+        split.Panel2.Controls.Add(savePng);
         split.Panel2.Controls.Add(previewStatus);
         textures.SelectedIndexChanged += (_, _) => SelectTexture();
         AddTab("Textures", source.Textures, split);
@@ -112,6 +122,7 @@ internal sealed partial class WaWMaterialViewerForm : Form
 
         void SelectTexture()
         {
+            savePng.Enabled = false;
             var old = _preview.Image;
             _preview.Image = null;
             old?.Dispose();
@@ -123,6 +134,7 @@ internal sealed partial class WaWMaterialViewerForm : Form
             if (texture.Image?.DecodeBaseMip(zone) is { } decoded)
             {
                 _preview.Image = WaWTextureBitmap.Create(decoded);
+                savePng.Enabled = true;
                 previewStatus.Text = $"{decoded.Width} × {decoded.Height}  •  {texture.ImageName ?? "Unnamed image"}";
             }
             else

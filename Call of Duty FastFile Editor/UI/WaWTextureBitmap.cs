@@ -6,6 +6,14 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal static class WaWTextureBitmap
 {
+    public static byte[] EncodePng(WaWModelTexture texture)
+    {
+        using var bitmap = Create(texture);
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, ImageFormat.Png);
+        return stream.ToArray();
+    }
+
     public static Bitmap Create(WaWModelTexture texture, bool additive = false)
     {
         var bitmap = new Bitmap(texture.Width, texture.Height, PixelFormat.Format32bppArgb);

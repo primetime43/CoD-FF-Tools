@@ -1,4 +1,5 @@
 using Call_of_Duty_FastFile_Editor.GameDefinitions;
+using Call_of_Duty_FastFile_Editor.Models;
 using Call_of_Duty_FastFile_Editor.UI;
 using FastFileLib;
 
@@ -6,6 +7,33 @@ namespace Call_of_Duty_FastFile_Editor;
 
 public partial class MainWindowForm
 {
+    private readonly Button _exportSelectedMaterials = new() { Text = "Export selected…", AutoSize = true, Enabled = false };
+    private readonly Button _exportShownMaterials = new() { Text = "Export shown…", AutoSize = true };
+
+    private Control CreateMaterialsToolbar(ListView list, TextBox search)
+    {
+        var toolbar = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1 };
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        toolbar.Controls.Add(search, 0, 0);
+        toolbar.Controls.Add(_exportSelectedMaterials, 1, 0);
+        toolbar.Controls.Add(_exportShownMaterials, 2, 0);
+        list.HideSelection = false;
+        list.SelectedIndexChanged += (_, _) => _exportSelectedMaterials.Enabled = list.SelectedItems.Count > 0;
+        _exportSelectedMaterials.Click += async (_, _) => await Export(list.SelectedItems.Cast<ListViewItem>());
+        _exportShownMaterials.Click += async (_, _) => await Export(list.Items.Cast<ListViewItem>());
+        return toolbar;
+
+        async Task Export(IEnumerable<ListViewItem> rows)
+        {
+            if (!IsWaWPs3Open || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone) return;
+            var selection = rows.Select(row => (row.Tag as MaterialAsset)?.WaWDetails).OfType<WaWMaterialDetails>().ToArray();
+            await WaWMaterialExportDialog.ExportAsync(this, zone, selection,
+                _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath);
+        }
+    }
+
     private void OpenWaWMaterialInspector(WaWMaterialDetails material, IWin32Window owner)
     {
         if (_openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)

@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Text.Json;
 using FastFileLib;
 using FastFileLib.GameDefinitions;
 using Xunit;
@@ -7,6 +9,78 @@ namespace FastFileCLI.Tests;
 
 public class WaWMaterialTests
 {
+    [Fact]
+    public void ExportPreservesPackedRecordsAndSharedTextureBindings()
+    {
+        byte[] zone = BuildZone(withImage: true);
+        byte[] original = zone.ToArray();
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        Assert.DoesNotContain(structure.Issues, issue => issue.Severity != WaWValidationSeverity.Warning);
+        var offsets = references!.AssetRanges.Select(a => a.StartOffset).ToArray();
+        using var output = new MemoryStream();
+        var summary = WaWMaterialExporter.Write(output, zone, [.. offsets, offsets[0]], texture =>
+        {
+            Assert.Equal(4, texture.Width);
+            Assert.Equal(4, texture.Height);
+            return [1, 2, 3];
+        });
+        Assert.Equal(new WaWMaterialExporter.Result(2, 1, 0, 0), summary);
+        Assert.Equal(original, zone);
+        using var archive = new ZipArchive(output, ZipArchiveMode.Read);
+        var png = Assert.Single(archive.Entries, e => e.FullName.EndsWith(".png"));
+        using var json = JsonDocument.Parse(archive.GetEntry("materials.json")!.Open());
+        var materials = json.RootElement.GetProperty("materials");
+        Assert.Equal(2, materials.GetArrayLength());
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            var def = materials[i].GetProperty("definition");
+            Assert.Equal(",testtech", def.GetProperty("techniqueSetName").GetString());
+            Assert.Equal(png.FullName, def.GetProperty("textures")[0].GetProperty("png").GetString());
+            Assert.Equal(0.5f, def.GetProperty("constants")[0].GetProperty("value")[1].GetSingle());
+            Assert.Equal(0x10203040u, def.GetProperty("renderStates")[0].GetProperty("words").GetProperty("word0").GetUInt32());
+            using var packed = archive.GetEntry(materials[i].GetProperty("packedFile").GetString()!)!.Open();
+            using var bytes = new MemoryStream();
+            packed.CopyTo(bytes);
+            Assert.Equal(zone[offsets[i]..references.AssetRanges[i].EndOffset], bytes.ToArray());
+        }
+    }
+
+    [Fact]
+    public void ExportLimitsSelectionAndReportsMissingImageData()
+    {
+        var zone = BuildZone();
+        using var output = new MemoryStream();
+        Assert.Throws<InvalidDataException>(() => WaWMaterialExporter.Write(output, zone, [0x44, 0x45], _ => []));
+        Assert.Equal(0, output.Length);
+        var summary = WaWMaterialExporter.Write(output, zone, [0x44], _ => throw new Exception("No image data"));
+        Assert.Equal(new WaWMaterialExporter.Result(1, 0, 0, 1), summary);
+        using var archive = new ZipArchive(output, ZipArchiveMode.Read);
+        Assert.Equal(2, archive.Entries.Count);
+        using var json = JsonDocument.Parse(archive.GetEntry("materials.json")!.Open());
+        var texture = json.RootElement.GetProperty("materials")[0].GetProperty("definition").GetProperty("textures")[0];
+        Assert.Equal(",image", texture.GetProperty("imageName").GetString());
+        Assert.Equal(JsonValueKind.Null, texture.GetProperty("png").ValueKind);
+        Assert.Equal("No local image data", texture.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public void NamedReferenceExportsItsOwnBytesWithoutInventingADefinition()
+    {
+        var zone = MaterialEffects();
+        ",xx\0"u8.CopyTo(zone.AsSpan(0x4C + 0xD0));
+        using var output = new MemoryStream();
+        var result = WaWMaterialExporter.Write(output, zone, [0x4C], _ => []);
+        Assert.Equal(1, result.UnresolvedReferences);
+        using var archive = new ZipArchive(output, ZipArchiveMode.Read);
+        using var json = JsonDocument.Parse(archive.GetEntry("materials.json")!.Open());
+        var record = json.RootElement.GetProperty("materials")[0];
+        Assert.True(record.GetProperty("isReference").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, record.GetProperty("definition").ValueKind);
+        Assert.Equal(2, record.GetProperty("assignments").GetArrayLength());
+        Assert.NotNull(archive.GetEntry(record.GetProperty("packedFile").GetString()!));
+        Assert.Equal("0000004C_CON", WaWMaterialExporter.FileStem("../../unsafe\\CON", 0x4C));
+    }
+
     [Fact]
     public void ReadsTexturesConstantsAndRenderStatesAndResolvesSharedTables()
     {
@@ -43,8 +117,6 @@ public class WaWMaterialTests
     public void CannotEditConstantsThroughEitherOwnerOfASharedTable()
     {
         var zone = BuildZone();
-        Write(zone, 0, (uint)zone.Length - 0x24);
-        Write(zone, 8, 0x10B0);
         var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
         Assert.DoesNotContain(structure.Issues, i => i.Severity != WaWValidationSeverity.Warning);
         var editor = new WaWMaterialEditor(structure, references!.AssetRanges);
@@ -169,7 +241,7 @@ public class WaWMaterialTests
         Assert.Equal(0x44, zone.VerifiedEndOffset);
     }
 
-    private static byte[] BuildZone()
+    private static byte[] BuildZone(bool withImage = false)
     {
         var prefix = new byte[0x44];
         Write(prefix, 0x18, 0x6F);
@@ -197,6 +269,15 @@ public class WaWMaterialTests
         Write(texture, 0x0C, uint.MaxValue);
         var image = new byte[0x34];
         Write(image, 0x30, uint.MaxValue);
+        if (withImage)
+        {
+            Write(prefix, 0x14, 128);
+            Write(image, 4, 0x86010200);
+            Write(image, 8, 0x01AAE4);
+            Write(image, 0x0C, 0x00040004);
+            image[0x11] = image[0x2B] = 1;
+            Write(image, 0x2C, uint.MaxValue);
+        }
         var constant = new byte[0x20];
         "colorTint"u8.CopyTo(constant.AsSpan(4));
         Write(constant, 0x14, BitConverter.SingleToUInt32Bits(0.5f));
@@ -208,8 +289,12 @@ public class WaWMaterialTests
         Write(second, 0xC0, 0x80000029);
         Write(second, 0xC4, 0x80000041);
         Write(second, 0xC8, 0x80000061);
-        return [.. prefix, .. first, .. "first\0"u8, .. techSet, .. ",testtech\0"u8, .. texture,
-            .. image, .. ",image\0"u8, .. constant, .. state, .. second, .. "second\0"u8];
+        byte[] zone = [.. prefix, .. first, .. "first\0"u8, .. techSet, .. ",testtech\0"u8, .. texture,
+            .. image, .. (withImage ? "shared\0"u8 : ",image\0"u8), .. constant, .. state, .. second, .. "second\0"u8,
+            .. new byte[withImage ? 128 : 0]];
+        Write(zone, 0, (uint)zone.Length - 0x24);
+        Write(zone, 8, 0x10B0);
+        return zone;
     }
 
     private static void Write(byte[] bytes, int offset, uint value) =>

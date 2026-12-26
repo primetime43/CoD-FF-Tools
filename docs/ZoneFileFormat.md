@@ -664,6 +664,16 @@ For PS3 assignment edits the reader records the loaded material body, the field 
 
 **Shader constants** edits the four big-endian floats at offsets `+0x10` through `+0x1C` in a `0x20`-byte entry. Changes apply to every use of that material. Constants whose storage is shared by distinct material definitions are read-only. The texture preview shows the decoded image without executing the shader. Both edit types are staged in memory and included in the normal verified **Save** and **Save As** workflow.
 
+#### Exporting materials
+
+Use **Export selected** for one or more rows, or **Export shown** for the current search results. Clear the filter to export all listed materials. In the inspector, **Export material** saves the current record and **Export texture as PNG** saves the selected texture at its decoded base resolution.
+
+Material exports are ZIP archives created from the open zone, including applied edits that have not yet been saved. The archive contains three kinds of data.
+
+- `materials.json` lists the selected records, direct assignments, TechSet names, texture bindings, shader constants and render states. A named reference has a null definition unless exactly one local material matches.
+- `materials/*.bin` contains the packed bytes from each material's zone offset up to its exclusive end. Pointers can still depend on the original zone. A record is not a standalone loadable asset.
+- `textures/*.png` contains one decoded base mip per available image offset. Bindings that share an image point to the same file. A null PNG path and a reason identify unavailable images, unsupported layouts or water data.
+
 ### WaW PS3 fonts
 
 `font` (type `0x16`) has a big-endian `0x18`-byte temporary header. After the name XString, the header stores the signed pixel height at `+0x04`, glyph count at `+0x08`, main and glow material pointers at `+0x0C` and `+0x10`, and the glyph array pointer at `+0x14`. The material bodies are visited before reading an inline glyph array. The array aligns to four bytes in block 4. A packed glyph pointer can reuse a verified array with enough glyph records.

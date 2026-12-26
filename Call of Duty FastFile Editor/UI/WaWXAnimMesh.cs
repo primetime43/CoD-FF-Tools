@@ -1,6 +1,4 @@
 using System.Numerics;
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
@@ -120,33 +118,13 @@ internal sealed class WaWXAnimMesh : IDisposable
         try
         {
             using (output)
-                WaWXAnimGlb.Write(output, name, clip, pose, rig, data, rootMotion, EncodePng);
+                WaWXAnimGlb.Write(output, name, clip, pose, rig, data, rootMotion, WaWTextureBitmap.EncodePng);
             File.Move(temporary, path, overwrite: true);
         }
         finally
         {
             File.Delete(temporary);
         }
-    }
-
-    private static byte[] EncodePng(WaWModelTexture texture)
-    {
-        using var bitmap = new Bitmap(texture.Width, texture.Height, PixelFormat.Format32bppArgb);
-        var bounds = new Rectangle(0, 0, texture.Width, texture.Height);
-        var data = bitmap.LockBits(bounds, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            int[] pixels = texture.Pixels.ToArray();
-            for (int row = 0; row < texture.Height; row++)
-                Marshal.Copy(pixels, row * texture.Width, data.Scan0 + row * data.Stride, texture.Width);
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
-        }
-        using var stream = new MemoryStream();
-        bitmap.Save(stream, ImageFormat.Png);
-        return stream.ToArray();
     }
 
     public void Draw(Graphics graphics, Size size, Vector2 center, float scale, bool interactive)
