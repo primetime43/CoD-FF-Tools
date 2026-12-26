@@ -130,6 +130,9 @@ public class WaWMaterialTests
             var material = asset.Material!.Value.Details!;
             var constant = Assert.Single(material.Constants.Entries);
             Assert.False(editor.CanEdit(material, constant));
+            var texture = Assert.Single(material.Textures.Entries);
+            Assert.False(editor.CanEditSampler(material, texture));
+            Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSampler(zone, material, texture, new(0x22)));
             Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetConstant(zone, material, constant, default));
         }
         Assert.Equal(original, zone);
@@ -260,7 +263,27 @@ public class WaWMaterialTests
         Assert.Null(texture.Image);
     }
 
-    private static byte[] BuildZone(bool withImage = false)
+    [Fact]
+    public void PrivateSamplerChangesExactlyOneByteAndRejectsStaleOrUnknownFilters()
+    {
+        var zone = BuildZone(shareTextures: false);
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        Assert.DoesNotContain(structure.Issues, i => i.Severity != WaWValidationSeverity.Warning);
+        var editor = new WaWMaterialEditor(structure, references!.AssetRanges);
+        var material = editor.Assets[0].Material!.Value.Details!;
+        var texture = Assert.Single(material.Textures.Entries);
+        Assert.True(editor.CanEditSampler(material, texture));
+        var expected = zone.ToArray();
+        var state = WaWSamplerState.Create(WaWTextureFilter.Linear, WaWMipFilter.Nearest, true, false, true);
+        expected[texture.SamplerOffset] = 0xAA;
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSampler(zone, material, texture, new(7)));
+        var result = WaWMaterialEditor.SetSampler(zone, material, texture, state);
+        Assert.Equal((texture.SamplerOffset, 1), (result.Offset, result.Size));
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSampler(zone, material, texture, default));
+        Assert.Equal(expected, zone);
+    }
+
+    private static byte[] BuildZone(bool withImage = false, bool shareTextures = true)
     {
         var prefix = new byte[0x44];
         Write(prefix, 0x18, 0x6F);
@@ -305,7 +328,8 @@ public class WaWMaterialTests
         var second = (byte[])first.Clone();
         // Verified block starts for the TechSet alias (24), texture table (40), constants (64) and states (96).
         Write(second, 0xBC, 0x80000019);
-        Write(second, 0xC0, 0x80000029);
+        if (!shareTextures) second[0x4B] = 0;
+        Write(second, 0xC0, shareTextures ? 0x80000029u : 0);
         Write(second, 0xC4, 0x80000041);
         Write(second, 0xC8, 0x80000061);
         byte[] zone = [.. prefix, .. first, .. "first\0"u8, .. techSet, .. ",testtech\0"u8, .. texture,

@@ -2373,8 +2373,9 @@ namespace Call_of_Duty_FastFile_Editor
                 _hasUnsavedChanges = true;
                 _directZoneValueEdits++;
                 if (IsWaWPs3Open)
-                    _pendingWaWValues[mv.Offset] = _openedFastFile.OpenedFastFileZone.Data.AsSpan(mv.Offset, mv.Size).ToArray();
-                UpdateWaWSaveState();
+                    TrackWaWBytes(mv.Offset, mv.Size);
+                else
+                    UpdateWaWSaveState();
 
                 // Re-display canonical formatting + refresh the color swatch.
                 row.Cells[1].Value = mv.GetDisplayValue();
@@ -5322,6 +5323,11 @@ namespace Call_of_Duty_FastFile_Editor
             if (row.Tag is not WaWAssetRange range || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
                 return false;
 
+            if (IsWaWPs3Open && _processResult != null)
+            {
+                var current = _processResult.WaWAssetRanges.FirstOrDefault(a => a.PoolOffset == range.PoolOffset);
+                if (current.StartOffset == range.StartOffset && current.TypeId == range.TypeId) range = current;
+            }
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone, OpenWaWMaterialInspector) :
                 range.Image is { } image ? WaWImagePreview.CreateViewer(image, zone) :
                 range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
@@ -5331,12 +5337,14 @@ namespace Call_of_Duty_FastFile_Editor
                 range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
                     _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone)) :
                 range.Font is { } font ? new WaWFontViewerForm(range, font, zone) :
-                range.Sound != null || range.LoadedSound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) :
+                range.Sound != null || range.LoadedSound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone),
+                    apply: IsWaWPs3Open ? ApplyWaWSoundEdit : null) :
                 range.Shader is { } shader ? new WaWShaderPassViewerForm(range.Name, shader, _processResult?.WaWTechniques, zone) :
                 range.ModelPieces != null || range.PackIndex != null ? WaWStandaloneTables.Create(range) :
                 range.SoundDriverGlobals is { } settings ? WaWSoundDriverView.CreateDialog(range, settings) :
                 range.Destructible is { } destructible ? new WaWDestructibleViewerForm(range, destructible, zone) :
-                range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone) :
+                range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone,
+                    IsWaWPs3Open ? ApplyWaWPresetEdit : null) :
                 range.Animation != null ? new WaWXAnimViewerForm(range, AnimationSource(zone),
                     _animationModelSources.ToArray(), _recentFiles.Paths.ToArray(),
                     RememberAnimationModelSource, _waWDependencyFolders) : null;

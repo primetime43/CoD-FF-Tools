@@ -198,7 +198,7 @@ public sealed class WaWStringReferences
         uint rawfile = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, xbox, false);
         var sharedText = new HashSet<int>();
         var content = xbox ? null : new WaWAssetContent(_zone, this);
-        var sharedConstants = WaWMaterialEditor.SharedValues(AssetRanges.SelectMany(r => r.MaterialDetails ?? []));
+        var sharedValues = WaWMaterialEditor.SharedValues(AssetRanges.SelectMany(r => r.MaterialDetails ?? []));
         foreach (var range in AssetRanges)
         {
             if (range.TypeId == localize &&
@@ -252,7 +252,11 @@ public sealed class WaWStringReferences
                     detail = sound.EmbeddedBytes is uint size ? $"{size:N0} audio bytes" : "No inline audio";
                 else
                     editable = range.Material?.Details?.Constants.Entries.Any(c =>
-                            c.ValueOffset >= 0 && !sharedConstants.Contains(c.ValueOffset)) == true ||
+                            c.ValueOffset >= 0 && !sharedValues.Contains(c.ValueOffset)) == true ||
+                        !xbox && (WaWValueEditor.CanEdit(range) || WaWEffectEditor.CanEdit(range) ||
+                            range.TopLevelPhysics is WaWPhysicsPreset preset && WaWValueEditor.CanEdit(preset) ||
+                            range.Material?.Details is { } material && material.Textures.Entries.Any(t =>
+                                WaWMaterialEditor.CanEditSampler(material, t, sharedValues))) ||
                         WaWWeaponDefinition.CanEdit(range) || range.PrimaryLights?.Count > 0 ||
                         range.Navigation?.CanEditLinks == true ||
                         range.MenuList?.Slots.Any(slot => slot.Menu is { Items.Count: > 0 }) == true ||

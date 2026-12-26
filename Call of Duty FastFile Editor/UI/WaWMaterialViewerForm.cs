@@ -9,6 +9,13 @@ internal sealed partial class WaWMaterialViewerForm : Form
         Action<WaWMaterialEdit>? applied = null)
     {
         var source = definition ?? material;
+        if (definition == null && applied is { } onApplied)
+            applied = edit =>
+            {
+                material = source = edit.References.AssetRanges.SelectMany(a => a.MaterialDetails ?? [])
+                    .Single(m => m.Offset == material.Offset);
+                onApplied(edit);
+            };
         string name = material.Name?.TrimStart(',') ?? "Unnamed";
         Text = $"Material – {name}";
         StartPosition = FormStartPosition.CenterParent;
@@ -51,7 +58,8 @@ internal sealed partial class WaWMaterialViewerForm : Form
         split.Panel1.Controls.Add(textures);
         split.Panel2.Controls.Add(preview);
         textures.SelectedIndexChanged += (_, _) => SelectTexture();
-        AddTab("Textures", source.Textures, split);
+        AddTab("Textures", source.Textures, editor != null && applied != null && definition == null
+            ? SamplerEditor(split, textures, source, zone, editor, applied) : split);
 
         var constants = CreateList("Shader constants", ("Name", 195), ("Name hash", 105), ("X", 150),
             ("Y", 150), ("Z", 150), ("W", 150));

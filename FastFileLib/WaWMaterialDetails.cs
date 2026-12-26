@@ -8,6 +8,7 @@ public readonly record struct WaWMaterialTexture(uint NameHash, byte NameStart, 
     byte Semantic, byte MatureContent, uint ResourcePointer, string? ImageName, WaWModelImage? Image)
 {
     public bool IsWater => Semantic == 11;
+    public int SamplerOffset { get; init; } = -1;
     internal uint ImageNamePointer { get; init; }
     public WaWSamplerState Sampling => new(Sampler);
 

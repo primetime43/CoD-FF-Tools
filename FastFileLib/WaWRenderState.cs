@@ -49,6 +49,14 @@ public enum WaWMipFilter { Disabled, Nearest, Linear }
 
 public readonly record struct WaWSamplerState(byte Value)
 {
+    public static WaWSamplerState Create(WaWTextureFilter filter, WaWMipFilter mip, bool clampU, bool clampV, bool clampW)
+    {
+        if (!Enum.IsDefined(filter) || !Enum.IsDefined(mip))
+            throw new InvalidDataException("Select a supported texture and mip filter.");
+        return new((byte)((int)filter | ((int)mip << 3) | (clampU ? 0x20 : 0) |
+            (clampV ? 0x40 : 0) | (clampW ? 0x80 : 0)));
+    }
+
     public WaWTextureFilter Filter => (WaWTextureFilter)(Value & 7);
     public WaWMipFilter MipFilter => (WaWMipFilter)(Value >> 3 & 3);
     public bool ClampU => (Value & 0x20) != 0;

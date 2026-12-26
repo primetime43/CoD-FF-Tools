@@ -133,6 +133,9 @@
     <Compile Update="UI\WaWSoundViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\WaWValueEditDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\WaWWeaponBrowser.cs">
       <SubType>UserControl</SubType>
     </Compile>

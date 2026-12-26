@@ -128,7 +128,7 @@ internal ref partial struct WaWPs3AssetReader
             if (entries != null)
                 entries[(offset - start) / size] = new WaWMaterialTexture(Word(offset), _zone[offset + 4],
                     _zone[offset + 5], _zone[offset + 6], semantic, _zone[offset + 8], resource,
-                    image?.Name ?? name.Text, image) { ImageNamePointer = name.Pointer };
+                    image?.Name ?? name.Text, image) { ImageNamePointer = name.Pointer, SamplerOffset = offset + 6 };
         }
         if (entries != null)
         {

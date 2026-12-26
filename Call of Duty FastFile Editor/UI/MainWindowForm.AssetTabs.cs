@@ -317,7 +317,9 @@ public partial class MainWindowForm
         {
             if (list.SelectedItems.Count == 1 && list.SelectedItems[0].Tag is WaWPhysicsAsset asset)
             {
-                using var viewer = new WaWPhysicsViewerForm(asset, zone);
+                var current = _processResult?.WaWAssetRanges.SelectMany(a => a.PhysicsAssets ?? [])
+                    .FirstOrDefault(p => p.Offset == asset.Offset) ?? asset;
+                using var viewer = new WaWPhysicsViewerForm(current, zone, IsWaWPs3Open ? ApplyWaWPresetEdit : null);
                 viewer.ShowDialog(this);
             }
         };

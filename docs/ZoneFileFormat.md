@@ -622,7 +622,9 @@ Use the type dropdown in **Asset Pool** to narrow the inventory to one asset typ
 | `+0x60`, `+0x64` | Signed health bounds |
 | `+0x8C` | Material reference |
 
-The **Physics Presets** and **Physics Constraints** tabs include top-level entries and inline definitions read inside verified assets. **Stored in** identifies the owning asset for inline definitions. Double-click a row to open its read-only inspector. Constraint tags use the zone's script-string slots, and shared XStrings resolve against the block 4 string map when available. **Show unused slots** exposes the remainder of the 16 stored records.
+The **Physics Presets** and **Physics Constraints** tabs include top-level entries and inline definitions read inside verified assets. **Stored in** identifies the owning asset for inline definitions. Double-click a local preset and choose **Edit preset…** to change the eight floats listed above. Changes affect every object using that preset. The editor requires finite numbers, nonnegative mass, bounce and friction, and a spread fraction from 0 to 1. Type, flags, text and constraints remain read-only.
+
+Constraint tags use the zone's script-string slots, and shared XStrings resolve against the block 4 string map when available. **Show unused slots** exposes the remainder of the 16 stored records.
 
 ### WaW PS3 destructible definitions
 
@@ -683,7 +685,9 @@ Packed model and material references can target a scalar visual slot or an array
 
 Open an effect from the Effects tab or Asset Pool to inspect emitters and references. Named references use a leading comma and open a local definition by full asset name when available. The inspector shows the stored pointer when a reference name cannot be resolved.
 
-#### Previewing sprites and trails and editing effect timing
+#### Previewing sprites and trails and editing emitters
+
+For local effects, **Edit emitter…** accepts a nonnegative cull radius at `+0x24`, X/Y/Z origin ranges at `+0x38`, `+0x40`, `+0x48` and gravity at `+0x98`. Each range consists of big-endian float32 base and variation values. The preview samples origin and gravity. The game handles frustum culling.
 
 **Find definition…** looks for an exact FX name in another PS3 FastFile or zone and opens the match read-only. **Load materials…** matches named materials against another file and decodes their textures using that file's offsets. Both operations leave the current zone unchanged.
 
@@ -750,7 +754,9 @@ The **Materials** tab lists standalone and embedded definitions. Its inspector s
 
 For PS3 assignment edits the reader records the loaded material body, the field that points to it and its persistent block 4 slot in loader order. Arrays load before their child data, so sorting by file offset does not give that order. **Replace assignment** changes one big-endian packed pointer to an earlier local definition with a matching TechSet name and the same ordered texture hashes and semantics. It uses a published pool, insertion or inline pointer slot. Inline bodies, slots used by other pointers and font atlas assignments stay read-only. Reparse must resolve the requested body and preserve every other recorded link. Matching the layout does not guarantee that the artwork fits the mesh or that the game's shaders render it as intended.
 
-**Shader constants** edits the four big-endian floats at offsets `+0x10` through `+0x1C` in a `0x20`-byte entry. Changes apply to every use of that material. Constants whose storage is shared by distinct material definitions are read-only. The texture preview shows the decoded image without executing the shader. Both edit types are staged in memory and included in the normal verified **Save** and **Save As** workflow.
+**Shader constants** edits the four big-endian floats at offsets `+0x10` through `+0x1C` in a `0x20`-byte entry. Changes apply to every use of that material. Constants whose storage is shared by distinct material definitions are read-only.
+
+In **Textures**, select a binding and choose **Apply sampling** to update its byte at `+0x06` in the `0x10`-byte entry. Bits 0–2 select filtering, bits 3–4 select mip filtering and bits 5–7 clamp U, V and W respectively. Unchecked axes wrap. Only private inline tables with known filters are editable. Water bindings stay read-only. The preview displays the source image without executing the game shader. Material edits are staged in memory for verified **Save** and **Save As**.
 
 #### Exporting materials
 
@@ -864,6 +870,10 @@ Only the name is written to the weapon. The editor leaves companion files untouc
 The sample audit covered 486 definitions across 23 FastFiles. All 392 editable values per definition round-tripped through display and parsing with identical bits. The audit resolved 864 accuracy arrays and decoded 16 flame tables. Temporary copies with changes to the two damage floats and 14 additional enum words per weapon passed verified save and reopen. This checks serialization. Individual field semantics, valid gameplay combinations and runtime behavior still need in-game confirmation.
 
 ### WaW PS3 sounds
+
+Open a local sound from **Sounds** or **Asset Pool**, select a variant and choose **Edit variant…**. In addition to volume and pitch, the editor writes distance min/max at `+0x2C/+0x30`, probability at `+0x3C` and reverb send at `+0x64` as big-endian floats. Edited ranges require ordered endpoints, positive pitch and nonnegative distance. The editor accepts volume, probability and reverb send from 0 to 1. Playback and MP3 export use the original audio.
+
+[WaWValueEditor](../FastFileLib/WaWValueEditor.cs) verifies the selected local alias or physics preset against the current zone and re-reads staged values before updating memory. **Apply changes** leaves the disk file untouched. Use **File → Save** or **Save As** to persist the edits and verify the rebuilt zone.
 
 A sound alias list (`0x0B`) has a `0x0C`-byte header containing the name pointer, alias array pointer, and variant count. Each `0xB8`-byte alias has a name at `+0x00`, a SoundFile pointer at `+0x14`, volume min/max at `+0x1C/+0x20`, pitch min/max at `+0x24/+0x28`, and flags at `+0x84`. Volume and pitch are big-endian floats.
 

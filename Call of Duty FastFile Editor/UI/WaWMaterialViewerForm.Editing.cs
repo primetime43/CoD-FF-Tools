@@ -205,6 +205,72 @@ internal sealed partial class WaWMaterialViewerForm
         return panel;
     }
 
+    private Control SamplerEditor(Control split, ListView textures, WaWMaterialDetails material,
+        byte[] zone, WaWMaterialEditor editor, Action<WaWMaterialEdit> applied)
+    {
+        var panel = new Panel { Dock = DockStyle.Fill };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(4) };
+        var filter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Texture filter",
+            DataSource = Enum.GetValues<WaWTextureFilter>(), Width = 126 };
+        var mip = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Mip filter",
+            DataSource = Enum.GetValues<WaWMipFilter>(), Width = 100 };
+        var u = new CheckBox { AutoSize = true, Text = "Clamp U" };
+        var v = new CheckBox { AutoSize = true, Text = "Clamp V" };
+        var w = new CheckBox { AutoSize = true, Text = "Clamp W" };
+        var apply = new Button { AutoSize = true, Text = "Apply sampling", Enabled = false };
+        var status = new Label { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6) };
+        bar.Controls.AddRange([new Label { AutoSize = true, Text = "Filter", Anchor = AnchorStyles.Left }, filter,
+            new Label { AutoSize = true, Text = "Mip filter", Anchor = AnchorStyles.Left }, mip, u, v, w, apply]);
+        panel.Controls.AddRange([split, bar, status]);
+        WaWMaterialTexture? selected = null;
+        WaWSamplerState Read() => WaWSamplerState.Create((WaWTextureFilter)filter.SelectedItem!,
+            (WaWMipFilter)mip.SelectedItem!, u.Checked, v.Checked, w.Checked);
+        void Changed(object? sender, EventArgs args) => apply.Enabled = selected is { } t &&
+            filter.SelectedItem != null && mip.SelectedItem != null && Read() != t.Sampling;
+        filter.SelectedIndexChanged += Changed;
+        mip.SelectedIndexChanged += Changed;
+        u.CheckedChanged += Changed;
+        v.CheckedChanged += Changed;
+        w.CheckedChanged += Changed;
+        textures.SelectedIndexChanged += (_, _) =>
+        {
+            selected = null;
+            bar.Enabled = apply.Enabled = false;
+            status.Text = "Select a texture binding.";
+            if (textures.SelectedItems.Count != 1 || textures.SelectedItems[0].Tag is not WaWMaterialTexture texture) return;
+            var state = texture.Sampling;
+            filter.SelectedItem = state.Filter;
+            mip.SelectedItem = state.MipFilter;
+            u.Checked = state.ClampU;
+            v.Checked = state.ClampV;
+            w.Checked = state.ClampW;
+            if (!editor.CanEditSampler(material, texture))
+            {
+                status.Text = "Read-only binding. Only private texture tables with known filters can be edited.";
+                return;
+            }
+            selected = texture;
+            bar.Enabled = true;
+            status.Text = "Unchecked axes wrap. Sampling affects in-game rendering. The preview shows the source image.";
+        };
+        apply.Click += (_, _) =>
+        {
+            if (selected is not { } texture) return;
+            var row = textures.SelectedItems[0];
+            if (TryApply(() => WaWMaterialEditor.SetSampler(zone, material, texture, Read()), applied) is not { } result)
+                return;
+            editor = new WaWMaterialEditor(result.Structure, result.References.AssetRanges);
+            material = editor.Assets.SelectMany(a => a.MaterialDetails ?? []).Single(m => m.Offset == material.Offset);
+            var updated = material.Textures.Entries[row.Index];
+            row.Tag = updated;
+            selected = updated;
+            row.SubItems[3].Text = Sampling(updated.Sampling);
+            apply.Enabled = false;
+            status.Text = "Sampling updated. Use File > Save to keep the changes.";
+        };
+        return panel;
+    }
+
     private WaWMaterialEdit? TryApply(Func<WaWMaterialEdit> edit, Action<WaWMaterialEdit> applied)
     {
         try

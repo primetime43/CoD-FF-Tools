@@ -12,8 +12,8 @@ internal sealed class WaWEffectEditForm : Form
     {
         Text = $"Edit emitter {element.Index} – {asset.Name}";
         StartPosition = FormStartPosition.CenterParent;
-        MinimumSize = new Size(610, 480);
-        Size = new Size(740, 600);
+        MinimumSize = new Size(650, 560);
+        Size = new Size(740, 740);
         var preview = new WaWEffectPreview();
         var fields = new TableLayoutPanel { Dock = DockStyle.Bottom, ColumnCount = 4, AutoSize = true, Padding = new Padding(6) };
         var applyButton = new Button { Text = "Apply changes", AutoSize = true };
@@ -37,11 +37,31 @@ internal sealed class WaWEffectEditForm : Form
             first = Field(loop ? "Interval (ms)" : "Burst count", element.LoopInterval ?? element.SpawnCount);
             second = Field(loop ? "Repeat count" : "Variation", element.RepeatCount ?? element.SpawnVariation);
         }
+        var motion = new List<TextBox>();
+        MotionRange("Origin X", element.Origin.X);
+        MotionRange("Origin Y", element.Origin.Y);
+        MotionRange("Origin Z", element.Origin.Z);
+        MotionRange("Gravity", element.Gravity);
+        MotionField("Cull radius", element.CullRadius);
+        string instructions = hint.Text;
         WaWEffectElement draft = element;
         void RefreshDraft()
         {
+            var values = new float[motion.Count];
+            for (int i = 0; i < motion.Count; i++)
+            {
+                if (WaWValueEditDialog.TryValue(motion[i], out values[i])) continue;
+                hint.Text = $"Enter a finite number for {motion[i].AccessibleName}.";
+                applyButton.Enabled = false;
+                reset.Enabled = true;
+                return;
+            }
+            hint.Text = instructions;
             draft = element with
             {
+                Origin = new(new(values[0], values[1]), new(values[2], values[3]), new(values[4], values[5])),
+                Gravity = new(values[6], values[7]),
+                CullRadius = values[8],
                 Delay = new((int)delay.Value, (int)delayRange.Value),
                 Lifetime = new((int)life.Value, (int)lifeRange.Value)
             };
@@ -53,9 +73,11 @@ internal sealed class WaWEffectEditForm : Form
         }
         foreach (var input in fields.Controls.OfType<NumericUpDown>())
             input.ValueChanged += (_, _) => RefreshDraft();
+        foreach (var input in motion) input.TextChanged += (_, _) => RefreshDraft();
         reset.Click += (_, _) =>
         {
             foreach (var input in fields.Controls.OfType<NumericUpDown>()) input.Value = (int)input.Tag!;
+            foreach (var input in motion) input.Text = (string)input.Tag!;
         };
         applyButton.Click += (_, _) =>
         {
@@ -72,6 +94,21 @@ internal sealed class WaWEffectEditForm : Form
             finally { UseWaitCursor = false; }
         };
         RefreshDraft();
+
+        void MotionRange(string label, WaWEffectRange range)
+        {
+            MotionField(label, range.Base);
+            MotionField($"{label} variation", range.Amplitude);
+        }
+
+        void MotionField(string label, float value)
+        {
+            fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left });
+            var input = new TextBox { Text = value.ToString("R"), Width = 128, AccessibleName = label };
+            input.Tag = input.Text;
+            motion.Add(input);
+            fields.Controls.Add(input);
+        }
 
         NumericUpDown Field(string label, int value)
         {

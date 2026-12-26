@@ -14,24 +14,63 @@ public partial class MainWindowForm
     private readonly Dictionary<int, byte[]> _pendingWaWValues = [];
     private readonly Dictionary<(int Pool, int Field), string> _pendingWaWProviders = [];
 
+    private void TrackWaWBytes(int offset, int size)
+    {
+        // A whole weapon or effect can include an already edited child asset, in either edit order.
+        int end = offset + size;
+        foreach (var (start, bytes) in _pendingWaWValues.ToArray())
+        {
+            if (start >= end || start + bytes.Length <= offset) continue;
+            offset = Math.Min(offset, start);
+            end = Math.Max(end, start + bytes.Length);
+            _pendingWaWValues.Remove(start);
+        }
+        _pendingWaWValues[offset] = _openedFastFile.OpenedFastFileZone.Data[offset..end];
+        _hasUnsavedChanges = true;
+        UpdateWaWSaveState();
+    }
+
+    private void TrackWaWValueEdit(WaWStringReferences references, int offset, int size, WaWZoneValidation? structure = null)
+    {
+        TrackWaWBytes(offset, size);
+        var ranges = references.AssetRanges;
+        _processResult!.WaWAssetRanges = ranges;
+        if (structure != null) _processResult.WaWStructure = structure;
+        RefreshWaWMaterialDetails(ranges);
+        var byPool = ranges.ToDictionary(r => r.PoolOffset);
+        foreach (var (_, row) in _allAssetPoolItems)
+            if (row.Tag is WaWAssetRange prior && byPool.TryGetValue(prior.PoolOffset, out var current))
+                row.Tag = current;
+    }
+
+    private WaWAssetRange ApplyWaWSoundEdit(WaWAssetRange asset, int index, WaWSoundAlias alias)
+    {
+        var edit = WaWValueEditor.SetSound(_openedFastFile.OpenedFastFileZone.Data, asset, index, alias);
+        TrackWaWValueEdit(edit.References, edit.Offset, edit.Size, edit.Structure);
+        return edit.References.AssetRanges.First(a => a.PoolOffset == asset.PoolOffset);
+    }
+
+    private WaWPhysicsPreset ApplyWaWPresetEdit(WaWPhysicsPreset preset, WaWPhysicsPreset updated)
+    {
+        var edit = WaWValueEditor.SetPreset(_openedFastFile.OpenedFastFileZone.Data, preset, updated);
+        TrackWaWValueEdit(edit.References, edit.Offset, edit.Size, edit.Structure);
+        return edit.References.AssetRanges.SelectMany(a => a.PhysicsAssets ?? [])
+            .OfType<WaWPhysicsPreset>().First(p => p.Offset == preset.Offset);
+    }
+
     private WaWAssetRange ApplyWaWEffectEdit(WaWAssetRange asset, WaWEffectElement edit)
     {
         var zone = _openedFastFile.OpenedFastFileZone.Data;
         var references = WaWEffectEditor.Apply(zone, asset, edit);
-        _processResult!.WaWAssetRanges = references.AssetRanges;
         var updated = references.AssetRanges.First(r => r.PoolOffset == asset.PoolOffset);
-        _pendingWaWValues[updated.StartOffset] = zone[updated.StartOffset..updated.EndOffset];
-        _hasUnsavedChanges = true;
-        UpdateWaWSaveState();
+        TrackWaWValueEdit(references, updated.StartOffset, updated.EndOffset - updated.StartOffset);
         return updated;
     }
 
     private void TrackWaWWeaponEdit(WeaponAsset weapon)
     {
         if (!IsWaWPs3Open) return;
-        _pendingWaWValues[weapon.StartOffset] =
-            _openedFastFile.OpenedFastFileZone.Data[weapon.StartOffset..weapon.EndOffset];
-        UpdateWaWSaveState();
+        TrackWaWBytes(weapon.StartOffset, weapon.EndOffset - weapon.StartOffset);
     }
 
     private bool HasPendingWaWSave => _pendingWaWValues.Count != 0 || HasPendingMapEdits || _pendingWaWLocalize.Count != 0 || _pendingWaWRawSizes.Count != 0 ||
@@ -207,7 +246,7 @@ public partial class MainWindowForm
         Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");
         Add(_pendingLightEdits.Count, "lights");
         Add(_pendingNavigationEdits.Values.Sum(edit => edit.Links.Count), "navigation links");
-        Add(menus + _pendingWaWValues.Count, "menu, weapon, effect or material edits");
+        Add(menus + _pendingWaWValues.Count, "asset value edits");
 
         int verified = WaWPs3VerifiedSave.Save(data, zonePath, target, plan);
 

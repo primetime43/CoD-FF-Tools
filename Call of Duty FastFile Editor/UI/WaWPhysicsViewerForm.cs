@@ -6,7 +6,8 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWPhysicsViewerForm : Form
 {
-    public WaWPhysicsViewerForm(WaWPhysicsAsset asset, byte[] zone)
+    public WaWPhysicsViewerForm(WaWPhysicsAsset asset, byte[] zone,
+        Func<WaWPhysicsPreset, WaWPhysicsPreset, WaWPhysicsPreset>? apply = null)
     {
         string type = asset is WaWPhysicsPreset ? "Physics Preset" : "Physics Constraints";
         Text = $"{type} – {asset.Name.Value?.TrimStart(',') ?? "Unnamed"}";
@@ -25,6 +26,30 @@ internal sealed class WaWPhysicsViewerForm : Form
         {
             ShowPreset(details, preset);
             Controls.Add(details);
+            if (apply != null && WaWValueEditor.CanEdit(preset))
+            {
+                var edit = new Button { Text = "Edit preset…", AutoSize = true };
+                var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
+                footer.Controls.Add(edit);
+                Controls.Add(footer);
+                edit.Click += (_, _) =>
+                {
+                    using var dialog = new WaWValueEditDialog(Text, "Changes affect every object using this preset.",
+                    [
+                        ("Mass", preset.Mass), ("Bounce", preset.Bounce), ("Friction", preset.Friction),
+                        ("Bullet force scale", preset.BulletForceScale), ("Explosive force scale", preset.ExplosiveForceScale),
+                        ("Piece spread (0–1)", preset.PiecesSpreadFraction), ("Piece upward velocity", preset.PiecesUpwardVelocity),
+                        ("Gravity scale", preset.GravityScale)
+                    ], v => preset = apply(preset, preset with
+                    {
+                        Mass = v[0], Bounce = v[1], Friction = v[2], BulletForceScale = v[3], ExplosiveForceScale = v[4],
+                        PiecesSpreadFraction = v[5], PiecesUpwardVelocity = v[6], GravityScale = v[7]
+                    }));
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    details.Items.Clear();
+                    ShowPreset(details, preset);
+                };
+            }
         }
         else if (asset is WaWPhysicsConstraints constraints)
         {

@@ -73,35 +73,19 @@ public partial class MainWindowForm
         }, editor, allowEdit ? ApplyMaterialEdit : null);
     }
 
-    private void ApplyMaterialEdit(WaWMaterialEdit edit)
+    private void RefreshWaWMaterialDetails(IReadOnlyList<WaWAssetRange> ranges)
     {
-        byte[] data = _openedFastFile.OpenedFastFileZone.Data;
-        // A weapon or FX edit can cover a previously tracked material edit. Keep both expectations current.
-        bool tracked = false;
-        foreach (var (start, bytes) in _pendingWaWValues)
-        {
-            if (start > edit.Offset || edit.Offset + edit.Size > start + bytes.Length) continue;
-            data.AsSpan(edit.Offset, edit.Size).CopyTo(bytes.AsSpan(edit.Offset - start));
-            tracked = true;
-        }
-        if (!tracked)
-            _pendingWaWValues[edit.Offset] = data.AsSpan(edit.Offset, edit.Size).ToArray();
-        _hasUnsavedChanges = true;
-        UpdateWaWSaveState();
-
-        var ranges = edit.References.AssetRanges;
-        _processResult!.WaWStructure = edit.Structure;
-        _processResult.WaWAssetRanges = ranges;
         var materials = ranges.SelectMany(a => a.MaterialDetails ?? []).ToDictionary(m => m.Offset);
         foreach (var asset in _materials)
             if (asset.WaWDetails != null && materials.TryGetValue(asset.WaWDetails.Offset, out var current))
                 asset.WaWDetails = current;
-        var byPool = ranges.ToDictionary(r => r.PoolOffset);
-        foreach (var (_, row) in _allAssetPoolItems)
-            if (row.Tag is WaWAssetRange prior && byPool.TryGetValue(prior.PoolOffset, out var current))
-                row.Tag = current;
+    }
 
+    private void ApplyMaterialEdit(WaWMaterialEdit edit)
+    {
+        TrackWaWValueEdit(edit.References, edit.Offset, edit.Size, edit.Structure);
         if (edit.Size != sizeof(uint)) return;
+        var ranges = edit.References.AssetRanges;
         var selected = _materialsListView?.SelectedItems.Cast<ListViewItem>().FirstOrDefault()?.Tag;
         RefreshMaterialsList();
         if (selected != null && _materialsListView!.Items.Cast<ListViewItem>().FirstOrDefault(row => row.Tag == selected) is { } restored)

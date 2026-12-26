@@ -25,8 +25,41 @@ public sealed class WaWMaterialEditor
     }
 
     internal static HashSet<int> SharedValues(IEnumerable<WaWMaterialDetails> materials) =>
-        materials.SelectMany(m => m.Constants.Entries).GroupBy(c => c.ValueOffset)
+        materials.SelectMany(m => m.Constants.Entries.Select(c => c.ValueOffset)
+            .Concat(m.Textures.Entries.Select(t => t.SamplerOffset))).GroupBy(offset => offset)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+
+    public bool CanEditSampler(WaWMaterialDetails material, WaWMaterialTexture texture) =>
+        CanEditSampler(material, texture, _sharedValues);
+
+    internal static bool CanEditSampler(WaWMaterialDetails material, WaWMaterialTexture texture, HashSet<int> shared) =>
+        material.Name is { Length: > 0 } name && name[0] != ',' && material.Textures.Pointer == uint.MaxValue &&
+        !texture.IsWater && texture.SamplerOffset >= material.Offset && texture.SamplerOffset < material.EndOffset &&
+        !shared.Contains(texture.SamplerOffset) && Enum.IsDefined(texture.Sampling.Filter) &&
+        Enum.IsDefined(texture.Sampling.MipFilter) && material.Textures.Entries.Contains(texture);
+
+    public static WaWMaterialEdit SetSampler(byte[] zone, WaWMaterialDetails material,
+        WaWMaterialTexture texture, WaWSamplerState sampler)
+    {
+        if (!Enum.IsDefined(sampler.Filter) || !Enum.IsDefined(sampler.MipFilter))
+            throw new InvalidDataException("Select a supported texture and mip filter.");
+        var before = Verify(zone);
+        var editor = new WaWMaterialEditor(before.Structure, before.References.AssetRanges);
+        if (!editor._materials.TryGetValue(material.Offset, out var current) || current.Name != material.Name ||
+            !current.Textures.Entries.Any(t => Matches(t, texture.Sampler) && editor.CanEditSampler(current, t)))
+            throw new InvalidDataException("This sampler is shared, unsupported or has changed. Reopen the material.");
+        byte[] staged = (byte[])zone.Clone();
+        staged[texture.SamplerOffset] = sampler.Value;
+        var after = Verify(staged);
+        if (!after.References.AssetRanges.SelectMany(a => a.MaterialDetails ?? [])
+            .Any(m => m.Offset == material.Offset && m.Textures.Entries.Any(t => Matches(t, sampler.Value))))
+            throw new InvalidDataException("The staged sampler could not be verified.");
+        return Commit(zone, staged, after, texture.SamplerOffset, 1);
+
+        bool Matches(WaWMaterialTexture t, byte value) => t.SamplerOffset == texture.SamplerOffset &&
+            t.NameHash == texture.NameHash && t.ResourcePointer == texture.ResourcePointer &&
+            t.Semantic == texture.Semantic && t.Sampler == value;
+    }
 
     public IEnumerable<WaWMaterialLink> Assignments(int materialOffset) =>
         _links.Where(l => l.MaterialOffset == materialOffset && l.FieldOffset >= 0);

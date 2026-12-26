@@ -3,7 +3,7 @@ using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
-/// <summary>Fixed-width timing and spawn edits to local PS3 FxElemDef records.</summary>
+/// <summary>Fixed-width timing, spawn and motion edits to local PS3 FxElemDef records.</summary>
 public static class WaWEffectEditor
 {
     public static (byte[] Zone, WaWStringReferences References) ReadCompanion(string path) =>
@@ -27,6 +27,16 @@ public static class WaWEffectEditor
 
         byte[] staged = (byte[])zone.Clone();
         int offset = original.Offset;
+        if (edit.CullRadius != original.CullRadius)
+        {
+            if (!float.IsFinite(edit.CullRadius) || edit.CullRadius < 0)
+                throw new InvalidDataException("Cull radius must be finite and nonnegative.");
+            BinaryPrimitives.WriteSingleBigEndian(staged.AsSpan(offset + 0x24), edit.CullRadius);
+        }
+        WriteMotion(0x38, original.Origin.X, edit.Origin.X);
+        WriteMotion(0x40, original.Origin.Y, edit.Origin.Y);
+        WriteMotion(0x48, original.Origin.Z, edit.Origin.Z);
+        WriteMotion(0x98, original.Gravity, edit.Gravity);
         if (edit.Delay != original.Delay) WriteRange(0x28, edit.Delay, 0, "delay");
         if (edit.Lifetime != original.Lifetime) WriteRange(0x30, edit.Lifetime, 1, "lifetime");
         if (edit.SpawnCount != original.SpawnCount || edit.SpawnVariation != original.SpawnVariation)
@@ -70,6 +80,15 @@ public static class WaWEffectEditor
             return range;
         }
 
+        void WriteMotion(int field, WaWEffectRange old, WaWEffectRange value)
+        {
+            if (old == value) return;
+            if (!float.IsFinite(value.Base) || !float.IsFinite(value.Base + value.Amplitude))
+                throw new InvalidDataException("Enter finite origin and gravity ranges.");
+            BinaryPrimitives.WriteSingleBigEndian(staged.AsSpan(offset + field), value.Base);
+            BinaryPrimitives.WriteSingleBigEndian(staged.AsSpan(offset + field + 4), value.Amplitude);
+        }
+
         void WriteRange(int field, WaWEffectTimeRange range, int minimum, string label)
         {
             if (range.Base < minimum || range.Amplitude < 0 || range.End >= int.MaxValue)
@@ -84,6 +103,7 @@ public static class WaWEffectEditor
 
     private static bool Matches(WaWEffectElement a, WaWEffectElement b) =>
         a.Offset == b.Offset && a.Group == b.Group && a.Type == b.Type &&
+        a.Origin == b.Origin && a.Gravity == b.Gravity && a.CullRadius.Equals(b.CullRadius) &&
         a.Delay == b.Delay && a.Lifetime == b.Lifetime && a.LoopInterval == b.LoopInterval &&
         a.RepeatCount == b.RepeatCount && a.SpawnCount == b.SpawnCount && a.SpawnVariation == b.SpawnVariation;
 

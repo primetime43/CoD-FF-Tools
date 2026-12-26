@@ -5,7 +5,8 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWSoundViewerForm : Form
 {
-    public WaWSoundViewerForm(WaWAssetRange asset, WaWSoundPreviewSource preview, string? selectedAlias = null)
+    public WaWSoundViewerForm(WaWAssetRange asset, WaWSoundPreviewSource preview, string? selectedAlias = null,
+        Func<WaWAssetRange, int, WaWSoundAlias, WaWAssetRange>? apply = null)
     {
         var sound = asset.Sound;
         Text = $"Sound – {asset.Name?.TrimStart(',') ?? $"0x{asset.StartOffset:X}"}";
@@ -27,7 +28,8 @@ internal sealed class WaWSoundViewerForm : Form
             ? [("Audio file", 340), ("Zone bytes", 110), ("Audio offset", 110), ("Table words", 100), ("Table offset", 110)]
             : [
                 ("#", 38), ("Alias", 172), ("Volume", 83), ("Pitch", 83), ("Source", 112),
-                ("Audio file", 240), ("Zone bytes", 85), ("Flags", 86), ("Zone offset", 85)
+                ("Audio file", 240), ("Zone bytes", 85), ("Flags", 86), ("Zone offset", 85),
+                ("Distance", 120), ("Probability", 85), ("Reverb send", 90)
             ];
         foreach (var (column, width) in columns)
             aliases.Columns.Add(column, width);
@@ -57,24 +59,58 @@ internal sealed class WaWSoundViewerForm : Form
                     _ => alias.FilePointer == 0 ? "None" : "Unresolved"
                 },
                 audioPath ?? (alias.FilePointer != 0 && file == null ? $"Pointer 0x{alias.FilePointer:X8}" : "—"),
-                file?.EmbeddedBytes?.ToString("N0") ?? "—", $"0x{alias.Flags:X8}", $"0x{alias.Offset:X}"
+                file?.EmbeddedBytes?.ToString("N0") ?? "—", $"0x{alias.Flags:X8}", $"0x{alias.Offset:X}",
+                FormatRange(alias.DistanceMin, alias.DistanceMax), alias.Probability.ToString("R"), alias.ReverbSend.ToString("R")
             ]) { ToolTipText = audioPath ?? "", Tag = (file, audioPath) };
             aliases.Items.Add(item);
             if (selected == null && selectedAlias != null && string.Equals(alias.Name, selectedAlias, StringComparison.OrdinalIgnoreCase))
                 selected = item;
         }
         var player = new SoundPreviewPlayer();
+        var timer = new System.Windows.Forms.Timer { Interval = 150 };
         var play = new Button { Text = "Play", AutoSize = true, Enabled = false };
         var stop = new Button { Text = "Stop", AutoSize = true, Enabled = false };
         var export = new Button { Text = "Export MP3…", AutoSize = true, Enabled = false };
         var browse = new Button { Text = "Choose Sound Pack…", AutoSize = true, Enabled = false };
         var status = new Label { AutoSize = true, Margin = new Padding(6, 3, 6, 6) };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        if (apply != null && WaWValueEditor.CanEdit(asset))
+        {
+            var edit = new Button { Text = "Edit variant…", AutoSize = true, Enabled = false };
+            buttons.Controls.Add(edit);
+            aliases.SelectedIndexChanged += (_, _) => edit.Enabled = aliases.SelectedIndices.Count == 1;
+            edit.Click += (_, _) =>
+            {
+                StopPlayback();
+                int index = aliases.SelectedIndices[0];
+                var current = asset.Sound!.Aliases[index];
+                using var dialog = new WaWValueEditDialog($"{Text} – Variant {index + 1}",
+                    "Playback previews the original audio. The game applies the mix settings.",
+                [
+                    ("Minimum volume (0–1)", current.VolumeMin), ("Maximum volume (0–1)", current.VolumeMax),
+                    ("Minimum pitch", current.PitchMin), ("Maximum pitch", current.PitchMax),
+                    ("Minimum distance", current.DistanceMin), ("Maximum distance", current.DistanceMax),
+                    ("Probability (0–1)", current.Probability), ("Reverb send (0–1)", current.ReverbSend)
+                ], v => asset = apply(asset, index, current with
+                {
+                    VolumeMin = v[0], VolumeMax = v[1], PitchMin = v[2], PitchMax = v[3],
+                    DistanceMin = v[4], DistanceMax = v[5], Probability = v[6], ReverbSend = v[7]
+                }));
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                var updated = asset.Sound!.Aliases[index];
+                var cells = aliases.Items[index].SubItems;
+                cells[2].Text = FormatRange(updated.VolumeMin, updated.VolumeMax);
+                cells[3].Text = FormatRange(updated.PitchMin, updated.PitchMax);
+                cells[9].Text = FormatRange(updated.DistanceMin, updated.DistanceMax);
+                cells[10].Text = updated.Probability.ToString("R");
+                cells[11].Text = updated.ReverbSend.ToString("R");
+                status.Text = "Variant updated. Use File > Save to keep the changes.";
+            };
+        }
         buttons.Controls.AddRange([play, stop, export, browse]);
         var playback = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 1, RowCount = 2 };
         playback.Controls.Add(buttons, 0, 0);
         playback.Controls.Add(status, 0, 1);
-        var timer = new System.Windows.Forms.Timer { Interval = 150 };
         timer.Tick += (_, _) =>
         {
             if (!player.IsPlaying)
