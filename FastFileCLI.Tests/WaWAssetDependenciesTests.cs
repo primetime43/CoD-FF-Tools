@@ -145,7 +145,7 @@ public class WaWAssetDependenciesTests
         using var dir = new TempDir();
         byte[] data = Build((CoD5AssetTypePS3.techset, Named(0xD4, ",shared")),
             (CoD5AssetTypePS3.techset, Named(0xD4, "shared")));
-        Write(data, 0x3C, (uint)CoD5AssetTypePS3.packindex);
+        Write(data, 0x3C, (uint)CoD5AssetTypePS3.ui_map);
         var report = WaWPs3Validator.Validate(dir.Write("partial.zone", data), completeLoadSet: true);
         Assert.Equal(WaWValidationStatus.Incomplete, report.Status);
         Assert.Equal(1, report.Structure!.VerifiedAssets);

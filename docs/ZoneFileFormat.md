@@ -327,6 +327,11 @@ Asset names come from inline strings and resolved packed references. The Asset P
 | Asset | Fixed header | Inline data read |
 | --- | --- | --- |
 | Menu list | `0x0C` | Name, menu pointer array, and inline menus |
+| Model pieces (`0x00`) | `0x0C` | Block 4 header, name, array of `0x10`-byte pieces and nested model pointers |
+| Pixel shader (`0x07`) | `0x14` | Name and optional program, same layout as a TechSet pixel shader |
+| Vertex shader (`0x08`) | `0x0C` | Name and optional program, same layout as a TechSet vertex shader |
+| Loaded sound (`0x0C`) | `0x28` | Name, optional audio buffer and trailing word table |
+| Pack index (`0x24`) | `0x1C` | Name and array of 12-byte archive entries |
 | Menu | `0x138` | Window and script strings, key handlers, expression tokens, and `0x1D8`-byte items |
 | XAnim | `0x5C` | Name, bone script-string IDs, notetracks, optional root-motion data, and track data arrays |
 | Effect | `0x24` | Name and `0x100`-byte elements followed by samples, visuals, effect-name references, and trail data |
@@ -349,6 +354,17 @@ Asset names come from inline strings and resolved packed references. The Asset P
 TechSets use the layout below. Most fixed headers load in temporary block 0. StringTable headers, names, and persistent arrays allocate in block 4. Sound buffers and some surface vertex buffers consume file bytes in block 6.
 
 Non-streaming images consume packed payload bytes in block 5 or 6. Streamed images allocate in blocks 2 and 3 with 128-byte alignment and store their pixels after the last asset body. The reader resolves those offsets when the asset ranges, both stream sizes, and the declared zone end agree. Mip sizing uses the embedded format, channel remap, dimensions, and mip count, with each cubemap face rounded to 128 bytes. Supported formats include B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45.
+
+### WaW PS3 standalone asset readers
+
+The BLUS30192 single-player and multiplayer dispatchers select 32 of the 37 database IDs. Both skip `ui_map` (21) and `aitype`, `mptype`, `character`, `xmodelalias` (30–33). See the comparisons at SP `0x001C8F98..0x001C908C` and MP `0x0023E390..0x0023E484`, and WaW Online Research's `ghidra/reports/sp/typed-asset-pointer-loaders.md` and `asset-dispatch-followthrough.md`. When one of the five IDs appears with an inline body marker, the validator reports `asset-no-loader` at the pool record and leaves the rest unverified.
+
+- **Model pieces** use a four-byte-aligned header in block 4. The name, count and array pointer are at `+0/4/8`. Read the entire array before following the XModel pointer at the start of each piece. The other three words remain raw. The collision map reader shares this layout. MP `Load_XModelPieces` starts at `0x00234578`.
+- **Pack indexes** use a temporary header with the name followed by magic, timestamp, entry count, alignment, data start and array pointer. When the pointer is present, the loader reads `count × 12` bytes in block 4. MP `Load_PackIndex` at `0x0022D898` confirms the count at `+0x0C` and pointer at `+0x18`. The hash, stored offset and size labels follow the [T4 pack structures](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h#L4160-L4181) and [entry array rule](https://github.com/Laupetin/OpenAssetTools/blob/main/src/ZoneCode/Game/T4/XAssets/PackIndex.txt). The viewer preserves the stored units.
+- **Loaded sounds** use the same reader as sound alias children. When `+0x24` is populated, `+0x04` gives the audio byte count in block 6, aligned to 128 bytes. A nonzero pointer at `+0x20` adds the number of block 4 words specified at `+0x1C`. Later aliases can target the loaded sound's pool slot.
+- **Standalone shaders** use the [TechSet shader reader](#waw-console-techsets). A later pass can use the pool slot of an earlier shader of the same stage. A missing program pointer with nonzero size is rejected.
+
+Double-click a record in its tab or **Asset Pool** to inspect the stored fields. The standalone sound viewer also provides playback and MP3 export when audio is available.
 
 ### WaW PS3 image levels and faces
 

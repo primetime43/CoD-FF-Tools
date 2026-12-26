@@ -10,6 +10,10 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWCollisionMap? CollisionMap { get; init; }
     public WaWMapEntities? MapEntities { get; init; }
     public WaWModel? Model { get; init; }
+    public WaWModelPieces? ModelPieces { get; init; }
+    public WaWPackIndex? PackIndex { get; init; }
+    public WaWStandaloneShader? Shader { get; init; }
+    public WaWLoadedSound? LoadedSound { get; init; }
     public WaWModelMaterial? Material { get; init; }
     public IReadOnlyList<WaWMaterialDetails>? MaterialDetails { get; init; }
     public WaWModelImage? Image { get; init; }
@@ -235,6 +239,14 @@ public sealed class WaWStringReferences
                     full = true;
                     detail = "Sound driver settings decoded";
                 }
+                else if (range.ModelPieces is { } pieces)
+                    detail = $"{pieces.Pieces.Count:N0} of {pieces.DeclaredCount:N0} model pieces";
+                else if (range.PackIndex is { } pack)
+                    detail = $"{pack.Entries.Count:N0} of {pack.DeclaredCount:N0} pack entries";
+                else if (range.Shader is { } shader)
+                    detail = $"{shader.Stage} program • {shader.Program.ProgramSize:N0} bytes";
+                else if (range.LoadedSound is { } sound)
+                    detail = sound.EmbeddedBytes is uint size ? $"{size:N0} audio bytes" : "No inline audio";
                 else
                     editable = range.Material?.Details?.Constants.Entries.Any(c =>
                             c.ValueOffset >= 0 && !sharedConstants.Contains(c.ValueOffset)) == true ||
@@ -369,6 +381,8 @@ public sealed class WaWStringReferences
             IReadOnlyList<WaWPhysicsAsset>? physicsAssets = null;
             IReadOnlyList<WaWMaterialDetails>? materialDetails = null;
             WaWTechSet? topLevelTechSet = null;
+            WaWStandaloneShader? shader = null;
+            uint slot = WaWModelReadContext.Block4Pointer(Align4(assetTableStart - headerSize) + record - assetTableStart + 4);
             if (type == localizeId)
             {
                 // Localize headers load into temporary block 0. Their inline XStrings use block 4.
@@ -459,6 +473,24 @@ public sealed class WaWStringReferences
                 fileCursor = end;
                 blockCursor += name.Length + 1;
             }
+            else if (!isXbox360 && type is (uint)CoD5AssetTypePS3.vertexshader or (uint)CoD5AssetTypePS3.pixelshader)
+            {
+                var stage = type == (uint)CoD5AssetTypePS3.vertexshader ? WaWShaderStage.Vertex : WaWShaderStage.Pixel;
+                int end = fileCursor, blockEnd = blockCursor;
+                if (!WaWTechSetReader.TryReadShaderBody(zone, stage, InlinePointer, ref end, ref blockEnd, streams, out var program) ||
+                    !FitsBlock4(blockEnd))
+                    break;
+                AddTechSetString(program.Name);
+                if (assetRanges != null)
+                {
+                    shader = new WaWStandaloneShader(stage, slot, program);
+                    namePointer = program.NamePointer;
+                    if (program.Name is { } name)
+                        assetName = Encoding.Latin1.GetString(zone, name.FileOffset, name.Length);
+                }
+                fileCursor = end;
+                blockCursor = blockEnd;
+            }
             else if (!isXbox360 && type == (uint)CoD5AssetTypePS3.techset)
             {
                 if (!WaWTechSetReader.TryReadPs3(zone, fileCursor, blockCursor, out var techSet, streams, models?.PassData) ||
@@ -524,8 +556,11 @@ public sealed class WaWStringReferences
                     (packedNames ??= []).Add((assetRanges.Count, namePointer));
                 if (models != null)
                 {
-                    uint slot = WaWModelReadContext.Block4Pointer(Align4(assetTableStart - headerSize) + record - assetTableStart + 4);
-                    if (type == (uint)CoD5AssetTypePS3.material)
+                    if (type == (uint)CoD5AssetTypePS3.loaded_sound && models.LoadedSound is { } loaded)
+                    {
+                        models.LoadedSounds[slot] = loaded;
+                    }
+                    else if (type == (uint)CoD5AssetTypePS3.material)
                     {
                         string? materialName = assetName;
                         if (materialName == null && TryGetStringLocation(strings, namePointer, out var name))
@@ -557,6 +592,10 @@ public sealed class WaWStringReferences
                     StringTable = stringTable,
                     NamedAssets = namedAssets,
                     Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,
+                    ModelPieces = type == (uint)CoD5AssetTypePS3.xmodelpieces ? models?.ModelPieces : null,
+                    PackIndex = type == (uint)CoD5AssetTypePS3.packindex ? models?.PackIndex : null,
+                    Shader = shader,
+                    LoadedSound = type == (uint)CoD5AssetTypePS3.loaded_sound ? models?.LoadedSound : null,
                     Image = type == (uint)CoD5AssetTypePS3.image ? models?.Image : null,
                     Images = models?.ImageRecords.Count > 0 ? models.ImageRecords.ToArray() : null,
                     Material = type == (uint)CoD5AssetTypePS3.material && models != null
@@ -611,12 +650,17 @@ public sealed class WaWStringReferences
                             ResolveMaterialDetails(material, models);
                 }
                 foreach (var model in models.ModelAliases.Values.Distinct())
+                {
+                    model.AssetName ??= ReadMappedString(model.AssetNamePointer);
                     model.Materials = Array.AsReadOnly(model.Materials.Select(binding => ResolveMaterial(binding, models)).ToArray());
+                }
             }
             ResolveCollisionMapEntities(assetRanges);
             for (int i = 0; i < assetRanges.Count; i++)
             {
                 var range = assetRanges[i];
+                if (range.LoadedSound is { Name: null } loaded && range.Name != null)
+                    assetRanges[i] = range with { LoadedSound = loaded with { Name = range.Name } };
                 if (range.Material is { } material && models != null)
                 {
                     range = range with { Material = ResolveMaterial(material, models) };

@@ -210,22 +210,7 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool CollisionModelPieces(uint pointer)
-    {
-        if (pointer != Inline)
-            return pointer != Insert;
-        const int size = 0x10;
-        if (!Array(1, 0x0C, out int header, out _) || !XString(Word(header)))
-            return false;
-        if (Word(header + 8) == 0)
-            return true;
-        if (!Array(Word(header + 4), size, out int piece, out int end))
-            return false;
-        for (; piece < end; piece += size)
-            if (!ModelPointer(piece))
-                return false;
-        return true;
-    }
+    private bool CollisionModelPieces(uint pointer) => pointer == Inline ? ModelPieces(false) : pointer != Insert;
 
     private bool CollisionConstraints(int map)
     {

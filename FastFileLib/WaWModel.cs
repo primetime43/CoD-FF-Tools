@@ -106,7 +106,7 @@ public sealed class WaWModel
 
     public int BoneCount { get; }
     public int RootCount { get; }
-    internal string? AssetName { get; init; }
+    public string? AssetName { get; internal set; }
     internal uint AssetNamePointer { get; init; }
     internal int BoneNameOffset { get; }
     internal int ParentOffset { get; }
@@ -199,6 +199,9 @@ internal sealed class WaWModelReadContext
     public readonly Dictionary<uint, IReadOnlyList<WaWMaterialState>> MaterialStates = new();
     public readonly Dictionary<uint, WaWMaterialStateWords> MaterialStateAliases = new();
     public WaWModel? Model { get; set; }
+    public WaWModelPieces? ModelPieces { get; set; }
+    public WaWPackIndex? PackIndex { get; set; }
+    public WaWLoadedSound? LoadedSound { get; set; }
     public WaWGraphicsWorld? GraphicsWorld { get; set; }
     public WaWNavigationGraph? Navigation { get; set; }
     public WaWPrimaryLight[]? PrimaryLights { get; set; }

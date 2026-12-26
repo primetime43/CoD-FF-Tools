@@ -283,6 +283,11 @@ public static class WaWPs3Validator
                         $"{record}. " + (read ? "The name and payload exceed the block 4 allocation." :
                             failure ?? "The rawfile layout is unsupported."), start));
                 }
+                else if (type is CoD5AssetTypePS3.ui_map or CoD5AssetTypePS3.aitype or CoD5AssetTypePS3.mptype
+                    or CoD5AssetTypePS3.character or CoD5AssetTypePS3.xmodelalias)
+                    issues.Add(new("asset-no-loader", WaWValidationSeverity.Incomplete,
+                        $"{record}. The PS3 asset dispatcher has no standalone loader for this ID. " +
+                        "Stopped before assigning bytes to this or later records.", pool + next * ZoneAssetPool.RecordSize));
                 else if (ranges.ReadFailure is { } readFailure)
                     issues.Add(new("asset-read", WaWValidationSeverity.Error,
                         $"{record}. {readFailure.Message}", readFailure.Offset));

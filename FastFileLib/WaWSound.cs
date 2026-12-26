@@ -16,4 +16,8 @@ public sealed record WaWSoundFile(byte Type, string? Directory, string? Name, ui
     internal uint LoadedSoundPointer { get; init; }
 }
 
-internal sealed record WaWLoadedSound(string? Name, uint NamePointer, uint? EmbeddedBytes, int? EmbeddedOffset);
+public sealed record WaWLoadedSound(string? Name, uint NamePointer, uint? EmbeddedBytes, int? EmbeddedOffset)
+{
+    public int? TableOffset { get; init; }
+    public uint TableCount { get; init; }
+}

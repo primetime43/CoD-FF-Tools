@@ -131,9 +131,9 @@ public static class WaWTechSetReader
 
                 uint vertexShader = ReadWord(zone, pass + 4);
                 uint pixelShader = ReadWord(zone, pass + 8);
-                if (!TryReadShader(zone, vertexShader, pass + 4, 0x0C, ref cursor, ref blockCursor,
+                if (!TryReadShader(zone, vertexShader, pass + 4, WaWShaderStage.Vertex, ref cursor, ref blockCursor,
                         ref shaderNames, ref packedShaderNames, streams, out var vertexProgram) ||
-                    !TryReadShader(zone, pixelShader, pass + 8, 0x14, ref cursor, ref blockCursor,
+                    !TryReadShader(zone, pixelShader, pass + 8, WaWShaderStage.Pixel, ref cursor, ref blockCursor,
                         ref shaderNames, ref packedShaderNames, streams, out var pixelProgram))
                     return false;
 
@@ -224,16 +224,31 @@ public static class WaWTechSetReader
 
     // Shader headers and their optional microcode load in temporary block 0.
     // Names and the insertion slots for -2 pointers are stored in block 4.
-    private static bool TryReadShader(ReadOnlySpan<byte> zone, uint pointer, int field, int headerSize, ref int cursor,
+    private static bool TryReadShader(ReadOnlySpan<byte> zone, uint pointer, int field, WaWShaderStage stage, ref int cursor,
         ref int blockCursor, ref List<WaWTechSetString>? shaderNames,
         ref List<WaWTechSetStringReference>? packedShaderNames, WaWZoneStreams? streams, out WaWShaderProgram? shader)
     {
         shader = null;
-        bool vertex = headerSize == 0x0C;
         using var shaderFixup = streams?.BeginAlias(pointer, field, blockCursor, cursor,
-            vertex ? "vertexshader" : "pixelshader");
+            stage == WaWShaderStage.Vertex ? "vertexshader" : "pixelshader");
         if (pointer < InlineAssetWithAlias)
             return true;
+        if (!TryReadShaderBody(zone, stage, pointer, ref cursor, ref blockCursor, streams, out var body))
+            return false;
+        shader = body;
+        if (body.Name is { } inlineName)
+            (shaderNames ??= []).Add(inlineName);
+        else if (body.NamePointer != 0)
+            (packedShaderNames ??= []).Add(new WaWTechSetStringReference(body.NamePointer, body.HeaderOffset));
+        return true;
+    }
+
+    internal static bool TryReadShaderBody(ReadOnlySpan<byte> zone, WaWShaderStage stage, uint pointer,
+        ref int cursor, ref int blockCursor, WaWZoneStreams? streams, out WaWShaderProgram shader)
+    {
+        shader = default;
+        bool vertex = stage == WaWShaderStage.Vertex;
+        int headerSize = vertex ? 0x0C : 0x14;
         if (headerSize > zone.Length - cursor)
             return false;
         using var frame = streams?.PushTemporary();
@@ -244,15 +259,13 @@ public static class WaWTechSetReader
         uint name = ReadWord(zone, nameField);
         uint program = ReadWord(zone, cursor + 4);
         uint programSize = ReadWord(zone, cursor + 8);
+        if (program == 0 && programSize != 0)
+            return false;
         uint? word0C = headerSize == 0x14 ? ReadWord(zone, cursor + 0x0C) : null;
         uint? word10 = headerSize == 0x14 ? ReadWord(zone, cursor + 0x10) : null;
         cursor += headerSize;
         if (!TryReadString(zone, name, ref cursor, ref blockCursor, streams, out var text))
             return false;
-        if (text is { } inlineName)
-            (shaderNames ??= []).Add(inlineName);
-        else if (name != 0)
-            (packedShaderNames ??= []).Add(new WaWTechSetStringReference(name, nameField));
         using var programFixup = streams?.BeginAlias(program, nameField + 4, blockCursor, cursor,
             vertex ? "vertex microcode" : "pixel microcode", size: programSize);
         uint? programAlias = ReserveAlias(program, ref blockCursor);

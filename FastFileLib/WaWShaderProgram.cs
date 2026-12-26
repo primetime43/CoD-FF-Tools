@@ -4,6 +4,8 @@ namespace FastFileLib;
 
 public enum WaWShaderStage { Vertex, Pixel }
 
+public sealed record WaWStandaloneShader(WaWShaderStage Stage, uint PoolPointer, WaWShaderProgram Program);
+
 public enum WaWShaderArgumentType : ushort
 {
     MaterialVertexConstant, LiteralVertexConstant, MaterialPixelSampler, CodeVertexConstant,

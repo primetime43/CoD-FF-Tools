@@ -119,7 +119,7 @@ public class ZoneHeaderInspectorTests
     public void PartialReadsDoNotVerifyTheWholePoolOrMemoryUsage()
     {
         var data = BuildZone();
-        Write(data, 0x34, 0); // Valid type with no supported asset body reader.
+        Write(data, 0x34, (uint)FastFileLib.GameDefinitions.CoD5AssetTypePS3.ui_map); // No standalone PS3 loader.
         var report = Inspect(data);
         Assert.Equal(ZoneFieldSeverity.Warning, report.OverallSeverity);
         Assert.Contains("0 of 2", Field(report, 0x2C).Status);

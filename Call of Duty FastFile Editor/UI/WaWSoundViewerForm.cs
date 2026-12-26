@@ -7,31 +7,41 @@ internal sealed class WaWSoundViewerForm : Form
 {
     public WaWSoundViewerForm(WaWAssetRange asset, WaWSoundPreviewSource preview, string? selectedAlias = null)
     {
-        var sound = asset.Sound!;
+        var sound = asset.Sound;
         Text = $"Sound – {asset.Name?.TrimStart(',') ?? $"0x{asset.StartOffset:X}"}";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1070, 500);
         MinimumSize = new Size(640, 300);
 
-        string summary = sound.DeclaredCount == sound.Aliases.Count
+        string summary = sound == null ? "Loaded sound" : sound.DeclaredCount == sound.Aliases.Count
             ? $"{sound.DeclaredCount:N0} {(sound.DeclaredCount == 1 ? "alias" : "aliases")}"
             : $"{sound.Aliases.Count:N0} of {sound.DeclaredCount:N0} aliases resolved • Array pointer 0x{sound.AliasArrayPointer:X8}";
         var header = new Label { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8),
             Text = $"{summary} • Zone offset 0x{asset.StartOffset:X}" };
         var aliases = new ListView
         {
-            AccessibleName = "Sound aliases", Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
+            AccessibleName = sound == null ? "Loaded sound" : "Sound aliases", Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
             MultiSelect = false, HideSelection = false, ShowItemToolTips = true, GridLines = true
         };
-        foreach (var (column, width) in new (string, int)[]
-        {
-            ("#", 38), ("Alias", 172), ("Volume", 83), ("Pitch", 83), ("Source", 112),
-            ("Audio file", 240), ("Zone bytes", 85), ("Flags", 86), ("Zone offset", 85)
-        })
+        (string Name, int Width)[] columns = sound == null
+            ? [("Audio file", 340), ("Zone bytes", 110), ("Audio offset", 110), ("Table words", 100), ("Table offset", 110)]
+            : [
+                ("#", 38), ("Alias", 172), ("Volume", 83), ("Pitch", 83), ("Source", 112),
+                ("Audio file", 240), ("Zone bytes", 85), ("Flags", 86), ("Zone offset", 85)
+            ];
+        foreach (var (column, width) in columns)
             aliases.Columns.Add(column, width);
 
         ListViewItem? selected = null;
-        for (int i = 0; i < sound.Aliases.Count; i++)
+        if (asset.LoadedSound is { } loaded)
+        {
+            var file = new WaWSoundFile(1, null, loaded.Name, loaded.EmbeddedBytes) { EmbeddedOffset = loaded.EmbeddedOffset };
+            string? path = WaWSoundPreviewSource.GetAudioPath(file);
+            aliases.Items.Add(new ListViewItem([path ?? loaded.Name ?? "—", loaded.EmbeddedBytes?.ToString("N0") ?? "—",
+                loaded.EmbeddedOffset is int data ? $"0x{data:X}" : "—", loaded.TableCount.ToString("N0"),
+                loaded.TableOffset is int table ? $"0x{table:X}" : "—"]) { Tag = (file, path) });
+        }
+        for (int i = 0; sound != null && i < sound.Aliases.Count; i++)
         {
             var alias = sound.Aliases[i];
             var file = alias.File;
@@ -157,7 +167,7 @@ internal sealed class WaWSoundViewerForm : Form
                 if (audio.IsEmpty)
                     return;
 
-                string? aliasName = sound.Aliases[aliases.SelectedIndices[0]].Name ?? asset.Name;
+                string? aliasName = sound?.Aliases[aliases.SelectedIndices[0]].Name ?? asset.Name;
                 using var dialog = new SaveFileDialog
                 {
                     Title = partial ? "Export Embedded MP3 Preview" : "Export Sound",

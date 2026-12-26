@@ -18,6 +18,13 @@ public sealed class WaWTechniqueReferences
     public static WaWTechniqueReferences Create(IEnumerable<WaWTechSet> sets, WaWStringReferences? strings = null)
     {
         var result = new WaWTechniqueReferences();
+        if (strings != null)
+            foreach (var range in strings.AssetRanges)
+                if (range.Shader is { } shader)
+                {
+                    AddName(shader.Program.NamePointer);
+                    result.AddShader(shader.Stage, shader.PoolPointer, uint.MaxValue, shader.Program);
+                }
         foreach (var set in sets)
         {
             AddName(set.NamePointer);
@@ -28,8 +35,10 @@ public sealed class WaWTechniqueReferences
                     result._techniques.TryAdd(0x80000000 + (uint)slot.BlockOffset + 1, slot);
                     foreach (var pass in slot.Passes)
                     {
-                        result.AddShader(WaWShaderStage.Vertex, pass.BlockOffset + 4, pass.VertexShaderPointer, pass.VertexProgram);
-                        result.AddShader(WaWShaderStage.Pixel, pass.BlockOffset + 8, pass.PixelShaderPointer, pass.PixelProgram);
+                        result.AddShader(WaWShaderStage.Vertex, WaWModelReadContext.Block4Pointer(pass.BlockOffset + 4),
+                            pass.VertexShaderPointer, pass.VertexProgram);
+                        result.AddShader(WaWShaderStage.Pixel, WaWModelReadContext.Block4Pointer(pass.BlockOffset + 8),
+                            pass.PixelShaderPointer, pass.PixelProgram);
                     }
                 }
             foreach (var name in set.PackedShaderNames)
@@ -70,9 +79,8 @@ public sealed class WaWTechniqueReferences
     public string? ResolveName(uint pointer) => _names.GetValueOrDefault(pointer);
     public string? ResolveShaderName(uint pointer) => ResolveName(pointer);
 
-    private void AddShader(WaWShaderStage stage, int pointerField, uint pointer, WaWShaderProgram? program)
+    private void AddShader(WaWShaderStage stage, uint slot, uint pointer, WaWShaderProgram? program)
     {
-        uint slot = WaWModelReadContext.Block4Pointer(pointerField);
         if (program is not { } shader)
         {
             if (pointer != 0)

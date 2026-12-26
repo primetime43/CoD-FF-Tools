@@ -62,6 +62,9 @@ internal ref partial struct WaWPs3AssetReader
         var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus, models, collectNamedAssets);
         bool success = type switch
         {
+            CoD5AssetTypePS3.xmodelpieces => reader.ModelPieces(collect: models != null),
+            CoD5AssetTypePS3.packindex => reader.PackIndex(),
+            CoD5AssetTypePS3.loaded_sound => reader.StandaloneLoadedSound(),
             CoD5AssetTypePS3.physpreset => reader.PhysicsPreset(),
             CoD5AssetTypePS3.physconstraints => reader.PhysicsConstraints(),
             CoD5AssetTypePS3.destructibledef => reader.Destructible(),
@@ -799,6 +802,15 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
+    private bool StandaloneLoadedSound()
+    {
+        if (!LoadedSound(Inline, out var sound))
+            return false;
+        if (_models != null)
+            _models.LoadedSound = sound;
+        return true;
+    }
+
     private bool LoadedSound(uint pointer, out WaWLoadedSound? result)
     {
         using var frame = Streams?.PushTemporary();
@@ -811,12 +823,17 @@ internal ref partial struct WaWPs3AssetReader
         int data = header + 4;
         uint? embeddedBytes = Word(data + 0x20) != 0 ? Word(data) : null;
         int? embeddedOffset = embeddedBytes.HasValue ? _file : null;
+        int table = -1;
+        uint count = Word(data + 0x18);
         if (embeddedBytes is uint bytes && !TakeBuffer(bytes, 128) ||
-            Word(data + 0x1C) != 0 && !Array(Word(data + 0x18), 4, out _, out _))
+            Word(data + 0x1C) != 0 && !Array(count, 4, out table, out _))
             return false;
         if (_models != null)
         {
-            result = new WaWLoadedSound(name, Word(header), embeddedBytes, embeddedOffset);
+            result = new WaWLoadedSound(name, Word(header), embeddedBytes, embeddedOffset)
+            {
+                TableOffset = table < 0 ? null : table, TableCount = count
+            };
             if (pointer == Insert)
                 _models.LoadedSounds[WaWModelReadContext.Block4Pointer(blockStart)] = result;
         }

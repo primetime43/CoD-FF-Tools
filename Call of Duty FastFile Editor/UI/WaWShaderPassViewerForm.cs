@@ -6,6 +6,21 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class WaWShaderPassViewerForm : Form
 {
+    public WaWShaderPassViewerForm(string? name, WaWStandaloneShader shader, WaWTechniqueReferences? references, byte[] zone)
+    {
+        name ??= $"0x{shader.Program.HeaderOffset:X}";
+        Text = $"{shader.Stage} shader – {name.TrimStart(',')}";
+        StartPosition = FormStartPosition.CenterParent;
+        Size = new Size(960, 620);
+        MinimumSize = new Size(600, 360);
+        var program = references?.ResolveShader(shader.Stage, shader.PoolPointer, shader.Program) ?? shader.Program;
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        tabs.TabPages.Add(ShaderPage($"{shader.Stage} Shader", name, shader.PoolPointer, program,
+            WaWCgProgram.Read(zone, program, shader.Stage), standalone: true));
+        Controls.Add(tabs);
+        ThemeManager.ApplyTheme(this);
+    }
+
     public WaWShaderPassViewerForm(string technique, int passIndex, TechniquePassInfo info, WaWTechSetPass pass,
         int initialTab, WaWMaterialDetails? material, byte[] zone)
     {
@@ -32,11 +47,12 @@ internal sealed class WaWShaderPassViewerForm : Form
         ThemeManager.ApplyTheme(this);
     }
 
-    private static TabPage ShaderPage(string title, string name, uint pointer, WaWShaderProgram? details, WaWCgProgram? cg)
+    private static TabPage ShaderPage(string title, string name, uint pointer, WaWShaderProgram? details, WaWCgProgram? cg,
+        bool standalone = false)
     {
         var page = new TabPage(title);
         var fields = CreateList(title, ("Property", 235), ("Value", 460));
-        Add("Pass binding", Pointer(pointer));
+        Add(standalone ? "Pool slot" : "Pass binding", Pointer(pointer));
         if (details is { } shader)
         {
             Add("Shader name", name.TrimStart(','));

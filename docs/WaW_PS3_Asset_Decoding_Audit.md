@@ -68,7 +68,8 @@ The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefi
 ### IDs absent from the sample
 
 - Standalone `map_ents` (0x12) and `menu` (0x18) have reader branches but no top-level examples here. Nested entities and menus exercise different entry paths.
-- The PS3 walk has no dedicated top-level branch for `xmodelpieces` (0x00), `pixelshader` (0x07), `vertexshader` (0x08), `loaded_sound` (0x0C), `ui_map` (0x15), `aitype` (0x1E), `mptype` (0x1F), `character` (0x20), `xmodelalias` (0x21) or `packindex` (0x24). Some data such as shaders and loaded sounds is handled inside other assets. The enum alone cannot establish whether these types occur independently on disk.
+- [Standalone readers](ZoneFileFormat.md#waw-ps3-standalone-asset-readers) now cover `xmodelpieces` (0x00), `pixelshader` (0x07), `vertexshader` (0x08), `loaded_sound` (0x0C) and `packindex` (0x24). [Synthetic zones](../FastFileCLI.Tests/WaWStandaloneAssetTests.cs) exercise inline data, shared pointers, record boundaries and truncated payloads. A follow-up run verified all 48,514 ranges across 44 distinct files with the existing block 4 warning. It contained no standalone examples of these five types.
+- The retail PS3 SP and MP dispatchers have no standalone loader for `ui_map` (0x15), `aitype` (0x1E), `mptype` (0x1F), `character` (0x20) or `xmodelalias` (0x21). The validator reports these IDs explicitly. All 32 dispatched IDs now have a reader path. Decoding coverage within those paths varies by type.
 
 ## Reproduce the audit
 

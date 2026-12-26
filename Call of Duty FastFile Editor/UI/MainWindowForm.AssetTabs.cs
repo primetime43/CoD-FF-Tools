@@ -199,11 +199,14 @@ public partial class MainWindowForm
         "image" => "Images",
         "impactfx" => "Impact Effects",
         "lightdef" => "Light Definitions",
+        "loaded_sound" => "Loaded Sounds",
         "localize" => "Localize",
         "map_ents" => "Map Entities",
         "material" => "Materials",
         "menu" => "Menu Definitions",
         "menufile" => "Menus",
+        "packindex" => "Pack Indexes",
+        "pixelshader" => "Pixel Shaders",
         "physpreset" => "Physics Presets",
         "physconstraints" => "Physics Constraints",
         "rawfile" => "Raw Files",
@@ -212,9 +215,11 @@ public partial class MainWindowForm
         "stringtable" => "String Tables",
         "structureddatadef" => "Struct Data",
         "techset" => "TechSets",
+        "vertexshader" => "Vertex Shaders",
         "weapon" => "Weapons",
         "xanim" => "XAnims",
         "xmodel" => "XModels",
+        "xmodelpieces" => "Model Pieces",
         _ => type
     };
 

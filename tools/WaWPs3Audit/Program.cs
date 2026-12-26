@@ -265,6 +265,10 @@ static bool TableComplete(WaWStringTable table) =>
 // Only count metadata for the root type. Embedded materials or physics alone don't qualify.
 static bool HasFields(ZoneAssetEntry entry, WaWAssetRange a, WaWStringReferences refs) => entry.TypeName switch
 {
+    "xmodelpieces" => a.ModelPieces != null,
+    "pixelshader" or "vertexshader" => a.Shader != null,
+    "loaded_sound" => a.LoadedSound != null,
+    "packindex" => a.PackIndex != null,
     "physpreset" or "physconstraints" => a.TopLevelPhysics != null,
     "destructibledef" => a.Destructible != null,
     "xanim" => a.Animation != null,

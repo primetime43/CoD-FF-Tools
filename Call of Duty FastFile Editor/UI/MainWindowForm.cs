@@ -5297,7 +5297,8 @@ namespace Call_of_Duty_FastFile_Editor
                     lvi.Tag = range;
                     if (range.CollisionMap.HasValue || range.Model != null || range.Effect != null || range.Image != null ||
                         range.ImpactEffects != null || range.Font != null || range.Sound != null || range.SoundDriverGlobals != null ||
-                        range.Destructible != null || range.TopLevelPhysics != null ||
+                        range.Destructible != null || range.TopLevelPhysics != null || range.Shader != null ||
+                        range.PackIndex != null || range.ModelPieces != null || range.LoadedSound != null ||
                         range.Material is { Details: not null } || range.Animation != null)
                         lvi.ToolTipText += "\nDouble-click or press Enter to inspect.";
                 }
@@ -5330,7 +5331,9 @@ namespace Call_of_Duty_FastFile_Editor
                 range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
                     _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone)) :
                 range.Font is { } font ? new WaWFontViewerForm(range, font, zone) :
-                range.Sound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) :
+                range.Sound != null || range.LoadedSound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone)) :
+                range.Shader is { } shader ? new WaWShaderPassViewerForm(range.Name, shader, _processResult?.WaWTechniques, zone) :
+                range.ModelPieces != null || range.PackIndex != null ? WaWStandaloneTables.Create(range) :
                 range.SoundDriverGlobals is { } settings ? WaWSoundDriverView.CreateDialog(range, settings) :
                 range.Destructible is { } destructible ? new WaWDestructibleViewerForm(range, destructible, zone) :
                 range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone) :

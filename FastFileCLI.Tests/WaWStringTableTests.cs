@@ -295,7 +295,7 @@ public class WaWStringTableTests
         WriteWord(prefix, 0x18, 0x1000);
         WriteWord(prefix, 0x2C, 3);
         WriteWord(prefix, 0x30, uint.MaxValue);
-        uint[] types = [(uint)CoD5AssetTypePS3.techset, (uint)CoD5AssetTypePS3.packindex, (uint)CoD5AssetTypePS3.techset];
+        uint[] types = [(uint)CoD5AssetTypePS3.techset, (uint)CoD5AssetTypePS3.ui_map, (uint)CoD5AssetTypePS3.techset];
         for (int i = 0; i < types.Length; i++)
         {
             WriteWord(prefix, 0x34 + i * 8, types[i]);
