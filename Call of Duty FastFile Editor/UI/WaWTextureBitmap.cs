@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using FastFileLib;
@@ -6,6 +7,33 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal static class WaWTextureBitmap
 {
+    public static int[] ReadPng(string path, int width, int height)
+    {
+        using var file = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[24];
+        file.ReadExactly(header);
+        ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+        if (!header.StartsWith(signature))
+            throw new InvalidDataException("Select a valid PNG image.");
+        uint w = BinaryPrimitives.ReadUInt32BigEndian(header[16..]);
+        uint h = BinaryPrimitives.ReadUInt32BigEndian(header[20..]);
+        if (w != width || h != height)
+            throw new InvalidDataException($"The PNG is {w} × {h}. This texture requires {width} × {height} pixels.");
+        file.Position = 0;
+        using var bitmap = new Bitmap(file);
+        if (bitmap.Width != width || bitmap.Height != height)
+            throw new InvalidDataException("The PNG dimensions do not match its header.");
+        var pixels = new int[checked(width * height)];
+        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            for (int y = 0; y < height; y++)
+                Marshal.Copy(data.Scan0 + y * data.Stride, pixels, y * width, width);
+        }
+        finally { bitmap.UnlockBits(data); }
+        return pixels;
+    }
+
     public static byte[] EncodePng(WaWModelTexture texture)
     {
         using var bitmap = Create(texture);

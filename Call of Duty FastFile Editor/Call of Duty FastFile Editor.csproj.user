@@ -91,6 +91,9 @@
     <Compile Update="UI\WaWDestructibleViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\WaWEffectDetails.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Update="UI\WaWEffectEditForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -106,10 +109,16 @@
     <Compile Update="UI\WaWGraphicsWorldPreview.cs">
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Update="UI\WaWImagePreview.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Update="UI\WaWImpactEffectsViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="UI\WaWLightEditDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\WaWMaterialRendering.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="UI\WaWMaterialViewerForm.cs">

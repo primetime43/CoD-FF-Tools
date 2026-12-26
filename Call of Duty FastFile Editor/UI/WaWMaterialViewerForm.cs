@@ -6,7 +6,7 @@ internal sealed partial class WaWMaterialViewerForm : Form
 {
     public WaWMaterialViewerForm(WaWMaterialDetails material, WaWMaterialDetails? definition, byte[] zone,
         Action<WaWMaterialDetails, IWin32Window> openTechSet, WaWMaterialEditor? editor = null,
-        Action<WaWMaterialEdit>? applied = null)
+        Action<WaWMaterialEdit>? applied = null, Action<WaWImageReplacement>? replaceImage = null)
     {
         var source = definition ?? material;
         if (definition == null && applied is { } onApplied)
@@ -53,7 +53,7 @@ internal sealed partial class WaWMaterialViewerForm : Form
             });
         }
 
-        var preview = new WaWImagePreview(zone);
+        var preview = new WaWImagePreview(zone, definition == null ? replaceImage : null);
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1000, 550), SplitterDistance = 620 };
         split.Panel1.Controls.Add(textures);
         split.Panel2.Controls.Add(preview);

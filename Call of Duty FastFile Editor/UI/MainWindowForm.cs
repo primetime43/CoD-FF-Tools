@@ -2852,7 +2852,7 @@ namespace Call_of_Duty_FastFile_Editor
                     _imageFilter = new TextBox
                     {
                         Dock = DockStyle.Top, AccessibleName = "Filter images",
-                        PlaceholderText = "Filter by image, format, or source asset. Double-click to view mip levels and faces."
+                        PlaceholderText = "Filter by image, format, or source asset. Double-click to preview, export, or replace a texture."
                     };
                     _imageFilter.TextChanged += (_, _) => PopulateWaWImageRows();
                     imagesTabPage.Controls.Add(_imageFilter);
@@ -2958,7 +2958,8 @@ namespace Call_of_Duty_FastFile_Editor
                     return;
                 }
                 using var previewForm = image.WaWImage is { } data
-                    ? WaWImagePreview.CreateViewer(data, _openedFastFile.OpenedFastFileZone.Data)
+                    ? WaWImagePreview.CreateViewer(data, _openedFastFile.OpenedFastFileZone.Data,
+                        IsWaWPs3Open ? ApplyWaWImageEdit : null)
                     : new ImagePreviewForm(image);
                 previewForm.ShowDialog(this);
             }
@@ -3699,6 +3700,11 @@ namespace Call_of_Duty_FastFile_Editor
             ComboBox? maps = null;
             WaWGraphicsWorldPreview? preview = null;
             int selected = 0;
+            int revision = _textureRevision;
+            tab.VisibleChanged += (_, _) =>
+            {
+                if (tab.Visible && preview != null && revision != _textureRevision) ShowWorld(selected);
+            };
             sections.Selected += (_, e) =>
             {
                 if (e.TabPage == tab)
@@ -3709,8 +3715,9 @@ namespace Call_of_Duty_FastFile_Editor
 
             WaWGraphicsWorldPreview ShowWorld(int index)
             {
-                if (preview != null && selected == index)
+                if (preview != null && selected == index && revision == _textureRevision)
                     return preview;
+                revision = _textureRevision;
                 if (host == null)
                 {
                     host = new Panel { Dock = DockStyle.Fill };
@@ -5329,7 +5336,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (current.StartOffset == range.StartOffset && current.TypeId == range.TypeId) range = current;
             }
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone, OpenWaWMaterialInspector) :
-                range.Image is { } image ? WaWImagePreview.CreateViewer(image, zone) :
+                range.Image is { } image ? WaWImagePreview.CreateViewer(image, zone, IsWaWPs3Open ? ApplyWaWImageEdit : null) :
                 range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
                 range.Effect != null ? new WaWEffectViewerForm(range, _processResult!.WaWAssetRanges,

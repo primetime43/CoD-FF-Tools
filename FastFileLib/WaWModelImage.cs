@@ -7,7 +7,7 @@ namespace FastFileLib;
 public readonly record struct WaWImageMip(int Width, int Height, int Depth, long Offset, long Size);
 
 /// <summary>A verified PS3 WaW image descriptor.</summary>
-public sealed class WaWModelImage
+public sealed partial class WaWModelImage
 {
     internal WaWModelImage(string? name, uint namePointer, int headerOffset, int endOffset, int format,
         uint pitch, bool cubemap, bool streamed, IReadOnlyList<WaWImageMip> mips, int faceStride)
@@ -85,13 +85,14 @@ public sealed class WaWModelImage
         if (Mips.Count == 0) return false;
         for (int level = 0; level < Mips.Count; level++)
             for (int face = 0; face < FaceCount; face++)
-                if (!CanDecode(zone, level, face, out _)) return false;
+                if (!CanDecode(zone, level, face)) return false;
         return true;
     }
 
-    private bool CanDecode(ReadOnlySpan<byte> zone, int level, int face, out int bytesPerPixel)
+    private int BytesPerPixel => Format switch { 0x81 => 1, 0x8B => 2, 0x85 or 0x9E => 4, _ => 0 };
+
+    private bool CanDecode(ReadOnlySpan<byte> zone, int level, int face)
     {
-        bytesPerPixel = Format switch { 0x81 => 1, 0x8B => 2, 0x85 or 0x9E => 4, _ => 0 };
         int offset = GetMipOffset(level, face);
         if (offset < 0 || Depth != 1 || !WaWModel.Contains(zone, offset, (int)Mips[level].Size, 1))
             return false;
@@ -101,23 +102,27 @@ public sealed class WaWModelImage
             return false;
 
         bool compressed = Format is 0x86 or 0x87 or 0x88;
-        return compressed || bytesPerPixel != 0 && (Pitch == 0
+        return compressed || BytesPerPixel != 0 && (Pitch == 0
             ? BitOperations.IsPow2(width) && BitOperations.IsPow2(height)
-            : Pitch == Width * bytesPerPixel);
+            : Pitch == Width * BytesPerPixel);
     }
 
     private int[]? DecodePixels(ReadOnlySpan<byte> zone, int level, int face)
     {
-        if (!CanDecode(zone, level, face, out int bytesPerPixel)) return null;
+        if (!CanDecode(zone, level, face)) return null;
         int offset = GetMipOffset(level, face);
         var mip = Mips[level];
+        return DecodeLevel(zone.Slice(offset, (int)mip.Size), mip);
+    }
+
+    private int[] DecodeLevel(ReadOnlySpan<byte> source, WaWImageMip mip)
+    {
         int width = mip.Width, height = mip.Height;
         var pixels = new int[width * height];
-        var source = zone.Slice(offset, (int)mip.Size);
-        if (bytesPerPixel == 0)
+        if (BytesPerPixel == 0)
             DecodeBlocks(source, pixels, width, height);
         else
-            DecodeTexels(source, pixels, width, height, bytesPerPixel);
+            DecodeTexels(source, pixels, width, height, BytesPerPixel);
         return pixels;
     }
 
@@ -167,25 +172,12 @@ public sealed class WaWModelImage
                 var rgb = block[^8..];
                 ushort first = BinaryPrimitives.ReadUInt16LittleEndian(rgb);
                 ushort second = BinaryPrimitives.ReadUInt16LittleEndian(rgb[2..]);
-                colors[0] = From565(first);
-                colors[1] = From565(second);
-                bool cutout = Format == 0x86 && first <= second;
-                colors[2] = Mix(colors[0], colors[1], cutout ? 1 : 2, 1);
-                colors[3] = cutout ? 0 : Mix(colors[0], colors[1], 1, 2);
+                ColorPalette(first, second, colors);
                 uint selectors = BinaryPrimitives.ReadUInt32LittleEndian(rgb[4..]);
                 ulong alphaBits = Format == 0x86 ? 0 : BinaryPrimitives.ReadUInt64LittleEndian(block);
                 if (Format == 0x88)
                 {
-                    alphas[0] = block[0];
-                    alphas[1] = block[1];
-                    int steps = alphas[0] > alphas[1] ? 7 : 5;
-                    for (int i = 1; i < steps; i++)
-                        alphas[i + 1] = ((steps - i) * alphas[0] + i * alphas[1]) / steps;
-                    if (steps == 5)
-                    {
-                        alphas[6] = 0;
-                        alphas[7] = 255;
-                    }
+                    AlphaPalette(block[0], block[1], alphas);
                     alphaBits >>= 16;
                 }
 
@@ -203,6 +195,29 @@ public sealed class WaWModelImage
                     }
                 }
             }
+        }
+    }
+
+    private void ColorPalette(ushort first, ushort second, Span<int> colors)
+    {
+        colors[0] = From565(first);
+        colors[1] = From565(second);
+        bool cutout = Format == 0x86 && first <= second;
+        colors[2] = Mix(colors[0], colors[1], cutout ? 1 : 2, 1);
+        colors[3] = cutout ? 0 : Mix(colors[0], colors[1], 1, 2);
+    }
+
+    private static void AlphaPalette(int first, int second, Span<int> alphas)
+    {
+        alphas[0] = first;
+        alphas[1] = second;
+        int steps = first > second ? 7 : 5;
+        for (int i = 1; i < steps; i++)
+            alphas[i + 1] = ((steps - i) * first + i * second) / steps;
+        if (steps == 5)
+        {
+            alphas[6] = 0;
+            alphas[7] = 255;
         }
     }
 

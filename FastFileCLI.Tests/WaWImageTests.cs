@@ -118,6 +118,126 @@ public class WaWImageTests
         Assert.Equal(expected, (uint)Assert.Single(mip.Pixels.ToArray()));
     }
 
+    [Theory]
+    [InlineData(0x81, 0xFF808080u, 0xFF808080u)]
+    [InlineData(0x8B, 0x81404040u, 0x81404040u)]
+    [InlineData(0x85, 0x80602010u, 0x80602010u)]
+    [InlineData(0x9E, 0x80602010u, 0xFF602010u)]
+    [InlineData(0x86, 0xFFFF0000u, 0xFFFF0000u)]
+    [InlineData(0x87, 0x80FF0000u, 0x88FF0000u)]
+    [InlineData(0x88, 0x80FF0000u, 0x80FF0000u)]
+    public void ReplacementRebuildsEveryLevelWithoutChangingLayout(int format, uint color, uint expected)
+    {
+        var zone = ImageZone(format, 4, 4, 3, 128);
+        zone.AsSpan(Pixels).Fill(0xCA);
+        var image = Read(zone);
+        byte[] before = zone.ToArray();
+        var edit = new WaWImageReplacement(zone, image, 0, 4, 4, Enumerable.Repeat((int)color, 16).ToArray());
+        Assert.Equal(before, zone);
+        Assert.Equal(expected, (uint)edit.Preview.Pixels.Span[0]);
+        edit.Apply(zone);
+        Assert.Equal(before[..Pixels], zone[..Pixels]);
+        Assert.Equal(before[(Pixels + edit.Size)..], zone[(Pixels + edit.Size)..]);
+        if (format == 0x9E) Assert.Equal(0xCA, zone[Pixels]);
+        for (int i = 0; i < 3; i++)
+            Assert.All(image.DecodeMip(zone, i)!.Pixels.ToArray(), p => Assert.Equal(expected, (uint)p));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SelectedCubemapFaceSurvivesVerifiedSave(bool streamed)
+    {
+        using var dir = new TempDir();
+        var zone = ImageZone(0x86, 16, 16, 5, 256, cube: true, streamed: streamed);
+        zone.AsSpan(Pixels).Fill(0x75);
+        var original = zone.ToArray();
+        var plan = new WaWPs3SavePlan(dir.Write("before.zone", zone),
+            WaWPs3Validator.VerifyStructure(zone).Catalog, new Dictionary<int, byte[]>());
+        var edit = new WaWImageReplacement(zone, Read(zone), 3, 16, 16,
+            Enumerable.Repeat(unchecked((int)0xFF00FF00), 256).ToArray());
+        edit.Apply(zone);
+        Assert.Equal(Pixels + 3 * 256, edit.Offset);
+        Assert.Equal(184, edit.Size);
+        Assert.Equal(original[..edit.Offset], zone[..edit.Offset]);
+        Assert.Equal(original[(edit.Offset + edit.Size)..], zone[(edit.Offset + edit.Size)..]);
+        if (streamed)
+        {
+            Assert.Throws<InvalidDataException>(() => plan.ExpectBytes(edit.Offset + 1, zone.AsSpan(edit.Offset, edit.Size)));
+            Assert.Throws<InvalidDataException>(() => plan.ExpectBytes(edit.Offset, zone.AsSpan(edit.Offset, 256)));
+        }
+        plan.ExpectBytes(edit.Offset, zone.AsSpan(edit.Offset, edit.Size));
+        string output = Path.Combine(dir.Path, "after.ff");
+        WaWPs3VerifiedSave.Save(zone, Path.Combine(dir.Path, "after.zone"), output, plan);
+        var (saved, _) = WaWEffectEditor.ReadCompanion(output);
+        Assert.Equal(zone, saved);
+        Assert.Equal(0xFF00FF00u, (uint)Read(saved).DecodeMip(saved, 4, 3)!.Pixels.Span[0]);
+    }
+
+    [Fact]
+    public void EncodesSwizzleAndAveragesOddEdges()
+    {
+        var zone = ImageZone(0x81, 8, 4, 4, 128);
+        var pixels = Enumerable.Range(0, 32).Select(i => i * 0x010101).ToArray();
+        new WaWImageReplacement(zone, Read(zone), 0, 8, 4, pixels).Apply(zone);
+        Assert.Equal(2, zone[Pixels + 4]);
+        Assert.Equal(8, zone[Pixels + 2]);
+        Assert.Equal(5, zone[Pixels + 32]);
+        zone = ImageZone(0x81, 3, 1, 2, 128);
+        zone[Header + 4] |= 0x20;
+        zone[Header + 0x17] = 3;
+        new WaWImageReplacement(zone, Read(zone), 0, 3, 1, [0, 0, 0xFFFFFF]).Apply(zone);
+        Assert.Equal(85, zone[Pixels + 3]);
+    }
+
+    [Fact]
+    public void Dxt1PreservesCutoutAndOpaqueSelectors()
+    {
+        var zone = ImageZone(0x86, 2, 2, 2, 128);
+        var edit = new WaWImageReplacement(zone, Read(zone), 0, 2, 2,
+            [0x7FFFFFFF, unchecked((int)0x80FF0000), unchecked((int)0xFF00FF00), 0]);
+        edit.Apply(zone);
+        Assert.Equal(new uint[] { 0, 0xFFFF0000, 0xFF00FF00, 0 },
+            Read(zone).DecodeMip(zone, 0)!.Pixels.ToArray().Select(p => (uint)p));
+        Assert.True(BinaryPrimitives.ReadUInt16LittleEndian(zone.AsSpan(Pixels)) <=
+            BinaryPrimitives.ReadUInt16LittleEndian(zone.AsSpan(Pixels + 2)));
+    }
+
+    [Theory]
+    [InlineData(0x87)]
+    [InlineData(0x88)]
+    public void DxtAlphaSelectorsFollowTexelOrder(int format)
+    {
+        var zone = ImageZone(format, 4, 4, 1, 128);
+        var pixels = Enumerable.Range(0, 16).Select(i => (17 * i << 24) | 0xFFFFFF).ToArray();
+        new WaWImageReplacement(zone, Read(zone), 0, 4, 4, pixels).Apply(zone);
+        var decoded = Read(zone).DecodeMip(zone, 0)!.Pixels.Span;
+        for (int i = 0; i < 16; i++)
+            Assert.InRange(Math.Abs((decoded[i] >>> 24) - 17 * i), 0, format == 0x87 ? 0 : 18);
+    }
+
+    [Fact]
+    public void BadInputAndStaleEditsDoNotMutateTheZone()
+    {
+        var zone = ImageZone(0x85, 2, 2, 2, 128);
+        var image = Read(zone);
+        int[] pixels = [1, 2, 3, 4];
+        Assert.Throws<InvalidDataException>(() => new WaWImageReplacement(zone, image, 0, 4, 1, pixels));
+        Assert.Throws<InvalidDataException>(() => new WaWImageReplacement(zone, image, 0, 2, 2, pixels[..3]));
+        Assert.Throws<InvalidDataException>(() => new WaWImageReplacement(zone, image, 1, 2, 2, pixels));
+        Assert.False(image.CanReplace(zone[..^1]));
+        var edit = new WaWImageReplacement(zone, image, 0, 2, 2, pixels);
+        zone[Pixels] = 42;
+        var changed = zone.ToArray();
+        Assert.Throws<InvalidDataException>(() => edit.Apply(zone));
+        Assert.Equal(changed, zone);
+        zone[Pixels] = 0;
+        zone[Header + 4] = 0x9E;
+        changed = zone.ToArray();
+        Assert.Throws<InvalidDataException>(() => edit.Apply(zone));
+        Assert.Equal(changed, zone);
+    }
+
     private static WaWModelImage Read(byte[] zone)
     {
         var range = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges);

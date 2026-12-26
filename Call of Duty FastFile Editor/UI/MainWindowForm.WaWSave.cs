@@ -13,6 +13,16 @@ public partial class MainWindowForm
 
     private readonly Dictionary<int, byte[]> _pendingWaWValues = [];
     private readonly Dictionary<(int Pool, int Field), string> _pendingWaWProviders = [];
+    private int _textureRevision;
+
+    private void ApplyWaWImageEdit(WaWImageReplacement edit)
+    {
+        edit.Apply(_openedFastFile.OpenedFastFileZone.Data);
+        TrackWaWBytes(edit.Offset, edit.Size);
+        _textureRevision++;
+        _menuDependencies?.ClearTextures();
+        _menuPreview?.Invalidate();
+    }
 
     private void TrackWaWBytes(int offset, int size)
     {

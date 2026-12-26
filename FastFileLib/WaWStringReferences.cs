@@ -254,6 +254,7 @@ public sealed class WaWStringReferences
                     editable = range.Material?.Details?.Constants.Entries.Any(c =>
                             c.ValueOffset >= 0 && !sharedValues.Contains(c.ValueOffset)) == true ||
                         !xbox && (WaWValueEditor.CanEdit(range) || WaWEffectEditor.CanEdit(range) ||
+                            range.Image?.CanReplace(_zone) == true ||
                             range.TopLevelPhysics is WaWPhysicsPreset preset && WaWValueEditor.CanEdit(preset) ||
                             range.Material?.Details is { } material && material.Textures.Entries.Any(t =>
                                 WaWMaterialEditor.CanEditSampler(material, t, sharedValues))) ||

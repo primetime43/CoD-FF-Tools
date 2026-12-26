@@ -137,13 +137,18 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
     public void Dispose()
     {
         disposed = true;
+        ClearTextures();
+        sources.Clear();
+    }
+
+    public void ClearTextures()
+    {
         foreach (var bitmap in textures.Values)
             bitmap?.Dispose();
         foreach (var atlas in fontAtlases.Values)
             atlas?.Dispose();
         textures.Clear();
         fontAtlases.Clear();
-        sources.Clear();
     }
 
     private IEnumerable<Source> OrderedSources() =>

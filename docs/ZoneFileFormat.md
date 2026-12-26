@@ -390,6 +390,21 @@ Each face contains the declared mip levels in order, starting with level 0. Halv
 
 [WaWModelImage.DecodeMip](../FastFileLib/WaWModelImage.cs) reads `FileOffset + face * FaceStride + Mips[level].Offset`. Faces 0–5 follow file order. Swizzled texel addressing uses each level's dimensions. The Images tab includes embedded definitions under their owning asset and keeps the original pool indices unchanged. The Materials viewer uses the same decoder. **Ignore alpha** affects only the preview. The selected PNG retains its original alpha. Volume textures, unsupported pitch or remap combinations, and unresolved streams have no pixel preview.
 
+#### Replacing a texture from a PNG
+
+Double-click a local image in **Images** or **Asset Pool**, or select a binding in **Materials → Textures**. Choose **Replace from PNG…** and supply a PNG with the dimensions of mip 0, even when viewing a smaller level. For a cubemap select the face first. The confirmation displays the encoded base level. **Replace texture** updates the open zone for every use of that image. **File → Save As** writes a verified copy.
+
+[WaWImageReplacement](../FastFileLib/WaWImageReplacement.cs) checks the current descriptor and original face bytes before applying. The [encoder](../FastFileLib/WaWModelImage.Encoding.cs) rebuilds exactly the stored levels, area-averaging each channel independently, including edges at odd dimensions. It leaves the header, other faces and 128-byte alignment padding untouched. The save plan accepts edits in delayed image streams only at an original verified face offset with the exact unpadded chain length.
+
+| Stored format | PNG conversion |
+|---|---|
+| B8, G8B8 | Grayscale, with alpha retained in G8B8 |
+| A8R8G8B8, D8R8G8B8 | Full RGB with alpha in A8R8G8B8. D8R8G8B8 preserves the unused byte. |
+| DXT1 | RGB565 endpoints with 2-bit selectors. Alpha below 128 uses the transparent selector. |
+| DXT3, DXT5 | RGB565 endpoints with 4-bit explicit alpha or interpolated alpha respectively. |
+
+DXT compression is lossy. The editor preserves the existing channel layout. Supply packed maps with their channels already arranged for the shader. The encoder does not renormalize normal maps or apply color-space conversions.
+
 Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x134` precedes three optional materials at `+0x174`, `+0x178`, and `+0x17C`. The item expressions follow this payload.
 
 For PS3 multiplayer menus, `ui_mp.ff` supplies base definitions and `code_post_gfx_mp.ff` supplies localized text and button textures. Item backgrounds use the material pointer at window offset `+0xA4`, including packed references to earlier item fields in block 4. The preview uses the material's color texture or its sole image. See [Menus tab](Menu_Parsing.md#menus-tab) for dependency loading and visibility.

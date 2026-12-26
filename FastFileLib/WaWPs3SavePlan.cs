@@ -7,6 +7,7 @@ namespace FastFileLib;
 public sealed class WaWPs3SavePlan
 {
     private readonly byte[] _expected;
+    private HashSet<(int Offset, int Size)>? _streamedFaces;
     private readonly ZoneAssetCatalog _original;
     private readonly IReadOnlyDictionary<int, byte[]> _rawFiles;
     private readonly Dictionary<int, Dictionary<int, string>> _weaponLinks = [];
@@ -72,6 +73,20 @@ public sealed class WaWPs3SavePlan
     {
         var asset = _original.Entries.FirstOrDefault(a => a.Body is { Verified: true } body &&
             offset >= body.StartOffset && offset < body.EndOffset);
+        // Delayed image streams follow the last asset. Only a complete face, without
+        // its alignment padding, can be a save expectation in that region.
+        if (asset == null && _original.Entries.LastOrDefault()?.Body is { Verified: true } last &&
+            offset >= last.EndOffset && offset <= _expected.Length - bytes.Length)
+        {
+            _streamedFaces ??= WaWImageReplacement.VerifiedImages(_expected)
+                .Where(i => i.IsStreamed && i.CanReplace(_expected))
+                .SelectMany(i => Enumerable.Range(0, i.FaceCount).Select(face => (i.GetMipOffset(0, face), i.ChainSize)))
+                .ToHashSet();
+            if (!_streamedFaces.Contains((offset, bytes.Length)))
+                throw new InvalidDataException($"Edit at 0x{offset:X} must match a verified streamed image face.");
+            bytes.CopyTo(_expected.AsSpan(offset));
+            return;
+        }
         if (asset?.Body is not { } range || bytes.Length > range.EndOffset - offset ||
             range.TypeId == (uint)CoD5AssetTypePS3.rawfile || offset > _expected.Length - bytes.Length)
             throw new InvalidDataException($"Edit at 0x{offset:X} must fit in one verified, non-raw asset.");

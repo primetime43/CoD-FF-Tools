@@ -70,7 +70,7 @@ public partial class MainWindowForm
                 : null;
             using var viewer = new TechSetViewerForm(techSet, local, zone, source);
             viewer.ShowDialog(owner);
-        }, editor, allowEdit ? ApplyMaterialEdit : null);
+        }, editor, allowEdit ? ApplyMaterialEdit : null, allowEdit && editor != null ? ApplyWaWImageEdit : null);
     }
 
     private void RefreshWaWMaterialDetails(IReadOnlyList<WaWAssetRange> ranges)

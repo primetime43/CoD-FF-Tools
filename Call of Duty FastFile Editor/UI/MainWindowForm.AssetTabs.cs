@@ -566,6 +566,11 @@ public partial class MainWindowForm
         page.Controls.Add(split);
 
         ListViewItem? shown = null;
+        int revision = _textureRevision;
+        page.VisibleChanged += (_, _) =>
+        {
+            if (page.Visible && revision != _textureRevision) ShowSelection();
+        };
         models.SelectedIndexChanged += (_, _) => ShowSelection();
         activate = () =>
         {
@@ -578,8 +583,9 @@ public partial class MainWindowForm
         void ShowSelection()
         {
             var row = models.SelectedItems.Count == 1 ? models.SelectedItems[0].Tag as ListViewItem : null;
-            if (ReferenceEquals(row, shown) && split.Panel2.Controls.Count > 0)
+            if (ReferenceEquals(row, shown) && split.Panel2.Controls.Count > 0 && revision == _textureRevision)
                 return;
+            revision = _textureRevision;
             shown = row;
             if (split.Panel2.Controls.Count > 0)
                 split.Panel2.Controls[0].Dispose();
