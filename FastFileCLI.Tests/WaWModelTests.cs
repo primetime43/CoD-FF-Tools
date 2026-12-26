@@ -135,6 +135,8 @@ public class WaWModelTests
         Assert.True(model.Surfaces[1].TryReadTextureCoordinates(zone, out var coordinates));
         Assert.Equal(new Vector2(0.25f, 0.5f), coordinates[0]);
         var colorImage = Assert.IsType<WaWModelImage>(model.Materials[1].ColorImage);
+        Assert.Null(range.Image);
+        Assert.Same(colorImage, Assert.Single(range.Images!));
         Assert.Same(colorImage, model.Materials[0].ColorImage);
         Assert.Equal("sample_c", colorImage.Name);
         Assert.Equal(range.EndOffset, colorImage.FileOffset);

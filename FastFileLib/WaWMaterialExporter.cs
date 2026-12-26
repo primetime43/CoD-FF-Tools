@@ -14,6 +14,7 @@ public static class WaWMaterialExporter
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter() },
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals
     };
 
@@ -79,7 +80,7 @@ public static class WaWMaterialExporter
                 definition = source == null ? null : new
                 {
                     source.Name, source.Offset, packedFile = PackedFile(source),
-                    source.TechniqueSetName, source.TechniqueSetPointer,
+                    source.TechniqueSetName, source.TechniqueSetPointer, source.Settings,
                     textureCount = source.Textures.DeclaredCount,
                     textures = source.Textures.Entries.Select((t, i) => Texture(source, t, i)).ToArray(),
                     constantCount = source.Constants.DeclaredCount,
@@ -126,7 +127,7 @@ public static class WaWMaterialExporter
             return new
             {
                 slot, texture.Role, texture.Semantic, texture.NameHash, texture.NameStart, texture.NameEnd,
-                texture.Sampler, texture.MatureContent, texture.ResourcePointer,
+                texture.Sampler, texture.Sampling, texture.MatureContent, texture.ResourcePointer,
                 imageName = texture.ImageName ?? image?.Name, width = image?.Width, height = image?.Height,
                 format = image?.Format,
                 png, reason = png != null ? null : texture.IsWater ? "Water data" :

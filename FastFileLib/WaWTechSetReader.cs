@@ -14,6 +14,9 @@ public readonly record struct WaWTechSetPass(int FileOffset, uint DeclarationPoi
 {
     public WaWShaderProgram? VertexProgram { get; init; }
     public WaWShaderProgram? PixelProgram { get; init; }
+    public WaWVertexDeclaration? Declaration { get; init; }
+    public byte CustomSamplerFlags { get; init; }
+    public uint PassWord10 { get; init; }
     public int BlockOffset { get; init; }
     public uint ArgumentPointer { get; init; }
     public byte PerPrimitiveCount { get; init; }
@@ -26,12 +29,14 @@ public readonly record struct WaWTechnique(uint Pointer, WaWTechSetString? Name,
     IReadOnlyList<WaWTechSetPass> Passes, int StartOffset, int EndOffset, int BlockOffset)
 {
     public ushort PassCount => (ushort)Passes.Count;
+    public uint NamePointer { get; init; }
 }
 
 public sealed record WaWTechSet(WaWTechSetString? Name, byte WorldVertFormat, IReadOnlyList<WaWTechnique> Techniques,
     IReadOnlyList<WaWTechSetString> ShaderNames, int StartOffset, int EndOffset, int EndBlockOffset)
 {
     public IReadOnlyList<WaWTechSetStringReference> PackedShaderNames { get; init; } = [];
+    public uint NamePointer { get; init; }
 }
 
 /// <summary>Reads the supported PS3 WaW TechSet layouts at a known asset boundary.</summary>
@@ -51,7 +56,7 @@ public static class WaWTechSetReader
         [NotNullWhen(true)] out WaWTechSet? techSet) => TryReadPs3(zone, offset, blockOffset, out techSet, null);
 
     internal static bool TryReadPs3(ReadOnlySpan<byte> zone, int offset, int blockOffset,
-        [NotNullWhen(true)] out WaWTechSet? techSet, WaWZoneStreams? streams)
+        [NotNullWhen(true)] out WaWTechSet? techSet, WaWZoneStreams? streams, WaWPassData? shared = null)
     {
         techSet = null;
         if (offset < 0 || offset > zone.Length - HeaderSize || blockOffset < 0 || blockOffset >= 0x20000000)
@@ -64,6 +69,7 @@ public static class WaWTechSetReader
         if (!TryReadString(zone, ReadWord(zone, offset), ref cursor, ref blockCursor, streams, out var name))
             return false;
 
+        shared ??= new WaWPassData();
         var techniques = new WaWTechnique[TechniqueCount];
         List<WaWTechSetString>? shaderNames = null;
         List<WaWTechSetStringReference>? packedShaderNames = null;
@@ -103,16 +109,25 @@ public static class WaWTechSetReader
                 if (declaration == InlineAssetWithAlias)
                     return false;
                 const int declarationSize = 0x22;
+                WaWVertexDeclaration? layout = null;
                 if (declaration == Inline)
                 {
-                    if (cursor > zone.Length - declarationSize)
+                    if (cursor > zone.Length - declarationSize || zone[cursor] > 16)
                         return false;
+                    var routes = new WaWVertexRoute[zone[cursor]];
+                    for (int i = 0; i < routes.Length; i++)
+                        routes[i] = new(zone[cursor + 2 + 2 * i], zone[cursor + 3 + 2 * i]);
+                    layout = new(cursor, zone[cursor + 1] != 0, Array.AsReadOnly(routes));
+                    shared.Declarations[WaWModelReadContext.Block4Pointer(Align4(blockCursor))] = layout;
                     cursor += declarationSize;
                     streams?.DefineData(Align4(blockCursor), "vertex declaration", declarationSize);
                     blockCursor = Align4(blockCursor) + declarationSize;
                 }
                 else if (declaration != 0)
+                {
                     streams?.CheckData(declaration, pass, blockCursor, "vertex declaration", declarationSize);
+                    shared.Declarations.TryGetValue(declaration, out layout);
+                }
 
                 uint vertexShader = ReadWord(zone, pass + 4);
                 uint pixelShader = ReadWord(zone, pass + 8);
@@ -157,12 +172,17 @@ public static class WaWTechSetReader
                                 literalOffset = cursor;
                                 literal = new Vector4(ReadFloat(zone, cursor), ReadFloat(zone, cursor + 4),
                                     ReadFloat(zone, cursor + 8), ReadFloat(zone, cursor + 12));
+                                shared.Literals[WaWModelReadContext.Block4Pointer(Align4(blockCursor))] = (cursor, literal.Value);
                                 cursor += literalSize;
                                 streams?.DefineData(Align4(blockCursor), "shader literal", literalSize);
                                 blockCursor = Align4(blockCursor) + literalSize;
                             }
                             else if (value != 0)
+                            {
                                 streams?.CheckData(value, arg + 4, blockCursor, "shader literal", literalSize);
+                                if (shared.Literals.TryGetValue(value, out var vector))
+                                    (literalOffset, literal) = vector;
+                            }
                         }
                         arguments[(arg - argumentStart) / 8] = new WaWShaderArgument(arg, type, destination, value,
                             literalOffset, literal);
@@ -173,6 +193,9 @@ public static class WaWTechSetReader
                 {
                     VertexProgram = vertexProgram,
                     PixelProgram = pixelProgram,
+                    Declaration = layout,
+                    CustomSamplerFlags = zone[pass + 0x0F],
+                    PassWord10 = ReadWord(zone, pass + 0x10),
                     BlockOffset = techniqueBlockOffset + pass - start,
                     ArgumentPointer = argumentPointer,
                     PerPrimitiveCount = primitiveCount,
@@ -185,14 +208,16 @@ public static class WaWTechSetReader
             if (!TryReadString(zone, ReadWord(zone, start), ref cursor, ref blockCursor, streams, out var techniqueName))
                 return false;
             streams?.DefineData(techniqueBlockOffset, "technique", TechniqueSize);
-            techniques[slot] = new WaWTechnique(pointer, techniqueName, flags, passes, start, cursor, techniqueBlockOffset);
+            techniques[slot] = new WaWTechnique(pointer, techniqueName, flags, passes, start, cursor, techniqueBlockOffset)
+                { NamePointer = ReadWord(zone, start) };
         }
 
         if (blockCursor > 0x20000000)
             return false;
         techSet = new WaWTechSet(name, zone[offset + 4], techniques, shaderNames ?? [], offset, cursor, blockCursor)
         {
-            PackedShaderNames = packedShaderNames ?? []
+            PackedShaderNames = packedShaderNames ?? [],
+            NamePointer = ReadWord(zone, offset)
         };
         return true;
     }

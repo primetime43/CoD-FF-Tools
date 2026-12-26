@@ -14,13 +14,16 @@ internal static class WaWTextureBitmap
         return stream.ToArray();
     }
 
-    public static Bitmap Create(WaWModelTexture texture, bool additive = false)
+    public static Bitmap Create(WaWModelTexture texture, bool additive = false, bool ignoreAlpha = false)
     {
         var bitmap = new Bitmap(texture.Width, texture.Height, PixelFormat.Format32bppArgb);
         var data = bitmap.LockBits(new Rectangle(0, 0, texture.Width, texture.Height), ImageLockMode.WriteOnly, bitmap.PixelFormat);
         try
         {
             int[] pixels = texture.Pixels.ToArray();
+            if (ignoreAlpha)
+                for (int i = 0; i < pixels.Length; i++)
+                    pixels[i] |= unchecked((int)0xFF000000);
             // Approximate additive FX on the dark preview background by moving intensity into alpha.
             if (additive)
             {

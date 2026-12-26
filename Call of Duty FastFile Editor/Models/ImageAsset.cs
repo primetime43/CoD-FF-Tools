@@ -19,6 +19,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
     /// </summary>
     public class ImageAsset
     {
+        public FastFileLib.WaWModelImage? WaWImage { get; set; }
+
         /// <summary>
         /// The name of the image asset.
         /// </summary>

@@ -68,7 +68,7 @@ public partial class MainWindowForm
             var local = techSet.ReferencedName is { } target
                 ? _techSets.FirstOrDefault(candidate => string.Equals(candidate.Name, target, StringComparison.OrdinalIgnoreCase))
                 : null;
-            using var viewer = new TechSetViewerForm(techSet, local);
+            using var viewer = new TechSetViewerForm(techSet, local, zone, source);
             viewer.ShowDialog(owner);
         }, editor, allowEdit ? ApplyMaterialEdit : null);
     }

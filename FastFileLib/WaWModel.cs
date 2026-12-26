@@ -189,8 +189,11 @@ internal sealed class WaWModelReadContext
     public WaWReadFailure? ReadFailure { get; set; }
     public WaWStreamedImageSizes StreamSizes => new(_streamSizes[0], _streamSizes[1], UnknownDescriptorOffset);
     public WaWModelImage? Image { get; set; }
+    public Dictionary<uint, (uint Pointer, string? Text)> ImageNames { get; } = [];
+    public List<WaWModelImage> ImageRecords { get; } = [];
     public WaWModelMaterial Material { get; set; }
     public readonly Dictionary<uint, WaWTechSet> MaterialTechSets = new();
+    public WaWPassData PassData { get; } = new();
     public readonly Dictionary<uint, IReadOnlyList<WaWMaterialTexture>> MaterialTextures = new();
     public readonly Dictionary<uint, IReadOnlyList<WaWMaterialConstant>> MaterialConstants = new();
     public readonly Dictionary<uint, IReadOnlyList<WaWMaterialState>> MaterialStates = new();

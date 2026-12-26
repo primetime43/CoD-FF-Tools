@@ -4,7 +4,8 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class TechSetViewerForm : Form
 {
-    public TechSetViewerForm(TechSetAsset asset, TechSetAsset? localDefinition)
+    public TechSetViewerForm(TechSetAsset asset, TechSetAsset? localDefinition, byte[] zone,
+        FastFileLib.WaWMaterialDetails? material = null)
     {
         Text = $"TechSet – {asset.Name}";
         StartPosition = FormStartPosition.CenterParent;
@@ -23,7 +24,9 @@ internal sealed class TechSetViewerForm : Form
                 : $"{definition.ActiveTechniqueCount} of {definition.Techniques.Length} slots populated"
         };
 
-        var slots = CreateGrid("Slot", "Technique", "Storage", "Packed pointer", "Passes", "Flags", "File offset");
+        if (material != null)
+            summary.Text += $"  ·  Material {material.Name}";
+        var slots = CreateGrid("Slot", "Technique", "Storage", "Packed pointer", "Passes", "Flags", "File offset", "State");
         slots.Columns[0].Width = 55;
         slots.Columns[1].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         slots.Columns[2].Width = 170;
@@ -31,6 +34,8 @@ internal sealed class TechSetViewerForm : Form
         slots.Columns[4].Width = 65;
         slots.Columns[5].Width = 75;
         slots.Columns[6].Width = 100;
+        slots.Columns[7].Width = 60;
+        slots.Columns[7].Visible = material != null;
         slots.AccessibleName = "Technique slots";
 
         for (int slot = 0; slot < definition.Techniques.Length; slot++)
@@ -48,7 +53,8 @@ internal sealed class TechSetViewerForm : Form
                 technique.PackedPointer is uint pointer ? $"0x{pointer:X8}" : "",
                 hasBody ? technique.PassCount.ToString() : "",
                 hasBody ? $"0x{technique.Flags:X4}" : "",
-                hasBody ? $"0x{technique.StartOffset:X}" : "");
+                hasBody ? $"0x{technique.StartOffset:X}" : "",
+                material?.Settings.StateIndex(slot)?.ToString() ?? "—");
             slots.Rows[row].Tag = technique;
         }
 
@@ -117,8 +123,8 @@ internal sealed class TechSetViewerForm : Form
                 slots.CurrentRow?.Tag is not TechniqueInfo technique)
                 return;
 
-            int initialTab = column switch { 3 => 1, 4 => 2, _ => 0 };
-            using var viewer = new WaWShaderPassViewerForm(technique.Name, row.Index, info, pass, initialTab);
+            int initialTab = column switch { 1 => 3, 3 => 1, 4 => 2, _ => 0 };
+            using var viewer = new WaWShaderPassViewerForm(technique.Name, row.Index, info, pass, initialTab, material, zone);
             viewer.ShowDialog(this);
         }
     }

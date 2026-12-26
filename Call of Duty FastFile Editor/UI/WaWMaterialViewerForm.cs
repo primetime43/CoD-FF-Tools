@@ -4,11 +4,6 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed partial class WaWMaterialViewerForm : Form
 {
-    private readonly PictureBox _preview = new()
-    {
-        Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "Material texture preview"
-    };
-
     public WaWMaterialViewerForm(WaWMaterialDetails material, WaWMaterialDetails? definition, byte[] zone,
         Action<WaWMaterialDetails, IWin32Window> openTechSet, WaWMaterialEditor? editor = null,
         Action<WaWMaterialEdit>? applied = null)
@@ -37,13 +32,13 @@ internal sealed partial class WaWMaterialViewerForm : Form
 
         var tabs = new TabControl { Dock = DockStyle.Fill };
         var textures = CreateList("Texture bindings", ("Slot", 45), ("Role", 110), ("Image", 195),
-            ("Sampler", 72), ("Name hash", 100), ("Resource", 100));
+            ("Sampling", 265), ("Name hash", 100), ("Resource", 100));
         for (int index = 0; index < source.Textures.Entries.Count; index++)
         {
             var texture = source.Textures.Entries[index];
             string image = NamedResource(texture.ImageName ?? texture.Image?.Name, texture.IsWater ? "Water data" : "—");
             textures.Items.Add(new ListViewItem([index.ToString(), texture.Role, image,
-                $"0x{texture.Sampler:X2}", $"0x{texture.NameHash:X8}", Pointer(texture.ResourcePointer)])
+                Sampling(texture.Sampling), $"0x{texture.NameHash:X8}", Pointer(texture.ResourcePointer)])
             {
                 Tag = texture,
                 ToolTipText = $"Semantic {texture.Semantic}  •  Name bytes 0x{texture.NameStart:X2} / 0x{texture.NameEnd:X2}" +
@@ -51,19 +46,10 @@ internal sealed partial class WaWMaterialViewerForm : Form
             });
         }
 
-        var previewStatus = new Label { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
-        var savePng = new Button { Text = "Export texture as PNG…", AutoSize = true, Dock = DockStyle.Bottom, Enabled = false };
-        savePng.Click += (_, _) =>
-        {
-            if (_preview.Image != null && textures.SelectedItems.Count == 1 &&
-                textures.SelectedItems[0].Tag is WaWMaterialTexture { Image: not null } texture)
-                WaWMaterialExportDialog.ExportTexture(this, _preview.Image, WaWMaterialExporter.TextureFileName(source, texture));
-        };
+        var preview = new WaWImagePreview(zone);
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1000, 550), SplitterDistance = 620 };
         split.Panel1.Controls.Add(textures);
-        split.Panel2.Controls.Add(_preview);
-        split.Panel2.Controls.Add(savePng);
-        split.Panel2.Controls.Add(previewStatus);
+        split.Panel2.Controls.Add(preview);
         textures.SelectedIndexChanged += (_, _) => SelectTexture();
         AddTab("Textures", source.Textures, split);
 
@@ -74,15 +60,7 @@ internal sealed partial class WaWMaterialViewerForm : Form
         AddTab("Shader constants", source.Constants, editor != null && applied != null && definition == null
             ? ConstantEditor(constants, source, zone, editor, applied) : constants);
 
-        var states = CreateList("Render-state words", ("Slot", 75), ("Storage", 140), ("Word 0", 150), ("Word 1", 150));
-        for (int index = 0; index < source.States.Entries.Count; index++)
-        {
-            var state = source.States.Entries[index];
-            states.Items.Add(new ListViewItem([index.ToString(), Pointer(state.Pointer),
-                state.Words is { } words ? $"0x{words.Word0:X8}" : "—",
-                state.Words is { } bits ? $"0x{bits.Word1:X8}" : "—"]));
-        }
-        AddTab("Render states", source.States, states);
+        AddTab("Render states", source.States, RenderStates(source));
         if (editor != null)
         {
             var assignments = AssignmentTab(material, zone, editor, applied);
@@ -122,25 +100,10 @@ internal sealed partial class WaWMaterialViewerForm : Form
 
         void SelectTexture()
         {
-            savePng.Enabled = false;
-            var old = _preview.Image;
-            _preview.Image = null;
-            old?.Dispose();
-            if (textures.SelectedItems.Count != 1 || textures.SelectedItems[0].Tag is not WaWMaterialTexture texture)
-            {
-                previewStatus.Text = "No texture selected";
-                return;
-            }
-            if (texture.Image?.DecodeBaseMip(zone) is { } decoded)
-            {
-                _preview.Image = WaWTextureBitmap.Create(decoded);
-                savePng.Enabled = true;
-                previewStatus.Text = $"{decoded.Width} × {decoded.Height}  •  {texture.ImageName ?? "Unnamed image"}";
-            }
+            if (textures.SelectedItems.Count == 1 && textures.SelectedItems[0].Tag is WaWMaterialTexture texture)
+                preview.ShowImage(texture.Image, texture.IsWater ? "Water data" : "Image data unavailable");
             else
-            {
-                previewStatus.Text = texture.IsWater ? "Water data" : "Image preview unavailable";
-            }
+                preview.ShowImage(null, "No texture selected");
         }
     }
 
@@ -150,9 +113,6 @@ internal sealed partial class WaWMaterialViewerForm : Form
         {
             _replacementPreview.Image?.Dispose();
             _replacementPreview.Image = null;
-            var image = _preview.Image;
-            _preview.Image = null;
-            image?.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -38,6 +38,9 @@ public class WaWMaterialTests
             Assert.Equal(png.FullName, def.GetProperty("textures")[0].GetProperty("png").GetString());
             Assert.Equal(0.5f, def.GetProperty("constants")[0].GetProperty("value")[1].GetSingle());
             Assert.Equal(0x10203040u, def.GetProperty("renderStates")[0].GetProperty("words").GetProperty("word0").GetUInt32());
+            Assert.Equal("None", def.GetProperty("renderStates")[0].GetProperty("words").GetProperty("polygonOffset").GetString());
+            Assert.Equal(51, def.GetProperty("settings").GetProperty("stateIndices").GetArrayLength());
+            Assert.Equal("Disabled", def.GetProperty("textures")[0].GetProperty("sampling").GetProperty("mipFilter").GetString());
             using var packed = archive.GetEntry(materials[i].GetProperty("packedFile").GetString()!)!.Open();
             using var bytes = new MemoryStream();
             packed.CopyTo(bytes);
@@ -239,6 +242,22 @@ public class WaWMaterialTests
         var zone = WaWStringReferences.Create(bytes[..cutoff], false, [], collectAssetRanges: true);
         Assert.Empty(zone.AssetRanges);
         Assert.Equal(0x44, zone.VerifiedEndOffset);
+    }
+
+    [Fact]
+    public void PackedImageBindingRetainsNameWithoutLocalPixels()
+    {
+        byte[] original = BuildZone();
+        int second = original.Length - 0xD0 - "second\0"u8.Length;
+        byte[] zone = [.. original, .. new byte[16]];
+        Write(zone, 0, (uint)zone.Length - 0x24);
+        Write(zone, 0x18, 0x80);
+        Write(zone, second + 0xC0, uint.MaxValue);
+        Write(zone, zone.Length - 4, 0x80000035); // First texture table at 40, resource field at 52.
+        var refs = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
+        var texture = Assert.Single(refs.AssetRanges[1].Material!.Value.Details!.Textures.Entries);
+        Assert.Equal(",image", texture.ImageName);
+        Assert.Null(texture.Image);
     }
 
     private static byte[] BuildZone(bool withImage = false)

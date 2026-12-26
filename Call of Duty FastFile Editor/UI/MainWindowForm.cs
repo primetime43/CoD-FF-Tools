@@ -2575,7 +2575,7 @@ namespace Call_of_Duty_FastFile_Editor
                 ? _techSets.FirstOrDefault(set => set.HasSlotDetails && set.ReferencedName == null &&
                     string.Equals(set.Name, target, StringComparison.OrdinalIgnoreCase))
                 : null;
-            using var viewer = new TechSetViewerForm(asset, localDefinition);
+            using var viewer = new TechSetViewerForm(asset, localDefinition, _openedFastFile.OpenedFastFileZone.Data);
             viewer.ShowDialog(this);
         }
 
@@ -2815,6 +2815,8 @@ namespace Call_of_Duty_FastFile_Editor
             weaponsListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
         }
 
+        private TextBox? _imageFilter;
+
         private void PopulateImages()
         {
             // Check if we have any images in our processed results.
@@ -2838,6 +2840,38 @@ namespace Call_of_Duty_FastFile_Editor
             imagesListView.View = View.Details;
             imagesListView.FullRowSelect = true;
             imagesListView.GridLines = true;
+
+            imagesInstructionLabel.Visible = !IsWaWPs3Open;
+            if (_imageFilter != null)
+                _imageFilter.Visible = IsWaWPs3Open;
+            if (IsWaWPs3Open)
+            {
+                if (_imageFilter == null)
+                {
+                    _imageFilter = new TextBox
+                    {
+                        Dock = DockStyle.Top, AccessibleName = "Filter images",
+                        PlaceholderText = "Filter by image, format, or source asset. Double-click to view mip levels and faces."
+                    };
+                    _imageFilter.TextChanged += (_, _) => PopulateWaWImageRows();
+                    imagesTabPage.Controls.Add(_imageFilter);
+                }
+                imagesListView.Columns.Add("Name", 290);
+                imagesListView.Columns.Add("Format", 92);
+                imagesListView.Columns.Add("Resolution", 95);
+                imagesListView.Columns.Add("Mips", 50);
+                imagesListView.Columns.Add("Faces", 50);
+                imagesListView.Columns.Add("Payload", 85);
+                imagesListView.Columns.Add("Storage", 80);
+                imagesListView.Columns.Add("Header", 90);
+                imagesListView.Columns.Add("Pixels", 90);
+                imagesListView.Columns.Add("Source asset", 300);
+                if (_imageFilter.TextLength == 0)
+                    PopulateWaWImageRows();
+                else
+                    _imageFilter.Clear();
+                return;
+            }
 
             // Add the required columns.
             imagesListView.Columns.Add("Name", 280);
@@ -2877,6 +2911,35 @@ namespace Call_of_Duty_FastFile_Editor
             imagesListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
         }
 
+        private void PopulateWaWImageRows()
+        {
+            string query = _imageFilter!.Text.Trim();
+            imagesListView.BeginUpdate();
+            try
+            {
+                imagesListView.Items.Clear();
+                foreach (var image in _images)
+                {
+                    var data = image.WaWImage;
+                    string format = data?.FormatName ?? "—";
+                    if (!image.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !format.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !image.AdditionalData.Contains(query, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    imagesListView.Items.Add(new ListViewItem([image.Name, format, image.Resolution,
+                        data?.Mips.Count.ToString() ?? "—", data?.FaceCount.ToString() ?? "—",
+                        data == null ? "—" : image.FormattedSize,
+                        data == null ? "Header only" : image.IsStreaming ? "Streamed" : "Inline",
+                        $"0x{image.StartOffset:X}", image.DataOffset < 0 ? "—" : $"0x{image.DataOffset:X}",
+                        image.AdditionalData]) { Tag = image });
+                }
+            }
+            finally
+            {
+                imagesListView.EndUpdate();
+            }
+        }
+
         /// <summary>
         /// Shows a preview of the selected image when double-clicked.
         /// </summary>
@@ -2888,7 +2951,14 @@ namespace Call_of_Duty_FastFile_Editor
             var selectedItem = imagesListView.SelectedItems[0];
             if (selectedItem.Tag is ImageAsset image)
             {
-                using var previewForm = new ImagePreviewForm(image);
+                if (IsWaWPs3Open && image.WaWImage == null)
+                {
+                    MessageBox.Show(this, "This image has no decoded pixel payload in the current zone.", image.Name);
+                    return;
+                }
+                using var previewForm = image.WaWImage is { } data
+                    ? WaWImagePreview.CreateViewer(data, _openedFastFile.OpenedFastFileZone.Data)
+                    : new ImagePreviewForm(image);
                 previewForm.ShowDialog(this);
             }
         }
@@ -5225,7 +5295,7 @@ namespace Call_of_Duty_FastFile_Editor
                 else if (byOffset.TryGetValue(asset.PoolOffset, out var range) && range.TypeId == asset.TypeId)
                 {
                     lvi.Tag = range;
-                    if (range.CollisionMap.HasValue || range.Model != null || range.Effect != null ||
+                    if (range.CollisionMap.HasValue || range.Model != null || range.Effect != null || range.Image != null ||
                         range.ImpactEffects != null || range.Font != null || range.Sound != null || range.SoundDriverGlobals != null ||
                         range.Destructible != null || range.TopLevelPhysics != null ||
                         range.Material is { Details: not null } || range.Animation != null)
@@ -5252,6 +5322,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return false;
 
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone, OpenWaWMaterialInspector) :
+                range.Image is { } image ? WaWImagePreview.CreateViewer(image, zone) :
                 range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
                 range.Effect != null ? new WaWEffectViewerForm(range, _processResult!.WaWAssetRanges,

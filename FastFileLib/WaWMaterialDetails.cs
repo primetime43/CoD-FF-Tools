@@ -8,6 +8,8 @@ public readonly record struct WaWMaterialTexture(uint NameHash, byte NameStart, 
     byte Semantic, byte MatureContent, uint ResourcePointer, string? ImageName, WaWModelImage? Image)
 {
     public bool IsWater => Semantic == 11;
+    internal uint ImageNamePointer { get; init; }
+    public WaWSamplerState Sampling => new(Sampler);
 
     public string Role => Semantic switch
     {
@@ -31,7 +33,6 @@ public readonly record struct WaWMaterialConstant(uint NameHash, string Name, Ve
 {
     public int ValueOffset { get; init; } = -1;
 }
-public readonly record struct WaWMaterialStateWords(uint Word0, uint Word1);
 public readonly record struct WaWMaterialState(uint Pointer, WaWMaterialStateWords? Words);
 
 /// <summary>Verified PS3 material tables from a standalone or embedded material body.</summary>
@@ -39,7 +40,7 @@ public sealed class WaWMaterialDetails
 {
     internal WaWMaterialDetails(int offset, int endOffset, uint namePointer, string? name, uint techniqueSetPointer, WaWTechSet? techniqueSet,
         WaWMaterialTable<WaWMaterialTexture> textures, WaWMaterialTable<WaWMaterialConstant> constants,
-        WaWMaterialTable<WaWMaterialState> states)
+        WaWMaterialTable<WaWMaterialState> states, WaWMaterialSettings settings)
     {
         Offset = offset;
         EndOffset = endOffset;
@@ -50,9 +51,11 @@ public sealed class WaWMaterialDetails
         Textures = textures;
         Constants = constants;
         States = states;
+        Settings = settings;
     }
 
     public int Offset { get; }
+    public WaWMaterialSettings Settings { get; }
     public int EndOffset { get; }
     internal uint NamePointer { get; }
     public string? Name { get; internal set; }

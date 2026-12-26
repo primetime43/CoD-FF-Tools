@@ -3,69 +3,116 @@ using System.Numerics;
 
 namespace FastFileLib;
 
-/// <summary>A verified PS3 WaW material image descriptor.</summary>
+/// <summary>Stored dimensions and byte range relative to the start of one face.</summary>
+public readonly record struct WaWImageMip(int Width, int Height, int Depth, long Offset, long Size);
+
+/// <summary>A verified PS3 WaW image descriptor.</summary>
 public sealed class WaWModelImage
 {
-    internal WaWModelImage(string? name, int width, int height, int depth, int format, int baseMipSize,
-        uint pitch, bool cubemap, bool streamed)
+    internal WaWModelImage(string? name, uint namePointer, int headerOffset, int endOffset, int format,
+        uint pitch, bool cubemap, bool streamed, IReadOnlyList<WaWImageMip> mips, int faceStride)
     {
         Name = name;
-        Width = width;
-        Height = height;
-        Depth = depth;
+        NamePointer = namePointer;
+        HeaderOffset = headerOffset;
+        EndOffset = endOffset;
         Format = format;
-        BaseMipSize = baseMipSize;
         Pitch = pitch;
         IsCubemap = cubemap;
         IsStreamed = streamed;
+        Mips = mips;
+        FaceStride = faceStride;
     }
 
-    public string? Name { get; }
-    public int Width { get; }
-    public int Height { get; }
-    public int Depth { get; }
+    public string? Name { get; internal set; }
+    internal uint NamePointer { get; }
+    public int HeaderOffset { get; }
+    public int EndOffset { get; }
+    public int Width => Mips[0].Width;
+    public int Height => Mips[0].Height;
+    public int Depth => Mips[0].Depth;
     public int Format { get; }
-    public int BaseMipSize { get; }
+    public string FormatName => Format switch
+    {
+        0x81 => "B8", 0x8B => "G8B8", 0x85 => "A8R8G8B8", 0x9E => "D8R8G8B8",
+        0x86 => "DXT1", 0x87 => "DXT3", 0x88 => "DXT5", _ => $"0x{Format:X2}"
+    };
+    public IReadOnlyList<WaWImageMip> Mips { get; }
+    public int BaseMipSize => (int)Mips[0].Size;
+    public int FaceCount => IsCubemap ? 6 : 1;
+    public int FaceStride { get; }
+    public int PayloadSize => FaceStride * FaceCount;
     public uint Pitch { get; }
     public bool IsCubemap { get; }
     public bool IsStreamed { get; }
     public int FileOffset { get; internal set; } = -1;
 
-    public WaWModelTexture? DecodeBaseMip(ReadOnlySpan<byte> zone)
+    public int GetMipOffset(int level, int face = 0) =>
+        FileOffset < 0 || (uint)level >= Mips.Count || (uint)face >= FaceCount
+            ? -1 : FileOffset + face * FaceStride + (int)Mips[level].Offset;
+
+    /// <summary>Decode exactly one stored level on one face, both zero-based.</summary>
+    public WaWModelTexture? DecodeMip(ReadOnlySpan<byte> zone, int level, int face = 0)
     {
-        var pixels = DecodeBaseMipPixels(zone);
-        return pixels == null ? null : new WaWModelTexture(Width, Height, pixels);
+        if (DecodePixels(zone, level, face) is not { } pixels)
+            return null;
+        var mip = Mips[level];
+        return new WaWModelTexture([new(mip.Width, mip.Height, pixels)]);
     }
 
-    internal int[]? DecodeBaseMipPixels(ReadOnlySpan<byte> zone)
+    public WaWModelTexture? DecodeBaseMip(ReadOnlySpan<byte> zone)
     {
-        bool compressed = Format is 0x86 or 0x87 or 0x88;
-        if (IsCubemap || Depth != 1 || Width <= 0 || Height <= 0 || Width > 4096 || Height > 4096 ||
-            BaseMipSize <= 0 || !WaWModel.Contains(zone, FileOffset, BaseMipSize, 1))
+        if (DecodeBaseMipPixels(zone) is not { } pixels)
+            return null;
+        if (Mips.Count == 1)
+            return new WaWModelTexture(Width, Height, pixels);
+
+        var chain = new WaWModelTexture.Mip[Mips.Count];
+        chain[0] = new(Width, Height, pixels);
+        for (int i = 1; i < chain.Length; i++)
+        {
+            if (DecodePixels(zone, i, 0) is not { } reduced)
+                return null;
+            chain[i] = new(Mips[i].Width, Mips[i].Height, reduced);
+        }
+        return new WaWModelTexture(chain);
+    }
+
+    internal int[]? DecodeBaseMipPixels(ReadOnlySpan<byte> zone) => IsCubemap ? null : DecodePixels(zone, 0, 0);
+
+    private int[]? DecodePixels(ReadOnlySpan<byte> zone, int level, int face)
+    {
+        int offset = GetMipOffset(level, face);
+        if (offset < 0 || Depth != 1 || !WaWModel.Contains(zone, offset, (int)Mips[level].Size, 1))
+            return null;
+        var mip = Mips[level];
+        int width = mip.Width, height = mip.Height;
+        if (width > 4096 || height > 4096)
             return null;
 
+        bool compressed = Format is 0x86 or 0x87 or 0x88;
         int bytesPerPixel = Format switch { 0x81 => 1, 0x8B => 2, 0x85 or 0x9E => 4, _ => 0 };
         if (!compressed && (bytesPerPixel == 0 || (Pitch == 0 &&
-            (!BitOperations.IsPow2(Width) || !BitOperations.IsPow2(Height))) || (Pitch != 0 && Pitch != Width * bytesPerPixel)))
+            (!BitOperations.IsPow2(width) || !BitOperations.IsPow2(height))) || (Pitch != 0 && Pitch != Width * bytesPerPixel)))
             return null;
 
-        var pixels = new int[Width * Height];
-        var source = zone.Slice(FileOffset, BaseMipSize);
+        var pixels = new int[width * height];
+        var source = zone.Slice(offset, (int)mip.Size);
         if (compressed)
-            DecodeBlocks(source, pixels);
+            DecodeBlocks(source, pixels, width, height);
         else
-            DecodeTexels(source, pixels, bytesPerPixel);
+            DecodeTexels(source, pixels, width, height, bytesPerPixel);
         return pixels;
     }
 
-    private void DecodeTexels(ReadOnlySpan<byte> source, int[] pixels, int bytesPerPixel)
+    private void DecodeTexels(ReadOnlySpan<byte> source, int[] pixels, int width, int height, int bytesPerPixel)
     {
-        for (int y = 0; y < Height; y++)
+        for (int y = 0; y < height; y++)
         {
-            for (int x = 0; x < Width; x++)
+            for (int x = 0; x < width; x++)
             {
-                int index = y * Width + x;
-                int offset = (Pitch == 0 ? SwizzledIndex(x, y) : index) * bytesPerPixel;
+                int index = y * width + x;
+                int offset = (Pitch == 0 ? SwizzledIndex(x, y, width, height) : index) * bytesPerPixel;
                 pixels[index] = Format switch
                 {
                     0x81 => Argb(255, source[offset], source[offset], source[offset]),
@@ -77,28 +124,28 @@ public sealed class WaWModelImage
         }
     }
 
-    private int SwizzledIndex(int x, int y)
+    private static int SwizzledIndex(int x, int y, int width, int height)
     {
         int index = 0, targetBit = 0;
-        for (int bit = 1; bit < Width || bit < Height; bit <<= 1)
+        for (int bit = 1; bit < width || bit < height; bit <<= 1)
         {
-            if (bit < Width)
+            if (bit < width)
                 index |= ((x & bit) != 0 ? 1 : 0) << targetBit++;
-            if (bit < Height)
+            if (bit < height)
                 index |= ((y & bit) != 0 ? 1 : 0) << targetBit++;
         }
         return index;
     }
 
-    private void DecodeBlocks(ReadOnlySpan<byte> source, int[] pixels)
+    private void DecodeBlocks(ReadOnlySpan<byte> source, int[] pixels, int width, int height)
     {
         int blockSize = Format == 0x86 ? 8 : 16;
         int offset = 0;
         Span<int> colors = stackalloc int[4];
         Span<int> alphas = stackalloc int[8];
-        for (int y = 0; y < Height; y += 4)
+        for (int y = 0; y < height; y += 4)
         {
-            for (int x = 0; x < Width; x += 4, offset += blockSize)
+            for (int x = 0; x < width; x += 4, offset += blockSize)
             {
                 var block = source.Slice(offset, blockSize);
                 var rgb = block[^8..];
@@ -126,9 +173,9 @@ public sealed class WaWModelImage
                     alphaBits >>= 16;
                 }
 
-                for (int py = 0; py < Math.Min(4, Height - y); py++)
+                for (int py = 0; py < Math.Min(4, height - y); py++)
                 {
-                    for (int px = 0; px < Math.Min(4, Width - x); px++)
+                    for (int px = 0; px < Math.Min(4, width - x); px++)
                     {
                         int texel = 4 * py + px;
                         int color = colors[(int)(selectors >> (2 * texel) & 3)];
@@ -136,7 +183,7 @@ public sealed class WaWModelImage
                             color = (color & 0xFFFFFF) | ((int)(alphaBits >> (4 * texel) & 15) * 17 << 24);
                         else if (Format == 0x88)
                             color = (color & 0xFFFFFF) | (alphas[(int)(alphaBits >> (3 * texel) & 7)] << 24);
-                        pixels[(y + py) * Width + x + px] = color;
+                        pixels[(y + py) * width + x + px] = color;
                     }
                 }
             }
@@ -163,6 +210,12 @@ public sealed class WaWModelTexture
     public int Width => _mips[0].Width;
     public int Height => _mips[0].Height;
     public ReadOnlyMemory<int> Pixels => _mips[0].Pixels;
+
+    internal WaWModelTexture(Mip[] mips)
+    {
+        _mips = mips;
+        _size = new Vector2(Width, Height);
+    }
 
     internal WaWModelTexture(int width, int height, int[] pixels)
     {

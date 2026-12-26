@@ -59,7 +59,7 @@ internal static class WaWMaterialExportDialog
     {
         using var dialog = new SaveFileDialog
         {
-            Title = "Export full-resolution texture", Filter = "PNG image (*.png)|*.png", DefaultExt = "png",
+            Title = "Export selected texture level with alpha", Filter = "PNG image (*.png)|*.png", DefaultExt = "png",
             FileName = fileName
         };
         if (dialog.ShowDialog(owner) != DialogResult.OK) return;

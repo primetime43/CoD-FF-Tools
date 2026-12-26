@@ -23,6 +23,16 @@ The catalog's 40,451 Partial records split into Fields, Range only and Reference
 4. **Zero-bone animations.** [DecodePose](../FastFileLib/WaWXAnimDecoder.cs) returned poses for 3,511 of 3,521 clips. The ten exceptions are `player_mantle_up_*` and `player_mantle_over_*` in `code_post_gfx.ff`. Each declares zero bones. Check motion and event streams independently for these clips. Bone and event counts agreed with the headers for all clips.
 5. **All eight impact table names resolved.** Both `nazi_zombie_factory.ff` samples hold an inline empty string. The four `mp_drum.ff` and `nazi_zombie_sumpf.ff` samples plus `code_post_gfx_mp.ff` point to shared empty strings. Only `code_post_gfx.ff` stores the name `default`. The viewer preserves the empty names and identifies their storage.
 
+## Image follow-up
+
+A separate run over 44 distinct PS3 FastFiles decoded 89,273 of 89,273 ordinary mip levels and 22,134 of 22,134 cubemap face levels. This includes embedded textures. Each check requests the stored pixels for one level and face. [Synthetic tests](../FastFileCLI.Tests/WaWImageTests.cs) separately verify pixel values, small DXT blocks, per-face padding, swizzling, and incomplete streams. The counts below retain the original 47-file sample. The image checks do not establish in-game rendering equivalence or support for editing image data.
+
+## Materials and TechSets follow-up
+
+The 44-file PS3 run checked standalone and embedded assets. All 11,524 material state tables, 62,478 state entries and 256,938 assigned technique indices passed their checks. All 19,426 passes resolved a vertex layout and matched their argument counts. All 3,046 vector literals resolved.
+
+The reader decoded 14,898 vertex and 17,398 pixel Cg program bindings with local payloads. It matched 63,992 vertex arguments and 231,160 pixel arguments to named parameters. Shared shaders count once per use. The [render tests](../FastFileCLI.Tests/WaWRenderTests.cs) cover stage-specific destinations and malformed offsets. These checks establish structural coverage for the sample. They do not verify in-game shader execution. The run still reported a separate block 4 size discrepancy in a custom patch.
+
 ## Coverage by top-level type
 
 The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefinitions/CoD5Definition.cs). The final column describes the evidence checked or the data available. A populated collection can be empty. A successful count check does not verify every field, nested pointer, rendered pixel or audio sample.

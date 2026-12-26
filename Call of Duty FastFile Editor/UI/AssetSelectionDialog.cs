@@ -54,13 +54,13 @@ public partial class AssetSelectionDialog : Form
                 continue;
 
             bool hasViewer = definition.IsSupportedAssetTypeName(type) ||
-                wawPs3 && type is ("fx" or "impactfx" or "sound" or "snddriverglobals" or "xmodel" or "menu" or "map_ents" or "physpreset" or "physconstraints" or "font");
+                wawPs3 && type is ("fx" or "impactfx" or "sound" or "snddriverglobals" or "xmodel" or "menu" or "map_ents" or "physpreset" or "physconstraints" or "font" or "image");
             choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], group.Count(),
                 hasViewer ? "Viewer" : "Asset list"));
         }
         if (wawPs3)
         {
-            foreach (string type in new[] { "physpreset", "physconstraints", "material" })
+            foreach (string type in new[] { "physpreset", "physconstraints", "material", "image" })
                 if (!groups.Any(group => string.Equals(group.Key, type, StringComparison.OrdinalIgnoreCase)))
                     choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], null, "Viewer"));
         }
@@ -72,7 +72,7 @@ public partial class AssetSelectionDialog : Form
         {
             var item = new ListViewItem(choice.Label) { Tag = choice, ToolTipText = string.Join(", ", choice.Types) };
             item.SubItems.Add(choice.Count?.ToString("N0") ?? "—");
-            if (wawPs3 && choice.Types[0] is ("physpreset" or "physconstraints" or "material"))
+            if (wawPs3 && choice.Types[0] is ("physpreset" or "physconstraints" or "material" or "image"))
                 item.ToolTipText = "Includes inline definitions found while parsing asset bodies.";
             item.SubItems.Add(choice.View);
             assetListView.Items.Add(item);

@@ -232,7 +232,7 @@ internal sealed class WaWWeaponBrowser : UserControl
         {
             if (details.TechniqueSet is not { } set) return;
             var asset = CoD5GameDefinition.CreateTechSetAsset(source.Zone, set, null);
-            using var tech = new TechSetViewerForm(asset, null);
+            using var tech = new TechSetViewerForm(asset, null, source.Zone, details);
             tech.ShowDialog(window);
         });
         viewer.ShowDialog(owner);

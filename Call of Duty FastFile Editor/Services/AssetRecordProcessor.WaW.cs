@@ -24,9 +24,7 @@ public static partial class AssetRecordProcessor
             WaWVerifiedEndBlockOffset = references.VerifiedEndBlockOffset
         };
 
-        var techniques = WaWTechniqueReferences.Create(references.TechSets.Values.Concat(references.AssetRanges
-            .SelectMany(range => range.MaterialDetails ?? []).Select(material => material.TechniqueSet)
-            .OfType<WaWTechSet>()).DistinctBy(set => set.StartOffset), references);
+        var techniques = WaWTechniqueReferences.Create(WaWTechniqueReferences.EnumerateSets(references), references);
         result.WaWTechniques = techniques;
         for (int i = 0; i < references.AssetRanges.Count && i < records.Count; i++)
         {
@@ -48,8 +46,11 @@ public static partial class AssetRecordProcessor
                 result.TechSets.Add(CoD5GameDefinition.CreateTechSetAsset(zone, set, techniques));
             if (range.WeaponPreview != null)
                 result.Weapons.Add(ReadWaWWeapon(zone, range));
-            if (range.TypeId == (uint)CoD5AssetTypePS3.image)
-                result.Images.Add(ReadWaWImage(zone, range));
+            if (range.Images is { } images)
+                foreach (var image in images)
+                    result.Images.Add(ReadWaWImage(zone, range, image));
+            else if (range.TypeId == (uint)CoD5AssetTypePS3.image)
+                result.Images.Add(ReadWaWImage(zone, range, null));
             if (range.MaterialDetails is { } materials)
                 foreach (var material in materials)
                     result.Materials.Add(new MaterialAsset
@@ -112,32 +113,28 @@ public static partial class AssetRecordProcessor
         return weapon;
     }
 
-    private static ImageAsset ReadWaWImage(byte[] zone, WaWAssetRange range)
+    private static ImageAsset ReadWaWImage(byte[] zone, WaWAssetRange range, WaWModelImage? data)
     {
-        int start = range.StartOffset;
+        int start = data?.HeaderOffset ?? range.StartOffset;
         ushort Field16(int offset) => BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(start + offset));
         int Field32(int offset) => BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(start + offset));
 
-        var image = new ImageAsset
+        return new ImageAsset
         {
-            Name = range.Name ?? string.Empty,
+            WaWImage = data,
+            Name = data?.Name ?? (start == range.StartOffset ? range.Name : null) ?? $"Image at 0x{start:X}",
             MapType = Field32(0),
-            Width = Field16(0x24),
-            Height = Field16(0x26),
-            Depth = Field16(0x28),
-            DataSize = Field32(0x20),
+            Width = (ushort)(data?.Width ?? Field16(0x24)),
+            Height = (ushort)(data?.Height ?? Field16(0x26)),
+            Depth = (ushort)(data?.Depth ?? Field16(0x28)),
+            DataSize = data?.PayloadSize ?? Field32(0x20),
+            DataOffset = data?.FileOffset ?? -1,
             Category = zone[start + 0x2A],
             IsStreaming = zone[start + 0x2B] != 0,
             TextureFormat = (byte)(zone[start + 4] & 0x9F),
             StartOffset = start,
-            EndOffset = range.EndOffset,
-            AdditionalData = "Structure-based (COD5)"
+            EndOffset = data?.EndOffset ?? range.EndOffset,
+            AdditionalData = start == range.StartOffset ? "Asset Pool" : range.Name ?? $"0x{range.StartOffset:X}"
         };
-        if (range.Image is { IsStreamed: false, FileOffset: >= 0 } data)
-        {
-            image.DataOffset = data.FileOffset;
-            image.RawData = zone.AsSpan(data.FileOffset, data.BaseMipSize).ToArray();
-        }
-        return image;
     }
 }

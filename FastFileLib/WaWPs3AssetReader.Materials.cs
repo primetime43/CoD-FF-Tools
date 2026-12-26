@@ -59,8 +59,13 @@ internal ref partial struct WaWPs3AssetReader
         if (_models != null)
         {
             string? name = namePointer == Inline ? ReadModelString(nameIndex) : null;
+            var settings = new WaWMaterialSettings(_zone[header + 4], _zone[header + 5], _zone[header + 6],
+                _zone[header + 7], ((ulong)Word(header + 8) << 32) | Word(header + 0x0C),
+                Word(header + 0x10), Word(header + 0x14), (WaWMaterialFlags)_zone[header + 0x4E],
+                (WaWCameraRegion)_zone[header + 0x4F],
+                System.Array.AsReadOnly(_zone.Slice(header + 0x18, WaWTechSetReader.TechniqueCount).ToArray()));
             var details = new WaWMaterialDetails(header, _file, namePointer, name, techniqueSetPointer, techniqueSet,
-                textures, constants, states);
+                textures, constants, states, settings);
             (_materialDetails ??= []).Add(details);
             binding = new WaWModelMaterial(namePointer, name, colorImage)
                 { NamePointer = namePointer, PreviewImage = previewImage, Details = details };
@@ -98,7 +103,7 @@ internal ref partial struct WaWPs3AssetReader
             byte semantic = _zone[offset + 7];
             uint resource = Word(offset + 0x0C);
             WaWModelImage? image = null;
-            string? fallbackName = null;
+            (uint Pointer, string? Text) name = default;
             if (semantic == 11)
             {
                 if (resource >= Insert)
@@ -106,15 +111,14 @@ internal ref partial struct WaWPs3AssetReader
             }
             else
             {
-                int nameIndex = _strings.Count;
-                int imageStart = _file;
-                if (!ImagePointer(offset + 0x0C, out image))
+                if (!ImagePointer(offset + 0x0C, out image, out name))
                     return false;
-                if (_models != null && resource >= Insert && Word(imageStart + 0x30) == Inline)
-                    fallbackName = ReadModelString(nameIndex);
+                uint slot = WaWModelReadContext.Block4Pointer(blockStart + offset - start + 0x0C);
+                if (_models != null && name.Pointer != 0)
+                    _models.ImageNames[slot] = name;
                 if (image != null && _models != null)
                 {
-                    _models.Images[WaWModelReadContext.Block4Pointer(blockStart + offset - start + 0x0C)] = image;
+                    _models.Images[slot] = image;
                     if (semantic == 2)
                         colorImage ??= image;
                     if (count == 1)
@@ -124,7 +128,7 @@ internal ref partial struct WaWPs3AssetReader
             if (entries != null)
                 entries[(offset - start) / size] = new WaWMaterialTexture(Word(offset), _zone[offset + 4],
                     _zone[offset + 5], _zone[offset + 6], semantic, _zone[offset + 8], resource,
-                    image?.Name ?? fallbackName, image);
+                    image?.Name ?? name.Text, image) { ImageNamePointer = name.Pointer };
         }
         if (entries != null)
         {
@@ -190,7 +194,15 @@ internal ref partial struct WaWPs3AssetReader
                     _models.MaterialStateAliases[WaWModelReadContext.Block4Pointer(aliasOffset)] = words.Value;
             }
             if (entries != null)
+            {
+                // The pointer field itself is persistent. Later materials can reference
+                // it even when the first state used -1 and had no separate insertion slot.
+                if (words == null && _models!.MaterialStateAliases.TryGetValue(state, out var shared))
+                    words = shared;
+                if (words.HasValue)
+                    _models!.MaterialStateAliases[WaWModelReadContext.Block4Pointer(blockStart + field - start)] = words.Value;
                 entries[(field - start) / sizeof(uint)] = new WaWMaterialState(state, words);
+            }
         }
         if (entries != null)
         {
@@ -208,7 +220,8 @@ internal ref partial struct WaWPs3AssetReader
             return true;
         int aliasOffset = (_block + 3) & ~3;
         if (!ReserveAlias(pointer) ||
-            !WaWTechSetReader.TryReadPs3(_zone, _file, _block, out set, Streams) || !Allocate(set.EndBlockOffset - _block))
+            !WaWTechSetReader.TryReadPs3(_zone, _file, _block, out set, Streams, _models?.PassData) ||
+            !Allocate(set.EndBlockOffset - _block))
             return false;
         _file = set.EndOffset;
         if (set.Name is { } name)

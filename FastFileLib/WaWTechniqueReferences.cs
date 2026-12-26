@@ -9,16 +9,22 @@ public sealed class WaWTechniqueReferences
     private readonly Dictionary<(WaWShaderStage, uint), WaWShaderProgram> _shaders = new();
     private readonly Dictionary<(WaWShaderStage, uint), uint> _shaderSlots = new();
     private readonly Dictionary<(WaWShaderStage, uint), (int Offset, uint Size)> _programs = new();
-    private readonly Dictionary<uint, string> _shaderNames = new();
+    private readonly Dictionary<uint, string> _names = new();
+
+    public static IEnumerable<WaWTechSet> EnumerateSets(WaWStringReferences zone) =>
+        zone.TechSets.Values.Concat(zone.AssetRanges.SelectMany(range => range.MaterialDetails ?? [])
+            .Select(material => material.TechniqueSet).OfType<WaWTechSet>()).DistinctBy(set => set.StartOffset);
 
     public static WaWTechniqueReferences Create(IEnumerable<WaWTechSet> sets, WaWStringReferences? strings = null)
     {
         var result = new WaWTechniqueReferences();
         foreach (var set in sets)
         {
+            AddName(set.NamePointer);
             foreach (var slot in set.Techniques)
                 if (slot.Pointer == uint.MaxValue)
                 {
+                    AddName(slot.NamePointer);
                     result._techniques.TryAdd(0x80000000 + (uint)slot.BlockOffset + 1, slot);
                     foreach (var pass in slot.Passes)
                     {
@@ -26,14 +32,18 @@ public sealed class WaWTechniqueReferences
                         result.AddShader(WaWShaderStage.Pixel, pass.BlockOffset + 8, pass.PixelShaderPointer, pass.PixelProgram);
                     }
                 }
-            if (strings != null)
-                foreach (var name in set.PackedShaderNames)
-                    if (!result._shaderNames.ContainsKey(name.Pointer) &&
-                        strings.TryResolve(name.Pointer, out _, out var bytes))
-                        result._shaderNames.Add(name.Pointer, Encoding.Latin1.GetString(bytes.Span));
+            foreach (var name in set.PackedShaderNames)
+                AddName(name.Pointer);
         }
 
         return result;
+
+        void AddName(uint pointer)
+        {
+            if (strings != null && pointer is > 0 and < uint.MaxValue - 1 &&
+                !result._names.ContainsKey(pointer) && strings.TryResolve(pointer, out _, out var bytes))
+                result._names.Add(pointer, Encoding.Latin1.GetString(bytes.Span));
+        }
     }
 
     public bool TryResolve(uint pointer, out WaWTechnique technique) => _techniques.TryGetValue(pointer, out technique);
@@ -57,7 +67,8 @@ public sealed class WaWTechniqueReferences
         return shader;
     }
 
-    public string? ResolveShaderName(uint pointer) => _shaderNames.GetValueOrDefault(pointer);
+    public string? ResolveName(uint pointer) => _names.GetValueOrDefault(pointer);
+    public string? ResolveShaderName(uint pointer) => ResolveName(pointer);
 
     private void AddShader(WaWShaderStage stage, int pointerField, uint pointer, WaWShaderProgram? program)
     {

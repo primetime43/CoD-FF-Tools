@@ -350,6 +350,14 @@ TechSets use the layout below. Most fixed headers load in temporary block 0. Str
 
 Non-streaming images consume packed payload bytes in block 5 or 6. Streamed images allocate in blocks 2 and 3 with 128-byte alignment and store their pixels after the last asset body. The reader resolves those offsets when the asset ranges, both stream sizes, and the declared zone end agree. Mip sizing uses the embedded format, channel remap, dimensions, and mip count, with each cubemap face rounded to 128 bytes. Supported formats include B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT23, and DXT45.
 
+### WaW PS3 image levels and faces
+
+The [image reader](../FastFileLib/WaWPs3AssetReader.Models.cs) uses the RSX texture descriptor in the `0x34`-byte image header. The format at `+0x04` (masked with `0x9F`) and channel remap at `+0x08` determine the byte layout. The level count is at `+0x05`, the cubemap flag at `+0x07`, and the big-endian width, height and depth at `+0x0C`, `+0x0E` and `+0x10`. The name pointer is at `+0x30`. See the WaW Online Research reports `ghidra/reports/mp/image-asset-layout.md` and `ghidra/reports/sp/image-asset-layout.md` for the sizing routine.
+
+Each face contains the declared mip levels in order, starting with level 0. Halve each dimension with integer division, clamping to one. B8, G8B8 and the two 32-bit formats consume 1, 2 and 4 bytes per texel respectively. DXT uses whole 4 × 4 blocks, including at 2 × 2 and 1 × 1. DXT1 uses 8 bytes per block and DXT3/5 use 16. Only the complete face is padded. For example, a 16 × 16 DXT1 cube with five levels uses offsets 0, 128, 160, 168 and 176 within each 256-byte face.
+
+[WaWModelImage.DecodeMip](../FastFileLib/WaWModelImage.cs) reads `FileOffset + face * FaceStride + Mips[level].Offset`. Faces 0–5 follow file order. Swizzled texel addressing uses each level's dimensions. The Images tab includes embedded definitions under their owning asset and keeps the original pool indices unchanged. The Materials viewer uses the same decoder. **Ignore alpha** affects only the preview. The selected PNG retains its original alpha. Volume textures, unsupported pitch or remap combinations, and unresolved streams have no pixel preview.
+
 Menu item type 6 loads a `0x180`-byte list box. Its inline action string at `+0x134` precedes three optional materials at `+0x174`, `+0x178`, and `+0x17C`. The item expressions follow this payload.
 
 For PS3 multiplayer menus, `ui_mp.ff` supplies base definitions and `code_post_gfx_mp.ff` supplies localized text and button textures. Item backgrounds use the material pointer at window offset `+0xA4`, including packed references to earlier item fields in block 4. The preview uses the material's color texture or its sole image. See [Menus tab](Menu_Parsing.md#menus-tab) for dependency loading and visibility.
@@ -656,7 +664,18 @@ Open **Sound Driver Globals** or double-click the asset in **Asset Pool**. The v
 | Constants | Block 4, 16 bytes | `0x20` bytes per constant. Big-endian name hash, 12-byte name, and four big-endian floats. |
 | Render states | Block 4, 4 bytes | One pointer word per state entry. Each inline state points to two serialized 32-bit load words. |
 
-The reader associates shared tables and resources with their verified block addresses. The **Materials** tab lists both standalone materials and definitions embedded inside other assets. Its inspector displays texture roles, decoded images, shader constants, and raw render-state words. **Open TechSet** follows a verified TechSet body, and **Open Material** in the XModel **Surfaces** tab follows a verified material binding. An unresolved pointer remains visible in the relevant inspector.
+The material header links each technique slot to its render state. The PS3 multiplayer registration routine at `0x005CF2A0` uses 51 slots. The runtime halfword arrays at `+0x50` and through the pointer at `+0xB8` are separate from the serialized byte indices.
+
+| Header offset | Meaning |
+| --- | --- |
+| `+0x04..07` | Game flags, sort key, atlas rows and columns, one byte each |
+| `+0x08..17` | 64-bit draw surface, 32-bit surface type mask and a raw 32-bit metadata word |
+| `+0x18..4A` | One state table index per TechSet slot. `0xFF` means no binding. |
+| `+0x4E..4F` | State flags and camera region |
+
+A packed state pointer can refer to an earlier block 4 pointer field or insertion slot. The reader records each resolved field in load order so subsequent materials can reuse it. The [state decoder](../FastFileLib/WaWRenderState.cs) reads blending, alpha test, culling, color writes and wireframe from the first big-endian word. The second controls depth, polygon offset and front/back stencil. The texture sampler byte gives the filter in bits 0–2, mip filter in bits 3–4 and U/V/W clamp flags in bits 5–7. Mask and argument definitions follow the [OpenAssetTools T4 definitions](https://github.com/Laupetin/OpenAssetTools/blob/main/src/Common/Game/T4/T4_Assets.h).
+
+The **Materials** tab lists standalone and embedded definitions. Its inspector shows texture sampling, images, shader constants, render states and the original words. **Open TechSet** follows a verified TechSet body and carries the selected material's bindings into the pass inspector. **Open Material** in the XModel **Surfaces** tab follows a verified material binding. An unresolved pointer remains visible in the relevant inspector.
 
 **Uses** counts direct material pointer fields in this zone, including the field that owns an inline definition. The asset pool entry itself is excluded. Search by the referring asset's name to find its materials. Double-click a material and open **Assignments** to see each owner, slot and zone offset. A comma-prefixed name describes a reference. It cannot establish the shader layout of a missing definition.
 
@@ -670,7 +689,7 @@ Use **Export selected** for one or more rows, or **Export shown** for the curren
 
 Material exports are ZIP archives created from the open zone, including applied edits that have not yet been saved. The archive contains three kinds of data.
 
-- `materials.json` lists the selected records, direct assignments, TechSet names, texture bindings, shader constants and render states. A named reference has a null definition unless exactly one local material matches.
+- `materials.json` lists the selected records, direct assignments, TechSet names, material settings with slot indices, texture bindings with decoded sampling, shader constants and raw and decoded render states. A named reference has a null definition unless exactly one local material matches.
 - `materials/*.bin` contains the packed bytes from each material's zone offset up to its exclusive end. Pointers can still depend on the original zone. A record is not a standalone loadable asset.
 - `textures/*.png` contains one decoded base mip per available image offset. Bindings that share an image point to the same file. A null PNG path and a reason identify unavailable images, unsupported layouts or water data.
 
@@ -790,13 +809,22 @@ On PS3 the fixed header loads into temporary block 0. The inline name at `+0x00`
 
 A leading comma marks a named asset reference. The retail PS3 multiplayer patch's `,2d` references `2d` and stores 51 null slots. Its total size is `0xD8`, including the `0xD4` fixed header and four name bytes.
 
-Each PS3 pass can contain a `0x22`-byte inline vertex declaration, vertex and pixel shader headers with optional microcode, and an array of eight-byte shader arguments. The array precedes any inline vector literals.
+Each PS3 pass starts with vertex declaration, vertex shader and pixel shader pointers. Bytes `+0x0C..0E` count per-primitive, per-object and stable arguments. The inspector preserves the custom sampler flags at `+0x0F` and the raw word at `+0x10`. A nonzero word at `+0x14` indicates an argument array. The `0x22`-byte vertex declaration holds a route count, an optional-source flag and storage for 16 source/destination byte pairs. Packed declarations and literal vectors reuse previously recorded block 4 addresses.
 
 The vertex shader header is `0x0C` bytes and the pixel shader header is `0x14` bytes. Both start with the name pointer, program pointer, and bytecode size. The pixel header's remaining words are displayed as raw values. The loader reads the shader name before any inline program bytes. An insertion pointer reserves an aligned alias word in block 4. The shader header and inline program bytes themselves advance the packed file cursor in temporary block 0.
 
-Packed shader pointers resolve against verified same-stage pass fields and insertion aliases. A packed program pointer resolves to recorded inline bytecode when its declared size matches. Each argument record stores a big-endian 16-bit type, 16-bit destination, and 32-bit value. For types 1 and 7 an inline value pointer consumes four float32 values after the argument array.
+Packed shader pointers resolve against verified same-stage pass fields and insertion aliases. A packed program pointer resolves to recorded inline bytecode when its declared size matches. Each argument record stores a big-endian 16-bit type, 16-bit destination and 32-bit value.
 
-In **TechSets**, select a rendering pass and click **Inspect Pass…** to see both shader bindings and the argument records. Double-click a shader column to open that shader's page directly. The inspector shows bytecode offsets and sizes for verified payloads, plus unresolved packed pointers where applicable. This covers shaders reached through WaW PS3 TechSets.
+| Type | Value | PS3 destination |
+| --- | --- | --- |
+| 0 / 6 | Material constant name hash | Vertex register / pixel parameter row |
+| 1 / 7 | Pointer to four float32 values. Inline vectors follow the array. | Vertex register / pixel parameter row |
+| 2 / 4 | Material sampler name hash / engine sampler index | Texture unit |
+| 3 / 5 | Engine constant index (16 bits), first row and row count (one byte each) | Vertex register / pixel parameter row |
+
+The stored program size includes the [Cg binary header and parameter metadata](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/RSX/Program/CgBinaryProgram.h). [WaWCgProgram](../FastFileLib/WaWCgProgram.cs) checks revision 6 and the [stage profile](https://github.com/FirebirdTA01/PS3DK/blob/main/docs/tools/rsx-cg-compiler.md) (`0x1B5B` vertex, `0x1B5C` pixel). The 32-byte header contains total size at `+0x08`, parameter count and table offset at `+0x0C/10`, stage settings offset at `+0x14` and microcode size and offset at `+0x18/1C`. Offsets are relative to the program. Each 48-byte parameter record can reference a name, semantic, default vector and microcode patch locations. A pixel constant can have a register index of −1 and still bind by parameter row.
+
+In **TechSets**, select a rendering pass and click **Inspect Pass…** to see the vertex layout, arguments and shader parameters. Double-click a shader column to open that shader's page directly. The inspector shows available program settings and microcode ranges. External or unrecognized programs retain their raw binding information. Inspection does not execute the shaders.
 
 Double-click a PS3 TechSet or choose **View slots…** to inspect all 51 slots and the rendering passes for a selected technique. Shared slots show their packed pointer and resolve through the recorded block 4 offset. A comma reference can show its slots when the target definition is present in the zone. The viewer is read-only.
 

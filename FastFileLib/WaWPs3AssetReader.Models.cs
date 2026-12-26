@@ -349,21 +349,35 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool ImagePointer(int field) => ImagePointer(field, out _);
 
-    private bool ImagePointer(int field, out WaWModelImage? image)
+    private bool ImagePointer(int field, out WaWModelImage? image) => ImagePointer(field, out image, out _);
+
+    private bool ImagePointer(int field, out WaWModelImage? image, out (uint Pointer, string? Text) name)
     {
         using var fixup = AssetPointer(field, CoD5AssetTypePS3.image, out uint pointer);
         image = null;
+        name = default;
         if (pointer < Insert)
         {
             _models?.Images.TryGetValue(pointer, out image);
+            _models?.ImageNames.TryGetValue(pointer, out name);
             return true;
         }
 
+        int header = _file, nameIndex = _strings.Count;
         int aliasOffset = (_block + 3) & ~3;
         if (!ReserveAlias(pointer) || !Image(out image))
             return false;
-        if (pointer == Insert && image != null)
-            _models!.Images[WaWModelReadContext.Block4Pointer(aliasOffset)] = image;
+        if (_models == null)
+            return true;
+        uint namePointer = Word(header + 0x30);
+        name = (namePointer, image?.Name ?? (namePointer == Inline ? ReadModelString(nameIndex) : null));
+        if (pointer == Insert)
+        {
+            uint address = WaWModelReadContext.Block4Pointer(aliasOffset);
+            _models.ImageNames[address] = name;
+            if (image != null)
+                _models.Images[address] = image;
+        }
         return true;
     }
 
@@ -470,17 +484,17 @@ internal ref partial struct WaWPs3AssetReader
             return streamed && UnknownStreamedImage(header);
         bool compressed = format is >= 0x86 and <= 0x88;
 
-        int baseWidth = width, baseHeight = height, baseDepth = depth;
         bool cubemap = _zone[header + 7] != 0;
+        var levels = _models == null ? null : new WaWImageMip[mipCount];
         long faceSize = 0;
-        long baseMipSize = 0;
         for (int mip = 0; mip < mipCount; mip++)
         {
             int columns = compressed ? (width + 3) / 4 : width;
             int rows = compressed ? (height + 3) / 4 : height;
-            faceSize += (long)columns * rows * depth * bytesPerUnit;
-            if (mip == 0)
-                baseMipSize = faceSize;
+            long levelSize = (long)columns * rows * depth * bytesPerUnit;
+            if (levels != null)
+                levels[mip] = new(width, height, depth, faceSize, levelSize);
+            faceSize += levelSize;
             width = Math.Max(1, width / 2);
             height = Math.Max(1, height / 2);
             depth = Math.Max(1, depth / 2);
@@ -488,22 +502,26 @@ internal ref partial struct WaWPs3AssetReader
 
         // Non-streaming blocks 5 and 6 read the packed payload. Alignment
         // applies to the size of a mip chain per face, with no block 4 allocation.
-        long size = ((faceSize + 127) & ~127L) * (cubemap ? 6 : 1);
-        if (streamed && baseMipSize > int.MaxValue)
+        long faceStride = (faceSize + 127) & ~127L;
+        long size = faceStride * (cubemap ? 6 : 1);
+        if (streamed && size > int.MaxValue)
             return UnknownStreamedImage(header);
-        if (_models != null && baseMipSize <= int.MaxValue)
+        int payloadStart = _file;
+        if (!streamed && !TakeBuffer(size, 128, _zone[header + 0x12] == 1 ? 5 : 6))
+            return false;
+        if (_models != null)
         {
-            string? name = Word(header + 0x30) == Inline && _strings.Count > firstString ? ReadModelString(firstString) : null;
-            image = new WaWModelImage(name, baseWidth, baseHeight, baseDepth, format, (int)baseMipSize,
-                Word(header + 0x14), cubemap, streamed);
+            uint namePointer = Word(header + 0x30);
+            string? name = namePointer == Inline && _strings.Count > firstString ? ReadModelString(firstString) : null;
+            image = new WaWModelImage(name, namePointer, header, _file, format, Word(header + 0x14),
+                cubemap, streamed, System.Array.AsReadOnly(levels!), (int)faceStride);
+            _models.ImageRecords.Add(image);
             if (streamed)
                 _models.AddStreamedImage(_zone[header + 0x12] == 1 ? 0 : 1, size, image);
             else
-                image.FileOffset = _file;
+                image.FileOffset = payloadStart;
         }
-        if (streamed)
-            return true;
-        return TakeBuffer(size, 128, _zone[header + 0x12] == 1 ? 5 : 6);
+        return true;
     }
 
     private bool UnknownStreamedImage(int header)

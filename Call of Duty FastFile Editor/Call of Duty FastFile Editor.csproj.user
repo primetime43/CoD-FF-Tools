@@ -43,6 +43,9 @@
     <Compile Update="UI\MainWindowForm.WaWSave.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\MainWindowForm.ZoneHeader.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\MaterialViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -112,6 +115,9 @@
     <Compile Update="UI\WaWMaterialViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\WaWMaterialViewerForm.Editing.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\WaWModelViewerForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -125,6 +131,12 @@
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="UI\WaWSoundViewerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\WaWWeaponBrowser.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Update="UI\WaWWeaponEditorForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Update="UI\WaWXAnimPlayback.cs">
@@ -142,8 +154,14 @@
     <Compile Update="UI\WeaponEditorForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\ZoneByteView.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Update="UI\ZoneHexViewForm.cs">
       <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\ZoneStructurePanel.cs">
+      <SubType>Component</SubType>
     </Compile>
   </ItemGroup>
 </Project>

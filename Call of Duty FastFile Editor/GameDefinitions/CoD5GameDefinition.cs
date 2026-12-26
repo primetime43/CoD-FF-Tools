@@ -144,7 +144,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
                     PackedPointer = pointer is 0 or uint.MaxValue ? null : pointer,
                     Name = source.Name is { } text
                         ? ReadName(text)
-                        : $"Slot {slot}",
+                        : sharedTechniques?.ResolveName(source.NamePointer) ?? $"Slot {slot}",
                     Flags = source.Flags,
                     PassCount = source.PassCount,
                     StartOffset = source.StartOffset,
@@ -153,7 +153,8 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
                 };
             }
 
-            string name = set.Name is { } textName ? ReadName(textName) : string.Empty;
+            string name = set.Name is { } textName ? ReadName(textName) :
+                sharedTechniques?.ResolveName(set.NamePointer) ?? string.Empty;
             return new TechSetAsset
             {
                 Name = name,

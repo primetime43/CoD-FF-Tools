@@ -112,6 +112,51 @@ void Audit(string path, byte[] zone)
     }
 
     var fileProbes = new Dictionary<string, (int Passed, int Total)>();
+    var sets = WaWTechniqueReferences.EnumerateSets(refs).ToArray();
+    var techniques = WaWTechniqueReferences.Create(sets, refs);
+    foreach (var material in refs.AssetRanges.SelectMany(a => a.MaterialDetails ?? []))
+    {
+        if (material.Name?.StartsWith(',') == true) continue;
+        Probe("Material state table", material.States.Entries.Count == material.States.DeclaredCount);
+        foreach (var state in material.States.Entries)
+            Probe("Material state words", state.Words.HasValue);
+        foreach (byte index in material.Settings.StateIndices)
+            if (index != byte.MaxValue)
+                Probe("Material state index", index < material.States.Entries.Count);
+    }
+    foreach (var technique in sets.SelectMany(set => set.Techniques).Where(t => t.Pointer != 0))
+    {
+        if (technique.Pointer != uint.MaxValue)
+        {
+            Probe("Shared technique", techniques.TryResolve(technique.Pointer, out _));
+            continue;
+        }
+        Probe("Technique name", technique.Name != null || techniques.ResolveName(technique.NamePointer) != null);
+        foreach (var pass in technique.Passes)
+        {
+            if (pass.DeclarationPointer != 0)
+                Probe("Vertex layout", pass.Declaration != null);
+            CheckShader(WaWShaderStage.Vertex, pass.VertexShaderPointer, pass.VertexProgram);
+            CheckShader(WaWShaderStage.Pixel, pass.PixelShaderPointer, pass.PixelProgram);
+            void CheckShader(WaWShaderStage stage, uint pointer, WaWShaderProgram? inline)
+            {
+                if (pointer == 0) return;
+                var shader = techniques.ResolveShader(stage, pointer, inline);
+                Probe($"{stage} shader", shader != null);
+                if (shader is not { ProgramSize: > 0 } program) return;
+                var cg = WaWCgProgram.Read(zone, program, stage);
+                Probe($"{stage} Cg program", cg != null);
+                if (cg == null) return;
+                foreach (var arg in pass.Arguments)
+                    if (arg.Stage == stage)
+                        Probe($"{stage} shader parameter", !string.IsNullOrEmpty(cg.ParameterName(arg)));
+            }
+            Probe("Shader argument count", pass.Arguments.Count == pass.PerPrimitiveCount + pass.PerObjectCount + pass.StableCount);
+            foreach (var argument in pass.Arguments)
+                if (argument.Type is 1 or 7 && argument.Value != 0)
+                    Probe("Shader literal", argument.Literal.HasValue);
+        }
+    }
     foreach (var entry in catalog.Entries.Where(e => e.Verified && !e.IsReference))
     {
         var a = refs.AssetRanges[entry.Index];
@@ -179,7 +224,10 @@ void Audit(string path, byte[] zone)
             foreach (var alias in sound.Aliases.Where(x => x.FilePointer != 0))
                 Probe("Sound file name", !string.IsNullOrEmpty(alias.File?.Name));
         }
-        if (a.Image is { } image) Probe("Base mip", image.DecodeBaseMip(zone) != null);
+        foreach (var image in a.Images ?? [])
+            for (int face = 0; face < image.FaceCount; face++)
+                for (int level = 0; level < image.Mips.Count; level++)
+                    Probe(image.IsCubemap ? "Cubemap face mip" : "Image mip", image.DecodeMip(zone, level, face) != null);
         if (a.CollisionMap is { } map) Probe("Collision geometry", map.TryReadGeometry(zone, out _, out _, out _));
         if (a.GraphicsWorld is { } world) Probe("World mesh", world.ReadMesh(zone) != null);
         if (a.Effect is { } fx) Probe("FX element count", fx.Elements.Count == fx.LoopingCount + fx.OneShotCount + fx.EmissionCount);
