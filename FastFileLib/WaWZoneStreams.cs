@@ -6,7 +6,7 @@ namespace FastFileLib;
 public sealed record WaWBlockUsage(int Index, string Purpose, uint DeclaredBytes, long RequiredBytes, bool Complete);
 
 /// <summary>Tracks PS3 allocations during the asset walk without allocating the declared memory.</summary>
-internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issues)
+internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issues, bool collectMaterials = false)
 {
     internal static IReadOnlyList<string> Purposes { get; } =
         ["Temporary", "Runtime", "Delayed images", "Delayed images", "Assets and strings", "Image data", "Buffers and images"];
@@ -38,8 +38,21 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
         _tableEnd = blockOffset + bytes;
     }
 
-    public void CompleteAsset(int fileOffset) =>
-        _slots[_tableStart + (_record - 1) * ZoneAssetPool.RecordSize + 4] = new(_type.ToString(), fileOffset);
+    private readonly List<WaWMaterialLink>? _materials = collectMaterials ? [] : null;
+    public IReadOnlyList<WaWMaterialLink> Materials => _materials is null ? [] : _materials.AsReadOnly();
+
+    public void CompleteAsset(int fileOffset)
+    {
+        int slot = _tableStart + (_record - 1) * ZoneAssetPool.RecordSize + 4;
+        _slots[slot] = new(_type.ToString(), fileOffset);
+        if (_type == CoD5AssetTypePS3.material)
+            TrackMaterial(-1, uint.MaxValue, fileOffset, slot);
+    }
+
+    // Keep load order. File offsets alone cannot order links inside arrays read before their children.
+    private void TrackMaterial(int field, uint pointer, int material, int slot) =>
+        _materials?.Add(new(_record - 1, field, pointer, material,
+            slot < 0 ? 0 : WaWModelReadContext.Block4Pointer(slot)));
 
     // Block 4 arrays are read before their children. A later child may refer to a
     // pointer field in an earlier element, even when that field was itself an alias.
@@ -69,6 +82,8 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
     // aborts the walk, so no subsequent field can observe a partial definition.
     internal readonly struct AliasWrite(WaWZoneStreams streams, Definition value, int slot, int insertion) : IDisposable
     {
+        public int Slot => slot;
+
         public void Dispose()
         {
             if (slot >= 0) streams._slots[slot] = value;
@@ -84,6 +99,8 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
         if (pointer >= uint.MaxValue - 1)
         {
             int insertion = pointer == uint.MaxValue - 1 ? (cursor + 3) & ~3 : -1;
+            if (kind == nameof(CoD5AssetTypePS3.material))
+                TrackMaterial(field, pointer, file, insertion >= 0 ? insertion : slot);
             return new AliasWrite(this, new(kind, file, size), slot, insertion);
         }
 
@@ -108,6 +125,8 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
         }
         if (target < _tableEnd) CheckedTableAliases++;
         else CheckedNestedAliases++;
+        if (kind == nameof(CoD5AssetTypePS3.material))
+            TrackMaterial(field, pointer, definition.File, slot);
         return new AliasWrite(this, definition, slot, -1);
 
         void Fail(string reason) => issues.Add(new("asset-alias", WaWValidationSeverity.Error,

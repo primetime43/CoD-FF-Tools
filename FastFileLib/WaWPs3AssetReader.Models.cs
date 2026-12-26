@@ -65,11 +65,13 @@ internal ref partial struct WaWPs3AssetReader
         }
 
         var materialData = collect && Word(model + 0x24) != 0 ? new WaWModelMaterial[surfaces] : [];
+        int materialTable = -1;
         if (Word(model + 0x24) != 0)
         {
             int materialBlockStart = (_block + 3) & ~3;
             if (!Array(surfaces, 4, out int list, out int end))
                 return false;
+            materialTable = list;
             for (int material = list; material < end; material += 4)
             {
                 uint pointer = Word(material);
@@ -96,6 +98,7 @@ internal ref partial struct WaWPs3AssetReader
             _models!.Model = new WaWModel((int)bones, (int)roots, boneNames, parents, bonePose, surfaceData, materialData, lods)
             {
                 AssetName = Word(model) == Inline ? ReadModelString(nameIndex) : null,
+                MaterialTableOffset = materialTable,
                 AssetNamePointer = Word(model)
             };
         }

@@ -3388,11 +3388,12 @@ namespace Call_of_Duty_FastFile_Editor
                 _materialsListView.Columns.Add("Technique Set", 220);
                 _materialsListView.Columns.Add("Source", 150);
                 _materialsListView.Columns.Add("Offset", 90);
+                _materialsListView.Columns.Add("Uses", 65);
                 _materialsListView.ItemActivate += materialsListView_DoubleClick;
                 _materialsTabPage.Controls.Add(_materialsListView);
                 _materialsSearchBox = new TextBox
                 {
-                    Dock = DockStyle.Top, PlaceholderText = "Filter by name, TechSet, owner, or offset",
+                    Dock = DockStyle.Top, PlaceholderText = "Filter by material, TechSet, source, asset using it, or offset",
                     AccessibleName = "Filter materials"
                 };
                 _materialsSearchBox.TextChanged += (_, _) => RefreshMaterialsList();
@@ -3417,6 +3418,9 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
 
             string query = _materialsSearchBox?.Text.Trim() ?? "";
+            var uses = _processResult?.WaWStructure?.MaterialLinks.Where(link => link.FieldOffset >= 0)
+                .ToLookup(link => link.MaterialOffset, link => _processResult.WaWAssetRanges[link.AssetIndex].Name ?? "");
+            _materialsListView.Columns[7].Width = uses?.Count > 0 ? 65 : 0;
             _materialsListView.BeginUpdate();
             try
             {
@@ -3424,17 +3428,19 @@ namespace Call_of_Duty_FastFile_Editor
                 foreach (var mat in _materials ?? [])
                 {
                     string offset = $"0x{mat.StartOfFileHeader:X}";
+                    var users = mat.WaWDetails == null ? null : uses?[mat.WaWDetails.Offset];
                     if (query.Length != 0 && !mat.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                         !mat.TechniqueSetName.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                         !mat.AdditionalData.Contains(query, StringComparison.OrdinalIgnoreCase) &&
-                        !offset.Contains(query, StringComparison.OrdinalIgnoreCase))
+                        !offset.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        users?.Any(user => user.Contains(query, StringComparison.OrdinalIgnoreCase)) != true)
                         continue;
                     string name = mat.WaWDetails == null ? mat.Name : mat.Name.TrimStart(',');
                     string techSet = mat.WaWDetails == null ? mat.TechniqueSetName : mat.TechniqueSetName.TrimStart(',');
                     var row = new ListViewItem([name, mat.IsStructuredView ? mat.TextureCount.ToString() : "—",
                         mat.IsStructuredView ? mat.ConstantCount.ToString() : "—",
                         mat.IsStructuredView ? mat.StateBitsCount.ToString() : "—", techSet,
-                        mat.AdditionalData, offset]) { Tag = mat };
+                        mat.AdditionalData, offset, users?.Count().ToString("N0") ?? "—"]) { Tag = mat };
                     _materialsListView.Items.Add(row);
                 }
             }

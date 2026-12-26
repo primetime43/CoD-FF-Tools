@@ -1,0 +1,134 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using FastFileLib.GameDefinitions;
+
+namespace FastFileLib;
+
+public sealed record WaWMaterialEdit(WaWZoneValidation Structure, WaWStringReferences References, int Offset, int Size);
+
+/// <summary>Fixed-size changes to verified PS3 material links and private shader constants.</summary>
+public sealed class WaWMaterialEditor
+{
+    private readonly IReadOnlyList<WaWMaterialLink> _links;
+    private readonly Dictionary<int, WaWMaterialDetails> _materials;
+    private readonly HashSet<uint> _referenced;
+    private readonly HashSet<int> _sharedValues;
+    public IReadOnlyList<WaWAssetRange> Assets { get; }
+
+    public WaWMaterialEditor(WaWZoneValidation structure, IReadOnlyList<WaWAssetRange> assets)
+    {
+        Assets = assets;
+        _links = structure.MaterialLinks;
+        _materials = assets.SelectMany(a => a.MaterialDetails ?? []).ToDictionary(m => m.Offset);
+        _referenced = _links.Where(l => l.IsPacked).Select(l => l.Pointer).ToHashSet();
+        _sharedValues = SharedValues(_materials.Values);
+    }
+
+    internal static HashSet<int> SharedValues(IEnumerable<WaWMaterialDetails> materials) =>
+        materials.SelectMany(m => m.Constants.Entries).GroupBy(c => c.ValueOffset)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+
+    public IEnumerable<WaWMaterialLink> Assignments(int materialOffset) =>
+        _links.Where(l => l.MaterialOffset == materialOffset && l.FieldOffset >= 0);
+
+    public string? ReadOnlyReason(WaWMaterialLink link)
+    {
+        if (!link.IsPacked) return "Inline definition";
+        if (_referenced.Contains(link.Address)) return "Shared pointer slot";
+        if ((CoD5AssetTypePS3)Assets[link.AssetIndex].TypeId == CoD5AssetTypePS3.font)
+            return "Font atlas";
+        if (!_materials.TryGetValue(link.MaterialOffset, out var material) || !Local(material))
+            return "Missing local material or TechSet";
+        return null;
+    }
+
+    private static bool Local(WaWMaterialDetails material) =>
+        !string.IsNullOrEmpty(material.Name) && material.Name[0] != ',' &&
+        !string.IsNullOrEmpty(material.TechniqueSetName) &&
+        material.Textures.DeclaredCount == material.Textures.Entries.Count;
+
+    public IEnumerable<WaWMaterialDetails> Replacements(WaWMaterialLink selected) =>
+        Targets(selected).Select(t => t.Material);
+
+    private IEnumerable<(WaWMaterialDetails Material, uint Pointer)> Targets(WaWMaterialLink selected)
+    {
+        if (ReadOnlyReason(selected) != null) yield break;
+        var current = _materials[selected.MaterialOffset];
+        // Only point directly at previously loaded definitions. A chain through another
+        // editable field would make subsequent changes to that field affect this one.
+        foreach (var link in _links)
+        {
+            if (link == selected) yield break;
+            if (link.IsPacked || link.Address == 0 || link.MaterialOffset == selected.MaterialOffset ||
+                !_materials.TryGetValue(link.MaterialOffset, out var target) || !Local(target))
+                continue;
+            if (string.Equals(current.TechniqueSetName!.TrimStart(','), target.TechniqueSetName!.TrimStart(','),
+                    StringComparison.OrdinalIgnoreCase) &&
+                current.Textures.Entries.Select(t => (t.NameHash, t.Semantic))
+                    .SequenceEqual(target.Textures.Entries.Select(t => (t.NameHash, t.Semantic))))
+                yield return (target, link.Address);
+        }
+    }
+
+    public bool CanEdit(WaWMaterialDetails material, WaWMaterialConstant constant) =>
+        material.Name is { Length: > 0 } name && name[0] != ',' && constant.ValueOffset >= 0 &&
+        !_sharedValues.Contains(constant.ValueOffset) && material.Constants.Entries.Contains(constant);
+
+    public static WaWMaterialEdit Reassign(byte[] zone, WaWMaterialLink selected, WaWMaterialDetails target)
+    {
+        var before = Verify(zone);
+        var editor = new WaWMaterialEditor(before.Structure, before.References.AssetRanges);
+        var expected = before.Structure.MaterialLinks.ToArray();
+        int index = Array.IndexOf(expected, selected);
+        if (index < 0)
+            throw new InvalidDataException("The selected assignment changed. Reopen the material.");
+        var replacement = editor.Targets(selected).FirstOrDefault(t =>
+            t.Material.Offset == target.Offset && t.Material.Name == target.Name);
+        if (replacement.Pointer == 0)
+            throw new InvalidDataException("Select a compatible material loaded earlier in this zone.");
+
+        byte[] staged = (byte[])zone.Clone();
+        BinaryPrimitives.WriteUInt32BigEndian(staged.AsSpan(selected.FieldOffset), replacement.Pointer);
+        var after = Verify(staged);
+        expected[index] = selected with { MaterialOffset = target.Offset, Pointer = replacement.Pointer };
+        if (!after.Structure.MaterialLinks.SequenceEqual(expected))
+            throw new InvalidDataException("The replacement did not resolve independently of other material links.");
+        return Commit(zone, staged, after, selected.FieldOffset, sizeof(uint));
+    }
+
+    public static WaWMaterialEdit SetConstant(byte[] zone, WaWMaterialDetails material,
+        WaWMaterialConstant constant, Vector4 value)
+    {
+        for (int i = 0; i < 4; i++)
+            if (!float.IsFinite(value[i])) throw new InvalidDataException("Enter four finite numbers.");
+        var before = Verify(zone);
+        var editor = new WaWMaterialEditor(before.Structure, before.References.AssetRanges);
+        if (!editor._materials.TryGetValue(material.Offset, out var current) || current.Name != material.Name ||
+            !editor.CanEdit(current, constant))
+            throw new InvalidDataException("This shader constant is shared or has changed. Reopen the material.");
+
+        byte[] staged = (byte[])zone.Clone();
+        for (int i = 0; i < 4; i++)
+            BinaryPrimitives.WriteSingleBigEndian(staged.AsSpan(constant.ValueOffset + i * 4), value[i]);
+        var after = Verify(staged);
+        if (!after.References.AssetRanges.SelectMany(a => a.MaterialDetails ?? [])
+            .Any(m => m.Offset == material.Offset && m.Constants.Entries.Contains(constant with { Value = value })))
+            throw new InvalidDataException("The staged shader constant could not be verified.");
+        return Commit(zone, staged, after, constant.ValueOffset, 16);
+    }
+
+    private static (WaWZoneValidation Structure, WaWStringReferences References) Verify(byte[] zone)
+    {
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        if (structure.Issues.FirstOrDefault(i => i.Severity != WaWValidationSeverity.Warning) is { } issue)
+            throw new InvalidDataException(issue.Message);
+        return (structure, references ?? throw new InvalidDataException("A verified WaW PS3 zone is required."));
+    }
+
+    private static WaWMaterialEdit Commit(byte[] zone, byte[] staged,
+        (WaWZoneValidation Structure, WaWStringReferences References) verified, int offset, int size)
+    {
+        staged.AsSpan(offset, size).CopyTo(zone.AsSpan(offset));
+        return new(verified.Structure, verified.References, offset, size);
+    }
+}

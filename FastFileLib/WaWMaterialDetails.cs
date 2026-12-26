@@ -21,7 +21,16 @@ public readonly record struct WaWMaterialTexture(uint NameHash, byte NameStart, 
     };
 }
 
-public readonly record struct WaWMaterialConstant(uint NameHash, string Name, Vector4 Value);
+/// <summary>FieldOffset is -1 for an asset pool definition. Address is the loaded block 4 slot, if persistent.</summary>
+public readonly record struct WaWMaterialLink(int AssetIndex, int FieldOffset, uint Pointer, int MaterialOffset, uint Address)
+{
+    public bool IsPacked => Pointer is > 0 and < uint.MaxValue - 1;
+}
+
+public readonly record struct WaWMaterialConstant(uint NameHash, string Name, Vector4 Value)
+{
+    public int ValueOffset { get; init; } = -1;
+}
 public readonly record struct WaWMaterialStateWords(uint Word0, uint Word1);
 public readonly record struct WaWMaterialState(uint Pointer, WaWMaterialStateWords? Words);
 

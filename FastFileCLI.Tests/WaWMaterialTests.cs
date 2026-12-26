@@ -40,6 +40,126 @@ public class WaWMaterialTests
     }
 
     [Fact]
+    public void CannotEditConstantsThroughEitherOwnerOfASharedTable()
+    {
+        var zone = BuildZone();
+        Write(zone, 0, (uint)zone.Length - 0x24);
+        Write(zone, 8, 0x10B0);
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        Assert.DoesNotContain(structure.Issues, i => i.Severity != WaWValidationSeverity.Warning);
+        var editor = new WaWMaterialEditor(structure, references!.AssetRanges);
+        var original = zone.ToArray();
+        Assert.Equal(2, editor.Assets.Count);
+        foreach (var asset in editor.Assets)
+        {
+            var material = asset.Material!.Value.Details!;
+            var constant = Assert.Single(material.Constants.Entries);
+            Assert.False(editor.CanEdit(material, constant));
+            Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetConstant(zone, material, constant, default));
+        }
+        Assert.Equal(original, zone);
+    }
+
+    [Fact]
+    public void IncompleteOwnerDoesNotLeaveDanglingMaterialLinks()
+    {
+        var zone = MaterialEffects();
+        Write(zone, zone.Length - 0x100 + 0xC0, uint.MaxValue);
+        var structure = WaWPs3Validator.VerifyStructure(zone, out _);
+        Assert.Equal(2, structure.VerifiedAssets);
+        Assert.Empty(structure.MaterialLinks);
+    }
+
+    [Fact]
+    public void ChangesOnlyOneMaterialPointerAndPrivateConstantThroughVerifiedSave()
+    {
+        using var dir = new TempDir();
+        byte[] zone = MaterialEffects();
+        var original = zone.ToArray();
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        var plan = new WaWPs3SavePlan(dir.Write("original.zone", zone), structure.Catalog, new Dictionary<int, byte[]>());
+        var editor = new WaWMaterialEditor(structure, references!.AssetRanges);
+        var first = editor.Assets[0].Material!.Value.Details!;
+        var constant = Assert.Single(first.Constants.Entries);
+        var selected = editor.Assignments(first.Offset).First();
+        var target = Assert.Single(editor.Replacements(selected));
+        Assert.Equal("two", target.Name);
+        var edit = WaWMaterialEditor.Reassign(zone, selected, target);
+        plan.ExpectBytes(edit.Offset, zone.AsSpan(edit.Offset, edit.Size));
+        Write(original, selected.FieldOffset, 0x8000000D);
+        Assert.Equal(original, zone);
+        var value = new System.Numerics.Vector4(-2, 0.125f, 0, 1);
+        var tint = WaWMaterialEditor.SetConstant(zone, first, constant, value);
+        plan.ExpectBytes(tint.Offset, zone.AsSpan(tint.Offset, tint.Size));
+        string output = Path.Combine(dir.Path, "result.ff");
+        WaWPs3VerifiedSave.Save(zone, Path.Combine(dir.Path, "result.zone"), output, plan);
+        var (saved, reopened) = WaWEffectEditor.ReadCompanion(output);
+        Assert.Equal(zone, saved);
+        var elements = reopened.AssetRanges[2].Effect!.Elements;
+        Assert.Equal("two", elements[0].References.Single(r => r.Offset == selected.FieldOffset).Material?.Details?.Name);
+        Assert.Equal("one", elements[1].References.Single(r => r.Kind == WaWEffectReferenceKind.Material).Material?.Details?.Name);
+        Assert.Equal(value, Assert.Single(reopened.AssetRanges[0].Material!.Value.Details!.Constants.Entries).Value);
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.Reassign(zone, selected, target));
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetConstant(zone, first, constant, default));
+        Assert.Equal(saved, zone);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void RejectsSharedAssignmentOrDifferentTechniqueWithoutWriting(bool share, bool different)
+    {
+        byte[] zone = MaterialEffects(share, different);
+        var original = zone.ToArray();
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        Assert.DoesNotContain(structure.Issues, i => i.Severity != WaWValidationSeverity.Warning);
+        var editor = new WaWMaterialEditor(structure, references!.AssetRanges);
+        var first = editor.Assets[0].Material!.Value.Details!;
+        var selected = editor.Assignments(first.Offset).First();
+        Assert.Empty(editor.Replacements(selected));
+        var target = editor.Assets[1].Material!.Value.Details!;
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.Reassign(zone, selected, target));
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetConstant(zone, first,
+            first.Constants.Entries[0], new(float.NaN)));
+        Assert.Equal(original, zone);
+    }
+
+    private static byte[] MaterialEffects(bool share = false, bool different = false)
+    {
+        var prefix = new byte[0x4C];
+        Write(prefix, 8, 0x10B0);
+        Write(prefix, 0x18, 588);
+        Write(prefix, 0x2C, 3);
+        Write(prefix, 0x30, uint.MaxValue);
+        for (int i = 0; i < 3; i++)
+        {
+            Write(prefix, 0x34 + i * 8, (uint)(i == 2 ? CoD5AssetTypePS3.fx : CoD5AssetTypePS3.material));
+            Write(prefix, 0x38 + i * 8, uint.MaxValue);
+        }
+        var first = new byte[0xD0];
+        Write(first, 0, uint.MaxValue);
+        Write(first, 0xBC, uint.MaxValue);
+        var second = first.ToArray();
+        first[0x4C] = 1;
+        Write(first, 0xC4, uint.MaxValue);
+        var tech = new byte[0xD4];
+        Write(tech, 0, uint.MaxValue);
+        var fx = new byte[0x228];
+        Write(fx, 0, uint.MaxValue);
+        Write(fx, 0x14, 2);
+        Write(fx, 0x20, uint.MaxValue);
+        "fx1\0"u8.CopyTo(fx.AsSpan(0x24));
+        fx[0x28 + 0xB5] = fx[0x128 + 0xB5] = 1;
+        // Pool byte offset 4 supplies material one. The first visual is at block 4 + 76 + 0xC0.
+        Write(fx, 0x28 + 0xC0, 0x80000005);
+        Write(fx, 0x128 + 0xC0, share ? 0x8000010Du : 0x80000005u);
+        byte[] zone = [.. prefix, .. first, .. "one\0"u8, .. tech, .. ",ts\0"u8, .. new byte[32],
+            .. second, .. "two\0"u8, .. tech, .. (different ? ",zz\0"u8 : ",ts\0"u8), .. fx];
+        Write(zone, 0, (uint)zone.Length - 0x24);
+        return zone;
+    }
+
+    [Fact]
     public void DoesNotPublishDetailForAnIncompleteStateTable()
     {
         var bytes = BuildZone();
@@ -52,7 +172,7 @@ public class WaWMaterialTests
     private static byte[] BuildZone()
     {
         var prefix = new byte[0x44];
-        Write(prefix, 0x18, 0x4000);
+        Write(prefix, 0x18, 0x6F);
         Write(prefix, 0x2C, 2);
         Write(prefix, 0x30, uint.MaxValue);
         for (int offset = 0x34; offset < prefix.Length; offset += 8)

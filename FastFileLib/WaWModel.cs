@@ -113,6 +113,7 @@ public sealed class WaWModel
     internal int BonePoseOffset { get; }
     public IReadOnlyList<WaWModelSurface> Surfaces { get; }
     public IReadOnlyList<WaWModelMaterial> Materials { get; internal set; }
+    public int MaterialTableOffset { get; internal init; } = -1;
     public IReadOnlyList<WaWModelLod> Lods { get; }
 
     public WaWModelBone[] ReadBones(byte[] zone)

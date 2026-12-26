@@ -190,6 +190,7 @@ public sealed class WaWStringReferences
         uint localize = FastFileConstants.GetLocalizeAssetType(GameVersion.WaW, xbox, false);
         uint rawfile = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, xbox, false);
         var sharedText = new HashSet<int>();
+        var sharedConstants = WaWMaterialEditor.SharedValues(AssetRanges.SelectMany(r => r.MaterialDetails ?? []));
         foreach (var range in AssetRanges)
         {
             if (range.TypeId == localize &&
@@ -233,7 +234,9 @@ public sealed class WaWStringReferences
                     detail = "Sound driver settings decoded";
                 }
                 else
-                    editable = WaWWeaponDefinition.CanEdit(range) || range.PrimaryLights?.Count > 0 ||
+                    editable = range.Material?.Details?.Constants.Entries.Any(c =>
+                            c.ValueOffset >= 0 && !sharedConstants.Contains(c.ValueOffset)) == true ||
+                        WaWWeaponDefinition.CanEdit(range) || range.PrimaryLights?.Count > 0 ||
                         range.Navigation?.CanEditLinks == true ||
                         range.MenuList?.Slots.Any(slot => slot.Menu is { Items.Count: > 0 }) == true ||
                         (range.MapEntities ?? range.CollisionMap?.MapEntities) is { TextLength: > 0 } entities &&

@@ -12,20 +12,21 @@ internal ref partial struct WaWPs3AssetReader
     {
         using var fixup = AssetPointer(field, CoD5AssetTypePS3.material, out uint pointer);
         binding = new WaWModelMaterial(pointer, null);
-        if (pointer < Insert)
+        if (pointer >= Insert)
         {
-            if (_models != null && _models.Materials.TryGetValue(pointer, out var existing))
-                binding = existing with { Pointer = pointer };
-            return true;
+            int aliasOffset = (_block + 3) & ~3;
+            if (!ReserveAlias(pointer) || !Material(out binding))
+                return false;
+            if (pointer == Insert && _models != null)
+                _models.Materials[WaWModelReadContext.Block4Pointer(aliasOffset)] = binding;
         }
-
-        int aliasOffset = (_block + 3) & ~3;
-        if (!ReserveAlias(pointer) || !Material(out binding))
-            return false;
+        else if (_models != null && _models.Materials.TryGetValue(pointer, out var existing))
+            binding = existing;
 
         binding = binding with { Pointer = pointer };
-        if (pointer == Insert && _models != null)
-            _models.Materials[WaWModelReadContext.Block4Pointer(aliasOffset)] = binding;
+        // A persistent field (including an FX visual) can supply material links in other asset types.
+        if (_models != null && binding.Details != null && fixup is { Slot: >= 0 } loaded)
+            _models.Materials[WaWModelReadContext.Block4Pointer(loaded.Slot)] = binding;
         return true;
     }
 
@@ -153,7 +154,8 @@ internal ref partial struct WaWPs3AssetReader
         {
             string name = Encoding.Latin1.GetString(_zone.Slice(offset + 4, 12)).Split('\0', 2)[0];
             entries[(offset - start) / size] = new WaWMaterialConstant(Word(offset), name,
-                new Vector4(Single(offset + 0x10), Single(offset + 0x14), Single(offset + 0x18), Single(offset + 0x1C)));
+                new Vector4(Single(offset + 0x10), Single(offset + 0x14), Single(offset + 0x18), Single(offset + 0x1C)))
+                { ValueOffset = offset + 0x10 };
         }
         table = table with { Entries = System.Array.AsReadOnly(entries) };
         _models.MaterialConstants[WaWModelReadContext.Block4Pointer(blockStart)] = table.Entries;

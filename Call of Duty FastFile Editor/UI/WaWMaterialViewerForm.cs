@@ -2,7 +2,7 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed class WaWMaterialViewerForm : Form
+internal sealed partial class WaWMaterialViewerForm : Form
 {
     private readonly PictureBox _preview = new()
     {
@@ -10,7 +10,8 @@ internal sealed class WaWMaterialViewerForm : Form
     };
 
     public WaWMaterialViewerForm(WaWMaterialDetails material, WaWMaterialDetails? definition, byte[] zone,
-        Action<WaWMaterialDetails, IWin32Window> openTechSet)
+        Action<WaWMaterialDetails, IWin32Window> openTechSet, WaWMaterialEditor? editor = null,
+        Action<WaWMaterialEdit>? applied = null)
     {
         var source = definition ?? material;
         string name = material.Name?.TrimStart(',') ?? "Unnamed";
@@ -59,9 +60,9 @@ internal sealed class WaWMaterialViewerForm : Form
         var constants = CreateList("Shader constants", ("Name", 195), ("Name hash", 105), ("X", 150),
             ("Y", 150), ("Z", 150), ("W", 150));
         foreach (var constant in source.Constants.Entries)
-            constants.Items.Add(new ListViewItem([constant.Name, $"0x{constant.NameHash:X8}",
-                Format(constant.Value.X), Format(constant.Value.Y), Format(constant.Value.Z), Format(constant.Value.W)]));
-        AddTab("Shader constants", source.Constants, constants);
+            constants.Items.Add(ConstantRow(constant));
+        AddTab("Shader constants", source.Constants, editor != null && applied != null && definition == null
+            ? ConstantEditor(constants, source, zone, editor, applied) : constants);
 
         var states = CreateList("Render-state words", ("Slot", 75), ("Storage", 140), ("Word 0", 150), ("Word 1", 150));
         for (int index = 0; index < source.States.Entries.Count; index++)
@@ -72,6 +73,13 @@ internal sealed class WaWMaterialViewerForm : Form
                 state.Words is { } bits ? $"0x{bits.Word1:X8}" : "—"]));
         }
         AddTab("Render states", source.States, states);
+        if (editor != null)
+        {
+            var assignments = AssignmentTab(material, zone, editor, applied);
+            tabs.TabPages.Add(assignments);
+            if (source.Textures.Entries.Count == 0 && source.Constants.Entries.Count == 0)
+                tabs.SelectedTab = assignments;
+        }
 
         Controls.Add(tabs);
         Controls.Add(header);
@@ -128,6 +136,8 @@ internal sealed class WaWMaterialViewerForm : Form
     {
         if (disposing)
         {
+            _replacementPreview.Image?.Dispose();
+            _replacementPreview.Image = null;
             var image = _preview.Image;
             _preview.Image = null;
             image?.Dispose();

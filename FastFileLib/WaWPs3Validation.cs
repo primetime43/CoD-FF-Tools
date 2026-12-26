@@ -43,6 +43,8 @@ public sealed record WaWZoneValidation(uint DeclaredAssets, int VerifiedAssets, 
     public IReadOnlyList<WaWBlockUsage> Blocks { get; init; } = [];
     public int VerifiedAssetAliases { get; init; }
     public int VerifiedNestedAliases { get; init; }
+    [JsonIgnore]
+    public IReadOnlyList<WaWMaterialLink> MaterialLinks { get; init; } = [];
     public int VerifiedDirectPointers { get; init; }
 }
 public sealed record WaWZoneHeader(uint ZoneSize, uint ExternalSize, IReadOnlyList<uint> BlockSizes,
@@ -240,7 +242,7 @@ public static class WaWPs3Validator
         // The PS3 controller passes seven XFile block sizes to DB_AllocZoneMemoryBlocks,
         // then initializes its stream cursors before reading the XAssetList.
         var sizes = new uint[7];
-        var streams = new WaWZoneStreams(sizes, issues);
+        var streams = new WaWZoneStreams(sizes, issues, metadata);
         for (int index = 0; index < sizes.Length; index++)
             sizes[index] = ReadWord(zone, 8 + index * sizeof(uint));
         var header = new WaWZoneHeader(ReadWord(zone, 0), ReadWord(zone, 4), Array.AsReadOnly(sizes),
@@ -348,6 +350,7 @@ public static class WaWPs3Validator
             UsesWholeZoneBlock4 = ranges?.UsesWholeZoneBlock4 == true,
             VerifiedAssetAliases = streams.CheckedTableAliases,
             VerifiedNestedAliases = streams.CheckedNestedAliases,
+            MaterialLinks = ranges?.VerifiedAssetCount == declared ? streams.Materials : [],
             VerifiedDirectPointers = streams.CheckedDirectPointers,
             StreamedImages = ranges?.VerifiedAssetCount == declared ? ranges.StreamSizes : null,
             Blocks = ranges == null ? [] : streams.Finish(ranges, ranges.VerifiedEndOffset != 0 && ranges.VerifiedAssetCount == declared)

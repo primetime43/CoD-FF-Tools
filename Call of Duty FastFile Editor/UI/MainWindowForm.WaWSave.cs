@@ -207,7 +207,7 @@ public partial class MainWindowForm
         Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");
         Add(_pendingLightEdits.Count, "lights");
         Add(_pendingNavigationEdits.Values.Sum(edit => edit.Links.Count), "navigation links");
-        Add(menus + _pendingWaWValues.Count, "menu, weapon or effect edits");
+        Add(menus + _pendingWaWValues.Count, "menu, weapon, effect or material edits");
 
         int verified = WaWPs3VerifiedSave.Save(data, zonePath, target, plan);
 
