@@ -53,7 +53,7 @@ internal static class WaWMaterialExportDialog
     }
 
     internal static WaWMaterialExporter.Result SaveArchive(string path, byte[] zone, int[] offsets) =>
-        Save(path, ".zip", stream => WaWMaterialExporter.Write(stream, zone, offsets, WaWTextureBitmap.EncodePng));
+        AssetExportFile.Save(path, ".zip", stream => WaWMaterialExporter.Write(stream, zone, offsets, WaWTextureBitmap.EncodePng));
 
     public static void ExportTexture(Form owner, Image preview, string fileName)
     {
@@ -65,7 +65,7 @@ internal static class WaWMaterialExportDialog
         if (dialog.ShowDialog(owner) != DialogResult.OK) return;
         try
         {
-            Save(dialog.FileName, ".png", stream =>
+            AssetExportFile.Save(dialog.FileName, ".png", stream =>
             {
                 preview.Save(stream, ImageFormat.Png);
                 return true;
@@ -79,24 +79,4 @@ internal static class WaWMaterialExportDialog
 
     private static bool IsExportError(Exception ex) => ex is IOException or InvalidDataException or
         UnauthorizedAccessException or ArgumentException or ExternalException or NotSupportedException;
-
-    // Publish only complete exports, preserving any existing file on encoder or I/O failure.
-    private static T Save<T>(string path, string extension, Func<Stream, T> write)
-    {
-        if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException($"Choose a file with the {extension} extension.");
-        string temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
-        var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        try
-        {
-            T result;
-            using (output) result = write(output);
-            File.Move(temp, path, overwrite: true);
-            return result;
-        }
-        finally
-        {
-            File.Delete(temp);
-        }
-    }
 }

@@ -586,6 +586,12 @@ Grid samples are spaced 32 units along X/Y and 64 along Z. The preview interpola
 
 #### PS3 XModel
 
+In **XModels → Preview**, choose a level of detail and either **All surfaces** or one surface, then select **Export GLB**. Each file contains one selection in model space, converted to meters with Y up. The viewer's camera, wireframe, texture visibility and bone overlays have no effect on the export.
+
+The binary glTF file keeps separate surface primitives, available material names, UVs, normals and decodable color maps embedded as PNGs. Shared images are stored once. Missing color maps leave the corresponding materials untextured. Game-specific shaders and collision shapes are excluded. Complete bind poses and vertex weights produce a skinned mesh. Otherwise the editor exports static geometry and reports the result. Use the XAnim preview to export an animation with its model.
+
+An external reference requires the FastFile containing the model definition. If the selected range has missing or invalid geometry, export is disabled. You can still select an individual surface with complete geometry.
+
 The `0xD4`-byte header starts in block 0. Bytes `+0x04` through `+0x06` give the bone, root, and surface counts. The skeleton pointer at `+0x08` supplies big-endian 16-bit script-string slots. The parent array at `+0x0C` stores the backward index distance for each non-root bone. Each `0x20`-byte pose record at `+0x1C` has its model-space translation at `+0x10`.
 
 | Model offset | PS3 interpretation |

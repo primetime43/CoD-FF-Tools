@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Text.Json;
 using FastFileLib;
 using FastFileLib.GameDefinitions;
 using Xunit;
@@ -38,10 +39,7 @@ public class WaWModelTests
         Assert.Equal("Unavailable", unresolved.GetDisplayName(model.RootCount));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ReaderUsesVerifiedSurfaceBuffersMaterialSlotsAndBoneParents(bool grayscaleWithAlpha)
+    private static byte[] TexturedModelZone(bool grayscaleWithAlpha)
     {
         byte[] prefix = new byte[0x3C];
         Word(prefix, 0x18, 0x400);
@@ -122,9 +120,17 @@ public class WaWModelTests
         Word(zone, 0, (uint)zone.Length - 0x24);
         Word(zone, 0x14, (uint)pixels.Length);
         Word(zone, 0x18, 0x1A5);
+        return zone;
+    }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReaderUsesVerifiedSurfaceBuffersMaterialSlotsAndBoneParents(bool grayscaleWithAlpha)
+    {
+        var zone = TexturedModelZone(grayscaleWithAlpha);
         var range = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges);
-        Assert.Equal(zone.Length - pixels.Length, range.EndOffset);
+        Assert.Equal(zone.Length - BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(0x14)), range.EndOffset);
         var model = Assert.IsType<WaWModel>(range.Model);
         Assert.Equal(new[] { new WaWModelLod(0, 500, 0, 1), new WaWModelLod(1, 1000, 1, 1) }, model.Lods);
         Assert.Equal(model.Surfaces[0], model.Surfaces[1]);
@@ -147,6 +153,90 @@ public class WaWModelTests
 
         var incomplete = Assert.Single(WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true).AssetRanges);
         Assert.Equal(-1, incomplete.Model!.Materials[0].ColorImage!.FileOffset);
+    }
+
+    [Theory]
+    [InlineData(0, 2)]
+    [InlineData(1, 1)]
+    public void ModelGlb_ExportsSelectedSurfacesWithSharedTextureAndNoInventedRig(int first, int count)
+    {
+        byte[] zone = TexturedModelZone(false);
+        var model = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges).Model!;
+        var mesh = new WaWModelMesh(model, zone, first, count);
+        Assert.True(mesh.CanExport);
+        Assert.Equal(count, mesh.TexturedSurfaces);
+        int encodes = 0;
+        using var output = new MemoryStream();
+        Assert.Equal(0, mesh.WriteGlb(output, "sample_model", texture =>
+        {
+            encodes++;
+            Assert.Equal(4, texture.Width);
+            return [137, 80, 78, 71];
+        }));
+        Assert.Equal(1, encodes);
+        var root = ReadGlb(output);
+        Assert.False(root.TryGetProperty("animations", out _));
+        Assert.False(root.TryGetProperty("skins", out _));
+        Assert.Equal(1, root.GetProperty("images").GetArrayLength());
+        var primitives = root.GetProperty("meshes")[0].GetProperty("primitives");
+        Assert.Equal(count, primitives.GetArrayLength());
+        var attributes = primitives[0].GetProperty("attributes");
+        Assert.False(attributes.TryGetProperty("JOINTS_0", out _));
+        Assert.True(attributes.TryGetProperty("TEXCOORD_0", out _));
+        Assert.Equal(count * 3, root.GetProperty("accessors")[attributes.GetProperty("POSITION").GetInt32()].GetProperty("count").GetInt32());
+        foreach (var material in root.GetProperty("materials").EnumerateArray())
+        {
+            Assert.Equal("m/sample", material.GetProperty("name").GetString());
+            Assert.Equal(0, material.GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture").GetProperty("index").GetInt32());
+        }
+    }
+
+    [Fact]
+    public void ModelGlb_WritesBindPoseAndWeightsWithoutAnAnimationAndRejectsMissingGeometry()
+    {
+        byte[] header = new byte[0xD4];
+        header[4] = header[5] = header[6] = 1;
+        Word(header, 0x1C, uint.MaxValue);
+        Word(header, 0x20, uint.MaxValue);
+        byte[] pose = new byte[0x20];
+        Float(pose, 12, 1);
+        byte[] surface = new byte[0x50];
+        Word(surface, 0, 3);
+        Word(surface, 4, 0x10000);
+        Word(surface, 8, uint.MaxValue);
+        Word(surface, 0x18, uint.MaxValue);
+        byte[] positions = new byte[0x30];
+        Float(positions, 16, 1);
+        Float(positions, 36, 1);
+        byte[] zone = ModelZone(header, [.. pose, .. surface, .. positions, 0, 0, 0, 1, 0, 2]);
+        var model = ReadModel(zone);
+        var mesh = new WaWModelMesh(model, zone, 0, 1);
+        using var output = new MemoryStream();
+        Assert.Equal(1, mesh.WriteGlb(output, "m", _ => throw new InvalidOperationException()));
+        var root = ReadGlb(output);
+        Assert.False(root.TryGetProperty("animations", out _));
+        Assert.False(root.TryGetProperty("images", out _));
+        Assert.Equal(1, root.GetProperty("skins")[0].GetProperty("joints").GetArrayLength());
+        var attributes = root.GetProperty("meshes")[0].GetProperty("primitives")[0].GetProperty("attributes");
+        Assert.True(attributes.TryGetProperty("JOINTS_0", out _));
+        Assert.True(attributes.TryGetProperty("WEIGHTS_0", out _));
+
+        var incomplete = new WaWModelMesh(model, zone[..^1], 0, 1);
+        Assert.False(incomplete.CanExport);
+        Assert.Throws<InvalidDataException>(() => incomplete.WriteGlb(output, "m", _ => []));
+    }
+
+    internal static JsonElement ReadGlb(MemoryStream output)
+    {
+        var data = output.ToArray();
+        Assert.Equal("glTF"u8.ToArray(), data[..4]);
+        Assert.Equal(2, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4)));
+        Assert.Equal(data.Length, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(8)));
+        int size = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12));
+        Assert.Equal(0, size % 4);
+        Assert.Equal(data.Length - size - 28, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(20 + size)));
+        using var json = JsonDocument.Parse(data.AsMemory(20, size));
+        return json.RootElement.Clone();
     }
 
     [Fact]

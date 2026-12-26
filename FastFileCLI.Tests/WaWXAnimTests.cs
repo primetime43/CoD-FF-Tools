@@ -107,6 +107,15 @@ public class WaWXAnimTests
         ]));
         Assert.Equal(new Vector3(1, 2, 7), rig.Sample(pose, 0, false)[1]);
 
+        var influence = new WaWVertexSkin(0, 0, 0, 0, Vector4.UnitX);
+        var mesh = new WaWXAnimGlbMesh([Vector3.Zero, Vector3.UnitX, Vector3.UnitY],
+            [influence, influence, influence], [0, 1, 2], null, null, ["sample"]);
+        using var output = new MemoryStream();
+        WaWXAnimGlb.Write(output, "sample", clip, pose, rig, mesh, false, _ => []);
+        var glb = WaWModelTests.ReadGlb(output);
+        Assert.Equal(4, glb.GetProperty("animations")[0].GetProperty("channels").GetArrayLength());
+        Assert.Equal(2, glb.GetProperty("skins")[0].GetProperty("joints").GetArrayLength());
+
         var attached = rig.Attach(clip,
         [
             new(0, null, 0, "root", new Vector3(0, 0, -2)) { BindRotation = Quaternion.Identity },

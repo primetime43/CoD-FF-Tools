@@ -49,7 +49,8 @@ internal sealed class WaWModelViewer : UserControl
             Enabled = bones.Any(bone => bone.Position.HasValue),
             Checked = model.Surfaces.Count == 0 && bones.Any(bone => bone.Position.HasValue)
         };
-        var toolbar = new ToolStrip(lodPicker, surfacePicker, views, fit, display, textures, skeleton)
+        var export = new ToolStripButton("Export GLB…");
+        var toolbar = new ToolStrip(lodPicker, surfacePicker, views, fit, display, textures, skeleton, new ToolStripSeparator(), export)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel();
@@ -63,7 +64,18 @@ internal sealed class WaWModelViewer : UserControl
         CollisionPreview? preview = null;
         ModelTextureMapping? mapping = null;
         var decodedImages = new Dictionary<WaWModelImage, WaWModelTexture?>();
+        WaWModelMesh? selection = null;
         UpdateSurfacePicker();
+        export.Click += async (_, _) =>
+        {
+            if (selection is not { CanExport: true } mesh || FindForm() is not { } owner) return;
+            var lod = SelectedLod();
+            string suffix = lods.Length > 0 ? $"_lod{lod.Index}" : "";
+            if (surfacePicker.SelectedIndex > 0)
+                suffix += $"_surface{lod.FirstSurface + surfacePicker.SelectedIndex - 1}";
+            string name = asset.Name?.TrimStart(',') ?? model.AssetName ?? $"XModel_{asset.StartOffset:X}";
+            await ExportAsync(owner, mesh, name, suffix, bones.Length > 0);
+        };
         lodPicker.ComboBox.SelectionChangeCommitted += (_, _) => UpdateSurfacePicker();
         surfacePicker.ComboBox.SelectionChangeCommitted += (_, _) => LoadPreview();
         views.SelectedIndexChanged += (_, _) =>
@@ -167,46 +179,17 @@ internal sealed class WaWModelViewer : UserControl
             var lod = SelectedLod();
             int first = surfacePicker.SelectedIndex > 0 ? lod.FirstSurface + surfacePicker.SelectedIndex - 1 : lod.FirstSurface;
             int count = surfacePicker.SelectedIndex > 0 ? 1 : lod.SurfaceCount;
-            var positions = new List<Vector3>();
-            var indices = new List<int>();
-            var coordinates = new List<Vector2>();
-            var triangleTextures = new List<WaWModelTexture?>();
-            int visibleSurfaces = 0;
-            int texturedSurfaces = 0;
-            for (int i = first; i < first + count; i++)
-            {
-                var surface = model.Surfaces[i];
-                if (!surface.TryReadMesh(zone, out var vertices, out var triangles))
-                    continue;
-                int start = positions.Count;
-                positions.AddRange(vertices);
-                foreach (ushort index in triangles)
-                    indices.Add(start + index);
-                WaWModelTexture? texture = null;
-                Vector2[] uv = [];
-                if (i < model.Materials.Count && model.Materials[i].ColorImage is { } image &&
-                    surface.TryReadTextureCoordinates(zone, out uv))
-                {
-                    if (!decodedImages.TryGetValue(image, out texture))
-                        decodedImages.Add(image, texture = image.DecodeBaseMip(zone));
-                }
-                if (texture != null)
-                {
-                    coordinates.AddRange(uv);
-                    texturedSurfaces++;
-                }
-                else
-                {
-                    coordinates.AddRange(Enumerable.Repeat(Vector2.Zero, vertices.Length));
-                }
-                triangleTextures.AddRange(Enumerable.Repeat(texture, triangles.Length / 3));
-                visibleSurfaces++;
-            }
+            var mesh = new WaWModelMesh(model, zone, first, count, decodedImages);
+            selection = mesh;
+            export.Enabled = mesh.CanExport;
+            export.ToolTipText = mesh.CanExport
+                ? "Save the selected LOD or surface with available textures and skinning."
+                : "Select a surface with complete mesh data. References require the defining FastFile.";
 
             int viewIndex = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             preview?.Dispose();
-            preview = new CollisionPreview(positions.ToArray(), indices.ToArray(), [], bones) { Dock = DockStyle.Fill };
-            mapping = texturedSurfaces > 0 ? new ModelTextureMapping(coordinates.ToArray(), triangleTextures.ToArray()) : null;
+            preview = new CollisionPreview(mesh.Positions, mesh.Indices, [], bones) { Dock = DockStyle.Fill };
+            mapping = mesh.TriangleTextures == null ? null : new ModelTextureMapping(mesh.TextureCoordinates!, mesh.TriangleTextures);
             ApplyDisplayMode();
             preview.SetTextures(textures.Checked ? mapping : null);
             preview.ShowSkeleton(skeleton.Checked);
@@ -217,8 +200,53 @@ internal sealed class WaWModelViewer : UserControl
 
             counts.Text = model.Surfaces.Count == 0 && model.BoneCount == 0 && asset.Name?.StartsWith(',') == true
                 ? "Asset reference. Open its definition to preview the model."
-                : $"{visibleSurfaces} / {count} surfaces  •  {indices.Count / 3:N0} triangles  •  {bones.Length} bones";
+                : $"{mesh.SurfaceCount} / {count} surfaces  •  {mesh.Indices.Length / 3:N0} triangles  •  {bones.Length} bones";
         }
+    }
+
+    private static async Task ExportAsync(Form owner, WaWModelMesh mesh, string name, string suffix, bool hasBones)
+    {
+        string leaf = name[(name.LastIndexOfAny(['/', '\\']) + 1)..];
+        var invalid = Path.GetInvalidFileNameChars();
+        string stem = new(leaf.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Export XModel", Filter = "Binary glTF (*.glb)|*.glb", DefaultExt = "glb",
+            FileName = stem + suffix + ".glb"
+        };
+        if (dialog.ShowDialog(owner) != DialogResult.OK) return;
+        string path = dialog.FileName;
+        owner.Enabled = false;
+        owner.UseWaitCursor = true;
+        string message;
+        bool success = false;
+        try
+        {
+            int joints = await Task.Run(() => AssetExportFile.Save(path, ".glb",
+                output => mesh.WriteGlb(output, name, WaWTextureBitmap.EncodePng)));
+            string rig = joints > 0 ? $"{joints} bones" : "Static mesh";
+            message = $"Saved {Path.GetFileName(path)}\n{mesh.Indices.Length / 3:N0} triangles  •  {rig}\n" +
+                $"{mesh.TexturedSurfaces} of {mesh.SurfaceCount} surfaces include a color texture.";
+            if (joints == 0 && hasBones)
+                message += "\nThe bind pose or vertex weights were incomplete.";
+            success = true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or
+            UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.ExternalException or NotSupportedException)
+        {
+            message = ex.Message;
+        }
+        finally
+        {
+            if (!owner.IsDisposed)
+            {
+                owner.Enabled = true;
+                owner.UseWaitCursor = false;
+            }
+        }
+        if (!owner.IsDisposed)
+            MessageBox.Show(owner, message, "Export XModel", MessageBoxButtons.OK,
+                success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
     private static string XYZ(Vector3? value) => value is Vector3 p ? $"{p.X:0.###}, {p.Y:0.###}, {p.Z:0.###}" : "—";
