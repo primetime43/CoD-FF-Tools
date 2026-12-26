@@ -50,24 +50,37 @@ namespace Call_of_Duty_FastFile_Editor.UI
             statusLabel.Visible = true;
         }
 
-        public static void UpdateSelectedFileStatusStrip(ToolStripStatusLabel statusLabel, string fileName)
+        internal static void UpdateRawFileSizes(ToolStripStatusLabel allocationLabel, ToolStripStatusLabel contentLabel,
+            RawFileNode node, bool wawPs3, int allocation)
         {
-            if (fileName != null)
+            bool staged = allocation != node.MaxSize;
+            int content = node.ContentByteCount;
+            int difference = content - allocation;
+            allocationLabel.Text = staged ? $"Planned allocation: {allocation:N0} B" : $"Allocated: {allocation:N0} B";
+            allocationLabel.ToolTipText = $"Original raw file allocation: {node.MaxSize:N0} bytes, excluding the header, name and terminator." +
+                (node.IsCompressed ? $" Compressed payload: {node.CompressedSize:N0} bytes." : string.Empty);
+            contentLabel.Text = $"Content: {content:N0} B";
+            contentLabel.ToolTipText = node.HasUnsavedChanges && !node.IsImage
+                ? "UTF-8 byte count of your edited text, before padding or compression."
+                : "Exact raw file bytes, including any padding already stored in the file.";
+            contentLabel.ForeColor = ThemeManager.Text;
+            if (difference < 0)
+                contentLabel.Text += $"  ·  {-difference:N0} B available";
+            else if (difference > 0)
             {
-                statusLabel.Text = fileName;
-                statusLabel.Visible = true;
+                if (wawPs3 && !staged)
+                {
+                    contentLabel.Text += $"  ·  Grows by {difference:N0} B on save";
+                    contentLabel.ForeColor = ThemeManager.Accent;
+                }
+                else if (staged && node.FitsAllocation(allocation))
+                    contentLabel.Text += $"  ·  Trims {difference:N0} B of padding";
+                else
+                {
+                    contentLabel.Text += $"  ·  {difference:N0} B over allocation";
+                    contentLabel.ForeColor = ThemeManager.Error;
+                }
             }
-        }
-
-        public static void UpdateStatusStrip(ToolStripStatusLabel maxSizeLabel, ToolStripStatusLabel currentSizeLabel, int maxSize, int currentSize)
-        {
-            maxSizeLabel.Text = $"Max Size: {maxSize} (dec)";
-            currentSizeLabel.Text = $"Current Size: {currentSize} (dec)";
-            currentSizeLabel.ForeColor = currentSize > maxSize
-                ? Color.Red
-                : (ThemeManager.IsDark ? Color.White : Color.Black);
-            maxSizeLabel.Visible = true;
-            currentSizeLabel.Visible = true;
         }
 
         public static void SetRawFileTreeNodeColors(TreeView treeView)

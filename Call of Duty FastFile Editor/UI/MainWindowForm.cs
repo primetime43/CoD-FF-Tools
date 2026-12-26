@@ -20,7 +20,8 @@ namespace Call_of_Duty_FastFile_Editor
 {
     public partial class MainWindowForm : Form
     {
-        private TreeNode _previousSelectedNode;
+        private TreeNode? _previousSelectedNode;
+        private RawFileImagePreview? _rawImagePreview;
         private readonly IRawFileService _rawFileService;
         private readonly RecentFiles _recentFiles = new(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -187,6 +188,9 @@ namespace Call_of_Duty_FastFile_Editor
             InitializeStringTablesLayout();
             InitializeTechSetViewer();
             statusStripBottom.Items.Add(_saveState);
+            statusStripBottom.ShowItemToolTips = true;
+            foreach (var label in new[] { selectedItemStatusLabel, selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel })
+                label.Margin = new Padding(18, 3, 0, 2);
             saveFastFileToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.S;
             saveFastFileAsToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.S;
             _rawFileService = rawFileService;
@@ -209,6 +213,8 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Asset pool search filter
             mainTabControl.Selected += AssetTabSelected;
+            mainTabControl.SelectedIndexChanged += (_, _) => RefreshSelectionStatus();
+            RefreshSelectionStatus();
             xAnimsListView.DoubleClick += (_, _) => ViewSelectedXAnim();
             xAnimsListView.KeyDown += (_, e) =>
             {
@@ -234,6 +240,7 @@ namespace Call_of_Duty_FastFile_Editor
             void RefreshEditorColors()
             {
                 darkModeToolStripMenuItem.Checked = ThemeManager.Current == AppTheme.Dark;
+                RefreshSelectionStatus();
                 if (_zoneHeader != null) _zoneHealth.ForeColor = CheckColor(_zoneHeader.OverallSeverity);
                 if (filesTreeView.Nodes.Count > 0)
                     UIManager.SetRawFileTreeNodeColors(filesTreeView);
@@ -775,6 +782,7 @@ namespace Call_of_Duty_FastFile_Editor
         private void LoadRawFilesTreeView(string? filter)
         {
             filesTreeView.Nodes.Clear();
+            ShowRawFile(null);
             filesTreeView.BeginUpdate();
 
             try
@@ -1019,7 +1027,7 @@ namespace Call_of_Duty_FastFile_Editor
         private void filesTreeView_NodeMouseDoubleClick(object? sender, TreeNodeMouseClickEventArgs e)
         {
             if (e.Node?.Tag is not RawFileNode node) return;
-            if (!RawFileImageViewerForm.IsImageRawFile(node.FileName)) return;
+            if (!node.IsImage) return;
             using var viewer = new RawFileImageViewerForm(node);
             viewer.ShowDialog(this);
         }
@@ -1027,47 +1035,80 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>
         /// Handles actions after selecting a new TreeView node, loading the corresponding file content.
         /// </summary>
-        private void filesTreeView_AfterSelect(object sender, TreeViewEventArgs e)
+        private void filesTreeView_AfterSelect(object? sender, TreeViewEventArgs e)
         {
-            if (e.Node?.Tag is RawFileNode selectedNode)
+            _previousSelectedNode = e.Node;
+            ShowRawFile(e.Node?.Tag as RawFileNode);
+        }
+
+        private void ShowRawFile(RawFileNode? node)
+        {
+            _rawImagePreview?.Dispose();
+            _rawImagePreview = null;
+            var image = node is { IsImage: true } ? node : null;
+            textEditorControlEx1.TextChanged -= textEditorControlEx1_TextChanged;
+            try
             {
-                // Load the file content into the editor without retriggering TextChanged.
-                // For image-extension raw files with no text content, show a hint so the
-                // user knows to double-click for the modal viewer (rather than seeing
-                // a blank panel and assuming nothing's there).
-                string display = selectedNode.RawFileContent ?? string.Empty;
-                if (string.IsNullOrEmpty(display) && RawFileImageViewerForm.IsImageRawFile(selectedNode.FileName))
-                    display = $"-- {selectedNode.FileName}{Environment.NewLine}-- Image file ({selectedNode.MaxSize:N0} bytes). Double-click in the tree to open the image viewer.";
-
-                textEditorControlEx1.TextChanged -= textEditorControlEx1_TextChanged;
-                textEditorControlEx1.SetTextAndRefresh(display);
-                textEditorControlEx1.TextChanged += textEditorControlEx1_TextChanged;
-
-                // Update UI
-                UIManager.UpdateSelectedFileStatusStrip(selectedItemStatusLabel, selectedNode.FileName);
-                UIManager.UpdateStatusStrip(
-                    selectedFileMaxSizeStatusLabel,
-                    selectedFileCurrentSizeStatusLabel,
-                    IsWaWPs3Open ? WaWRawAllocation(selectedNode) : selectedNode.MaxSize,
-                    IsWaWPs3Open ? Encoding.UTF8.GetByteCount(textEditorControlEx1.Text) : textEditorControlEx1.Text.Length
-                );
-
-                // Reset this node’s dirty flag now that its content is in sync
-                if (!IsWaWPs3Open)
-                    selectedNode.HasUnsavedChanges = false;
-
-                // Track for BeforeSelect logic
-                _previousSelectedNode = e.Node;
+                textEditorControlEx1.Visible = image == null;
+                textEditorControlEx1.SetTextAndRefresh(image != null ? string.Empty : node?.RawFileContent ?? string.Empty);
             }
+            finally
+            {
+                textEditorControlEx1.TextChanged += textEditorControlEx1_TextChanged;
+            }
+            if (image != null)
+            {
+                _rawImagePreview = new RawFileImagePreview(image);
+                splitContainer1.Panel2.Controls.Add(_rawImagePreview);
+            }
+            RefreshSelectionStatus();
+        }
+
+        private void RefreshSelectionStatus()
+        {
+            var raw = mainTabControl.SelectedTab == rawFilesPage ? filesTreeView.SelectedNode?.Tag as RawFileNode : null;
+            bool canEdit = raw is { IsImage: false };
+            compressCodeToolStripMenuItem.Enabled = formatCodeToolStripMenuItem.Enabled =
+                removeCommentsToolStripMenuItem.Enabled = checkSyntaxToolStripMenuItem.Enabled = canEdit;
+
+            selectedFileCurrentSizeStatusLabel.Visible = raw != null;
+            if (raw != null)
+            {
+                selectedItemStatusLabel.Text = raw.FileName;
+                selectedItemStatusLabel.Visible = selectedFileMaxSizeStatusLabel.Visible = true;
+                UIManager.UpdateRawFileSizes(selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel,
+                    raw, IsWaWPs3Open, WaWRawAllocation(raw));
+                return;
+            }
+
+            selectedFileMaxSizeStatusLabel.ToolTipText = string.Empty;
+            string? name = null, count = null;
+            if (mainTabControl.SelectedTab == menuFilesTabPage)
+            {
+                if (_selectedMenuDef is { } menu)
+                {
+                    name = menu.ReferenceTarget is { } reference ? $"Menu reference: {reference}" : $"Menu: {menu.Name}";
+                    if (_menuPreview?.Menu is { } definition) count = $"Items: {definition.ItemCount}";
+                }
+                else if (_selectedMenuList is { } list)
+                {
+                    name = $"MenuList: {list.Name}";
+                    count = $"Menus: {list.Menus.Count}";
+                }
+            }
+            selectedItemStatusLabel.Text = name ?? string.Empty;
+            selectedItemStatusLabel.Visible = name != null;
+            selectedFileMaxSizeStatusLabel.Text = count ?? string.Empty;
+            selectedFileMaxSizeStatusLabel.Visible = count != null;
         }
 
         /// <summary>
         /// Handles text changes in the editor, marking the content as unsaved.
         /// </summary>
-        private void textEditorControlEx1_TextChanged(object sender, EventArgs e)
+        private void textEditorControlEx1_TextChanged(object? sender, EventArgs e)
         {
             // Fetch the selected node from the TreeView
-            if (filesTreeView.SelectedNode?.Tag is RawFileNode selectedNode)
+            if (filesTreeView.SelectedNode?.Tag is RawFileNode { IsImage: false } selectedNode)
             {
                 // Update the RawFileContent in memory
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
@@ -1084,16 +1125,7 @@ namespace Call_of_Duty_FastFile_Editor
                     _hasUnsavedChanges = true;
                 }
 
-                // The "current size" is simply the length of the editor text
-                int currentSize = IsWaWPs3Open ? Encoding.UTF8.GetByteCount(textEditorControlEx1.Text) : textEditorControlEx1.Text.Length;
-
-                // Update the status strip to reflect the new size
-                UIManager.UpdateStatusStrip(
-                    selectedFileMaxSizeStatusLabel,       // The label displaying "Max Size: XYZ"
-                    selectedFileCurrentSizeStatusLabel,   // The label displaying "Current Size: XYZ"
-                    IsWaWPs3Open ? WaWRawAllocation(selectedNode) : selectedNode.MaxSize,
-                    currentSize                           // The new size in the editor
-                );
+                RefreshSelectionStatus();
             }
         }
 
@@ -1327,7 +1359,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             // Sync current raw file editor text to the selected node (if any)
-            if (filesTreeView.SelectedNode?.Tag is RawFileNode selectedNode)
+            if (filesTreeView.SelectedNode?.Tag is RawFileNode { IsImage: false, HasUnsavedChanges: true } selectedNode)
             {
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
             }
@@ -1347,7 +1379,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     if (node.HasUnsavedChanges && (IsWaWPs3Open || !string.IsNullOrEmpty(node.RawFileContent)))
                     {
-                        byte[] newContent = Encoding.UTF8.GetBytes(node.RawFileContent ?? "");
+                        byte[] newContent = node.GetContentBytes();
 
                         // Handle internally compressed raw files (MW2 16-byte header format)
                         if (node.IsCompressed && node.CompressedSize > 0)
@@ -2206,11 +2238,6 @@ namespace Call_of_Duty_FastFile_Editor
                 _menuPreview.ShowMenu(definition, definition == null ? MissingMenuMessage(menu.ReferenceTarget!) : null);
                 PopulateMenuItemSelector(definition);
                 PopulateMenuProps(menu);
-
-                selectedItemStatusLabel.Text = menu.ReferenceTarget is { } reference ? $"Menu reference: {reference}" : $"Menu: {menu.Name}";
-                selectedItemStatusLabel.Visible = true;
-                selectedFileMaxSizeStatusLabel.Text = definition == null ? "" : $"Items: {definition.ItemCount}";
-                selectedFileMaxSizeStatusLabel.Visible = definition != null;
                 UpdateMenuDependencyStatus();
             }
             else if (e.Node?.Tag is MenuList menuList)
@@ -2235,11 +2262,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     AddPropRow("Menus located", menuList.Menus.Count.ToString());
                 }
-
-                selectedItemStatusLabel.Text = $"MenuList: {menuList.Name}";
-                selectedItemStatusLabel.Visible = true;
-                selectedFileMaxSizeStatusLabel.Text = $"Menus: {menuList.Menus.Count}";
-                selectedFileMaxSizeStatusLabel.Visible = true;
             }
             else
             {
@@ -2251,6 +2273,7 @@ namespace Call_of_Duty_FastFile_Editor
                 PopulateMenuItemSelector(null);
                 _menuPropsGrid?.Rows.Clear();
             }
+            RefreshSelectionStatus();
         }
 
         private void MenuPreview_SelectionChanged(object? sender, EventArgs e)
@@ -5557,7 +5580,7 @@ namespace Call_of_Duty_FastFile_Editor
             _tags = null;
 
             ClearZoneHeader();
-            textEditorControlEx1.ResetText();
+            ShowRawFile(null);
             loadedFileNameStatusLabel.Visible = false;
             selectedFileMaxSizeStatusLabel.Visible = false;
             selectedItemStatusLabel.Visible = false;

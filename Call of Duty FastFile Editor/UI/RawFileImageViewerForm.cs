@@ -14,44 +14,37 @@ namespace Call_of_Duty_FastFile_Editor.UI
     /// </summary>
     public class RawFileImageViewerForm : Form
     {
+        public RawFileImageViewerForm(RawFileNode node)
+        {
+            Text = $"Image Preview — {node.FileName}";
+            Size = new Size(900, 700);
+            StartPosition = FormStartPosition.CenterParent;
+            MinimumSize = new Size(400, 300);
+            Controls.Add(new RawFileImagePreview(node));
+        }
+    }
+
+    internal sealed class RawFileImagePreview : UserControl
+    {
         private readonly RawFileNode _node;
+        private readonly MemoryStream _stream;
         private readonly PictureBox _pictureBox;
         private readonly Label _infoLabel;
         private readonly Label _statusLabel;
         private readonly Button _saveButton;
 
-        /// <summary>Image extensions <see cref="Bitmap"/> can decode directly.</summary>
-        private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".ico"
-        };
-
-        /// <summary>True if <paramref name="fileName"/> has an extension that
-        /// can be decoded by <see cref="Bitmap"/> natively.</summary>
-        public static bool IsImageRawFile(string? fileName)
-        {
-            if (string.IsNullOrEmpty(fileName)) return false;
-            return SupportedExtensions.Contains(Path.GetExtension(fileName));
-        }
-
-        public RawFileImageViewerForm(RawFileNode node)
+        public RawFileImagePreview(RawFileNode node)
         {
             _node = node;
-            Text = $"Image Preview — {node.FileName}";
-            Size = new Size(900, 700);
-            StartPosition = FormStartPosition.CenterParent;
-            MinimumSize = new Size(400, 300);
+            _stream = new MemoryStream(node.RawFileBytes ?? [], writable: false);
+            Dock = DockStyle.Fill;
+            Padding = new Padding(10);
 
             _infoLabel = new Label
             {
                 Dock = DockStyle.Top,
-                // Two lines of Consolas 9pt + 10px top/bottom padding = ~58.
-                // Use 64 for comfortable headroom so descenders/wider fonts
-                // don't clip on high-DPI displays.
-                Height = 64,
-                Padding = new Padding(10),
-                BackColor = SystemColors.ControlLight,
-                Font = new Font("Consolas", 9),
+                Height = Font.Height * 3,
+                AutoEllipsis = true,
             };
 
             var bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 35 };
@@ -75,8 +68,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _pictureBox = new PictureBox
             {
                 Dock = DockStyle.Fill,
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = Color.DarkGray,
+                SizeMode = PictureBoxSizeMode.CenterImage,
+                AccessibleName = node.FileName,
             };
 
             Controls.Add(_pictureBox);
@@ -99,22 +92,15 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
             try
             {
-                // Copy the bytes into the MemoryStream because Bitmap keeps a
-                // reference to the underlying stream for its lifetime — we
-                // can't dispose the stream until the bitmap is gone. Easiest
-                // is to keep the stream alive by attaching it to the bitmap's
-                // Tag, but since this is a short-lived modal we just leave
-                // the stream around for the form's lifetime.
-                var ms = new MemoryStream(bytes, writable: false);
-                var bitmap = new Bitmap(ms);
+                var bitmap = new Bitmap(_stream);
                 _pictureBox.Image = bitmap;
+                _pictureBox.Resize += (_, _) => FitImage();
+                FitImage();
                 _saveButton.Enabled = true;
 
                 _infoLabel.Text =
-                    $"Name: {_node.FileName}\n" +
-                    $"Format: {bitmap.RawFormat}  |  Dimensions: {bitmap.Width} × {bitmap.Height}  |  Bytes: {bytes.Length:N0}";
-                _statusLabel.Text = "Image decoded successfully.";
-                _statusLabel.ForeColor = Color.DarkGreen;
+                    $"{_node.FileName}\n{bitmap.RawFormat}   ·   {bitmap.Width:N0} × {bitmap.Height:N0} px   ·   {bytes.Length:N0} bytes";
+                _statusLabel.Text = "Image stored as a raw file  ·  Read-only preview";
             }
             catch (Exception ex)
             {
@@ -122,6 +108,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 _statusLabel.Text = $"Could not decode as image: {ex.Message}";
                 _statusLabel.ForeColor = Color.Red;
             }
+        }
+
+        private void FitImage()
+        {
+            if (_pictureBox.Image is not { } image) return;
+            _pictureBox.SizeMode = image.Width > _pictureBox.ClientSize.Width || image.Height > _pictureBox.ClientSize.Height
+                ? PictureBoxSizeMode.Zoom : PictureBoxSizeMode.CenterImage;
         }
 
         /// <summary>
@@ -138,7 +131,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 Filter = "Original Bytes|*.*|PNG|*.png|JPEG|*.jpg|Bitmap|*.bmp|GIF|*.gif",
                 DefaultExt = Path.GetExtension(_node.FileName)?.TrimStart('.') ?? "png",
             };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
 
             try
             {
@@ -175,7 +168,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             if (disposing)
             {
-                _pictureBox?.Image?.Dispose();
+                var image = _pictureBox.Image;
+                _pictureBox.Image = null;
+                image?.Dispose();
+                _stream.Dispose();
             }
             base.Dispose(disposing);
         }

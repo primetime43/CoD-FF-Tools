@@ -123,26 +123,21 @@ public partial class MainWindowForm
 
     private int WaWRawAllocation(RawFileNode node) => _pendingWaWRawSizes.GetValueOrDefault(node, node.MaxSize);
 
-    private static byte[] WaWRawContent(RawFileNode node) => node.HasUnsavedChanges
-        ? Encoding.UTF8.GetBytes(node.RawFileContent ?? string.Empty)
-        : node.RawFileBytes;
-
     private void StageWaWRawSize(RawFileNode node, int size)
     {
-        ValidateWaWRawSize(node, size, WaWRawContent(node));
+        ValidateWaWRawSize(node, size);
         if (size == node.MaxSize)
             _pendingWaWRawSizes.Remove(node);
         else
             _pendingWaWRawSizes[node] = size;
         if (ReferenceEquals(filesTreeView.SelectedNode?.Tag, node))
-            UIManager.UpdateStatusStrip(selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel,
-                size, Encoding.UTF8.GetByteCount(textEditorControlEx1.Text));
+            RefreshSelectionStatus();
         UpdateWaWSaveState();
     }
 
-    private static void ValidateWaWRawSize(RawFileNode node, int size, byte[] content)
+    private static void ValidateWaWRawSize(RawFileNode node, int size)
     {
-        if (size < 0 || (size < content.Length && content.AsSpan(size).IndexOfAnyExcept((byte)0) >= 0))
+        if (!node.FitsAllocation(size))
             throw new InvalidDataException($"The requested allocation for '{node.FileName}' would truncate its content. Remove that content or increase the allocation.");
     }
 
@@ -192,9 +187,9 @@ public partial class MainWindowForm
         var rawFiles = new Dictionary<int, byte[]>();
         foreach (var node in (_rawFileNodes ?? []).Where(node => node.HasUnsavedChanges || _pendingWaWRawSizes.ContainsKey(node)))
         {
-            byte[] content = WaWRawContent(node);
+            byte[] content = node.GetContentBytes();
             int size = _pendingWaWRawSizes.GetValueOrDefault(node, Math.Max(content.Length, node.MaxSize));
-            ValidateWaWRawSize(node, size, content);
+            ValidateWaWRawSize(node, size);
             Array.Resize(ref content, size);
             rawFiles.Add(node.StartOfFileHeader, content);
         }

@@ -15,6 +15,35 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public bool HasUnsavedChanges { get; set; }
 
+        // Standard image files stored as rawfile assets are independent of engine textures.
+        private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".ico"
+        };
+
+        public bool IsImage => IsImageFile(FileName);
+        public static bool IsImageFile(string? name) =>
+            !string.IsNullOrEmpty(name) && ImageExtensions.Contains(Path.GetExtension(name));
+
+        // Only text edits are re-encoded by the save path. Unedited bytes may not be valid UTF-8.
+        private bool HasTextEdit => HasUnsavedChanges && !IsImage;
+        public int ContentByteCount => HasTextEdit
+            ? Encoding.UTF8.GetByteCount(RawFileContent ?? string.Empty)
+            : RawFileBytes?.Length ?? 0;
+
+        internal byte[] GetContentBytes() => HasTextEdit
+            ? Encoding.UTF8.GetBytes(RawFileContent ?? string.Empty)
+            : RawFileBytes;
+
+        internal bool FitsAllocation(int size)
+        {
+            if (size < 0) return false;
+            // WaW permits shrinking through zero padding only. Preserve binary images verbatim.
+            if (HasTextEdit)
+                return Encoding.UTF8.GetByteCount((RawFileContent ?? string.Empty).AsSpan().TrimEnd('\0')) <= size;
+            return size >= RawFileBytes.Length || (!IsImage && RawFileBytes.AsSpan(size).IndexOfAnyExcept((byte)0) < 0);
+        }
+
         public RawFileNode() { }
 
         // Constructor that initializes the necessary properties.
