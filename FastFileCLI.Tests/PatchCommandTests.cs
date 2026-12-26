@@ -495,7 +495,7 @@ public class PatchCommandTests
     }
 
     [Fact]
-    public void Patch_WaWPs3_RejectsMovingOtherAssetsAndCanKeepTheAllocation()
+    public void Patch_WaWPs3_ShiftsLocalizedEntryAndCanKeepTheAllocation()
     {
         using var dir = new TempDir();
         byte[] zone = new ZoneBuilder(GameVersion.WaW, "patch_test", "PS3")
@@ -505,11 +505,17 @@ public class PatchCommandTests
         string zonePath = dir.Write("test.zone", zone);
         string contentPath = dir.Write("short.txt", "new"u8.ToArray());
 
-        var refused = CliRunner.Run("patch", zonePath, "target.gsc", contentPath);
-        Assert.Equal(1, refused.ExitCode);
-        Assert.Contains("relocate the block 4 data", refused.Stderr);
-        Assert.Equal(zone, File.ReadAllBytes(zonePath));
+        var moved = CliRunner.Run("patch", zonePath, "target.gsc", contentPath);
+        Assert.True(moved.ExitCode == 0, moved.Stderr);
+        byte[] shorter = File.ReadAllBytes(zonePath);
+        Assert.Equal(zone.Length - 5, shorter.Length);
+        var before = WaWPs3Validator.VerifyStructure(zone).Catalog.Entries.Single(x => x.TypeName == "localize").Body!;
+        var after = WaWPs3Validator.VerifyStructure(shorter).Catalog.Entries.Single(x => x.TypeName == "localize").Body!;
+        Assert.Equal(before.PoolOffset, after.PoolOffset);
+        Assert.Equal(before.StartOffset - 5, after.StartOffset);
+        Assert.Equal(zone[before.StartOffset..before.EndOffset], shorter[after.StartOffset..after.EndOffset]);
 
+        File.WriteAllBytes(zonePath, zone);
         var patched = CliRunner.Run("patch", zonePath, "target.gsc", contentPath, "--keep-allocation");
         Assert.Equal(0, patched.ExitCode);
         var target = RawFileScanner.ReadWaWPs3RawFiles(File.ReadAllBytes(zonePath)).Single(file => file.Name == "target.gsc");
@@ -532,6 +538,12 @@ public class PatchCommandTests
         Assert.Equal(2, references.VerifiedAssetCount);
         Assert.Equal(FastFileConstants.ReadBigEndianInt32(updated, 0x18), references.VerifiedEndBlockOffset);
         Assert.Equal("repacked"u8.ToArray(), RawFileScanner.ReadWaWPs3RawFiles(updated)[0].Data);
+
+        byte[] grown = WaWPs3RawFileEditor.Replace(zone, rawFiles[0].HeaderOffset, "repacked and resized"u8.ToArray());
+        var repaired = WaWPs3Validator.VerifyStructure(grown);
+        Assert.Equal(2, repaired.VerifiedAssets);
+        Assert.Equal((uint)repaired.VerifiedBlock4, repaired.DeclaredBlock4);
+        Assert.False(repaired.UsesLegacyAllocation);
     }
 
     [Fact]

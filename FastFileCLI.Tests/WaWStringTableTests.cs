@@ -930,6 +930,7 @@ public class WaWStringTableTests
     public void SharedReferences_ReadAndResizeRawFileWithPackedName()
     {
         var prefix = new byte[0x44];
+        WriteWord(prefix, 0x08, 0x10B0);
         WriteWord(prefix, 0x18, 0x1E);
         WriteWord(prefix, 0x2C, 2);
         WriteWord(prefix, 0x30, uint.MaxValue);
@@ -968,6 +969,35 @@ public class WaWStringTableTests
         var truncated = WaWStringReferences.Create(zone[..^1], false, [], collectAssetRanges: true);
         Assert.Single(truncated.AssetRanges);
         Assert.Equal(headerOffset, truncated.VerifiedEndOffset);
+    }
+
+    [Theory]
+    [InlineData(5, 0)]
+    [InlineData(6, 4)]
+    [InlineData(1, -4)]
+    public void Resize_ShiftsSharedTableCellByAlignedBlockDelta(int length, int blockDelta)
+    {
+        var header = new byte[0x44];
+        WriteWord(header, 8, 0x10B0);
+        WriteWord(header, 0x18, 75);
+        WriteWord(header, 0x2C, 2);
+        WriteWord(header, 0x30, uint.MaxValue);
+        WriteWord(header, 0x34, 0x22);
+        WriteWord(header, 0x38, uint.MaxValue);
+        WriteWord(header, 0x3C, 0x23);
+        WriteWord(header, 0x40, uint.MaxValue);
+        byte[] raw = [255, 255, 255, 255, 0, 0, 0, 4, 255, 255, 255, 255, .. "a.gsc\0test\0"u8];
+        // Pool and raw data end at 27. The table aligns to 28 and the cells to 60.
+        byte[] table = BuildAliasTable([uint.MaxValue, 0x80000045], "inline\0"u8);
+        byte[] zone = [.. header, .. raw, .. table];
+        WriteWord(zone, 0, (uint)zone.Length - 36);
+
+        byte[] changed = WaWPs3RawFileEditor.Replace(zone, header.Length, new byte[length]);
+        Assert.Equal(zone.Length + length - 4, changed.Length);
+        Assert.Equal(75 + blockDelta, BinaryPrimitives.ReadInt32BigEndian(changed.AsSpan(0x18)));
+        Assert.True(WaWStringTableReader.TryRead(changed, changed.Length - table.Length, out var moved));
+        Assert.Equal((uint)(0x80000045 + blockDelta), moved.Cells[1].Pointer);
+        Assert.Equal(zone, WaWPs3RawFileEditor.Replace(changed, header.Length, "test"u8.ToArray()));
     }
 
     private static byte[] BuildAliasTable(uint[] pointers, ReadOnlySpan<byte> text)

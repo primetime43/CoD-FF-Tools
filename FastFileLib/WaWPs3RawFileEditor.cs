@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
@@ -60,7 +59,7 @@ public static class WaWPs3RawFileEditor
             int length = replacements[file.HeaderOffset].Length;
             if (length > RawFileScanner.MaxRawFileSize)
                 throw new InvalidDataException("The replacement exceeds the raw file size limit.");
-            delta += length - file.DataSize;
+            delta = checked(delta + length - file.DataSize);
             resize |= length != file.DataSize;
         }
 
@@ -70,6 +69,9 @@ public static class WaWPs3RawFileEditor
             (before.VerifiedEndBlockOffset != declaredSize && !before.HasLegacyRawAllocation)))
             throw new InvalidDataException("Resizing requires verified ranges for every asset and a matching block 4 size.");
 
+        WaWBlock4Relocation? relocation = null;
+        if (resize)
+            relocation = WaWBlock4Relocation.Prepare(zone, replacements, out zone);
         byte[] updated = new byte[checked(zone.Length + delta)];
         int source = 0;
         int destination = 0;
@@ -85,7 +87,7 @@ public static class WaWPs3RawFileEditor
             source = file.DataOffset + file.DataSize;
         }
         zone.AsSpan(source).CopyTo(updated.AsSpan(destination));
-        if (!resize)
+        if (relocation == null)
         {
             if (before.HasLegacyRawAllocation)
                 WriteWord(updated, blockSizeField, (uint)before.VerifiedEndBlockOffset);
@@ -93,63 +95,8 @@ public static class WaWPs3RawFileEditor
         }
 
         WriteWord(updated, 0, checked((uint)((long)ReadWord(zone, 0) + delta)));
-        // Range verification calculates the actual allocation, including alignment between records.
-        WriteWord(updated, blockSizeField, 0x20000000);
-        var after = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
-        if (after.VerifiedAssetCount != before.VerifiedAssetCount)
-            throw new InvalidDataException("Could not verify every asset range in the edited zone.");
-
-        var moved = new List<(int Start, int End)>();
-        for (int i = 0; i < before.AssetRanges.Count; i++)
-        {
-            var oldRange = before.AssetRanges[i];
-            var newRange = after.AssetRanges[i];
-            int oldStart = oldRange.BlockStartOffset;
-            int newStart = newRange.BlockStartOffset;
-            if (oldRange.TypeId == (uint)CoD5AssetTypePS3.rawfile)
-            {
-                if (oldStart != newStart)
-                    moved.Add((oldStart, oldRange.BlockEndOffset));
-                else if (newRange.BlockEndOffset < oldRange.BlockEndOffset)
-                    moved.Add((newRange.BlockEndOffset - 1, oldRange.BlockEndOffset));
-            }
-            else
-            {
-                // StringTable is the only supported body that aligns before its first block 4 byte.
-                bool stableStart = oldStart == newStart ||
-                    (oldRange.TypeId == (uint)CoD5AssetTypePS3.stringtable && (oldStart + 3) / 4 == (newStart + 3) / 4);
-                if (!stableStart || oldRange.BlockEndOffset != newRange.BlockEndOffset)
-                    throw new InvalidDataException($"This resize would relocate the block 4 data for asset record {i + 1}. " +
-                        "Use existing space or transfer trailing padding between nearby raw files.");
-            }
-        }
-
-        if (moved.Count > 0)
-        {
-            // Packed references are big-endian block-4 offsets plus one. Refuse
-            // possible references into moved rawfile data. Rawfile payload bytes
-            // are opaque to the asset loader and cannot contain its pointers.
-            int raw = 0;
-            for (int i = 0; i <= zone.Length - 4; i++)
-            {
-                while (raw < rawFiles.Count && i > rawFiles[raw].DataOffset + rawFiles[raw].DataSize)
-                    raw++;
-                if (raw < rawFiles.Count && i >= rawFiles[raw].DataOffset &&
-                    i <= rawFiles[raw].DataOffset + rawFiles[raw].DataSize - 3)
-                {
-                    i = rawFiles[raw].DataOffset + rawFiles[raw].DataSize - 3;
-                    continue;
-                }
-                if ((zone[i] & 0xE0) != 0x80)
-                    continue;
-                int offset = (int)(ReadWord(zone, i) - 0x80000001);
-                foreach (var (start, end) in moved)
-                    if (offset >= start && offset < end)
-                        throw new InvalidDataException($"This resize may move bytes referenced by a packed pointer at zone offset 0x{i:X}.");
-            }
-        }
-
-        WriteWord(updated, blockSizeField, (uint)after.VerifiedEndBlockOffset);
+        WriteWord(updated, blockSizeField, (uint)relocation.RequiredSize);
+        relocation.VerifyResult(before, updated);
         return updated;
     }
 

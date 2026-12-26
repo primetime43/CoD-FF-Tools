@@ -140,7 +140,7 @@ public static class WaWPs3Validator
                     continue;
                 }
 
-                var failure = CheckProvider(providerZone, out var providerRanges);
+                var failure = CheckStructureAndStrings(providerZone, out var providerRanges);
                 providerResults.Add(new(provider, failure == null, failure?.Message));
                 if (failure != null)
                     issues.Add(new WaWValidationIssue("provider-structure", WaWValidationSeverity.Incomplete,
@@ -192,15 +192,16 @@ public static class WaWPs3Validator
     {
         var (zone, error, _) = ReadInput(path);
         if (zone == null) throw new InvalidDataException($"{path}: {error}");
-        var failure = CheckProvider(zone, out var ranges);
+        var failure = CheckStructureAndStrings(zone, out var ranges);
         if (failure != null || ranges == null)
             throw new InvalidDataException($"{path}: {failure?.Message ?? "Missing PS3 asset metadata."}");
         return (zone, ranges);
     }
 
-    private static WaWValidationIssue? CheckProvider(byte[] zone, out WaWStringReferences? ranges)
+    private static WaWValidationIssue? CheckStructureAndStrings(byte[] zone, out WaWStringReferences? ranges,
+        bool metadata = true, WaWBlock4Relocation? relocation = null)
     {
-        var structure = Inspect(zone, true, out ranges);
+        var structure = Inspect(zone, metadata, out ranges, relocation);
         var issues = structure.Issues.ToList();
         if (ranges != null) CheckStringPointers(zone, ranges, structure, issues);
         return issues.Where(issue => issue.Severity != WaWValidationSeverity.Warning).MaxBy(issue => issue.Severity);
@@ -227,7 +228,18 @@ public static class WaWPs3Validator
     public static WaWZoneValidation VerifyStructure(byte[] zone, out WaWStringReferences? references) =>
         Inspect(zone, true, out references);
 
-    private static WaWZoneValidation Inspect(byte[] zone, bool metadata, out WaWStringReferences? ranges)
+    internal static WaWStringReferences InspectForResize(byte[] zone, WaWBlock4Relocation? relocation = null)
+    {
+        var failure = CheckStructureAndStrings(zone, out var ranges, metadata: false, relocation);
+        if (failure != null)
+            throw new InvalidDataException($"Cannot resize this zone. {failure.Message}");
+        if (ranges == null)
+            throw new InvalidDataException("Resizing requires a complete PS3 asset walk.");
+        return ranges;
+    }
+
+    private static WaWZoneValidation Inspect(byte[] zone, bool metadata, out WaWStringReferences? ranges,
+        WaWBlock4Relocation? relocation = null)
     {
         const int xFileSize = 0x24;
         const uint maxBlockSize = 0x20000000;
@@ -242,7 +254,7 @@ public static class WaWPs3Validator
         // The PS3 controller passes seven XFile block sizes to DB_AllocZoneMemoryBlocks,
         // then initializes its stream cursors before reading the XAssetList.
         var sizes = new uint[7];
-        var streams = new WaWZoneStreams(sizes, issues, metadata);
+        var streams = new WaWZoneStreams(sizes, issues, metadata) { Relocation = relocation };
         for (int index = 0; index < sizes.Length; index++)
             sizes[index] = ReadWord(zone, 8 + index * sizeof(uint));
         var header = new WaWZoneHeader(ReadWord(zone, 0), ReadWord(zone, 4), Array.AsReadOnly(sizes),

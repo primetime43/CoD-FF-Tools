@@ -116,6 +116,15 @@ public sealed class WaWPs3SavePlan
         }
 
         int source = _rawFiles.Count == 0 ? 0 : block4 + 4;
+        var expected = _expected;
+        if (_rawFiles.Keys.Any(offset => offset < 0 || offset > _expected.Length - 12))
+            throw new InvalidDataException("A requested raw file header is outside the original zone.");
+        if (_rawFiles.Any(edit => edit.Value.Length != BinaryPrimitives.ReadInt32BigEndian(_expected.AsSpan(edit.Key + 4))))
+        {
+            var relocation = WaWBlock4Relocation.Prepare(_expected, _rawFiles, out expected);
+            if (structure.VerifiedBlock4 != relocation.RequiredSize)
+                throw new InvalidDataException("The saved allocation does not match the requested resizes.");
+        }
         int destination = source;
         int edits = 0;
         foreach (var old in _original.Entries)
@@ -131,12 +140,12 @@ public sealed class WaWPs3SavePlan
                 saved.AsSpan(destination, after.StartOffset - destination), destination, $"data before {name}");
             if (_rawFiles.TryGetValue(before.StartOffset, out var content))
             {
-                CheckRawFile(saved, before, after, content, name);
+                CheckRawFile(expected, saved, before, after, content, name);
                 edits++;
             }
             else
             {
-                Check(_expected.AsSpan(before.StartOffset, before.EndOffset - before.StartOffset),
+                Check(expected.AsSpan(before.StartOffset, before.EndOffset - before.StartOffset),
                     saved.AsSpan(after.StartOffset, after.EndOffset - after.StartOffset), after.StartOffset, name);
             }
             source = before.EndOffset;
@@ -147,20 +156,20 @@ public sealed class WaWPs3SavePlan
         Check(_expected.AsSpan(source), saved.AsSpan(destination), destination, "trailing zone data");
     }
 
-    private void CheckRawFile(byte[] saved, ZoneAssetBody before, ZoneAssetBody after, byte[] content, string name)
+    private static void CheckRawFile(byte[] expected, byte[] saved, ZoneAssetBody before, ZoneAssetBody after, byte[] content, string name)
     {
         int old = before.StartOffset, current = after.StartOffset;
         if (before.TypeId != (uint)CoD5AssetTypePS3.rawfile || before.Name != after.Name ||
-            !RawFileScanner.TryReadWaWRawFile(_expected, old, out _, out int oldData, out int oldSize) ||
+            !RawFileScanner.TryReadWaWRawFile(expected, old, out _, out int oldData, out int oldSize) ||
             !RawFileScanner.TryReadWaWRawFile(saved, current, out _, out int data, out int size) ||
             oldData + oldSize > before.EndOffset || data + size > after.EndOffset)
             throw new InvalidDataException($"Could not reopen the edited {name}.");
 
         // The length word at +4 and the payload are the only changeable parts.
-        Check(_expected.AsSpan(old, 4), saved.AsSpan(current, 4), current, name);
-        Check(_expected.AsSpan(old + 8, oldData - old - 8), saved.AsSpan(current + 8, data - current - 8), current + 8, name);
+        Check(expected.AsSpan(old, 4), saved.AsSpan(current, 4), current, name);
+        Check(expected.AsSpan(old + 8, oldData - old - 8), saved.AsSpan(current + 8, data - current - 8), current + 8, name);
         Check(content, saved.AsSpan(data, size), data, name);
-        Check(_expected.AsSpan(oldData + oldSize, before.EndOffset - oldData - oldSize),
+        Check(expected.AsSpan(oldData + oldSize, before.EndOffset - oldData - oldSize),
             saved.AsSpan(data + size, after.EndOffset - data - size), data + size, name);
     }
 

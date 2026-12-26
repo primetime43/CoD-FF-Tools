@@ -107,7 +107,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool SoundDriverGlobals()
     {
-        if (!Take(WaWSoundDriverGlobals.HeaderSize, out int header) || !XString(Word(header)))
+        if (!Take(WaWSoundDriverGlobals.HeaderSize, out int header) || !XString(ReferenceWord(header)))
             return false;
         var settings = WaWSoundDriverGlobals.Read(_zone, header, out var failure);
         if (_models != null)
@@ -120,7 +120,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool CommonWorld()
     {
-        if (!Take(0x40, out int world) || !XString(Word(world)))
+        if (!Take(0x40, out int world) || !XString(ReferenceWord(world)))
             return false;
 
         WaWPrimaryLight[]? records = null;
@@ -134,7 +134,7 @@ internal ref partial struct WaWPs3AssetReader
                 records = new WaWPrimaryLight[count];
             for (int light = lights; light < end; light += lightSize)
             {
-                uint namePointer = Word(light + 0x44);
+                uint namePointer = ReferenceWord(light + 0x44);
                 int nameIndex = _strings.Count;
                 if (!XString(namePointer))
                     return false;
@@ -193,7 +193,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool MenuList()
     {
-        if (!Take(0x0C, out int header) || !XString(Word(header)))
+        if (!Take(0x0C, out int header) || !XString(ReferenceWord(header)))
             return false;
         uint count = Word(header + 4);
         if (count > int.MaxValue)
@@ -234,11 +234,11 @@ internal ref partial struct WaWPs3AssetReader
         menu = null;
         List<WaWMenuStatement>? statements = _collectMenus ? [] : null;
         if (!Take(0x138, out int header) || !Window(header, out var name, out var group, out var background) ||
-            !MenuText(Word(header + 0xA8), out var font) || !MenuText(Word(header + 0xDC), out var open) ||
-            !MenuText(Word(header + 0xE0), out var focus) || !MenuText(Word(header + 0xE4), out var close) ||
-            !MenuText(Word(header + 0xE8), out var onEscape) ||
+            !MenuText(ReferenceWord(header + 0xA8), out var font) || !MenuText(ReferenceWord(header + 0xDC), out var open) ||
+            !MenuText(ReferenceWord(header + 0xE0), out var focus) || !MenuText(ReferenceWord(header + 0xE4), out var close) ||
+            !MenuText(ReferenceWord(header + 0xE8), out var onEscape) ||
             !KeyHandlers(Word(header + 0xEC), out var keys) || !Statement(header + 0xF0, statements, out _, out _) ||
-            !MenuText(Word(header + 0xF8), out var binding) || !MenuText(Word(header + 0xFC), out var sound) ||
+            !MenuText(ReferenceWord(header + 0xF8), out var binding) || !MenuText(ReferenceWord(header + 0xFC), out var sound) ||
             !Statement(header + 0x124, statements, out _, out _) || !Statement(header + 0x12C, statements, out _, out _))
             return false;
 
@@ -273,7 +273,7 @@ internal ref partial struct WaWPs3AssetReader
         background = default;
         group = default;
         uint pointer = Word(header + 0xA4);
-        if (!MenuText(Word(header), out name) || !MenuText(Word(header + 0x34), out group) ||
+        if (!MenuText(ReferenceWord(header), out name) || !MenuText(ReferenceWord(header + 0x34), out group) ||
             !MaterialPointer(header + 0xA4, out background))
             return false;
         background = background with { Pointer = pointer };
@@ -284,17 +284,17 @@ internal ref partial struct WaWPs3AssetReader
     {
         int blockStart = (_block + 3) & ~3;
         if (!Align(4) || !TakeBlock(0x1D8, out int header) || !Window(header, out var name, out var group, out var background) ||
-            !MenuText(Word(header + 0x134), out var text) ||
-            !MenuText(Word(header + 0x140), out var enterText) || !MenuText(Word(header + 0x144), out var exitText) ||
-            !MenuText(Word(header + 0x148), out var enter) || !MenuText(Word(header + 0x14C), out var exit) ||
-            !MenuText(Word(header + 0x150), out var action) || !MenuText(Word(header + 0x154), out var accept) ||
-            !MenuText(Word(header + 0x158), out var onFocus) ||
-            !MenuText(Word(header + 0x15C), out var leaveFocus) ||
-            !MenuText(Word(header + 0x160), out var itemDvar) || !MenuText(Word(header + 0x164), out var test) ||
-            !MenuText(Word(header + 0x168), out var change) || !KeyHandlers(Word(header + 0x16C), out var keys) ||
-            !MenuText(Word(header + 0x170), out var enable) ||
+            !MenuText(ReferenceWord(header + 0x134), out var text) ||
+            !MenuText(ReferenceWord(header + 0x140), out var enterText) || !MenuText(ReferenceWord(header + 0x144), out var exitText) ||
+            !MenuText(ReferenceWord(header + 0x148), out var enter) || !MenuText(ReferenceWord(header + 0x14C), out var exit) ||
+            !MenuText(ReferenceWord(header + 0x150), out var action) || !MenuText(ReferenceWord(header + 0x154), out var accept) ||
+            !MenuText(ReferenceWord(header + 0x158), out var onFocus) ||
+            !MenuText(ReferenceWord(header + 0x15C), out var leaveFocus) ||
+            !MenuText(ReferenceWord(header + 0x160), out var itemDvar) || !MenuText(ReferenceWord(header + 0x164), out var test) ||
+            !MenuText(ReferenceWord(header + 0x168), out var change) || !KeyHandlers(Word(header + 0x16C), out var keys) ||
+            !MenuText(ReferenceWord(header + 0x170), out var enable) ||
             !SoundPointer(header + 0x178) ||
-            !ItemType(Word(header + 0x108), Word(header + 0x190), itemDvar, out var slider, out var edit,
+            !ItemType(Word(header + 0x108), header + 0x190, itemDvar, out var slider, out var edit,
                 out var choices, out var enumDvar, out var listBox))
             return false;
         // The first item statement is visibleExp. The visible bit is in each client's dynamicFlags.
@@ -346,7 +346,7 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool ItemType(uint type, uint pointer, WaWMenuText dvar, out WaWMenuSlider? slider,
+    private bool ItemType(uint type, int field, WaWMenuText dvar, out WaWMenuSlider? slider,
         out WaWMenuEditField? edit, out WaWMenuChoices? choices, out WaWMenuText enumDvar, out WaWMenuListBox? listBox)
     {
         listBox = null;
@@ -354,6 +354,8 @@ internal ref partial struct WaWPs3AssetReader
         edit = null;
         choices = null;
         enumDvar = new(0, -1, 0);
+        // Only the enum variant loads a potentially shared string from this union.
+        uint pointer = type == 13 ? ReferenceWord(field) : Word(field);
         switch (type)
         {
             case 0: case 4: case 9: case 10: case 11: case 14: case 16: case 17: case 18:
@@ -373,7 +375,7 @@ internal ref partial struct WaWPs3AssetReader
             case 6:
                 if (pointer == 0) return true;
                 if (!Align(4) || !TakeBlock(0x180, out int list) ||
-                    !MenuText(Word(list + 0x134), out var click) || !MaterialPointer(list + 0x174, out var icon) ||
+                    !MenuText(ReferenceWord(list + 0x134), out var click) || !MaterialPointer(list + 0x174, out var icon) ||
                     !MaterialPointer(list + 0x178, out var background) || !MaterialPointer(list + 0x17C, out var highlight))
                     return false;
                 if (_collectMenus)
@@ -399,7 +401,7 @@ internal ref partial struct WaWPs3AssetReader
                     return false;
                 Span<WaWMenuText> strings = stackalloc WaWMenuText[64];
                 for (int i = 0; i < strings.Length; i++)
-                    if (!MenuText(Word(multi + i * 4), out strings[i]))
+                    if (!MenuText(ReferenceWord(multi + i * 4), out strings[i]))
                         return false;
                 if (_collectMenus)
                 {
@@ -425,7 +427,7 @@ internal ref partial struct WaWPs3AssetReader
         List<WaWMenuKey>? records = _collectMenus && pointer != 0 ? [] : null;
         while (pointer != 0)
         {
-            if (!Align(4) || !TakeBlock(0x0C, out int handler) || !MenuText(Word(handler + 4), out var script))
+            if (!Align(4) || !TakeBlock(0x0C, out int handler) || !MenuText(ReferenceWord(handler + 4), out var script))
                 return false;
             records?.Add(new((int)Word(handler), script));
             pointer = Word(handler + 8);
@@ -464,7 +466,7 @@ internal ref partial struct WaWPs3AssetReader
                 literalIndex = 1;
             // An operand with data type 2 carries an XString in its value union.
             WaWMenuText operand = default;
-            if (kind != 0 && type == 2 && !MenuText(Word(token + 8), out operand))
+            if (kind != 0 && type == 2 && !MenuText(ReferenceWord(token + 8), out operand))
                 return false;
             tokens?.Add(new(index, kind, type, Word(token + 8), operand));
             if (index == literalIndex && kind == 1)
@@ -556,7 +558,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool Effect(bool collect = false)
     {
         using var frame = Streams?.PushTemporary();
-        if (!Take(0x24, out int header) || !AssetName(CoD5AssetTypePS3.fx, Word(header)))
+        if (!Take(0x24, out int header) || !AssetName(CoD5AssetTypePS3.fx, ReferenceWord(header)))
             return false;
 
         uint looping = Word(header + 0x10);
@@ -667,7 +669,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool ImpactEffects()
     {
-        if (!Take(8, out int header) || !AssetName(CoD5AssetTypePS3.impactfx, Word(header)))
+        if (!Take(8, out int header) || !AssetName(CoD5AssetTypePS3.impactfx, ReferenceWord(header)))
             return false;
         if (Word(header + 4) == 0)
         {
@@ -770,7 +772,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool EffectString(int field, WaWEffectReferenceKind kind, string slot,
         List<WaWEffectReference>? references, bool includeEmpty = false)
     {
-        uint pointer = Word(field);
+        uint pointer = ReferenceWord(field);
         int nameIndex = _strings.Count;
         var type = kind == WaWEffectReferenceKind.SoundAlias ? CoD5AssetTypePS3.sound : CoD5AssetTypePS3.fx;
         if (!AssetName(type, pointer, lookup: true))
@@ -833,9 +835,9 @@ internal ref partial struct WaWPs3AssetReader
     {
         using var frame = Streams?.PushTemporary();
         const int aliasSize = 0xB8;
-        if (!Take(0x0C, out int sound) || !AssetName(CoD5AssetTypePS3.sound, Word(sound)))
+        if (!Take(0x0C, out int sound) || !AssetName(CoD5AssetTypePS3.sound, ReferenceWord(sound)))
             return false;
-        uint pointer = Word(sound + 4);
+        uint pointer = ReferenceWord(sound + 4);
         uint count = Word(sound + 8);
         if (pointer != Inline)
         {
@@ -849,11 +851,11 @@ internal ref partial struct WaWPs3AssetReader
         List<WaWSoundAlias>? records = _models != null ? new((int)count) : null;
         for (int entry = aliases; entry < end; entry += aliasSize)
         {
-            uint namePointer = Word(entry);
-            if (!SoundString(namePointer, out string? name) || !MenuText(Word(entry + 8), out var subtitle) ||
-                !MenuText(Word(entry + 12), out var secondary) || !MenuText(Word(entry + 16), out var chain))
+            uint namePointer = ReferenceWord(entry);
+            if (!SoundString(namePointer, out string? name) || !MenuText(ReferenceWord(entry + 8), out var subtitle) ||
+                !MenuText(ReferenceWord(entry + 12), out var secondary) || !MenuText(ReferenceWord(entry + 16), out var chain))
                 return false;
-            uint filePointer = Word(entry + 0x14);
+            uint filePointer = ReferenceWord(entry + 0x14);
             WaWSoundFile? file = null;
             if (filePointer == Inline && !SoundFile(out file) || filePointer == Insert)
                 return false;
@@ -939,11 +941,11 @@ internal ref partial struct WaWPs3AssetReader
         }
         else
         {
-            uint directoryPointer = Word(file + 8);
-            uint namePointer = Word(file + 0x0C);
+            uint directoryPointer = ReferenceWord(file + 8);
+            uint namePointer = ReferenceWord(file + 0x0C);
             if (!SoundString(directoryPointer, out string? directory) || !SoundString(namePointer, out string? name))
                 return false;
-            uint raw = Word(file + 0x10);
+            uint raw = ReferenceWord(file + 0x10);
             WaWPrimedSound? prime = null;
             uint? embeddedBytes = null;
             int? embeddedOffset = null;
@@ -951,7 +953,7 @@ internal ref partial struct WaWPs3AssetReader
             {
                 // The header and filename allocate in block 4. The payload uses block 6.
                 int primeBlock = (_block + 3) & ~3;
-                if (!Align(4) || !TakeBlock(0x0C, out int header) || !SoundString(Word(header), out string? blobName))
+                if (!Align(4) || !TakeBlock(0x0C, out int header) || !SoundString(ReferenceWord(header), out string? blobName))
                     return false;
                 if (Word(header + 4) != 0)
                 {
@@ -998,7 +1000,7 @@ internal ref partial struct WaWPs3AssetReader
         if (pointer < Insert)
             return true;
         int blockStart = (_block + 3) & ~3;
-        if (!ReserveAlias(pointer) || !Take(0x28, out int header) || !SoundString(Word(header), out string? name))
+        if (!ReserveAlias(pointer) || !Take(0x28, out int header) || !SoundString(ReferenceWord(header), out string? name))
             return false;
         int data = header + 4;
         uint? embeddedBytes = Word(data + 0x20) != 0 ? Word(data) : null;
@@ -1038,7 +1040,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Animation()
     {
-        if (!Take(0x5C, out int header) || !XString(Word(header)))
+        if (!Take(0x5C, out int header) || !XString(ReferenceWord(header)))
             return false;
         ushort frames = HalfWord(header + 0x0E);
         byte boneCount = _zone[header + 0x1D];
@@ -1146,7 +1148,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool Strings(int header, ReadOnlySpan<int> fields)
     {
         foreach (int field in fields)
-            if (!XString(Word(header + field)))
+            if (!XString(ReferenceWord(header + field)))
                 return false;
         return true;
     }
@@ -1190,7 +1192,11 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private bool Align(int alignment) => Allocate((-_block) & (alignment - 1));
+    private bool Align(int alignment)
+    {
+        Streams?.Relocation?.Align(_block, alignment);
+        return Allocate((-_block) & (alignment - 1));
+    }
 
     private bool Allocate(int size)
     {
@@ -1253,6 +1259,12 @@ internal ref partial struct WaWPs3AssetReader
     }
 
     private uint Word(int offset) => BinaryPrimitives.ReadUInt32BigEndian(_zone[offset..]);
+    private uint ReferenceWord(int field)
+    {
+        uint pointer = Word(field);
+        Streams?.Relocation?.Reference(field, pointer);
+        return pointer;
+    }
     private WaWZoneStreams.AliasWrite? AssetPointer(int field, CoD5AssetTypePS3 type, out uint pointer)
     {
         pointer = Word(field);

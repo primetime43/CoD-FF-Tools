@@ -66,7 +66,7 @@ public static class WaWTechSetReader
         streams?.Allocate(0, HeaderSize, 4, offset);
         int cursor = offset + HeaderSize;
         int blockCursor = blockOffset;
-        if (!TryReadString(zone, ReadWord(zone, offset), ref cursor, ref blockCursor, streams, out var name))
+        if (!TryReadString(zone, offset, ref cursor, ref blockCursor, streams, out var name))
             return false;
 
         shared ??= new WaWPassData();
@@ -97,6 +97,7 @@ public static class WaWTechSetReader
             if (passBytes > zone.Length - passStart)
                 return false;
             cursor = passStart + passBytes;
+            streams?.Relocation?.Align(blockCursor, 4);
             int techniqueBlockOffset = Align4(blockCursor);
             blockCursor = techniqueBlockOffset + TechniqueSize + passBytes;
             var passes = new WaWTechSetPass[passCount];
@@ -121,6 +122,7 @@ public static class WaWTechSetReader
                     shared.Declarations[WaWModelReadContext.Block4Pointer(Align4(blockCursor))] = layout;
                     cursor += declarationSize;
                     streams?.DefineData(Align4(blockCursor), "vertex declaration", declarationSize);
+                    streams?.Relocation?.Align(blockCursor, 4);
                     blockCursor = Align4(blockCursor) + declarationSize;
                 }
                 else if (declaration != 0)
@@ -150,6 +152,7 @@ public static class WaWTechSetReader
                     if (argumentBytes > zone.Length - cursor)
                         return false;
                     cursor += argumentBytes;
+                    streams?.Relocation?.Align(blockCursor, 4);
                     blockCursor = Align4(blockCursor) + argumentBytes;
                     arguments = new WaWShaderArgument[argumentCount];
 
@@ -175,6 +178,7 @@ public static class WaWTechSetReader
                                 shared.Literals[WaWModelReadContext.Block4Pointer(Align4(blockCursor))] = (cursor, literal.Value);
                                 cursor += literalSize;
                                 streams?.DefineData(Align4(blockCursor), "shader literal", literalSize);
+                                streams?.Relocation?.Align(blockCursor, 4);
                                 blockCursor = Align4(blockCursor) + literalSize;
                             }
                             else if (value != 0)
@@ -205,7 +209,7 @@ public static class WaWTechSetReader
                 };
             }
 
-            if (!TryReadString(zone, ReadWord(zone, start), ref cursor, ref blockCursor, streams, out var techniqueName))
+            if (!TryReadString(zone, start, ref cursor, ref blockCursor, streams, out var techniqueName))
                 return false;
             streams?.DefineData(techniqueBlockOffset, "technique", TechniqueSize);
             techniques[slot] = new WaWTechnique(pointer, techniqueName, flags, passes, start, cursor, techniqueBlockOffset)
@@ -253,7 +257,7 @@ public static class WaWTechSetReader
             return false;
         using var frame = streams?.PushTemporary();
         streams?.Allocate(0, headerSize, 4, cursor);
-        uint? shaderAlias = ReserveAlias(pointer, ref blockCursor);
+        uint? shaderAlias = ReserveAlias(pointer, ref blockCursor, streams);
 
         int nameField = cursor;
         uint name = ReadWord(zone, nameField);
@@ -264,11 +268,11 @@ public static class WaWTechSetReader
         uint? word0C = headerSize == 0x14 ? ReadWord(zone, cursor + 0x0C) : null;
         uint? word10 = headerSize == 0x14 ? ReadWord(zone, cursor + 0x10) : null;
         cursor += headerSize;
-        if (!TryReadString(zone, name, ref cursor, ref blockCursor, streams, out var text))
+        if (!TryReadString(zone, nameField, ref cursor, ref blockCursor, streams, out var text))
             return false;
         using var programFixup = streams?.BeginAlias(program, nameField + 4, blockCursor, cursor,
             vertex ? "vertex microcode" : "pixel microcode", size: programSize);
-        uint? programAlias = ReserveAlias(program, ref blockCursor);
+        uint? programAlias = ReserveAlias(program, ref blockCursor, streams);
         int? programOffset = null;
         if (program >= InlineAssetWithAlias)
         {
@@ -283,18 +287,21 @@ public static class WaWTechSetReader
         return true;
     }
 
-    private static uint? ReserveAlias(uint pointer, ref int blockCursor)
+    private static uint? ReserveAlias(uint pointer, ref int blockCursor, WaWZoneStreams? streams)
     {
         if (pointer != InlineAssetWithAlias)
             return null;
+        streams?.Relocation?.Align(blockCursor, 4);
         int offset = Align4(blockCursor);
         blockCursor = offset + sizeof(uint);
         return WaWModelReadContext.Block4Pointer(offset);
     }
 
-    private static bool TryReadString(ReadOnlySpan<byte> zone, uint pointer, ref int cursor, ref int blockCursor,
+    private static bool TryReadString(ReadOnlySpan<byte> zone, int field, ref int cursor, ref int blockCursor,
         WaWZoneStreams? streams, out WaWTechSetString? value)
     {
+        uint pointer = ReadWord(zone, field);
+        streams?.Relocation?.Reference(field, pointer);
         streams?.RecordReference(pointer);
         value = null;
         if (pointer != Inline)

@@ -13,7 +13,7 @@ internal ref partial struct WaWPs3AssetReader
     // Load_XAssetHeader loads type 0 directly in block 4, like a collision map's piece list.
     private bool ModelPieces(bool collect)
     {
-        if (!Array(1, 0x0C, out int header, out _) || !XString(Word(header)))
+        if (!Array(1, 0x0C, out int header, out _) || !XString(ReferenceWord(header)))
             return false;
         uint count = Word(header + 4), pointer = Word(header + 8);
         WaWModelPiece[] pieces = [];
@@ -43,7 +43,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool PackIndex()
     {
-        if (!Take(0x1C, out int header) || !XString(Word(header)))
+        if (!Take(0x1C, out int header) || !XString(ReferenceWord(header)))
             return false;
         uint count = Word(header + 0x0C), pointer = Word(header + 0x18);
         WaWPackEntry[] entries = [];

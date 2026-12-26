@@ -7,7 +7,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool Destructible()
     {
         if (!Take(0x14, out int header) ||
-            !AssetName(CoD5AssetTypePS3.destructibledef, Word(header)) ||
+            !AssetName(CoD5AssetTypePS3.destructibledef, ReferenceWord(header)) ||
             !ModelPointer(header + 4, out var pristine))
             return false;
 
@@ -39,8 +39,8 @@ internal ref partial struct WaWPs3AssetReader
             int stage = piece + i * stageSize;
             if (!ModelPointer(stage, out var model) ||
                 !EffectPointer(stage + 0x0C, out var effect) ||
-                !SoundAliasPointer(Word(stage + 0x10), out var sound) ||
-                !MenuText(Word(stage + 0x14), out var notify) || !MenuText(Word(stage + 0x18), out var loop) ||
+                !SoundAliasPointer(ReferenceWord(stage + 0x10), out var sound) ||
+                !MenuText(ReferenceWord(stage + 0x14), out var notify) || !MenuText(ReferenceWord(stage + 0x18), out var loop) ||
                 !ModelPointer(stage + 0x1C, out var extra1) ||
                 !ModelPointer(stage + 0x20, out var extra2) ||
                 !ModelPointer(stage + 0x24, out var extra3))
@@ -55,11 +55,11 @@ internal ref partial struct WaWPs3AssetReader
                 };
         }
 
-        if (!MenuText(Word(piece + 0xC8), out var name) ||
+        if (!MenuText(ReferenceWord(piece + 0xC8), out var name) ||
             !PhysicsConstraintsPointer(piece + 0xE0) ||
-            !SoundAliasPointer(Word(piece + 0xE8), out var damage) ||
+            !SoundAliasPointer(ReferenceWord(piece + 0xE8), out var damage) ||
             !EffectPointer(piece + 0xEC, out var burnEffect) ||
-            !SoundAliasPointer(Word(piece + 0xF0), out var burn))
+            !SoundAliasPointer(ReferenceWord(piece + 0xF0), out var burn))
             return false;
 
         if (details != null)

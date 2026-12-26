@@ -33,7 +33,7 @@ internal ref partial struct WaWPs3AssetReader
     {
         using var frame = Streams?.PushTemporary();
         int nameIndex = _strings.Count;
-        if (!Take(0xD4, out int model) || !AssetName(CoD5AssetTypePS3.xmodel, Word(model)))
+        if (!Take(0xD4, out int model) || !AssetName(CoD5AssetTypePS3.xmodel, ReferenceWord(model)))
             return false;
 
         uint bones = _zone[model + 4];
@@ -296,10 +296,10 @@ internal ref partial struct WaWPs3AssetReader
         using var frame = Streams?.PushTemporary();
         if (!Take(0x30, out int preset))
             return false;
-        uint namePointer = Word(preset);
+        uint namePointer = ReferenceWord(preset);
         int nameIndex = _strings.Count;
         if (!AssetName(CoD5AssetTypePS3.physpreset, namePointer) ||
-            !PhysicsText(Word(preset + 0x1C), out var sound))
+            !PhysicsText(ReferenceWord(preset + 0x1C), out var sound))
             return false;
 
         if (_models != null)
@@ -324,7 +324,7 @@ internal ref partial struct WaWPs3AssetReader
         const int constraintSlots = 16;
         int nameIndex = _strings.Count;
         if (!Take(8 + constraintSize * constraintSlots, out int header) ||
-            !AssetName(CoD5AssetTypePS3.physconstraints, Word(header)))
+            !AssetName(CoD5AssetTypePS3.physconstraints, ReferenceWord(header)))
             return false;
 
         var slots = _models == null ? null : new WaWPhysicsConstraint[constraintSlots];
@@ -365,8 +365,8 @@ internal ref partial struct WaWPs3AssetReader
     {
         second = default;
         material = default;
-        return PhysicsText(Word(row + 0x14), out first) &&
-            PhysicsText(Word(row + 0x24), out second) &&
+        return PhysicsText(ReferenceWord(row + 0x14), out first) &&
+            PhysicsText(ReferenceWord(row + 0x24), out second) &&
             MaterialPointer(row + 0x8C, out material);
     }
 
@@ -519,7 +519,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool LightDefinition(bool collect = false)
     {
         using var frame = Streams?.PushTemporary();
-        if (!Take(0x10, out int header) || !AssetName(CoD5AssetTypePS3.lightdef, Word(header)))
+        if (!Take(0x10, out int header) || !AssetName(CoD5AssetTypePS3.lightdef, ReferenceWord(header)))
             return false;
         int nameIndex = _strings.Count;
         uint pointer = Word(header + 4);
@@ -537,13 +537,13 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Font()
     {
-        if (!Take(0x18, out int header) || !AssetName(CoD5AssetTypePS3.font, Word(header)) ||
+        if (!Take(0x18, out int header) || !AssetName(CoD5AssetTypePS3.font, ReferenceWord(header)) ||
             !MaterialPointer(header + 0x0C, out var material) ||
             !MaterialPointer(header + 0x10, out var glowMaterial))
             return false;
 
         const int glyphSize = 0x18;
-        uint pointer = Word(header + 0x14);
+        uint pointer = ReferenceWord(header + 0x14);
         uint count = Word(header + 8);
         if (pointer == Insert)
             return false;
@@ -586,7 +586,7 @@ internal ref partial struct WaWPs3AssetReader
         using var frame = Streams?.PushTemporary();
         image = null;
         int firstString = _strings.Count;
-        if (!Take(0x34, out int header) || !AssetName(CoD5AssetTypePS3.image, Word(header + 0x30)))
+        if (!Take(0x34, out int header) || !AssetName(CoD5AssetTypePS3.image, ReferenceWord(header + 0x30)))
             return false;
 
         bool streamed = _zone[header + 0x2B] != 0;

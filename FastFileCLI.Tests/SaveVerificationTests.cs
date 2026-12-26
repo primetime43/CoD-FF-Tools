@@ -7,6 +7,59 @@ namespace FastFileCLI.Tests;
 public class SaveVerificationTests
 {
     [Fact]
+    public void Resize_MovesSharedStringsAndRejectsAnUnexpectedRetarget()
+    {
+        using var dir = new TempDir();
+        var header = new byte[0x34 + 4 * 8];
+        FastFileConstants.WriteUInt32BigEndian(header, 8, 0x10B0);
+        FastFileConstants.WriteUInt32BigEndian(header, 0x2C, 4);
+        FastFileConstants.WriteUInt32BigEndian(header, 0x30, uint.MaxValue);
+        uint[] types = [0x22, 0x19, 0x19, 0x22];
+        for (int i = 0; i < types.Length; i++)
+        {
+            FastFileConstants.WriteUInt32BigEndian(header, 0x34 + i * 8, types[i]);
+            FastFileConstants.WriteUInt32BigEndian(header, 0x38 + i * 8, uint.MaxValue);
+        }
+
+        // The pool uses 32 bytes, then a.gsc and its payload use 6 + 5.
+        // The second localize and the last raw file both point to shared.txt.
+        byte[] inline = [255, 255, 255, 255];
+        byte[] pointer = [0x80, 0, 0, 44];
+        byte[] zone = [.. header, .. inline, 0, 0, 0, 4, .. inline, .. "a.gsc\0"u8, .. pointer, 0,
+            .. inline, .. inline, .. "shared.txt\0KEY1\0"u8,
+            .. pointer, .. inline, .. "KEY2\0"u8,
+            .. pointer, 0, 0, 0, 4, .. inline, .. pointer, 0];
+        FastFileConstants.WriteUInt32BigEndian(zone, 0, (uint)zone.Length - 36);
+        FastFileConstants.WriteUInt32BigEndian(zone, 0x18, 43 + 11 + 5 + 5 + 5);
+        var edits = new Dictionary<int, byte[]> { [header.Length] = "1234567"u8.ToArray() };
+        var original = WaWPs3Validator.VerifyStructure(zone);
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), original.Catalog, edits);
+        byte[] grown = WaWPs3RawFileEditor.Replace(zone, edits);
+        var result = WaWPs3Validator.VerifyStructure(grown, out var references);
+        int field = result.Catalog.Entries[2].Body!.StartOffset;
+        Assert.Equal(0x8000002Fu, (uint)FastFileConstants.ReadBigEndianInt32(grown, field));
+        Assert.True(references!.TryResolve(0x8000002F, out _, out var value));
+        Assert.Equal("shared.txt"u8.ToArray(), value.ToArray());
+        var last = RawFileScanner.ReadWaWPs3RawFiles(grown).Last();
+        Assert.Equal("shared.txt", last.Name);
+        Assert.Equal(pointer, last.Data);
+        Assert.Equal(zone, WaWPs3RawFileEditor.Replace(grown, header.Length, pointer));
+
+        string output = Path.Combine(dir.Path, "result.zone");
+        string ff = Path.Combine(dir.Path, "result.ff");
+        Assert.Equal(4, WaWPs3VerifiedSave.Save(grown, output, ff, plan));
+        byte[] saved = File.ReadAllBytes(ff);
+        // KEY1 is also a valid string, but wasn't the requested target.
+        FastFileConstants.WriteUInt32BigEndian(grown, field, 0x8000002F + 11);
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(grown, output, ff, plan));
+        Assert.Equal(saved, File.ReadAllBytes(ff));
+
+        // A target inside the edited data has no reliable new address.
+        FastFileConstants.WriteUInt32BigEndian(zone, field - 3, 0x80000027);
+        Assert.Throws<InvalidDataException>(() => WaWPs3RawFileEditor.Replace(zone, edits));
+    }
+
+    [Fact]
     public void WholeZoneBlock4_SaveAsRepairsOnlyTheAllocationAndReopensTheFastFile()
     {
         using var dir = new TempDir();

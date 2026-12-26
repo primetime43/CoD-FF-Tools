@@ -20,6 +20,7 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
     private readonly Dictionary<(int Block, long Offset), (string Kind, long Bytes)> _direct = [];
     private readonly List<(int File, int End, int Block)> _ranges = [];
     private readonly HashSet<uint> _sharedAddresses = [];
+    internal WaWBlock4Relocation? Relocation { get; init; }
 
     public void RecordReference(uint pointer)
     {
@@ -152,6 +153,7 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
 
     public bool CheckRange(uint pointer, int field, int cursor, long bytes, int alignment, int block = 4)
     {
+        if (block == 4) Relocation?.Reference(field, pointer);
         uint address = pointer - 1;
         int index = (int)(address >> 29);
         uint target = address & 0x1FFFFFFF;

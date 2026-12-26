@@ -91,6 +91,7 @@ public sealed class WaWStringReferences
     internal bool UsesWholeZoneBlock4 { get; private init; }
     internal WaWStreamedImageSizes? StreamSizes { get; private init; }
     internal WaWReadFailure? ReadFailure { get; private init; }
+    internal IEnumerable<int> StringAddresses => _strings.Keys;
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
         int lastLocalizeOffset = -1, bool collectTechSets = false, bool collectAssetRanges = false,
@@ -408,6 +409,8 @@ public sealed class WaWStringReferences
                 uint key = ReadWord(zone, fileCursor + 4);
                 streams?.RecordReference(text);
                 streams?.RecordReference(key);
+                streams?.Relocation?.Reference(start, text);
+                streams?.Relocation?.Reference(start + 4, key);
                 fileCursor += 8;
                 int textStart = fileCursor;
                 int keyStart = text == InlinePointer ? ReadStringEnd(zone, textStart) : textStart;
@@ -440,6 +443,7 @@ public sealed class WaWStringReferences
                     break;
                 int nameStart = start + 12;
                 streams?.RecordReference(namePointer);
+                streams?.Relocation?.Reference(start, namePointer);
                 int end = dataOffset + length + 1;
                 if (end - nameStart > blockSize - blockCursor)
                     break;
@@ -451,6 +455,7 @@ public sealed class WaWStringReferences
                 }
                 fileCursor = end;
                 blockCursor += end - nameStart;
+                streams?.Relocation?.RawFile(start, blockCursor, length);
             }
             else if (type == stringTableId)
             {
@@ -460,6 +465,8 @@ public sealed class WaWStringReferences
 
                 int nameBlockOffset = Align4(blockCursor) + 0x10;
                 int nameLength = table.CellArrayOffset - table.HeaderOffset - 0x10 - 1;
+                streams?.Relocation?.Align(blockCursor, 4);
+                streams?.Relocation?.Align(nameBlockOffset + nameLength + 1, 4);
                 int stringBlockOffset = Align4(nameBlockOffset + nameLength + 1) + table.Cells.Count * sizeof(uint);
                 int endBlockOffset = stringBlockOffset + (table.EndOffset - table.StringDataOffset);
                 if (!FitsBlock4(endBlockOffset))
@@ -467,9 +474,11 @@ public sealed class WaWStringReferences
 
                 strings.Add(nameBlockOffset, (table.HeaderOffset + 0x10, nameLength));
                 assetName = table.Name;
-                foreach (var cell in table.Cells)
+                for (int cellIndex = 0; cellIndex < table.Cells.Count; cellIndex++)
                 {
+                    var cell = table.Cells[cellIndex];
                     streams?.RecordReference(cell.Pointer);
+                    streams?.Relocation?.Reference(table.CellArrayOffset + cellIndex * 4, cell.Pointer);
                     if (cell.Pointer == InlinePointer && cell.StringOffset is int offset)
                         strings.Add(stringBlockOffset + offset - table.StringDataOffset, (offset, cell.Value!.Length));
                 }

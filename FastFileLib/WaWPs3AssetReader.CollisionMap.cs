@@ -200,7 +200,7 @@ internal ref partial struct WaWPs3AssetReader
     {
         entities = default;
         using var frame = Streams?.PushTemporary();
-        if (!Take(0x0C, out int header) || !XString(Word(header)))
+        if (!Take(0x0C, out int header) || !XString(ReferenceWord(header)))
             return false;
 
         bool hasText = Word(header + 4) != 0;

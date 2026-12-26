@@ -47,7 +47,7 @@ internal ref partial struct WaWPs3AssetReader
         if (!Take(0xD0, out int header))
             return false;
 
-        uint namePointer = Word(header);
+        uint namePointer = ReferenceWord(header);
         Runtime(header + 0xB8, 1, 0x66, 2);
         if (!AssetName(CoD5AssetTypePS3.material, namePointer) ||
             !MaterialTechSet(header + 0xBC, out uint techniqueSetPointer, out var techniqueSet) ||

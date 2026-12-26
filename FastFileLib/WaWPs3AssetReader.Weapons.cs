@@ -106,7 +106,7 @@ internal ref partial struct WaWPs3AssetReader
         {
             if (offset is 0 or 0x274 or 0x278 or 0x27C or 0x638)
                 RecordWeaponString(refs, offset, Word(header + offset));
-            if (!MenuText(Word(header + offset), out var text))
+            if (!MenuText(ReferenceWord(header + offset), out var text))
                 return false;
             if (refs != null && text.Pointer != 0)
                 refs.Strings[offset] = text;
@@ -119,7 +119,7 @@ internal ref partial struct WaWPs3AssetReader
         for (int i = 0; i < WaWWeaponDefinition.AnimationCount; i++)
         {
             int offset = 80 + i * 4;
-            if (!WeaponLookup(CoD5AssetTypePS3.xanim, Word(header + offset), offset, refs))
+            if (!WeaponLookup(CoD5AssetTypePS3.xanim, ReferenceWord(header + offset), offset, refs))
                 return false;
         }
         return true;
@@ -166,7 +166,7 @@ internal ref partial struct WaWPs3AssetReader
         for (int i = 0; i < count; i++)
         {
             int field = start + i * 4;
-            uint pointer = Word(field);
+            uint pointer = ReferenceWord(field);
             if (refs != null && pointer != 0)
                 refs.Addresses[field - refs.Header] = new(pointer == Inline
                     ? WaWModelReadContext.Block4Pointer((_block + 3) & ~3) : pointer);
@@ -189,7 +189,7 @@ internal ref partial struct WaWPs3AssetReader
             if (!Align(4)) return false;
             uint address = WaWModelReadContext.Block4Pointer(_block);
             if (!TakeBlock(4, out int wrapper) ||
-                !AssetName(CoD5AssetTypePS3.sound, Word(wrapper), out text, lookup: true))
+                !AssetName(CoD5AssetTypePS3.sound, ReferenceWord(wrapper), out text, lookup: true))
                 return false;
             if (_models != null) _models.SoundWrappers[address] = text;
             if (refs != null && Word(wrapper) == Inline)
@@ -209,7 +209,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool WeaponTable(int header, int offset, WaWWeaponPreviewReferences? refs)
     {
         bool flame = offset != 0x270;
-        uint pointer = Word(header + offset);
+        uint pointer = ReferenceWord(header + offset);
         if (pointer != Inline)
         {
             if (refs != null && _models!.WeaponTables.TryGetValue((pointer, flame), out var shared))
