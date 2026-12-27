@@ -186,7 +186,9 @@ The PS3 reader exposes selected weapon fields and supported menu values. PC has 
 | Inject | ✅ | Replace raw file content from external file |
 | Resize | 🟡 | WaW PS3 verifies new allocations and can transfer trailing padding. Other editor paths may rebuild the zone. |
 
-For WaW PS3, the Raw Files tab and CLI use verified rawfile records, including extensionless entries and empty payloads. Normal editor saves pad shorter content and automatically resize longer content. **Resize Raw File** sets an explicit allocation. **Transfer Space Between Files** moves trailing zero padding between verified rawfiles. Size changes preserve asset order and update known block 4 pointers. Resizes require a complete structural read and are blocked across collision, game world and graphics world records with untracked nested references.
+For WaW PS3, the Raw Files tab and CLI use verified rawfile records, including extensionless entries and empty payloads. Normal editor saves pad shorter content and automatically resize longer content. **Resize Raw File** sets an explicit allocation. **Transfer Space Between Files** moves trailing zero padding between verified rawfiles. Size changes preserve asset order and update known block 4 pointers, including references inside map structures. Resizes require a complete structural read.
+
+**Asset Pool → Edit assets** supports adding raw files and localized strings, renaming independent inline names, removing unreferenced records and importing self-contained serialized bodies. Structural changes prompt for an immediate save and reload. See [Changing the WaW PS3 asset pool](ZoneFileFormat.md#changing-the-waw-ps3-asset-pool) for pointer, stream and script limitations.
 
 `ffcli patch` requests the exact replacement size. On WaW PS3, pass `--keep-allocation` to pad a shorter replacement and keep the original size.
 

@@ -173,6 +173,7 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
 
     public void BeginAsset(int record, CoD5AssetTypePS3 type)
     {
+        Relocation?.BeginAsset(record - 1);
         _ranges.Clear();
         _record = record;
         _type = type;
@@ -205,6 +206,8 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
 
     public long Allocate(int index, long bytes, int alignment, int zoneOffset)
     {
+        if (index != 0 && index != 4 && bytes > 0)
+            Relocation?.UsesOtherStream(_record - 1);
         long cursor = index == 0 ? _temporary : _used[index];
         long start = Align(cursor, alignment);
         long end = checked(start + bytes);

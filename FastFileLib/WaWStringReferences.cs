@@ -7,6 +7,7 @@ namespace FastFileLib;
 /// <summary>A complete asset body in the packed zone. EndOffset is exclusive.</summary>
 public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int StartOffset, int EndOffset)
 {
+    internal int? InlineNameOffset { get; init; }
     public WaWCollisionMap? CollisionMap { get; init; }
     public WaWMapEntities? MapEntities { get; init; }
     public WaWModel? Model { get; init; }
@@ -92,6 +93,12 @@ public sealed class WaWStringReferences
     internal WaWStreamedImageSizes? StreamSizes { get; private init; }
     internal WaWReadFailure? ReadFailure { get; private init; }
     internal IEnumerable<int> StringAddresses => _strings.Keys;
+    internal (int Address, int Offset, int Length) InlineStringAt(int offset)
+    {
+        foreach (var (address, value) in _strings)
+            if (value.Offset == offset) return (address, offset, value.Length);
+        throw new InvalidDataException($"No inline string starts at 0x{offset:X}.");
+    }
 
     public static WaWStringReferences Create(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
         int lastLocalizeOffset = -1, bool collectTechSets = false, bool collectAssetRanges = false,
@@ -388,6 +395,7 @@ public sealed class WaWStringReferences
             using var frame = streams?.PushTemporary();
             uint namePointer = 0;
             string? assetName = null;
+            int? inlineNameOffset = null;
             WaWMenuText effectName = default;
             WaWMenuList? menuList = null;
             WaWStringTable? stringTable = null;
@@ -424,6 +432,7 @@ public sealed class WaWStringReferences
                 if (key == InlinePointer)
                 {
                     strings.Add(blockCursor + keyStart - textStart, (keyStart, end - keyStart - 1));
+                    inlineNameOffset = keyStart;
                     if (assetRanges != null)
                         assetName = Encoding.Latin1.GetString(zone, keyStart, end - keyStart - 1);
                 }
@@ -450,6 +459,7 @@ public sealed class WaWStringReferences
                 if (namePointer == InlinePointer)
                 {
                     strings.Add(blockCursor, (nameStart, dataOffset - nameStart - 1));
+                    inlineNameOffset = nameStart;
                     if (assetRanges != null)
                         assetName = Encoding.Latin1.GetString(zone, nameStart, dataOffset - nameStart - 1);
                 }
@@ -474,6 +484,7 @@ public sealed class WaWStringReferences
 
                 strings.Add(nameBlockOffset, (table.HeaderOffset + 0x10, nameLength));
                 assetName = table.Name;
+                inlineNameOffset = table.HeaderOffset + 0x10;
                 for (int cellIndex = 0; cellIndex < table.Cells.Count; cellIndex++)
                 {
                     var cell = table.Cells[cellIndex];
@@ -509,6 +520,7 @@ public sealed class WaWStringReferences
                 {
                     shader = new WaWStandaloneShader(stage, slot, program);
                     namePointer = program.NamePointer;
+                    inlineNameOffset = program.Name?.FileOffset;
                     if (program.Name is { } name)
                         assetName = Encoding.Latin1.GetString(zone, name.FileOffset, name.Length);
                 }
@@ -524,6 +536,7 @@ public sealed class WaWStringReferences
                 AddTechSetString(techSet.Name);
                 if (assetRanges != null)
                 {
+                    inlineNameOffset = techSet.Name?.FileOffset;
                     if (techSet.Name is { } setName)
                         assetName = Encoding.Latin1.GetString(zone, setName.FileOffset, setName.Length);
                     else
@@ -560,6 +573,7 @@ public sealed class WaWStringReferences
                     if (namePointer == InlinePointer && inlineNames.Count > nameIndex)
                     {
                         var name = inlineNames[nameIndex];
+                        inlineNameOffset = name.FileOffset;
                         assetName = Encoding.Latin1.GetString(zone, name.FileOffset, name.Length);
                         if (type == (uint)CoD5AssetTypePS3.fx)
                             effectName = new WaWMenuText(namePointer, name.FileOffset, name.Length);
@@ -612,7 +626,8 @@ public sealed class WaWStringReferences
                 }
                 assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
                 {
-                    Name = assetName, MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
+                    Name = assetName, InlineNameOffset = inlineNameOffset,
+                    MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
                     StringTable = stringTable,
                     NamedAssets = namedAssets,
                     Model = type == (uint)CoD5AssetTypePS3.xmodel ? models?.Model : null,

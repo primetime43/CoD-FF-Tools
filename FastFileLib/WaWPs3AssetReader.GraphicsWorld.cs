@@ -11,10 +11,10 @@ internal ref partial struct WaWPs3AssetReader
         if (!Take(0x330, out int world) || !Strings(world, [0, 4]) ||
             !WorldArray(world + 0x14, Word(world + 0x10), 2, out int indices, 2) ||
             !WorldArray(world + 0x2C, Word(world + 0x28), 4, out int sky) ||
-            !ImagePointer(world + 0x30, out var skyImage) || !MenuText(Word(world + 0x38), out var skyBox))
+            !ImagePointer(world + 0x30, out var skyImage) || !MenuText(ReferenceWord(world + 0x38), out var skyBox))
             return false;
 
-        uint outdoorLight = Word(world + 0xE8);
+        uint outdoorLight = ReferenceWord(world + 0xE8);
         if (outdoorLight == Inline && (!Array(1, 0x40, out int outdoor, out _) ||
             !WorldLightPointer(outdoor + 0x3C)))
             return false;
@@ -124,7 +124,7 @@ internal ref partial struct WaWPs3AssetReader
                     return false;
                 for (; portal < portalEnd; portal += 0x44)
                 {
-                    if ((Word(portal + 0x20) == Inline &&
+                    if ((ReferenceWord(portal + 0x20) == Inline &&
                         (depth >= 64 || !WorldCells(portal + 0x20, 1, depth + 1, records))) ||
                         !WorldArray(portal + 0x24, _zone[portal + 0x28], 0x0C, out int verts))
                         return false;

@@ -45,7 +45,8 @@ public partial class MainWindowForm
 
     private void InitializeAssetPoolFilters()
     {
-        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Padding = new Padding(3, 0, 3, 0) };
+        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Padding = new Padding(3, 0, 3, 0) };
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -59,11 +60,13 @@ public partial class MainWindowForm
         assetPoolSearchTextBox.MaximumSize = new Size(360, 0);
         assetPoolSearchTextBox.PlaceholderText = "Name or offset";
         assetPoolSearchTextBox.AccessibleName = "Search assets";
-        bar.Controls.Add(_assetPoolTypeFilter, 0, 0);
-        bar.Controls.Add(assetPoolSearchLabel, 1, 0);
-        bar.Controls.Add(assetPoolSearchTextBox, 2, 0);
-        bar.Controls.Add(_coverageFilter, 3, 0);
-        bar.Controls.Add(_coverageButton, 4, 0);
+        bar.Controls.Add(_assetActionsButton, 0, 0);
+        _assetActionsButton.Click += (_, _) => ShowWaWAssetActions();
+        bar.Controls.Add(_assetPoolTypeFilter, 1, 0);
+        bar.Controls.Add(assetPoolSearchLabel, 2, 0);
+        bar.Controls.Add(assetPoolSearchTextBox, 3, 0);
+        bar.Controls.Add(_coverageFilter, 4, 0);
+        bar.Controls.Add(_coverageButton, 5, 0);
         _coverageButton.Click += (_, _) => ShowAssetCoverage();
         assetPoolSearchPanel.Controls.Add(bar);
         ResetAssetPoolFilters();
@@ -71,6 +74,7 @@ public partial class MainWindowForm
 
     private void ResetAssetPoolFilters()
     {
+        _assetActionsButton.Visible = IsWaWPs3Open;
         var types = _assetCatalog.ByType.Select(group => group.TypeName)
             .Select(type => new AssetPoolTypeChoice(type, AssetTypeFilterLabel(type)))
             .OrderBy(choice => choice.Label, StringComparer.OrdinalIgnoreCase).ToArray();

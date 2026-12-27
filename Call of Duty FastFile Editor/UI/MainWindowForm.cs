@@ -746,6 +746,8 @@ namespace Call_of_Duty_FastFile_Editor
             }
             PopulateAssetTabs();
             PopulateDependencyGraph();
+            if (mainTabControl.SelectedIndex < 0 && mainTabControl.TabCount > 0)
+                mainTabControl.SelectedIndex = 0;
         }
 
         /// <summary>
@@ -1744,7 +1746,7 @@ namespace Call_of_Duty_FastFile_Editor
                         {
                             if (IsWaWPs3Open)
                             {
-                                if (CanResizeWaWRawFiles())
+                                if (CanChangeWaWLayout())
                                 {
                                     if (rawFileContent.Length < existingNode.MaxSize)
                                         Array.Resize(ref rawFileContent, existingNode.MaxSize);
@@ -1768,7 +1770,12 @@ namespace Call_of_Duty_FastFile_Editor
                     }
                     else
                     {
-                        // File doesn't exist in the FastFile - cannot add new raw files here
+                        if (IsWaWPs3Open)
+                        {
+                            RebuildWaWZone($"Add raw file '{rawFileNameFromHeader}'",
+                                builder => builder.AddRawFile(rawFileNameFromHeader, rawFileContent), "rawfile");
+                            return;
+                        }
                         MessageBox.Show(
                             $"The raw file '{rawFileNameFromHeader}' does not exist in this FastFile.\n\n" +
                             "This tool can only update existing raw files.\n\n" +
@@ -1916,8 +1923,11 @@ namespace Call_of_Duty_FastFile_Editor
             RawFileNode selectedNode = GetSelectedRawFileNode();
             if (selectedNode == null)
                 return;
-            if (IsWaWPs3Open && !CanResizeWaWRawFiles())
+            if (IsWaWPs3Open)
+            {
+                RenameWaWAsset(selectedNode.StartOfFileHeader, selectedNode.FileName);
                 return;
+            }
 
             _rawFileService.RenameRawFile(filesTreeView, _openedFastFile.FfFilePath, _openedFastFile.ZoneFilePath, _rawFileNodes, _openedFastFile);
 
@@ -5103,6 +5113,12 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             if (IsWaWPs3Open)
             {
+                if (!entry.IsReadOnlyText && newText.Length > entry.KeyStartOffset - entry.StartOfFileHeader - 9)
+                {
+                    RebuildWaWZone($"Expand localized text for '{currentKey}'",
+                        builder => builder.SetLocalizedValue(entry.StartOfFileHeader, newText));
+                    return;
+                }
                 if (WaWLocalizeEditError(entry, newText) is { } error)
                 {
                     MessageBox.Show(this, error, "Localize Edit", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -5527,6 +5543,8 @@ namespace Call_of_Duty_FastFile_Editor
         {
             // Hide the tab control when no file is loaded
             mainTabControl.Visible = false;
+            // Removing dynamic pages can invalidate the cached index of Asset Pool or Logs.
+            mainTabControl.SelectedIndex = -1;
 
             // Clear all list views and tree views
             filesTreeView.Nodes.Clear();
@@ -5692,22 +5710,33 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private bool IsWaWPs3Open => _openedFastFile is { IsCod5File: true, IsPC: false, IsWii: false, IsXbox360: false };
 
-        private bool CanResizeWaWRawFiles()
+        private bool CanChangeWaWLayout()
         {
+            if (_menuPropsGrid?.EndEdit() == false)
+                return false;
             if (!HasPendingWaWSave)
                 return true;
-            MessageBox.Show("Save pending changes before running this raw file operation.", "Unsaved Changes",
+            MessageBox.Show("Save pending changes before modifying the zone layout.", "Unsaved Changes",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return false;
         }
 
         private void SaveWaWRawResize(byte[] data, IReadOnlyDictionary<int, byte[]> replacements)
         {
+            SaveWaWZoneChange(data, new WaWPs3SavePlan(_openedFastFile.ZoneFilePath, _assetCatalog, replacements));
+        }
+
+        private void SaveWaWZoneChange(byte[] data, WaWPs3SavePlan? plan = null, string? addedType = null)
+        {
             var file = _openedFastFile;
-            var plan = new WaWPs3SavePlan(file.ZoneFilePath, _assetCatalog, replacements);
+            var tab = mainTabControl.SelectedTab;
             int verified = WaWPs3VerifiedSave.Save(data, file.ZoneFilePath, file.IsFromZoneFile ? null : file.FfFilePath, plan);
+            if (addedType != null && _selectedAssetTypes != null)
+                _selectedAssetTypes = _selectedAssetTypes.Append(addedType).ToHashSet(StringComparer.OrdinalIgnoreCase);
             RefreshZoneData();
             EnableUI_Elements();
+            if (tab != null && mainTabControl.TabPages.Contains(tab))
+                mainTabControl.SelectedTab = tab;
             this.SetProgramTitle(_openedFastFile.IsFromZoneFile
                 ? $"{_openedFastFile.ZoneFilePath} (Zone File)" : _openedFastFile.FfFilePath);
             _saveState.Text = $"Saved and verified · {verified:N0} asset ranges";
@@ -5721,17 +5750,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             if (IsWaWPs3Open)
             {
-                using var dialog = new RawFileSizeAdjust { CurrentFileSize = WaWRawAllocation(selectedNode), AllowShrink = true };
-                if (dialog.ShowDialog(this) != DialogResult.OK)
-                    return;
-                try
-                {
-                    StageWaWRawSize(selectedNode, dialog.NewFileSize);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(ex.Message, "Raw File Resize", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+                PromptWaWRawSize(selectedNode);
                 return;
             }
 
@@ -5838,7 +5857,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             bool verifiedTransfer = IsWaWPs3Open;
-            if (verifiedTransfer && !CanResizeWaWRawFiles())
+            if (verifiedTransfer && !CanChangeWaWLayout())
                 return;
             using (var transferForm = new SpaceTransferForm(_rawFileNodes, verifiedTransfer))
             {
@@ -6275,12 +6294,16 @@ namespace Call_of_Duty_FastFile_Editor
                 MessageBox.Show("No file is currently open.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            if (IsWaWPs3Open && !CanResizeWaWRawFiles())
-                return;
-
             if (filesTreeView.SelectedNode == null)
             {
                 MessageBox.Show("Please select a raw file to delete.", "No Selection", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (IsWaWPs3Open)
+            {
+                if (GetSelectedRawFileNode() is { } node)
+                    RemoveWaWAsset(node.StartOfFileHeader, node.FileName);
                 return;
             }
 

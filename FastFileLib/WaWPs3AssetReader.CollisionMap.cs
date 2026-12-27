@@ -6,7 +6,7 @@ internal ref partial struct WaWPs3AssetReader
 {
     private bool CollisionMap()
     {
-        if (!Take(0x14C, out int map) || !XString(Word(map)) ||
+        if (!Take(0x14C, out int map) || !XString(ReferenceWord(map)) ||
             !ModelArray(map + 0x0C, Word(map + 8), 0x14, 4, WaWModelBufferKind.WorldPlanes, out int planes) ||
             !CollisionStaticModels(map, out var instances) ||
             !CollisionArray(map + 0x1C, Word(map + 0x18), 0x48, out int materials) ||
@@ -30,7 +30,7 @@ internal ref partial struct WaWPs3AssetReader
         if ((Word(map + 0xAC) != 0 &&
             (visibilityBytes > uint.MaxValue || !WorldArray(map + 0xAC, (uint)visibilityBytes, 1, out visibility, 1))) ||
             !MapEntitiesAt(map + 0xB4, out uint entitiesPointer, out var mapEntities) ||
-            !CollisionBoxBrush(Word(map + 0xB8)) ||
+            !CollisionBoxBrush(ReferenceWord(map + 0xB8)) ||
             !CollisionDynamicEntities(map + 0x110, HalfWord(map + 0x106), out var first) ||
             !CollisionDynamicEntities(map + 0x114, HalfWord(map + 0x108), out var second) ||
             !CollisionConstraints(map, out var constraints))
@@ -168,7 +168,7 @@ internal ref partial struct WaWPs3AssetReader
     }
 
     private bool CollisionBrush(int brush) =>
-        CollisionBrushSide(Word(brush + 0x20)) &&
+        CollisionBrushSide(ReferenceWord(brush + 0x20)) &&
         PackedOrArray(brush + 0x30, 1, 1, 1) && PackedOrArray(brush + 0x4C, 1, 0x0C, 4);
 
     private bool CollisionBoxBrush(uint pointer) => pointer < Insert ||
@@ -226,7 +226,7 @@ internal ref partial struct WaWPs3AssetReader
         for (; entity < end; entity += size)
         {
             if (!ModelPointer(entity + 0x20) || !EffectPointer(entity + 0x28) ||
-                !CollisionModelPieces(Word(entity + 0x2C)) ||
+                !CollisionModelPieces(ReferenceWord(entity + 0x2C)) ||
                 !PhysicsPresetPointer(entity + 0x30))
                 return false;
             if (_models != null)

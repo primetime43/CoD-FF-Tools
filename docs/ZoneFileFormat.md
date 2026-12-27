@@ -423,17 +423,29 @@ The reader reports `block4-whole-zone` only after all records have been read, wi
 
 #### Saving WaW PS3 edits in the editor
 
-Raw file text and allocation changes, supported weapon, menu and localization edits, and map entity, light, and navigation edits stay pending until **Save** or **Save As**. **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
+Raw file text and allocation changes, supported weapon and menu edits, localization edits that fit their original allocation, and map entity, light, and navigation edits stay pending until **Save** or **Save As**. **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
 
 **Save** preserves a raw file's existing allocation when the edited text fits. Larger text requests a verified resize automatically. Use **Resize Raw File** to set a specific allocation or reclaim trailing padding. The CLI's `patch` command resizes to the supplied length by default. Use `--keep-allocation` to pad a shorter replacement.
 
 WaW PS3 reads inline raw file bodies in asset table order. Appending a payload at the end would put the next read at the wrong position. The editor and CLI keep every record in place in the table and resize the payload where the loader expects it. They apply all pending size changes in one pass over the source bytes.
 
-File offsets move by the cumulative change in payload lengths. Block 4 addresses also account for alignment at each subsequent allocation. A one-byte increase can consume one byte of alignment padding and leave the next address unchanged. The loader records packed pointer fields as it reads each structure. Only these fields are eligible for updates. The editor checks the resized layout and compares the strings at their predicted addresses. It refuses incomplete walks, pointers into resized payloads and resizes across collision, game world or graphics world records whose nested references are not fully tracked.
+File offsets move by the cumulative change in payload lengths. Block 4 addresses also account for alignment at each subsequent allocation. A one-byte increase can consume one byte of alignment padding and leave the next address unchanged. The loader records packed pointer fields as it reads each structure. Only these fields are eligible for updates. This includes nested collision brush references, game world path tree branches and graphics world portal targets. The editor checks the resized layout and compares the strings at their predicted addresses. It refuses incomplete walks and pointers into resized payloads.
 
 The shared save service stages FastFiles alongside their destination and reopens them before replacement. It compares the complete decompressed stream to the supplied zone. For tools starting with a rebuilt zone, this check begins after asset selection and cannot find omissions from the rebuild.
 
 WaW PS3 editor saves additionally use the strict frame reader and check the asset ranges and block allocations. The editor starts with the original working zone, records expected fixed edits and checks each reopened raw file replacement against its requested allocation and content. It pairs records by pool offset and type and computes the expected pointer updates again from the source. All remaining asset bytes, the table and trailing data must stay intact. The status bar reports the verified range count and the changes saved. A validation failure keeps the pending edits available for retry.
+
+#### Changing the WaW PS3 asset pool
+
+Use **Asset Pool → Edit assets** to add a raw file or localized string. Select a verified row to rename, remove, export or replace its serialized body. **Resize raw file** uses the same pending edit as the Raw Files tab. Pool changes, raw file injection and expanding a localized string beyond its original allocation require a clean document. The editor asks before saving structural changes immediately. Use **Save As** first to work on a copy.
+
+[`WaWPs3ZoneRebuilder`](../FastFileLib/WaWPs3ZoneRebuilder.cs) takes one edit at a time. Pass the current asset body's zone offset and use the returned zone for the next operation. For a new asset the reader inserts an eight-byte type and pointer record before the final empty raw file marker, with the body in matching load order. A zone without a marker gets the new record at the end. The reader keeps the existing script string table. The first pool slot starts at the script table end in the file and at its four-byte aligned position in block 4.
+
+[`WaWBlock4Relocation`](../FastFileLib/WaWBlock4Relocation.cs) accounts for the table size change, then recalculates alignment and body allocations in load order. It translates recorded references to retained pool slots, strings and nested data. A surviving pointer into a removed slot or replaced allocation stops the operation. So do shared names, duplicate names of the same type, attempts to remove the footer and changes that would discard a separate runtime or data allocation.
+
+The new XFile size includes the asset list and delayed image data and excludes trailing padding. After reading the result again, the rebuilder checks the record count, block 4 end, retained names, string addresses, bytes of each retained body after pointer updates and the entire streamed tail. The editor then stages and reopens the output through `WaWPs3VerifiedSave`.
+
+**Export asset body** writes the exact range from the body start up to its exclusive end. Keep the `name.type.asset` suffix for import. Import and replacement accept a single self-contained PS3 body, including its stored name. A body that depends on another pool slot, shared string or separate stream can be exported for inspection but cannot be imported independently. Script string IDs must already match the destination table. Named links in scripts and other assets are left unchanged, so check those references after a rename or removal. Structural verification cannot establish in-game behavior.
 
 #### Offline FastFile validation
 

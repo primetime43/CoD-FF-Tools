@@ -7,7 +7,7 @@ internal ref partial struct WaWPs3AssetReader
     private bool GameWorld()
     {
         const int nodeSize = 0x80;
-        if (!Take(0x2C, out int world) || !XString(Word(world)))
+        if (!Take(0x2C, out int world) || !XString(ReferenceWord(world)))
             return false;
 
         uint nodeCount = Word(world + 4);
@@ -131,9 +131,9 @@ internal ref partial struct WaWPs3AssetReader
                 else
                 {
                     // Push right first to consume the left subtree first.
-                    if (Word(node + 0x0C) == Inline)
+                    if (ReferenceWord(node + 0x0C) == Inline)
                         children.Push((tree?.Count ?? 0, true));
-                    if (Word(node + 8) == Inline)
+                    if (ReferenceWord(node + 8) == Inline)
                         children.Push((tree?.Count ?? 0, false));
                 }
 
