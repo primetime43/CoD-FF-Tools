@@ -93,8 +93,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         if (hasMaterialColors)
         {
-            Color[] palette = materials.Select(material => ColorForMaterial(material.Name)).ToArray();
-            Color[] triangleColors = assignments.Select(index => index >= 0 && index < palette.Length ? palette[index] : Color.Empty).ToArray();
+            int[] palette = materials.Select(material => ColorForMaterial(material.Name).ToArgb()).ToArray();
+            int[] triangleColors = Array.ConvertAll(assignments, index => (uint)index < palette.Length ? palette[index] : 0);
             var picker = new ToolStripComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Collision material",
@@ -114,7 +114,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             toolbar.Items.Add(new ToolStripLabel("Collision material"));
             toolbar.Items.Add(picker);
             toolbar.Items.Add(water);
-            string totals = counts.Text;
+            string totals = counts.Text ?? string.Empty;
             picker.SelectedIndexChanged += (_, _) => ApplyMaterialFilter();
             water.CheckedChanged += (_, _) => ApplyMaterialFilter();
             ApplyMaterialFilter();
@@ -132,7 +132,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
                 bool Include(int index) => material >= 0 ? index == material :
                     index < 0 || index >= materials.Length || !materials[index].IsWater;
-                var selectedColors = new Color[assignments.Count(Include)];
+                var selectedColors = new int[assignments.Count(Include)];
                 var selected = new int[selectedColors.Length * 3];
                 int next = 0;
                 for (int triangle = 0; triangle < assignments.Length; triangle++)
@@ -187,7 +187,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private const int MarkerRadius = 8;
         private readonly Vector3[] _vertices;
         private int[] _indices;
-        private Color[] _triangleColors = [];
+        private int[] _triangleColors = [];
         private readonly (Vector3 Minimum, Vector3 Maximum)[] _brushes;
         private readonly CollisionSurfaceRenderer _surface;
         private readonly System.Windows.Forms.Timer? _cameraSettleTimer;
@@ -296,11 +296,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Invalidate();
         }
 
-        public void SetTriangles(int[] indices, Color[] colors)
+        public void SetTriangles(int[] indices, int[] colors, bool refit = true)
         {
             _indices = indices;
             _triangleColors = colors;
-            Fit();
+            if (refit) Fit();
+            else Invalidate();
         }
 
         public void Fit()
@@ -486,9 +487,14 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
             if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
             {
-                var renderer = interactive ? _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length) : _surface;
-                renderer.Draw(e.Graphics, _projected, _indices, _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [],
-                    ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, interactive);
+                int[] colors = _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [];
+                if (interactive || !_surface.Draw(e.Graphics, _projected, _indices, colors, ClientSize, _center,
+                    origin, scale, _textures, _lightmaps, _modelLighting, false, _cameraSettleTimer != null ? Invalidate : null))
+                {
+                    _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length);
+                    _interactiveSurface.Draw(e.Graphics, _projected, _indices, colors, ClientSize, _center,
+                        origin, scale, _textures, _lightmaps, _modelLighting, true);
+                }
             }
             else if (_surfaceMode == SurfaceMode.Wireframe)
             {

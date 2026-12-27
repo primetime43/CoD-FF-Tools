@@ -5,6 +5,24 @@ namespace FastFileCLI.Tests;
 public class DecompressAndListTests
 {
     [Fact]
+    public void WaWPs3_MixedRawAndCompressedBlocks_PreserveExactBytesAndShortTail()
+    {
+        using var dir = new TempDir();
+        byte[] first = Enumerable.Repeat((byte)0x72, 65536).ToArray();
+        byte[] raw = new byte[65536];
+        new Random(59).NextBytes(raw);
+        byte[] tail = "short final block"u8.ToArray();
+        byte[] start = FfBuilder.BuildWaWPs3(first);
+        byte[] end = FfBuilder.BuildWaWPs3(tail);
+        // Replace the terminator with a raw block, then append the tail without its FF header.
+        byte[] input = [.. start[..^2], 0, 0, .. raw, .. end[12..]];
+        string ff = dir.Write("mixed.ff", input);
+        string zone = Path.Combine(dir.Path, "mixed.zone");
+        Assert.Equal(3, FastFileLib.FastFileProcessor.Decompress(ff, zone));
+        Assert.Equal<byte>([.. first, .. raw, .. tail], File.ReadAllBytes(zone));
+    }
+
+    [Fact]
     public void Decompress_WritesZoneFile_AndPrintsSummary()
     {
         // Note: Decompressor.FixZoneHeaderSizes rewrites bytes 0-3 and 24-27 of the

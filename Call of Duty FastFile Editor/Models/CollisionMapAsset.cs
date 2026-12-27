@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
-using System.Text.RegularExpressions;
 using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.Models
@@ -342,10 +341,6 @@ namespace Call_of_Duty_FastFile_Editor.Models
     /// </summary>
     public static class ClipMapParser
     {
-        private static readonly Regex KeyValuePattern = new Regex(
-            @"^""([^""]+)""\s*""([^""]*)""$",
-            RegexOptions.Compiled);
-
         /// <summary>
         /// Attempts to find and parse map entity data from a zone file.
         /// </summary>
@@ -404,42 +399,28 @@ namespace Call_of_Duty_FastFile_Editor.Models
         private static List<MapEntity> ParseEntitiesFromText(string text, int baseOffset)
         {
             var entities = new List<MapEntity>();
-            MapEntity current = null;
-            var lineBuffer = new StringBuilder();
-            bool insideEntity = false;
-            int charIndex = 0;
-
-            foreach (char c in text)
+            MapEntity? current = null;
+            int lineStart = 0;
+            for (int charIndex = 0; charIndex < text.Length; charIndex++)
             {
+                char c = text[charIndex];
                 if (c == '{')
                 {
                     current = new MapEntity { SourceOffset = baseOffset + charIndex };
-                    insideEntity = true;
-                    lineBuffer.Clear();
+                    lineStart = charIndex + 1;
                 }
                 else if (c == '}')
                 {
                     if (current != null && current.Properties.Count > 0)
                         entities.Add(current);
                     current = null;
-                    insideEntity = false;
                 }
                 else if (c == '\r' || c == '\n')
                 {
-                    if (insideEntity && current != null)
-                    {
-                        string line = lineBuffer.ToString().Trim();
-                        if (line.Length > 0)
-                            ParseKeyValueLine(line, current);
-                    }
-                    lineBuffer.Clear();
+                    if (current != null && charIndex > lineStart)
+                        ParseKeyValueLine(text.AsSpan(lineStart, charIndex - lineStart).Trim(), current);
+                    lineStart = charIndex + 1;
                 }
-                else if (insideEntity)
-                {
-                    lineBuffer.Append(c);
-                }
-
-                charIndex++;
             }
 
             return entities;
@@ -448,15 +429,15 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <summary>
         /// Parses a "key" "value" line and adds it to the entity.
         /// </summary>
-        private static void ParseKeyValueLine(string line, MapEntity entity)
+        private static void ParseKeyValueLine(ReadOnlySpan<char> line, MapEntity entity)
         {
-            var match = KeyValuePattern.Match(line);
-            if (match.Success)
-            {
-                string key = match.Groups[1].Value;
-                string value = match.Groups[2].Value;
-                entity.Properties[key] = value;
-            }
+            // Only allocate the two retained strings for each quoted property.
+            if (line.Length < 5 || line[0] != '"' || line[^1] != '"') return;
+            int keyLength = line[1..].IndexOf('"');
+            if (keyLength < 1) return;
+            var value = line[(keyLength + 2)..].TrimStart();
+            if (value.Length < 2 || value[0] != '"' || value[1..^1].Contains('"')) return;
+            entity.Properties[line.Slice(1, keyLength).ToString()] = value[1..^1].ToString();
         }
 
         /// <summary>

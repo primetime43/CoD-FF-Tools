@@ -19,8 +19,13 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     private Bitmap? _image;
     private int[] _pixels = [];
     private float[] _depth = [];
-    private (Vector3[] Vertices, int[] Indices, Color[] Colors, Size Size, Vector2 Center, Vector2 Origin, float Scale,
-        ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps, ModelBakedLighting? ModelLighting) _frame;
+    private readonly record struct Frame(Vector3[] Vertices, int[] Indices, int[] Colors, Size Size, Vector2 Center,
+        Vector2 Origin, float Scale, ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps, ModelBakedLighting? ModelLighting);
+    private Frame _frame;
+    private Vector3[]? _snapshot;
+    private bool _rendering;
+    private bool _failed;
+    private volatile bool _disposed;
 
     public CollisionSurfaceRenderer(int vertexCount)
     {
@@ -29,12 +34,14 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 
     public void InvalidateProjection() => _frame = default;
 
-    public void Draw(Graphics graphics, Vector3[] vertices, int[] indices, Color[] colors,
+    public bool Draw(Graphics graphics, Vector3[] vertices, int[] indices, int[] colors,
         Size size, Vector2 center, Vector2 origin, float scale, ModelTextureMapping? textures, ModelTextureMapping? lightmaps,
-        ModelBakedLighting? modelLighting, bool interactive)
+        ModelBakedLighting? modelLighting, bool interactive, Action? redraw = null)
     {
         if (size.Width <= 0 || size.Height <= 0)
-            return;
+            return true;
+        if (_rendering || _failed || _disposed)
+            return false;
 
         Size rasterSize = size;
         if (interactive)
@@ -44,14 +51,19 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             origin *= motionScale;
             scale *= motionScale;
         }
-        var frame = (vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps, modelLighting);
+        var frame = new Frame(vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps, modelLighting);
         if (_image == null || _frame != frame)
         {
-            Render(vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps, modelLighting, interactive);
+            if (redraw != null)
+            {
+                _ = RenderAsync(frame, redraw);
+                return false;
+            }
+            Render(frame, interactive);
+            Publish(rasterSize);
             _frame = frame;
         }
-        if (_image == null)
-            return;
+        if (_image == null) return false;
         if (interactive)
         {
             var previous = graphics.InterpolationMode;
@@ -61,15 +73,42 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
         }
         else
             graphics.DrawImageUnscaled(_image, Point.Empty);
+        return true;
     }
 
-    private void Render(Vector3[] vertices, int[] indices, Color[] colors, Size size, Vector2 center, Vector2 origin, float scale,
-        ModelTextureMapping? textures, ModelTextureMapping? lightmaps, ModelBakedLighting? modelLighting, bool interactive)
+    // Keep only one full-size frame in flight. The next paint requests the latest camera
+    // position. Only the projection changes in place, so it needs a private snapshot.
+    private async Task RenderAsync(Frame frame, Action redraw)
     {
-        if (_image?.Size != size)
+        _rendering = true;
+        _frame = frame;
+        try
         {
-            _image?.Dispose();
-            _image = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+            _snapshot ??= new Vector3[frame.Vertices.Length];
+            frame.Vertices.CopyTo(_snapshot, 0);
+            var snapshot = frame with { Vertices = _snapshot };
+            await Task.Run(() => Render(snapshot, false));
+            if (!_disposed && _frame == frame)
+                Publish(frame.Size);
+        }
+        catch (Exception ex)
+        {
+            // Keep the interactive renderer usable if a full-resolution frame fails.
+            _failed = true;
+            System.Diagnostics.Trace.TraceError($"Map rendering failed: {ex}");
+        }
+        finally
+        {
+            _rendering = false;
+            if (!_disposed) redraw();
+        }
+    }
+
+    private void Render(Frame frame, bool interactive)
+    {
+        var (vertices, indices, colors, size, center, origin, scale, textures, lightmaps, modelLighting) = frame;
+        if (_pixels.Length != size.Width * size.Height)
+        {
             _pixels = new int[size.Width * size.Height];
             _depth = new float[_pixels.Length];
         }
@@ -85,6 +124,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 
         for (int i = 0; i < indices.Length; i += 3)
         {
+            if ((i & 4095) == 0 && _disposed) return;
             int a = indices[i], b = indices[i + 1], c = indices[i + 2];
             int triangle = i / 3;
             int bakedLight = 0;
@@ -92,11 +132,20 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                 bakedLight = modelLighting.Colors[triangle - modelLighting.FirstTriangle];
             if (a < vertices.Length && b < vertices.Length && c < vertices.Length)
                 Rasterize(a, b, c, vertices, size,
-                    colors.Length == 0 ? Color.Empty : colors[triangle], textures?.Triangles[triangle], textures?.Coordinates,
+                    colors.Length == 0 || colors[triangle] == 0 ? Color.Empty : Color.FromArgb(colors[triangle]),
+                    textures?.Triangles[triangle], textures?.Coordinates,
                     lightmaps != null && triangle < lightmaps.Triangles.Length ? lightmaps.Triangles[triangle] : null,
                     lightmaps?.Coordinates, bakedLight, interactive);
         }
+    }
 
+    private void Publish(Size size)
+    {
+        if (_image?.Size != size)
+        {
+            _image?.Dispose();
+            _image = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+        }
         BitmapData data = _image.LockBits(new Rectangle(Point.Empty, size), ImageLockMode.WriteOnly, _image.PixelFormat);
         try
         {
@@ -226,5 +275,9 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
         return table;
     }
 
-    public void Dispose() => _image?.Dispose();
+    public void Dispose()
+    {
+        _disposed = true;
+        _image?.Dispose();
+    }
 }

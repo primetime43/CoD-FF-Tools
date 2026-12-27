@@ -160,6 +160,7 @@ namespace Call_of_Duty_FastFile_Editor
         public MainWindowForm(IRawFileService rawFileService)
         {
             InitializeComponent();
+            collision_Map_AssetTabPage.VisibleChanged += CollisionTabVisibilityChanged;
             reloadRawFilesPatternMatchingToolStripMenuItem.Available = false;
             var compareFastFiles = new ToolStripMenuItem("Compare FastFiles…");
             compareFastFiles.Click += (_, _) =>
@@ -612,36 +613,6 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
-        /// <summary>
-        /// Opens a zone file asynchronously.
-        /// </summary>
-        private async Task OpenZoneFileFromPathAsync(string filePath)
-        {
-            if (_isLoading)
-                return;
-
-            // For zone files, we can call the sync version wrapped in Task.Run
-            // since the zone loading is the main heavy operation
-            ShowLoading("Loading zone file...");
-
-            try
-            {
-                await Task.Run(() =>
-                {
-                    // Use Invoke to call the sync method on the UI thread where needed
-                    this.Invoke(() => OpenZoneFileFromPath(filePath));
-                });
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Failed to open zone file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                HideLoading();
-            }
-        }
-
         #endregion
 
         #region Right Click Context Menu initialization
@@ -727,7 +698,7 @@ namespace Call_of_Duty_FastFile_Editor
             PopulateStringTables();
             PopulateStructuredDataDefs();
             PopulateMaterials();
-            PopulateCollision_Map_Asset_StringData();
+            PrepareCollisionTab();
 
             // Ghosts has no script-string parser.
             if (!_openedFastFile.IsGhostsFile && ShowAssetType("tags"))
@@ -1341,7 +1312,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (verified != null)
                     _processResult.WaWAssetRanges = verified;
                 ClearPendingMapEdits();
-                PopulateCollision_Map_Asset_StringData();
+                PrepareCollisionTab();
             }
 
             static (int, uint, int, int, int, int) Bounds(WaWAssetRange range) =>
@@ -1982,9 +1953,10 @@ namespace Call_of_Duty_FastFile_Editor
             bool showIndexes = _tags.TagEntries.Any(entry => entry.ScriptStringIndex.HasValue);
             if (showIndexes)
                 tagsListView.Columns.Add("Index", 65);
-            tagsListView.Columns.Add("Tag (" + _tags.TagEntries.Count + ")", 100);
+            tagsListView.Columns.Add("Tag (" + _tags.TagEntries.Count + ")", 310);
             tagsListView.Columns.Add("Offset", 100);
 
+            var rows = new List<ListViewItem>(_tags.TagEntries.Count);
             foreach (var entry in _tags.TagEntries)
             {
                 string tag = entry.Tag switch { null => "(null)", "" => "(empty)", _ => entry.Tag };
@@ -1993,10 +1965,10 @@ namespace Call_of_Duty_FastFile_Editor
                     lvi.SubItems.Add(tag);
                 lvi.SubItems.Add(entry.OffsetDec is int offset ? $"0x{offset:X}" : "");
 
-                tagsListView.Items.Add(lvi);
+                rows.Add(lvi);
             }
 
-            tagsListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
+            tagsListView.Items.AddRange(rows.ToArray());
         }
 
         private void PopulateLocalizeAssets()
@@ -3650,6 +3622,47 @@ namespace Call_of_Duty_FastFile_Editor
         private ToolStripItem? _collisionShowOnMapButton;
         private Func<MapEntity, bool, Action?>? _getCollisionEntityMapAction;
 
+        private bool _collisionPending;
+
+        private void CollisionTabVisibilityChanged(object? sender, EventArgs e)
+        {
+            if (!_collisionPending || !collision_Map_AssetTabPage.Visible) return;
+            try
+            {
+                PopulateCollision_Map_Asset_StringData();
+            }
+            catch (Exception ex)
+            {
+                ClearCollisionMapView();
+                collision_Map_AssetTabPage.Controls.Add(new Label
+                {
+                    Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+                    Text = $"Could not load the collision map. {ex.Message}"
+                });
+            }
+        }
+
+        private void PrepareCollisionTab()
+        {
+            // Verified ranges let us advertise the tab without building the entity tree and mesh.
+            if (!collision_Map_AssetTabPage.Visible && IsWaWPs3Open &&
+                _processResult.WaWAssetRanges.Any(r => r.CollisionMap.HasValue || r.MapEntities is { TextLength: > 0 }))
+            {
+                ClearCollisionMapView();
+                _collisionPending = true;
+                ShowCollisionTab();
+                return;
+            }
+            PopulateCollision_Map_Asset_StringData();
+        }
+
+        private void ShowCollisionTab()
+        {
+            collision_Map_AssetTabPage.Text = "Collision Map";
+            if (!mainTabControl.TabPages.Contains(collision_Map_AssetTabPage))
+                mainTabControl.TabPages.Insert(Math.Min(1, mainTabControl.TabPages.Count), collision_Map_AssetTabPage);
+        }
+
         private void PopulateCollision_Map_Asset_StringData()
         {
             ClearCollisionMapView();
@@ -3682,10 +3695,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            collision_Map_AssetTabPage.Text = "Collision Map";
-            if (!mainTabControl.TabPages.Contains(collision_Map_AssetTabPage))
-                mainTabControl.TabPages.Insert(Math.Min(1, mainTabControl.TabPages.Count), collision_Map_AssetTabPage);
-
+            ShowCollisionTab();
             var sections = new TabControl
             {
                 Dock = DockStyle.Fill,
@@ -3745,9 +3755,14 @@ namespace Call_of_Duty_FastFile_Editor
             if (hasEntities)
             {
                 var entitiesTab = new TabPage("Entities");
-                BuildEntitiesTabUI(entitiesTab, entitySources, hasRenderedMap);
+                entitiesTab.VisibleChanged += (_, _) =>
+                {
+                    if (!entitiesTab.Visible || entitiesTab.Controls.Count != 0) return;
+                    BuildEntitiesTabUI(entitiesTab, entitySources, hasRenderedMap);
+                    PopulateCollisionEntityTree();
+                    ThemeManager.ApplyTheme(entitiesTab);
+                };
                 sections.TabPages.Add(entitiesTab);
-                PopulateCollisionEntityTree();
             }
             if (hasMaterials)
             {
@@ -3775,7 +3790,8 @@ namespace Call_of_Duty_FastFile_Editor
                 _pendingEntityMoves.Add(source.DataStartOffset, pending = (source, new()));
             pending.Positions[entity.SourceOffset - source.DataStartOffset] = position;
             UpdateWaWSaveState();
-            PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
+            if (_collisionSearchTextBox != null)
+                PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
         }
 
         private TabPage AddRenderedMapTab(TabControl sections,
@@ -3894,12 +3910,21 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void ClearCollisionMapView()
         {
+            _collisionPending = false;
             while (collision_Map_AssetTabPage.Controls.Count > 0)
                 collision_Map_AssetTabPage.Controls[0].Dispose();
             _clipMapAsset = null;
             _mapEntsData = null;
             _getCollisionEntityMapAction = null;
             _collisionShowOnMapButton = null;
+            _collisionEntityTreeView = null!;
+            _collisionPropertyGrid = null!;
+            _collisionMaterialsListView = null!;
+            _collisionSearchTextBox = null!;
+            _collisionMaterialSearchTextBox = null!;
+            _collisionStatusLabel = _collisionMaterialStatusLabel = null!;
+            _collisionEntityTitle = _collisionEntityOffset = null!;
+            _collisionEditEntityButton = null!;
         }
 
         private void BuildEntitiesTabUI(TabPage tab, (string? Name, MapEntsData Data)[] entitySources, bool hasRenderedMap)
@@ -5347,8 +5372,8 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.Columns.Add("Data Start", 90);
             assetPoolListView.Columns.Add("End (exclusive)", 100);
             assetPoolListView.Columns.Add("Size", 70);
-            assetPoolListView.Columns.Add("Name", 250);
-            assetPoolListView.Columns.Add("Status", 200);
+            assetPoolListView.Columns.Add("Name", 320);
+            assetPoolListView.Columns.Add("Status", 280);
             assetPoolListView.Columns.Add("Coverage", 100);
             assetPoolListView.Columns.Add("Editable", 70);
 
@@ -5374,7 +5399,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (blockSizeDiffers)
                 pool.ToolTipText = $"Block 4 cursor: 0x{blockCursor:X}. Header size: 0x{declaredBlockSize:X}.";
             pool.Font = new System.Drawing.Font(assetPoolListView.Font, System.Drawing.FontStyle.Bold);
-            assetPoolListView.Items.Add(pool);
+            var rows = new List<ListViewItem>(totalAssets + 1) { pool };
 
             _allAssetPoolItems.Clear();
             var byOffset = verifiedRanges.ToDictionary(range => range.PoolOffset);
@@ -5406,11 +5431,10 @@ namespace Call_of_Duty_FastFile_Editor
                         lvi.ToolTipText += "\nDouble-click or press Enter to inspect.";
                 }
                 _allAssetPoolItems.Add((asset, lvi));
-                assetPoolListView.Items.Add(lvi);
+                rows.Add(lvi);
             }
 
-            // Auto-resize columns to fit header size or content
-            assetPoolListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
+            assetPoolListView.Items.AddRange(rows.ToArray());
 
             ResetAssetPoolFilters();
         }
@@ -5638,8 +5662,15 @@ namespace Call_of_Duty_FastFile_Editor
             ClearPendingMapEdits();
             _saveState.Visible = false;
             _menuLists?.Clear();
+            ResetMenuDependencies();
 
             // Clear data collections
+            RawFileNode.CurrentZone = null!;
+            _processResult = null!;
+            _zoneAssetRecords = null!;
+            _materialsListView?.Items.Clear();
+            _materials.Clear();
+            _structuredDataDefs.Clear();
             _rawFileNodes?.Clear();
             _localizedEntries?.Clear();
             _techSets?.Clear();
@@ -6439,7 +6470,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
-        private void openZoneFileToolStripMenuItem_Click(object sender, EventArgs e)
+        private async void openZoneFileToolStripMenuItem_Click(object sender, EventArgs e)
         {
             using var openFileDialog = new OpenFileDialog
             {
@@ -6451,15 +6482,16 @@ namespace Call_of_Duty_FastFile_Editor
             if (openFileDialog.ShowDialog() != DialogResult.OK)
                 return;
 
-            OpenZoneFileFromPath(openFileDialog.FileName);
+            await OpenZoneFileFromPathAsync(openFileDialog.FileName);
         }
 
         /// <summary>
         /// Opens a zone file from the specified path.
         /// </summary>
         /// <param name="zonePath">Path to the .zone file</param>
-        private void OpenZoneFileFromPath(string zonePath)
+        private async Task OpenZoneFileFromPathAsync(string zonePath)
         {
+            if (_isLoading) return;
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();
@@ -6514,67 +6546,44 @@ namespace Call_of_Duty_FastFile_Editor
                 2 => GameType.MW2,
                 _ => GameType.CoD5
             };
-
+            ShowLoading("Reading zone file...");
             try
             {
-                // Create FastFile from zone file
-                _openedFastFile = FastFile.FromZoneFile(zonePath, selectedGameType);
-                UIManager.UpdateLoadedFileNameStatusStrip(loadedFileNameStatusLabel, _openedFastFile);
+                var file = FastFile.FromZoneFile(zonePath, selectedGameType);
+                if (!file.IsValid)
+                    throw new InvalidDataException("The zone file could not be validated.");
+
+                await Task.Run(() => file.LoadZone());
+                if (IsDisposed) return;
+
+                _openedFastFile = file;
+                UIManager.UpdateLoadedFileNameStatusStrip(loadedFileNameStatusLabel, file);
+                this.SetProgramTitle(file.ZoneFilePath + " (Zone File)");
+                if (!SelectAssetTabs())
+                {
+                    SaveCloseFastFileAndCleanUp();
+                    return;
+                }
+
+                _loadingLabel.Text = "Parsing zone assets...";
+                var records = await Task.Run(() => ParseAssetRecords(file));
+                if (IsDisposed || _openedFastFile != file) return;
+                ApplyAssetRecords(records);
+                LoadZoneDataToUI();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to load zone file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed)
+                {
+                    _openedFastFile = null;
+                    ResetAllViews();
+                    MessageBox.Show($"Failed to open zone file: {ex.Message}", "Zone Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
                 return;
             }
-
-            if (_openedFastFile.IsValid)
+            finally
             {
-                try
-                {
-                    // Show the opened zone path in the program's title text
-                    this.SetProgramTitle(_openedFastFile.ZoneFilePath + " (Zone File)");
-
-                    // Load & parse the zone directly (no decompression needed)
-                    _openedFastFile.LoadZone();
-
-                    if (!SelectAssetTabs())
-                    {
-                        SaveCloseFastFileAndCleanUp();
-                        return;
-                    }
-
-                    // Parse asset records from the zone
-                    ApplyAssetRecords(ParseAssetRecords(_openedFastFile));
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Failed to parse zone: {ex.Message}", "Zone Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-
-                try
-                {
-                    // Update loading message
-                    ShowLoading("Loading data to UI...");
-
-                    // Load all the parsed data from the zone file to the UI
-                    LoadZoneDataToUI();
-                }
-                catch (Exception ex)
-                {
-                    HideLoading();
-                    MessageBox.Show($"Loading data failed: {ex.Message}", "Data Loading Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-                finally
-                {
-                    HideLoading();
-                }
-            }
-            else
-            {
-                MessageBox.Show("Invalid Zone File!\n\nThe zone file could not be validated.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
-                return;
+                if (!IsDisposed) HideLoading();
             }
             EnableUI_Elements();
             RememberOpenedFile(zonePath);

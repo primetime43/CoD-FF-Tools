@@ -62,6 +62,7 @@ public class WaWGraphicsWorldTests
         var range = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges);
         Assert.Equal(zone.Length, range.EndOffset);
         var mesh = Assert.IsType<WaWWorldMesh>(range.GraphicsWorld!.ReadMesh(zone));
+        Assert.Throws<OperationCanceledException>(() => range.GraphicsWorld.ReadMesh(zone, new CancellationToken(true)));
         Assert.Equal(2, mesh.SurfaceCount);
         Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, mesh.Indices);
         Assert.Equal(new Vector3(4, 0, 0), mesh.Positions[4]);
@@ -165,7 +166,11 @@ public class WaWGraphicsWorldTests
         var range = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges);
         Assert.Equal(zone.Length, range.EndOffset);
         var props = range.GraphicsWorld!.ReadPlacedModels(zone);
+        Assert.Throws<OperationCanceledException>(() => range.GraphicsWorld.ReadPlacedModels(zone, new CancellationToken(true)));
         Assert.Equal(2, props.InstanceCount);
+        Assert.Equal(new[] { 0, 1, 2, 0, 2, 1, 3, 4, 5, 3, 5, 4 }, props.Indices);
+        Assert.Equal(props.Positions.Length, props.Coordinates.Length);
+        Assert.Equal(props.Indices.Length / 3, props.Textures.Length);
         Assert.Equal(new[] { unchecked((int)0xFF3C0000), unchecked((int)0xFF000000), 0, 0 }, props.BakedTriangleLighting);
     }
 

@@ -489,19 +489,20 @@ public static class FastFileProcessor
         int blockCount = 0;
         int errorCount = 0;
         long lastGoodPosition = br.BaseStream.Position;
+        // Reuse storage but stage the whole block so a failed inflate cannot leak partial output.
+        var buffer = new byte[BlockSize];
+        using var inflated = new MemoryStream(BlockSize);
 
         for (int i = 0; i < 50000; i++)
         {
             if (br.BaseStream.Position >= br.BaseStream.Length - 1)
                 break;
 
-            byte[] lengthBytes = br.ReadBytes(2);
-            if (lengthBytes.Length < 2) break;
+            int first = br.ReadByte();
+            int second = br.ReadByte();
 
             // PC uses little-endian, console uses big-endian
-            int chunkLength = isLittleEndian
-                ? (lengthBytes[0] | (lengthBytes[1] << 8))
-                : ((lengthBytes[0] << 8) | lengthBytes[1]);
+            int chunkLength = isLittleEndian ? first | (second << 8) : (first << 8) | second;
 
             // End marker is 0x0001. 0x0000 has two meanings:
             //   - "next 64KB are stored uncompressed" — a Treyarch extension used on WaW PS3 UI
@@ -514,31 +515,24 @@ public static class FastFileProcessor
                 long remaining = br.BaseStream.Length - br.BaseStream.Position;
                 if (remaining < BlockSize)
                     break; // treat as a tolerant end marker
-                byte[] rawBlock = br.ReadBytes(BlockSize);
-                bw.Write(rawBlock);
+                br.BaseStream.ReadExactly(buffer);
+                bw.Write(buffer);
                 blockCount++;
                 lastGoodPosition = br.BaseStream.Position;
                 continue;
-            }
-
-            // Sanity check: block size should be reasonable (max ~128KB for safety)
-            if (chunkLength > 131072 || chunkLength < 0)
-            {
-                // Invalid block size - might be corrupted or at end of file
-                break;
             }
 
             // Check if we have enough data
             if (br.BaseStream.Position + chunkLength > br.BaseStream.Length)
                 break;
 
-            byte[] compressedData = br.ReadBytes(chunkLength);
-            if (compressedData.Length < chunkLength) break;
+            br.BaseStream.ReadExactly(buffer.AsSpan(0, chunkLength));
 
             try
             {
-                byte[] decompressedData = DecompressBlock(compressedData);
-                bw.Write(decompressedData);
+                inflated.SetLength(0);
+                InflateBlock(buffer, chunkLength, inflated);
+                bw.Write(inflated.GetBuffer(), 0, (int)inflated.Length);
                 blockCount++;
                 lastGoodPosition = br.BaseStream.Position;
             }
@@ -1521,15 +1515,21 @@ public static class FastFileProcessor
         if (compressedData == null || compressedData.Length == 0)
             return Array.Empty<byte>();
 
+        using var output = new MemoryStream();
+        InflateBlock(compressedData, compressedData.Length, output);
+        return output.ToArray();
+    }
+
+    private static void InflateBlock(byte[] compressedData, int count, Stream output)
+    {
         // Check if data has zlib header (0x78 followed by compression level byte)
         // MW2 uses zlib-wrapped deflate, CoD4/WaW use raw deflate
-        bool hasZlibHeader = compressedData.Length >= 2 &&
+        bool hasZlibHeader = count >= 2 &&
                              compressedData[0] == 0x78 &&
                              (compressedData[1] == 0x01 || compressedData[1] == 0x5E ||
                               compressedData[1] == 0x9C || compressedData[1] == 0xDA);
 
-        using var input = new MemoryStream(compressedData);
-        using var output = new MemoryStream();
+        using var input = new MemoryStream(compressedData, 0, count, writable: false);
 
         if (hasZlibHeader)
         {
@@ -1545,8 +1545,6 @@ public static class FastFileProcessor
                 deflate.CopyTo(output);
             }
         }
-
-        return output.ToArray();
     }
 
     /// <summary>

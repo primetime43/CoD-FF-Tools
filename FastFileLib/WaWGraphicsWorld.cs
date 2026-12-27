@@ -104,8 +104,11 @@ public sealed class WaWGraphicsWorld
     public IReadOnlyList<WaWReflectionProbe> ReflectionProbes { get; internal init; } = [];
     public bool HasLightGrid => _lightGrid.HasValue;
 
-    public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone)
+    public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone) => ReadMesh(zone, CancellationToken.None);
+
+    public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (VertexCount <= 0 || IndexCount <= 0 || !WaWModel.Contains(zone, PositionOffset, VertexCount, 16) ||
             !WaWModel.Contains(zone, IndexOffset, IndexCount, 2))
             return null;
@@ -123,6 +126,7 @@ public sealed class WaWGraphicsWorld
         int surfacesRead = 0, texturedSurfaces = 0;
         foreach (var surface in Surfaces)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // These passes depend on game lighting, water simulation, or a separate sky render.
             if (surface.Material.Name is string name &&
                 (name.StartsWith("wc/sky_", StringComparison.OrdinalIgnoreCase) ||
@@ -186,18 +190,18 @@ public sealed class WaWGraphicsWorld
             : null;
     }
 
-    public WaWWorldMesh ReadPlacedModels(ReadOnlySpan<byte> zone)
+    public WaWWorldMesh ReadPlacedModels(ReadOnlySpan<byte> zone) => ReadPlacedModels(zone, CancellationToken.None);
+
+    public WaWWorldMesh ReadPlacedModels(ReadOnlySpan<byte> zone, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var prototypes = new Dictionary<WaWModel, WaWWorldMesh>();
-        var positions = new List<Vector3>();
-        var indices = new List<int>();
-        var coordinates = new List<Vector2>();
-        var textures = new List<WaWModelImage?>();
-        var sampler = _lightGrid is { } grid ? new WaWLightGridSampler(zone, grid) : default;
-        var triangleLights = new List<int>();
-        int count = 0, surfaces = 0, texturedSurfaces = 0;
+        // Size the mesh from valid instances before allocating the large vertex and triangle arrays.
+        var instances = new List<(WaWWorldMesh Mesh, Matrix4x4 Transform)>(Models.Count);
+        int vertexCount = 0, indexCount = 0, surfaces = 0, texturedSurfaces = 0;
         foreach (var instance in Models)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (instance.Model is not { } model || !instance.TryReadTransform(zone, out var transform))
                 continue;
 
@@ -209,36 +213,45 @@ public sealed class WaWGraphicsWorld
             if (prototype.Indices.Length == 0)
                 continue;
 
-            int start = positions.Count;
-            foreach (Vector3 position in prototype.Positions)
-                positions.Add(Vector3.Transform(position, transform));
-            foreach (int index in prototype.Indices)
-                indices.Add(start + index);
-            if (sampler.IsAvailable)
-            {
-                int triangleCount = prototype.Indices.Length / 3;
-                if (sampler.TrySample(transform.Translation, out var light))
-                {
-                    for (int i = 0; i < prototype.Indices.Length; i += 3)
-                    {
-                        Vector3 a = positions[start + prototype.Indices[i]];
-                        Vector3 b = positions[start + prototype.Indices[i + 1]];
-                        Vector3 c = positions[start + prototype.Indices[i + 2]];
-                        triangleLights.Add(light.Shade(Vector3.Cross(b - a, c - a)));
-                    }
-                }
-                else
-                    triangleLights.AddRange(Enumerable.Repeat(0, triangleCount));
-            }
-            coordinates.AddRange(prototype.Coordinates);
-            textures.AddRange(prototype.Textures);
-            count++;
+            instances.Add((prototype, transform));
+            vertexCount = checked(vertexCount + prototype.Positions.Length);
+            indexCount = checked(indexCount + prototype.Indices.Length);
             surfaces += prototype.SurfaceCount;
             texturedSurfaces += prototype.TexturedSurfaceCount;
         }
-        return new WaWWorldMesh(positions.ToArray(), indices.ToArray(), coordinates.ToArray(), textures.ToArray(), surfaces, texturedSurfaces, count)
+
+        var positions = new Vector3[vertexCount];
+        var indices = new int[indexCount];
+        var coordinates = new Vector2[vertexCount];
+        var textures = new WaWModelImage?[indexCount / 3];
+        var sampler = _lightGrid is { } grid ? new WaWLightGridSampler(zone, grid) : default;
+        int[] triangleLights = sampler.IsAvailable ? new int[indexCount / 3] : [];
+        int vertexStart = 0, indexStart = 0;
+        foreach (var (prototype, transform) in instances)
         {
-            BakedTriangleLighting = triangleLights.ToArray()
+            cancellationToken.ThrowIfCancellationRequested();
+            for (int i = 0; i < prototype.Positions.Length; i++)
+                positions[vertexStart + i] = Vector3.Transform(prototype.Positions[i], transform);
+            for (int i = 0; i < prototype.Indices.Length; i++)
+                indices[indexStart + i] = vertexStart + prototype.Indices[i];
+            prototype.Coordinates.CopyTo(coordinates, vertexStart);
+            prototype.Textures.CopyTo(textures, indexStart / 3);
+            if (sampler.IsAvailable && sampler.TrySample(transform.Translation, out var light))
+            {
+                for (int i = indexStart; i < indexStart + prototype.Indices.Length; i += 3)
+                {
+                    Vector3 a = positions[indices[i]];
+                    Vector3 b = positions[indices[i + 1]];
+                    Vector3 c = positions[indices[i + 2]];
+                    triangleLights[i / 3] = light.Shade(Vector3.Cross(b - a, c - a));
+                }
+            }
+            vertexStart += prototype.Positions.Length;
+            indexStart += prototype.Indices.Length;
+        }
+        return new WaWWorldMesh(positions, indices, coordinates, textures, surfaces, texturedSurfaces, instances.Count)
+        {
+            BakedTriangleLighting = triangleLights
         };
     }
 

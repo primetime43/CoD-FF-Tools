@@ -22,6 +22,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripButton _clearMarker = new("Clear marker") { Visible = false };
     private readonly List<MapEntity> _visibleEntities = new();
     private CollisionPreview? _preview;
+    private bool _unavailable;
+    private readonly CancellationTokenSource _loading = new();
     private (MapEntity Entity, Vector3 Position)? _selectedEntity;
 
     public WaWGraphicsWorldPreview(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
@@ -32,18 +34,6 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     {
         _entities = entities;
         _moveEntity = moveEntity;
-        var mesh = world.ReadMesh(zone);
-        if (mesh == null)
-        {
-            Controls.Add(new Label
-            {
-                Dock = DockStyle.Fill,
-                Text = "No verified render geometry is available for this map.",
-                TextAlign = ContentAlignment.MiddleCenter
-            });
-            return;
-        }
-
         var host = new Panel { Dock = DockStyle.Fill };
         var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Viewing angle" };
         views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric", "Free orbit"]);
@@ -112,19 +102,16 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         Controls.Add(status);
 
         ModelTextureMapping? mapping = null;
-        var lightmapTextures = world.Lightmaps.Select(atlas => atlas.DecodePreview(zone)).ToArray();
-        var triangleLightmaps = Array.ConvertAll(mesh.LightmapIndices, index => index >= 0 ? lightmapTextures[index] : null);
-        var lightmapMapping = triangleLightmaps.Any(texture => texture != null)
-            ? new ModelTextureMapping(mesh.LightmapCoordinates, triangleLightmaps) : null;
-        bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
+        ModelTextureMapping? lightmapMapping = null;
         ModelBakedLighting? modelLighting = null;
-        WaWWorldMesh? propMesh = null;
         string geometryCounts = "";
-        var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
-        var focusBounds = collision.ReadDryMeshBounds(zone);
-        LoadGeometry();
-
-        props.CheckedChanged += (_, _) => LoadGeometry();
+        var loading = new Label
+        {
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+            Text = "Preparing map geometry and textures…"
+        };
+        host.Controls.Add(loading);
+        toolbar.Enabled = false;
         views.SelectedIndexChanged += (_, _) =>
         {
             if (views.SelectedIndex is >= 0 and <= 3)
@@ -254,40 +241,45 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         void ApplyLighting() => _preview?.SetBakedLighting(bakedLighting.Checked ? lightmapMapping : null,
             bakedLighting.Checked ? modelLighting : null);
 
-        void LoadGeometry()
+        async Task LoadGeometryAsync(CancellationToken token)
         {
-            var positions = mesh.Positions;
-            var indices = mesh.Indices;
-            var coordinates = mesh.Coordinates;
-            var images = mesh.Textures;
-            int propCount = 0;
-            modelLighting = null;
-            if (props.Checked)
+            try
             {
-                propMesh ??= world.ReadPlacedModels(zone);
-                positions = [.. mesh.Positions, .. propMesh.Positions];
-                indices = [.. mesh.Indices, .. propMesh.Indices.Select(index => index + mesh.Positions.Length)];
-                coordinates = [.. mesh.Coordinates, .. propMesh.Coordinates];
-                images = [.. mesh.Textures, .. propMesh.Textures];
-                propCount = propMesh.InstanceCount;
-                if (propMesh.BakedTriangleLighting.Any(color => color != 0))
-                    modelLighting = new ModelBakedLighting(mesh.Indices.Length / 3, propMesh.BakedTriangleLighting);
+                var data = await Task.Run(() => PrepareMap(world, collision, zone, token), token);
+                if (token.IsCancellationRequested) return;
+                if (data == null)
+                {
+                    _unavailable = true;
+                    loading.Text = "No verified render geometry is available for this map.";
+                    return;
+                }
+
+                ShowMap(data);
+                loading.Dispose();
+                toolbar.Enabled = true;
             }
-
-            var triangleTextures = Array.ConvertAll(images, image =>
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex)
             {
-                if (image == null)
-                    return null;
-                if (!decoded.TryGetValue(image, out var texture))
-                    decoded.Add(image, texture = image.DecodeBaseMip(zone));
-                return texture;
-            });
-            mapping = triangleTextures.Any(texture => texture != null) ? new ModelTextureMapping(coordinates, triangleTextures) : null;
+                if (!token.IsCancellationRequested)
+                {
+                    _unavailable = true;
+                    _preview?.Dispose();
+                    _preview = null;
+                    loading.Text = $"Could not prepare this map. {ex.Message}";
+                }
+            }
+        }
 
+        void ShowMap(PreparedMap data)
+        {
+            mapping = data.Textures;
+            lightmapMapping = data.Lightmaps;
+            modelLighting = data.Lighting;
+            bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
             int view = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             views.SelectedIndex = view;
-            _preview?.Dispose();
-            _preview = new CollisionPreview(positions, indices, [], focusBounds: focusBounds, interactiveRendering: true)
+            _preview = new CollisionPreview(data.Positions, data.AllIndices, [], focusBounds: data.Bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
             ApplyDisplayMode();
             _preview.SetTextures(textures.Checked ? mapping : null);
@@ -305,21 +297,103 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             if (_selectedEntity is { } selected)
                 ShowEntity(selected.Entity);
             RefreshEntities();
-            geometryCounts = $"{mesh.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {indices.Length / 3:N0} triangles";
-            UpdateControls();
+            props.CheckedChanged += (_, _) =>
+            {
+                _preview.SetTriangles(props.Checked ? data.AllIndices : data.WorldIndices, [], refit: false);
+                UpdateCounts();
+            };
+            UpdateCounts();
+
+            void UpdateCounts()
+            {
+                int propCount = props.Checked ? data.PropCount : 0;
+                int triangles = (props.Checked ? data.AllIndices : data.WorldIndices).Length / 3;
+                geometryCounts = $"{data.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {triangles:N0} triangles";
+                UpdateControls();
+            }
         }
 
         _entityOverlay.CheckedChanged += (_, _) => UpdateControls();
         _clearMarker.VisibleChanged += (_, _) => UpdateControls();
         UpdateControls();
+        _ = LoadGeometryAsync(_loading.Token);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_loading.IsCancellationRequested)
+        {
+            _loading.Cancel();
+            _loading.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    private sealed record PreparedMap(Vector3[] Positions, int[] WorldIndices, int[] AllIndices,
+        ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps, ModelBakedLighting? Lighting,
+        (Vector3 Min, Vector3 Max)? Bounds, int SurfaceCount, int PropCount);
+
+    private static PreparedMap? PrepareMap(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
+        CancellationToken token)
+    {
+        var mesh = world.ReadMesh(zone, token);
+        if (mesh == null) return null;
+        var bounds = collision.ReadDryMeshBounds(zone);
+        var atlases = world.Lightmaps.Select(atlas =>
+        {
+            token.ThrowIfCancellationRequested();
+            return atlas.DecodePreview(zone);
+        }).ToArray();
+        var lightmaps = Array.ConvertAll(mesh.LightmapIndices, index => index >= 0 ? atlases[index] : null);
+        var positions = mesh.Positions;
+        var coordinates = mesh.Coordinates;
+        var indices = mesh.Indices;
+        ModelBakedLighting? lighting = null;
+        var props = world.ReadPlacedModels(zone, token);
+        if (props.Indices.Length > 0)
+        {
+            // World triangles stay first so the same UVs, lights and textures work with props hidden.
+            positions = [.. mesh.Positions, .. props.Positions];
+            coordinates = [.. mesh.Coordinates, .. props.Coordinates];
+            indices = new int[mesh.Indices.Length + props.Indices.Length];
+            mesh.Indices.CopyTo(indices, 0);
+            for (int i = 0; i < props.Indices.Length; i++)
+                indices[mesh.Indices.Length + i] = props.Indices[i] + mesh.Positions.Length;
+            if (props.BakedTriangleLighting.Any(color => color != 0))
+                lighting = new ModelBakedLighting(mesh.Indices.Length / 3, props.BakedTriangleLighting);
+        }
+
+        var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
+        var textures = new WaWModelTexture?[indices.Length / 3];
+        Decode(mesh.Textures, 0);
+        Decode(props.Textures, mesh.Indices.Length / 3);
+        return new PreparedMap(positions, mesh.Indices, indices,
+            textures.Any(t => t != null) ? new ModelTextureMapping(coordinates, textures) : null,
+            lightmaps.Any(t => t != null) ? new ModelTextureMapping(mesh.LightmapCoordinates, lightmaps) : null,
+            lighting, bounds, mesh.SurfaceCount, props.InstanceCount);
+
+        void Decode(WaWModelImage?[] images, int start)
+        {
+            for (int i = 0; i < images.Length; i++)
+            {
+                if (images[i] is not { } image) continue;
+                if (!decoded.TryGetValue(image, out var texture))
+                {
+                    token.ThrowIfCancellationRequested();
+                    decoded.Add(image, texture = image.DecodeBaseMip(zone));
+                }
+                textures[start + i] = texture;
+            }
+        }
     }
 
     public bool ShowEntity(MapEntity entity, bool center = true)
     {
-        if (_preview == null || _moveEntity == null || !entity.TryGetOrigin(out var position))
+        if (_unavailable || _moveEntity == null || !entity.TryGetOrigin(out var position))
             return false;
 
         _selectedEntity = (entity, position);
+        if (_preview == null) return true; // Center the marker once the map finishes loading.
         _preview.ShowEntity(position, entity.DisplayName, moved =>
         {
             _moveEntity(entity, moved);
