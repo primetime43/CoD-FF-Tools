@@ -6,7 +6,7 @@ namespace FastFileLib;
 
 public sealed record WaWMaterialEdit(WaWZoneValidation Structure, WaWStringReferences References, int Offset, int Size);
 
-/// <summary>Fixed-size changes to verified PS3 material links and private shader constants.</summary>
+/// <summary>Fixed-size changes to verified PS3 material settings, links, samplers and constants.</summary>
 public sealed class WaWMaterialEditor
 {
     private readonly IReadOnlyList<WaWMaterialLink> _links;
@@ -127,6 +127,39 @@ public sealed class WaWMaterialEditor
         if (!after.Structure.MaterialLinks.SequenceEqual(expected))
             throw new InvalidDataException("The replacement did not resolve independently of other material links.");
         return Commit(zone, staged, after, selected.FieldOffset, sizeof(uint));
+    }
+
+    public static bool CanEditSettings(WaWMaterialDetails material) =>
+        material.Name is { Length: > 0 } name && name[0] != ',';
+
+    public static WaWMaterialEdit SetSettings(byte[] zone, WaWMaterialDetails material,
+        int sortKey, int rows, int columns)
+    {
+        if (!CanEditSettings(material) || sortKey is < 0 or > 255 ||
+            rows is < 0 or > 255 || columns is < 0 or > 255 || (rows == 0) != (columns == 0))
+            throw new InvalidDataException("Use a local material, a sort key from 0 to 255 and atlas dimensions from 1 to 255 or both zero.");
+        static (int, int, int) Values(WaWMaterialSettings s) => (s.SortKey, s.AtlasRows, s.AtlasColumns);
+        (int, int, int) Read(WaWStringReferences refs)
+        {
+            var current = refs.AssetRanges.SelectMany(a => a.MaterialDetails ?? [])
+                .FirstOrDefault(m => m.Offset == material.Offset && m.Name == material.Name && m.EndOffset == material.EndOffset);
+            if (current == null) throw new InvalidDataException("Reopen the material before editing its settings.");
+            return Values(current.Settings);
+        }
+        var requested = (sortKey, rows, columns);
+        if (Values(material.Settings) == requested)
+            throw new InvalidDataException("Change a setting before applying.");
+        if (Read(Verify(zone).References) != Values(material.Settings))
+            throw new InvalidDataException("The material settings have changed. Reopen the material.");
+        var staged = (byte[])zone.Clone();
+        int offset = material.Offset + 5;
+        staged[offset] = (byte)sortKey;
+        staged[offset + 1] = (byte)rows;
+        staged[offset + 2] = (byte)columns;
+        var after = Verify(staged);
+        if (Read(after.References) != requested)
+            throw new InvalidDataException("Could not verify the updated material settings.");
+        return Commit(zone, staged, after, offset, 3);
     }
 
     public static WaWMaterialEdit SetConstant(byte[] zone, WaWMaterialDetails material,

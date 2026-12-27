@@ -53,17 +53,20 @@ public partial class MainWindowForm
                 row.Tag = current;
     }
 
+    private void RecordWaWEdit(WaWValueEdit edit) =>
+        TrackWaWValueEdit(edit.References, edit.Offset, edit.Size, edit.Structure);
+
     private WaWAssetRange ApplyWaWSoundEdit(WaWAssetRange asset, int index, WaWSoundAlias alias)
     {
         var edit = WaWValueEditor.SetSound(_openedFastFile.OpenedFastFileZone.Data, asset, index, alias);
-        TrackWaWValueEdit(edit.References, edit.Offset, edit.Size, edit.Structure);
+        RecordWaWEdit(edit);
         return edit.References.AssetRanges.First(a => a.PoolOffset == asset.PoolOffset);
     }
 
     private WaWPhysicsPreset ApplyWaWPresetEdit(WaWPhysicsPreset preset, WaWPhysicsPreset updated)
     {
         var edit = WaWValueEditor.SetPreset(_openedFastFile.OpenedFastFileZone.Data, preset, updated);
-        TrackWaWValueEdit(edit.References, edit.Offset, edit.Size, edit.Structure);
+        RecordWaWEdit(edit);
         return edit.References.AssetRanges.SelectMany(a => a.PhysicsAssets ?? [])
             .OfType<WaWPhysicsPreset>().First(p => p.Offset == preset.Offset);
     }

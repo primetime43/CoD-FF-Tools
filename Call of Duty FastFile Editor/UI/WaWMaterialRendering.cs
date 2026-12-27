@@ -4,7 +4,7 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed partial class WaWMaterialViewerForm
 {
-    private static Control RenderStates(WaWMaterialDetails material)
+    private Control RenderStates(WaWMaterialDetails material, byte[] zone, Action<WaWMaterialEdit>? applied)
     {
         var settings = material.Settings;
         var states = CreateList("Render states", ("State", 50), ("Technique slots", 225), ("Cull", 65),
@@ -72,6 +72,30 @@ internal sealed partial class WaWMaterialViewerForm
             Orientation = Orientation.Horizontal, Dock = DockStyle.Fill, Size = new Size(960, 490), SplitterDistance = 160
         };
         split.Panel1.Controls.Add(states);
+        if (applied != null && WaWMaterialEditor.CanEditSettings(material))
+        {
+            var button = new Button { Text = "Edit sort key and atlas…", AutoSize = true };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+            bar.Controls.Add(button);
+            split.Panel1.Controls.Add(bar);
+            button.Click += (_, _) =>
+            {
+                using var dialog = new WaWValueEditDialog($"Rendering – {material.Name}",
+                    "Use whole numbers from 0 to 255. Set both atlas dimensions to zero for no atlas. All uses of this material will change.",
+                    [("Sort key", settings.SortKey), ("Atlas rows", settings.AtlasRows), ("Atlas columns", settings.AtlasColumns)],
+                    values =>
+                    {
+                        if (values.Any(v => v != MathF.Truncate(v) || v < 0 || v > 255))
+                            throw new InvalidDataException("Enter whole numbers from 0 to 255.");
+                        var result = WaWMaterialEditor.SetSettings(zone, material, (int)values[0], (int)values[1], (int)values[2]);
+                        applied(result);
+                        material = result.References.AssetRanges.SelectMany(r => r.MaterialDetails ?? [])
+                            .First(m => m.Offset == material.Offset);
+                        settings = material.Settings;
+                    });
+                if (dialog.ShowDialog(this) == DialogResult.OK) ShowSettings();
+            };
+        }
         split.Panel2.Controls.Add(details);
         states.SelectedIndexChanged += (_, _) => ShowSettings();
         if (states.Items.Count > 0)

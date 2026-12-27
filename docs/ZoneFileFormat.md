@@ -423,7 +423,9 @@ The reader reports `block4-whole-zone` only after all records have been read, wi
 
 #### Saving WaW PS3 edits in the editor
 
-Raw file text and allocation changes, supported weapon and menu edits, localization edits that fit their original allocation, and map entity, light, and navigation edits stay pending until **Save** or **Save As**. **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
+The editor keeps changes in memory until **Save** or **Save As**. This includes raw file text and allocation changes, supported weapon and menu edits, localization edits that fit their original allocation, and map entity, light and navigation edits. Material settings, shader literals, effect emitters, physics settings, sound mixes and animation timing use the same workflow.
+
+**Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
 
 **Save** preserves a raw file's existing allocation when the edited text fits. Larger text requests a verified resize automatically. Use **Resize Raw File** to set a specific allocation or reclaim trailing padding. The CLI's `patch` command resizes to the supplied length by default. Use `--keep-allocation` to pad a shorter replacement.
 
@@ -659,7 +661,9 @@ Use the type dropdown in **Asset Pool** to narrow the inventory to one asset typ
 | `+0x60`, `+0x64` | Signed health bounds |
 | `+0x8C` | Material reference |
 
-The **Physics Presets** and **Physics Constraints** tabs include top-level entries and inline definitions read inside verified assets. **Stored in** identifies the owning asset for inline definitions. Double-click a local preset and choose **Edit preset…** to change the eight floats listed above. Changes affect every object using that preset. The editor requires finite numbers, nonnegative mass, bounce and friction, and a spread fraction from 0 to 1. Type, flags, text and constraints remain read-only.
+The **Physics Presets** and **Physics Constraints** tabs include top-level entries and inline definitions read inside verified assets. **Stored in** identifies the owning asset for inline definitions. Double-click a local preset and choose **Edit preset…** to change the eight floats listed above. Changes affect every object using that preset. The editor requires finite numbers, nonnegative mass, bounce and friction, and a spread fraction from 0 to 1. Type, flags and text remain read-only.
+
+In **Physics Constraints**, double-click a local definition, select an active slot and choose **Edit constraint…**. Distance, damping and power start at slot offsets `+0x68`, `+0x6C` and `+0x70`. Spin scale and the two angle limits start at `+0x80`, `+0x84` and `+0x88`. Enter finite numbers in the stored game units. New distance and damping values must be nonnegative, and a changed minimum angle cannot exceed the maximum. The editor preserves the scale vector between these fields, both endpoints and all unused slots.
 
 Constraint tags use the zone's script-string slots, and shared XStrings resolve against the block 4 string map when available. **Show unused slots** exposes the remainder of the 16 stored records.
 
@@ -724,7 +728,7 @@ Open an effect from the Effects tab or Asset Pool to inspect emitters and refere
 
 #### Previewing sprites and trails and editing emitters
 
-For local effects, **Edit emitter…** accepts a nonnegative cull radius at `+0x24`, X/Y/Z origin ranges at `+0x38`, `+0x40`, `+0x48` and gravity at `+0x98`. Each range consists of big-endian float32 base and variation values. The preview samples origin and gravity. The game handles frustum culling.
+For local effects, **Edit emitter…** accepts a nonnegative cull radius at `+0x24` and wind influence at `+0xB0`. Editable ranges include X/Y/Z origin at `+0x38`, `+0x40`, `+0x48`, offset radius and height at `+0x50` and `+0x58`, initial rotation at `+0x90` and gravity at `+0x98`. Each range consists of big-endian float32 base and variation values. The preview samples origin and gravity. The game handles frustum culling and the preview does not simulate every emitter setting.
 
 **Find definition…** looks for an exact FX name in another PS3 FastFile or zone and opens the match read-only. **Load materials…** matches named materials against another file and decodes their textures using that file's offsets. Both operations leave the current zone unchanged.
 
@@ -791,6 +795,8 @@ The **Materials** tab lists standalone and embedded definitions. Its inspector s
 
 For PS3 assignment edits the reader records the loaded material body, the field that points to it and its persistent block 4 slot in loader order. Arrays load before their child data, so sorting by file offset does not give that order. **Replace assignment** changes one big-endian packed pointer to an earlier local definition with a matching TechSet name and the same ordered texture hashes and semantics. It uses a published pool, insertion or inline pointer slot. Inline bodies, slots used by other pointers and font atlas assignments stay read-only. Reparse must resolve the requested body and preserve every other recorded link. Matching the layout does not guarantee that the artwork fits the mesh or that the game's shaders render it as intended.
 
+In a local material, **Render states → Edit sort key and atlas…** changes the sort key, atlas rows and atlas columns at `+0x05` through `+0x07`. Each is a single byte. Set both dimensions to zero to disable the atlas or use positive values for both. These settings affect every use of the material. Changing the grid leaves the texture pixels intact.
+
 **Shader constants** edits the four big-endian floats at offsets `+0x10` through `+0x1C` in a `0x20`-byte entry. Changes apply to every use of that material. Constants whose storage is shared by distinct material definitions are read-only.
 
 In **Textures**, select a binding and choose **Apply sampling** to update its byte at `+0x06` in the `0x10`-byte entry. Bits 0–2 select filtering, bits 3–4 select mip filtering and bits 5–7 clamp U, V and W respectively. Unchecked axes wrap. Only private inline tables with known filters are editable. Water bindings stay read-only. The preview displays the source image without executing the game shader. Material edits are staged in memory for verified **Save** and **Save As**.
@@ -816,6 +822,8 @@ Open a row in **Fonts** to inspect its metrics and switch between the main and g
 ### WaW PS3 animations
 
 The `xanim` asset (`0x04`) stores the frame count as a big-endian halfword at `+0x0E`, loop and delta flags at `+0x10/+0x11`, and the frame rate as a float at `+0x2C`. Duration is frame count divided by frame rate.
+
+**XAnims → Edit frame rate…** updates the rate and the frequency float at `+0x30` together. Frequency is the frame rate divided by the frame count. Zero-frame animations, references and clips with inconsistent timing remain read-only. A timing change keeps all frame data and normalized event positions intact, so an event stays on the same frame and its playback time changes.
 
 The byte at `+0x1D` gives the total bone count. The pointer at `+0x34` leads to that many 16-bit script-string IDs. The notetrack count at `+0x1E` and pointer at `+0x54` describe 8-byte event records. Each event has a 16-bit script-string ID and a normalized time float at `+0x04`. The XAnims inspector resolves both sets of names from the zone's script-string slots.
 
@@ -950,7 +958,11 @@ The stored program size includes the [Cg binary header and parameter metadata](h
 
 In **TechSets**, select a rendering pass and click **Inspect Pass…** to see the vertex layout, arguments and shader parameters. Double-click a shader column to open that shader's page directly. The inspector shows available program settings and microcode ranges. External or unrecognized programs retain their raw binding information. Inspection does not execute the shaders.
 
-Double-click a PS3 TechSet or choose **View slots…** to inspect all 51 slots and the rendering passes for a selected technique. Shared slots show their packed pointer and resolve through the recorded block 4 offset. A comma reference can show its slots when the target definition is present in the zone. The viewer is read-only.
+Double-click a PS3 TechSet or choose **View slots…** to inspect all 51 slots and the rendering passes for a selected technique. Shared slots show their packed pointer and resolve through the recorded block 4 offset. A comma reference can show its slots when the target definition is present in the zone.
+
+In **Inspect Pass… → Arguments**, select a resolved vertex or pixel literal and choose **Edit literal…**. A type 1 or 7 argument can point to four big-endian floats shared by multiple passes. The editor updates the stored vector once and checks that every resolved binding to that offset reads the new value. This affects every pass and material using it. Shader code, binding pointers and unresolved arguments stay read-only.
+
+These numeric edits are staged in memory. **File → Save** and **Save As** verify the rebuilt FastFile against the expected edits. Verification checks the serialized values and structure. Rendering, playback and physics behavior still require an in-game check.
 
 Select a table in **String Tables** to preview it in the tab. Double-click or choose **Open in window** for a separate view. The grid and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.
 

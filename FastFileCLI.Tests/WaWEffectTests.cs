@@ -269,11 +269,14 @@ public class WaWEffectTests
         var edit = original with
         {
             Delay = new(20, 0), Lifetime = new(200, 10), SpawnCount = 3, CullRadius = 8,
-            Origin = new(new(-3, 1), new(5, 2), new(4, 3)), Gravity = new(-1, 0.25f)
+            Origin = new(new(-3, 1), new(5, 2), new(4, 3)), Gravity = new(-1, 0.25f),
+            OffsetRadius = new(4, 2), OffsetHeight = new(-2, 7), InitialRotation = new(0.25f, 0.5f), WindInfluence = 0.75f
         };
         var baseline = zone.ToArray();
         Assert.Throws<InvalidDataException>(() => WaWEffectEditor.Apply(zone, asset, edit with { CullRadius = -1 }));
         Assert.Throws<InvalidDataException>(() => WaWEffectEditor.Apply(zone, asset, edit with { Gravity = new(float.NaN, 0) }));
+        Assert.Throws<InvalidDataException>(() => WaWEffectEditor.Apply(zone, asset, edit with { WindInfluence = float.PositiveInfinity }));
+        Assert.Throws<InvalidDataException>(() => WaWEffectEditor.Apply(zone, asset, edit with { InitialRotation = new(float.MaxValue, float.MaxValue) }));
         Assert.Equal(baseline, zone);
         WaWEffectEditor.Apply(zone, asset, edit);
         var updated = zone.ToArray();
@@ -288,6 +291,10 @@ public class WaWEffectTests
         Assert.Equal(edit.Lifetime, elements[0].Lifetime);
         Assert.Equal(edit.Origin, elements[0].Origin);
         Assert.Equal(edit.Gravity, elements[0].Gravity);
+        Assert.Equal(edit.OffsetRadius, elements[0].OffsetRadius);
+        Assert.Equal(edit.OffsetHeight, elements[0].OffsetHeight);
+        Assert.Equal(edit.InitialRotation, elements[0].InitialRotation);
+        Assert.Equal(edit.WindInfluence, elements[0].WindInfluence);
         Assert.Equal(edit.CullRadius, elements[0].CullRadius);
         Assert.Equal(3, new WaWEffectPlayback(saved, elements).Sample(30).Count());
     }

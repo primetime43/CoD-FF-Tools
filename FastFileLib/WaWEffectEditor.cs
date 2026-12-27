@@ -36,7 +36,16 @@ public static class WaWEffectEditor
         WriteMotion(0x38, original.Origin.X, edit.Origin.X);
         WriteMotion(0x40, original.Origin.Y, edit.Origin.Y);
         WriteMotion(0x48, original.Origin.Z, edit.Origin.Z);
+        WriteMotion(0x50, original.OffsetRadius, edit.OffsetRadius);
+        WriteMotion(0x58, original.OffsetHeight, edit.OffsetHeight);
+        WriteMotion(0x90, original.InitialRotation, edit.InitialRotation);
         WriteMotion(0x98, original.Gravity, edit.Gravity);
+        if (!original.WindInfluence.Equals(edit.WindInfluence))
+        {
+            if (!float.IsFinite(edit.WindInfluence))
+                throw new InvalidDataException("Wind influence must be finite.");
+            BinaryPrimitives.WriteSingleBigEndian(staged.AsSpan(offset + 0xB0), edit.WindInfluence);
+        }
         if (edit.Delay != original.Delay) WriteRange(0x28, edit.Delay, 0, "delay");
         if (edit.Lifetime != original.Lifetime) WriteRange(0x30, edit.Lifetime, 1, "lifetime");
         if (edit.SpawnCount != original.SpawnCount || edit.SpawnVariation != original.SpawnVariation)
@@ -84,7 +93,7 @@ public static class WaWEffectEditor
         {
             if (old == value) return;
             if (!float.IsFinite(value.Base) || !float.IsFinite(value.Base + value.Amplitude))
-                throw new InvalidDataException("Enter finite origin and gravity ranges.");
+                throw new InvalidDataException("Enter finite motion ranges.");
             BinaryPrimitives.WriteSingleBigEndian(staged.AsSpan(offset + field), value.Base);
             BinaryPrimitives.WriteSingleBigEndian(staged.AsSpan(offset + field + 4), value.Amplitude);
         }
@@ -104,6 +113,8 @@ public static class WaWEffectEditor
     private static bool Matches(WaWEffectElement a, WaWEffectElement b) =>
         a.Offset == b.Offset && a.Group == b.Group && a.Type == b.Type &&
         a.Origin == b.Origin && a.Gravity == b.Gravity && a.CullRadius.Equals(b.CullRadius) &&
+        a.OffsetRadius == b.OffsetRadius && a.OffsetHeight == b.OffsetHeight &&
+        a.InitialRotation == b.InitialRotation && a.WindInfluence.Equals(b.WindInfluence) &&
         a.Delay == b.Delay && a.Lifetime == b.Lifetime && a.LoopInterval == b.LoopInterval &&
         a.RepeatCount == b.RepeatCount && a.SpawnCount == b.SpawnCount && a.SpawnVariation == b.SpawnVariation;
 

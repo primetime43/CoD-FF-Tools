@@ -173,8 +173,7 @@ public static class WaWTechSetReader
                                 if (literalSize > zone.Length - cursor)
                                     return false;
                                 literalOffset = cursor;
-                                literal = new Vector4(ReadFloat(zone, cursor), ReadFloat(zone, cursor + 4),
-                                    ReadFloat(zone, cursor + 8), ReadFloat(zone, cursor + 12));
+                                literal = ReadLiteral(zone, cursor);
                                 shared.Literals[WaWModelReadContext.Block4Pointer(Align4(blockCursor))] = (cursor, literal.Value);
                                 cursor += literalSize;
                                 streams?.DefineData(Align4(blockCursor), "shader literal", literalSize);
@@ -316,6 +315,9 @@ public static class WaWTechSetReader
     }
 
     private static int Align4(int value) => (value + 3) & ~3;
+
+    public static Vector4 ReadLiteral(ReadOnlySpan<byte> zone, int offset) =>
+        new(ReadFloat(zone, offset), ReadFloat(zone, offset + 4), ReadFloat(zone, offset + 8), ReadFloat(zone, offset + 12));
 
     private static uint ReadWord(ReadOnlySpan<byte> zone, int offset) =>
         BinaryPrimitives.ReadUInt32BigEndian(zone[offset..]);

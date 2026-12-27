@@ -68,7 +68,7 @@ internal sealed partial class WaWMaterialViewerForm : Form
         AddTab("Shader constants", source.Constants, editor != null && applied != null && definition == null
             ? ConstantEditor(constants, source, zone, editor, applied) : constants);
 
-        AddTab("Render states", source.States, RenderStates(source));
+        AddTab("Render states", source.States, RenderStates(source, zone, editor != null && definition == null ? applied : null));
         if (editor != null)
         {
             var assignments = AssignmentTab(material, zone, editor, applied);

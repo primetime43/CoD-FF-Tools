@@ -323,7 +323,8 @@ public partial class MainWindowForm
             {
                 var current = _processResult?.WaWAssetRanges.SelectMany(a => a.PhysicsAssets ?? [])
                     .FirstOrDefault(p => p.Offset == asset.Offset) ?? asset;
-                using var viewer = new WaWPhysicsViewerForm(current, zone, IsWaWPs3Open ? ApplyWaWPresetEdit : null);
+                using var viewer = new WaWPhysicsViewerForm(current, zone, IsWaWPs3Open ? ApplyWaWPresetEdit : null,
+                    IsWaWPs3Open ? RecordWaWEdit : null);
                 viewer.ShowDialog(this);
             }
         };

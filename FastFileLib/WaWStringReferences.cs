@@ -262,10 +262,13 @@ public sealed class WaWStringReferences
                     editable = range.Material?.Details?.Constants.Entries.Any(c =>
                             c.ValueOffset >= 0 && !sharedValues.Contains(c.ValueOffset)) == true ||
                         !xbox && (WaWValueEditor.CanEdit(range) || WaWEffectEditor.CanEdit(range) ||
+                            WaWValueEditor.CanEditTiming(range) ||
+                            range.TopLevelPhysics is WaWPhysicsConstraints constraints && WaWValueEditor.CanEditConstraints(constraints) ||
+                            TechSets.TryGetValue(index, out var set) && set.Techniques.Any(t =>
+                                t.Passes.Any(p => p.Arguments.Any(a => a.LiteralOffset.HasValue))) ||
                             range.Image?.CanReplace(_zone) == true ||
                             range.TopLevelPhysics is WaWPhysicsPreset preset && WaWValueEditor.CanEdit(preset) ||
-                            range.Material?.Details is { } material && material.Textures.Entries.Any(t =>
-                                WaWMaterialEditor.CanEditSampler(material, t, sharedValues))) ||
+                            range.Material?.Details is { } material && WaWMaterialEditor.CanEditSettings(material)) ||
                         WaWWeaponDefinition.CanEdit(range) || range.PrimaryLights?.Count > 0 ||
                         range.Navigation?.CanEditLinks == true ||
                         range.MenuList?.Slots.Any(slot => slot.Menu is { Items.Count: > 0 }) == true ||

@@ -22,7 +22,7 @@ internal sealed class WaWShaderPassViewerForm : Form
     }
 
     public WaWShaderPassViewerForm(string technique, int passIndex, TechniquePassInfo info, WaWTechSetPass pass,
-        int initialTab, WaWMaterialDetails? material, byte[] zone)
+        int initialTab, WaWMaterialDetails? material, byte[] zone, Action<WaWValueEdit>? applied = null)
     {
         Text = $"Rendering pass {passIndex} – {technique}";
         StartPosition = FormStartPosition.CenterParent;
@@ -34,7 +34,7 @@ internal sealed class WaWShaderPassViewerForm : Form
         var pixel = info.PixelProgram is { } ps ? WaWCgProgram.Read(zone, ps, WaWShaderStage.Pixel) : null;
         tabs.TabPages.Add(ShaderPage("Vertex Shader", info.VertexShader, pass.VertexShaderPointer, info.VertexProgram, vertex));
         tabs.TabPages.Add(ShaderPage("Pixel Shader", info.PixelShader, pass.PixelShaderPointer, info.PixelProgram, pixel));
-        tabs.TabPages.Add(ArgumentsPage(pass, material, vertex, pixel));
+        tabs.TabPages.Add(ArgumentsPage(pass, material, vertex, pixel, zone, applied));
         tabs.TabPages.Add(DeclarationPage(pass));
         tabs.SelectedIndex = initialTab;
         Controls.Add(tabs);
@@ -137,7 +137,8 @@ internal sealed class WaWShaderPassViewerForm : Form
         return page;
     }
 
-    private static TabPage ArgumentsPage(WaWTechSetPass pass, WaWMaterialDetails? material, WaWCgProgram? vertex, WaWCgProgram? pixel)
+    private TabPage ArgumentsPage(WaWTechSetPass pass, WaWMaterialDetails? material, WaWCgProgram? vertex, WaWCgProgram? pixel,
+        byte[] zone, Action<WaWValueEdit>? applied)
     {
         var page = new TabPage("Arguments");
         var grid = CreateList("Shader argument bindings", ("Group", 95), ("Type", 182), ("Destination", 85),
@@ -145,6 +146,9 @@ internal sealed class WaWShaderPassViewerForm : Form
         for (int index = 0; index < pass.Arguments.Count; index++)
         {
             var argument = pass.Arguments[index];
+            // Another pass can have edited this same vector since the viewer was opened.
+            if (argument.LiteralOffset is int address)
+                argument = argument with { Literal = WaWTechSetReader.ReadLiteral(zone, address) };
             string group = index < pass.PerPrimitiveCount ? "Per primitive" :
                 index < pass.PerPrimitiveCount + pass.PerObjectCount ? "Per object" : "Stable";
             var program = argument.Stage == WaWShaderStage.Vertex ? vertex : pixel;
@@ -152,11 +156,41 @@ internal sealed class WaWShaderPassViewerForm : Form
             var row = new ListViewItem([group, $"{argument.Type} · {argument.Kind}", argument.Destination.ToString(),
                 program?.ParameterName(argument) ?? "—", binding, $"0x{argument.Value:X8}", $"0x{argument.Offset:X}"])
                 { ToolTipText = binding };
+            row.Tag = argument;
             if (argument.LiteralOffset is int literalOffset)
                 row.ToolTipText = $"Vector payload at 0x{literalOffset:X}";
             grid.Items.Add(row);
         }
         page.Controls.Add(grid);
+        if (applied != null && pass.Arguments.Any(a => a.LiteralOffset.HasValue))
+        {
+            grid.HideSelection = false;
+            var button = new Button { Text = "Edit literal…", AutoSize = true, Enabled = false };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
+            bar.Controls.Add(button);
+            page.Controls.Add(bar);
+            grid.SelectedIndexChanged += (_, _) => button.Enabled = grid.SelectedItems.Count == 1 &&
+                grid.SelectedItems[0].Tag is WaWShaderArgument { Literal: not null };
+            button.Click += (_, _) =>
+            {
+                if (grid.SelectedItems.Count != 1 || grid.SelectedItems[0].Tag is not WaWShaderArgument
+                    { Literal: { } vector, LiteralOffset: int offset } selected) return;
+                using var dialog = new WaWValueEditDialog($"Shader literal at 0x{offset:X}",
+                    "This updates the stored vector for every pass and material that shares it.",
+                    [("X", vector.X), ("Y", vector.Y), ("Z", vector.Z), ("W", vector.W)], values =>
+                    {
+                        var value = new System.Numerics.Vector4(values[0], values[1], values[2], values[3]);
+                        applied(WaWValueEditor.SetShaderLiteral(zone, selected, value));
+                        foreach (ListViewItem row in grid.Items)
+                            if (row.Tag is WaWShaderArgument arg && arg.LiteralOffset == offset)
+                            {
+                                row.Tag = arg with { Literal = value };
+                                row.SubItems[4].Text = FormatVector(value);
+                            }
+                    });
+                dialog.ShowDialog(this);
+            };
+        }
         page.Controls.Add(new Label
         {
             Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8),

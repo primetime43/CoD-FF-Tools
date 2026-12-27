@@ -1,11 +1,12 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
 public sealed record WaWValueEdit(WaWZoneValidation Structure, WaWStringReferences References, int Offset, int Size);
 
-/// <summary>Fixed-size changes to locally stored WaW PS3 sound variants and physics presets.</summary>
+/// <summary>Fixed-size numeric changes to locally stored WaW PS3 definitions.</summary>
 public static class WaWValueEditor
 {
     public static bool CanEdit(WaWPhysicsPreset preset) =>
@@ -74,6 +75,85 @@ public static class WaWValueEditor
         return Apply(zone, original.Offset, original, edit, Find, (8, edit.Mass), (12, edit.Bounce),
             (16, edit.Friction), (20, edit.BulletForceScale), (24, edit.ExplosiveForceScale),
             (32, edit.PiecesSpreadFraction), (36, edit.PiecesUpwardVelocity), (44, edit.GravityScale));
+    }
+
+    public static bool CanEditTiming(WaWAssetRange asset) =>
+        asset.TypeId == (uint)CoD5AssetTypePS3.xanim && asset.Name is { Length: > 0 } name && name[0] != ',' &&
+        asset.Animation is { FrameCount: > 0, FrameRate: > 0, Frequency: > 0 } clip &&
+        float.IsFinite(clip.FrameRate) && float.IsFinite(clip.Frequency) &&
+        Math.Abs(clip.Frequency - clip.FrameRate / clip.FrameCount) <= clip.Frequency * 1e-5f;
+
+    public static WaWValueEdit SetFrameRate(byte[] zone, WaWAssetRange asset, float rate)
+    {
+        if (!CanEditTiming(asset))
+            throw new InvalidDataException("Select a local animation with a verified frame rate and frequency.");
+        var original = asset.Animation!;
+        float frequency = rate / original.FrameCount;
+        if (!float.IsFinite(rate) || frequency <= 0 || !float.IsFinite(original.FrameCount / rate))
+            throw new InvalidDataException("Enter a positive frame rate with a finite duration.");
+
+        (float, float) Find(WaWStringReferences refs)
+        {
+            var current = refs.AssetRanges.FirstOrDefault(r => r.PoolOffset == asset.PoolOffset);
+            if (!CanEditTiming(current) || current.StartOffset != asset.StartOffset || current.Name != asset.Name ||
+                current.EndOffset != asset.EndOffset || current.Animation!.FrameCount != original.FrameCount)
+                throw new InvalidDataException("The selected animation has changed. Reopen the clip.");
+            return (current.Animation.FrameRate, current.Animation.Frequency);
+        }
+
+        return Apply(zone, asset.StartOffset, (original.FrameRate, original.Frequency), (rate, frequency), Find,
+            (0x2C, rate), (0x30, frequency));
+    }
+
+    public static bool CanEditConstraints(WaWPhysicsConstraints definition) =>
+        definition.Name.Value is { Length: > 0 } name && name[0] != ',' &&
+        definition.DeclaredCount > 0 && definition.DeclaredCount <= definition.Slots.Count;
+
+    public static WaWValueEdit SetConstraint(byte[] zone, WaWPhysicsConstraints definition, int index,
+        float distance, float damping, float power, float spinScale, float minAngle, float maxAngle)
+    {
+        if (!CanEditConstraints(definition) || (uint)index >= definition.DeclaredCount)
+            throw new InvalidDataException("Select an active constraint from a local definition.");
+        // A fresh parse constructs new image and material detail objects for the same binding.
+        static WaWPhysicsConstraint Snapshot(WaWPhysicsConstraint slot) =>
+            slot with { Material = new(slot.Material.Pointer, slot.Material.Name) };
+        var original = Snapshot(definition.Slots[index]);
+        if (distance != original.Distance && distance < 0 || damping != original.Damping && damping < 0)
+            throw new InvalidDataException("Distance and damping cannot be negative.");
+        if ((minAngle != original.MinimumAngle || maxAngle != original.MaximumAngle) && minAngle > maxAngle)
+            throw new InvalidDataException("Minimum angle cannot exceed maximum angle.");
+        var expected = original with
+        {
+            Distance = distance, Damping = damping, Power = power, SpinScale = spinScale,
+            MinimumAngle = minAngle, MaximumAngle = maxAngle
+        };
+        WaWPhysicsConstraint Find(WaWStringReferences refs)
+        {
+            var current = refs.AssetRanges.SelectMany(a => a.PhysicsAssets ?? []).OfType<WaWPhysicsConstraints>()
+                .FirstOrDefault(c => c.Offset == definition.Offset && c.Name == definition.Name);
+            if (current == null || !CanEditConstraints(current) || current.DeclaredCount != definition.DeclaredCount)
+                throw new InvalidDataException("The selected constraint has changed. Reopen the definition.");
+            return Snapshot(current.Slots[index]);
+        }
+        return Apply(zone, original.Offset, original, expected, Find,
+            (0x68, distance), (0x6C, damping), (0x70, power), (0x80, spinScale), (0x84, minAngle), (0x88, maxAngle));
+    }
+
+    public static WaWValueEdit SetShaderLiteral(byte[] zone, WaWShaderArgument argument, Vector4 value)
+    {
+        if (argument.Type is not (1 or 7) || argument.LiteralOffset is not int offset || argument.Literal is not { } original)
+            throw new InvalidDataException("Select a resolved vertex or pixel literal.");
+        Vector4 Find(WaWStringReferences refs)
+        {
+            var bindings = WaWTechniqueReferences.EnumerateSets(refs).SelectMany(s => s.Techniques)
+                .SelectMany(t => t.Passes).SelectMany(p => p.Arguments).Where(a => a.LiteralOffset == offset).ToArray();
+            var current = bindings.FirstOrDefault(a => a.Offset == argument.Offset);
+            if (current.Literal is not { } vector || current != (argument with { Literal = vector }) ||
+                bindings.Count(a => a.Value == uint.MaxValue) != 1 || bindings.Any(a => a.Literal != vector))
+                throw new InvalidDataException("The selected shader literal or one of its bindings has changed.");
+            return vector;
+        }
+        return Apply(zone, offset, original, value, Find, (0, value.X), (4, value.Y), (8, value.Z), (12, value.W));
     }
 
     private static void Fraction(string label, float before, float value)

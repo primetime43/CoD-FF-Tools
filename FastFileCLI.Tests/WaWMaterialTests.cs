@@ -283,6 +283,25 @@ public class WaWMaterialTests
         Assert.Equal(expected, zone);
     }
 
+    [Fact]
+    public void MaterialHeaderEditsLeaveSharedTablesUntouched()
+    {
+        var zone = BuildZone();
+        WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var material = refs!.AssetRanges[0].Material!.Value.Details!;
+        var expected = zone.ToArray();
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSettings(zone, material, 256, 2, 1));
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSettings(zone, material, 1, 0, 1));
+        Assert.Equal(expected, zone);
+        expected[material.Offset + 5] = 12;
+        expected[material.Offset + 6] = 4;
+        expected[material.Offset + 7] = 8;
+        var edit = WaWMaterialEditor.SetSettings(zone, material, 12, 4, 8);
+        Assert.Equal((material.Offset + 5, 3), (edit.Offset, edit.Size));
+        Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSettings(zone, material, 1, 1, 1));
+        Assert.Equal(expected, zone);
+    }
+
     private static byte[] BuildZone(bool withImage = false, bool shareTextures = true)
     {
         var prefix = new byte[0x44];

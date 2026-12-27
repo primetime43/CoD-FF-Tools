@@ -43,6 +43,10 @@ internal sealed class WaWEffectEditForm : Form
         MotionRange("Origin Z", element.Origin.Z);
         MotionRange("Gravity", element.Gravity);
         MotionField("Cull radius", element.CullRadius);
+        MotionField("Wind influence", element.WindInfluence);
+        MotionRange("Offset radius", element.OffsetRadius);
+        MotionRange("Offset height", element.OffsetHeight);
+        MotionRange("Initial rotation", element.InitialRotation);
         string instructions = hint.Text;
         WaWEffectElement draft = element;
         void RefreshDraft()
@@ -62,6 +66,10 @@ internal sealed class WaWEffectEditForm : Form
                 Origin = new(new(values[0], values[1]), new(values[2], values[3]), new(values[4], values[5])),
                 Gravity = new(values[6], values[7]),
                 CullRadius = values[8],
+                WindInfluence = values[9],
+                OffsetRadius = new(values[10], values[11]),
+                OffsetHeight = new(values[12], values[13]),
+                InitialRotation = new(values[14], values[15]),
                 Delay = new((int)delay.Value, (int)delayRange.Value),
                 Lifetime = new((int)life.Value, (int)lifeRange.Value)
             };

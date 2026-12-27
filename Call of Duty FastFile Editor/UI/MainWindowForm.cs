@@ -187,6 +187,7 @@ namespace Call_of_Duty_FastFile_Editor
             InitializeZoneHeader();
             InitializeStringTablesLayout();
             InitializeTechSetViewer();
+            InitializeXAnimTiming();
             statusStripBottom.Items.Add(_saveState);
             statusStripBottom.ShowItemToolTips = true;
             foreach (var label in new[] { selectedItemStatusLabel, selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel })
@@ -2614,7 +2615,8 @@ namespace Call_of_Duty_FastFile_Editor
                 ? _techSets.FirstOrDefault(set => set.HasSlotDetails && set.ReferencedName == null &&
                     string.Equals(set.Name, target, StringComparison.OrdinalIgnoreCase))
                 : null;
-            using var viewer = new TechSetViewerForm(asset, localDefinition, _openedFastFile.OpenedFastFileZone.Data);
+            using var viewer = new TechSetViewerForm(asset, localDefinition, _openedFastFile.OpenedFastFileZone.Data,
+                applied: IsWaWPs3Open ? RecordWaWEdit : null);
             viewer.ShowDialog(this);
         }
 
@@ -2687,8 +2689,39 @@ namespace Call_of_Duty_FastFile_Editor
             techSetsListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
         }
 
+        private readonly Button _editXAnimTiming = new() { Text = "Edit frame rate…", AutoSize = true, Enabled = false };
+
+        private void InitializeXAnimTiming()
+        {
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(2) };
+            bar.Controls.Add(_editXAnimTiming);
+            xAnimsTabPage.Controls.Add(bar);
+            xAnimsListView.SelectedIndexChanged += (_, _) =>
+                _editXAnimTiming.Enabled = xAnimsListView.SelectedItems.Count == 1 &&
+                    xAnimsListView.SelectedItems[0].Tag is WaWAssetRange asset && WaWValueEditor.CanEditTiming(asset);
+            _editXAnimTiming.Click += (_, _) =>
+            {
+                if (!IsWaWPs3Open || xAnimsListView.SelectedItems.Count != 1) return;
+                var row = xAnimsListView.SelectedItems[0];
+                if (row.Tag is not WaWAssetRange { Animation: { } clip } asset) return;
+                using var dialog = new WaWValueEditDialog($"Animation – {asset.Name}",
+                    $"Changes playback speed for all {clip.FrameCount} frames. Events stay at their original frames.",
+                    [("Frames per second", clip.FrameRate)], values =>
+                    {
+                        var edit = WaWValueEditor.SetFrameRate(_openedFastFile.OpenedFastFileZone.Data, asset, values[0]);
+                        RecordWaWEdit(edit);
+                        var current = edit.References.AssetRanges.First(r => r.PoolOffset == asset.PoolOffset);
+                        row.Tag = current;
+                        row.SubItems[2].Text = current.Animation!.FrameRate.ToString("0.0###");
+                        row.SubItems[3].Text = $"{current.Animation.Duration:F2}s";
+                    });
+                dialog.ShowDialog(this);
+            };
+        }
+
         private void PopulateXAnims()
         {
+            _editXAnimTiming.Visible = IsWaWPs3Open;
             var verified = _processResult?.WaWAssetRanges.Where(range => range.Animation != null).ToArray() ?? [];
             if (verified.Length == 0)
             {
@@ -2735,12 +2768,17 @@ namespace Call_of_Duty_FastFile_Editor
             void AddRow(object tag, string name, ushort frames, float rate, double? duration, int bones,
                 bool loops, bool delta, int start, int end)
             {
-                var row = new ListViewItem([name, frames.ToString(), float.IsFinite(rate) && rate > 0 ? $"{rate:F1}" : "—",
+                var row = new ListViewItem([name, frames.ToString(), float.IsFinite(rate) && rate > 0 ? rate.ToString("0.0###") : "—",
                     duration is double seconds && double.IsFinite(seconds) ? $"{seconds:F2}s" : "—",
                     bones.ToString(), loops ? "Yes" : "No", delta ? "Yes" : "No",
                     $"0x{start:X}", $"0x{end:X}", $"0x{end - start:X}"]) { Tag = tag };
-                if (tag is WaWAssetRange)
+                if (tag is WaWAssetRange asset)
+                {
                     row.ToolTipText = "Double-click or press Enter to inspect this animation.";
+                    if (IsWaWPs3Open && !WaWValueEditor.CanEditTiming(asset))
+                        row.ToolTipText += frames == 0 ? "\nA zero-frame clip has no playback rate to adjust."
+                            : "\nEditing requires a local clip with matching frame rate and frequency.";
+                }
                 xAnimsListView.Items.Add(row);
             }
         }
@@ -5395,7 +5433,7 @@ namespace Call_of_Duty_FastFile_Editor
                 range.SoundDriverGlobals is { } settings ? WaWSoundDriverView.CreateDialog(range, settings) :
                 range.Destructible is { } destructible ? new WaWDestructibleViewerForm(range, destructible, zone) :
                 range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone,
-                    IsWaWPs3Open ? ApplyWaWPresetEdit : null) :
+                    IsWaWPs3Open ? ApplyWaWPresetEdit : null, IsWaWPs3Open ? RecordWaWEdit : null) :
                 range.Animation != null ? new WaWXAnimViewerForm(range, AnimationSource(zone),
                     _animationModelSources.ToArray(), _recentFiles.Paths.ToArray(),
                     RememberAnimationModelSource, _waWDependencyFolders) : null;

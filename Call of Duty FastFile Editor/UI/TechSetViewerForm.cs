@@ -5,7 +5,7 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 internal sealed class TechSetViewerForm : Form
 {
     public TechSetViewerForm(TechSetAsset asset, TechSetAsset? localDefinition, byte[] zone,
-        FastFileLib.WaWMaterialDetails? material = null)
+        FastFileLib.WaWMaterialDetails? material = null, Action<FastFileLib.WaWValueEdit>? applied = null)
     {
         Text = $"TechSet – {asset.Name}";
         StartPosition = FormStartPosition.CenterParent;
@@ -124,7 +124,8 @@ internal sealed class TechSetViewerForm : Form
                 return;
 
             int initialTab = column switch { 1 => 3, 3 => 1, 4 => 2, _ => 0 };
-            using var viewer = new WaWShaderPassViewerForm(technique.Name, row.Index, info, pass, initialTab, material, zone);
+            using var viewer = new WaWShaderPassViewerForm(technique.Name, row.Index, info, pass, initialTab, material, zone,
+                asset.ReferencedName == null ? applied : null);
             viewer.ShowDialog(this);
         }
     }
