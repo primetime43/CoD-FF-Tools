@@ -17,13 +17,12 @@ internal sealed class WaWScriptLoad
         foreach (var asset in ranges.AssetRanges)
         {
             if (asset.TypeId != (uint)CoD5AssetTypePS3.rawfile || asset.Name is not string name ||
-                !(name.EndsWith(".gsc", StringComparison.OrdinalIgnoreCase) ||
-                  name.EndsWith(".csc", StringComparison.OrdinalIgnoreCase)))
+                !WaWScriptDocument.IsScript(name))
                 continue;
             // The range already verified length + 1 including the final NUL.
             int length = (int)FastFileConstants.ReadUInt32(zone, asset.StartOffset + 4, littleEndian: false);
             int start = asset.EndOffset - length - 1;
-            string path = string.Join('/', name.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries));
+            string path = WaWScriptDocument.Normalize(name);
             var script = new WaWScriptReader(path, Encoding.Latin1.GetString(zone, start, length), start, file);
             if (!_files.TryGetValue(path, out var candidates))
                 _files[path] = candidates = [];
@@ -98,26 +97,15 @@ internal sealed class WaWScriptLoad
                     continue;
                 }
 
-                var definition = FindFunction(target, call.Function, imports[target], out string? uncertainty);
+                var definition = FindFunction(target, call.Function, path => imports[target][path], out string? uncertainty);
                 if (definition == null)
                 {
                     Unresolved++;
-                    if (reported.Add($"{call.Path}::{call.Function}"))
-                    {
-                        string code = uncertainty == null ? "script-function" : "script-function-unverified";
-                        issues.Add(script.Issue(call.Position, code,
-                            $"Cannot resolve '{call.Function}' in '{target.Name}'. {uncertainty ?? "No matching declaration was found."}",
-                            incomplete: uncertainty != null));
-                    }
+                    ReportUnresolved(script, target, call, uncertainty, reported, issues);
                     continue;
                 }
                 Linked++;
-                int parameters = definition.Functions[call.Function];
-                // Retail scripts also supply extra arguments (e.g. challengeNotify).
-                if (call.Arguments > parameters)
-                    issues.Add(script.Issue(call.Position, "script-arguments",
-                        $"'{call.Function}' received {call.Arguments} arguments but declares {parameters} in '{definition.Name}'.")
-                        with { Severity = WaWValidationSeverity.Warning });
+                CheckArguments(script, call, definition, issues);
             }
         }
 
@@ -141,15 +129,36 @@ internal sealed class WaWScriptLoad
         }
     }
 
-    private static WaWScriptReader? FindFunction(WaWScriptReader script, string name,
-        Dictionary<string, WaWScriptReader?> imports, out string? uncertainty)
+    internal static void ReportUnresolved(WaWScriptReader script, WaWScriptReader target, WaWScriptCall call,
+        string? uncertainty, HashSet<string> reported, List<WaWValidationIssue> issues)
+    {
+        if (!reported.Add($"{call.Path}::{call.Function}")) return;
+        string code = uncertainty == null ? "script-function" : "script-function-unverified";
+        issues.Add(script.Issue(call.Position, code,
+            $"Cannot resolve '{call.Function}' in '{target.Name}'. {uncertainty ?? "No matching declaration was found."}",
+            incomplete: uncertainty != null));
+    }
+
+    internal static void CheckArguments(WaWScriptReader script, WaWScriptCall call, WaWScriptReader definition,
+        List<WaWValidationIssue> issues)
+    {
+        int parameters = definition.Functions[call.Function];
+        // Retail scripts also supply extra arguments (e.g. challengeNotify).
+        if (call.Arguments > parameters)
+            issues.Add(script.Issue(call.Position, "script-arguments",
+                $"'{call.Function}' received {call.Arguments} arguments but declares {parameters} in '{definition.Name}'.")
+                with { Severity = WaWValidationSeverity.Warning });
+    }
+
+    internal static WaWScriptReader? FindFunction(WaWScriptReader script, string name,
+        Func<string, WaWScriptReader?> lookup, out string? uncertainty)
     {
         uncertainty = null;
         if (script.Functions.ContainsKey(name)) return script;
         WaWScriptReader? match = null;
         foreach (string path in script.Includes.Keys)
         {
-            var included = imports[path];
+            var included = lookup(path);
             if (included == null)
                 uncertainty ??= $"Include '{path}' could not be verified.";
             else if (included.Functions.ContainsKey(name))
@@ -165,14 +174,14 @@ internal sealed class WaWScriptLoad
         return match;
     }
 
-    private static bool IsBuiltin(WaWScriptReader script, WaWScriptCall call, List<WaWValidationIssue> issues)
+    internal static bool IsBuiltin(WaWScriptReader script, WaWScriptCall call, List<WaWValidationIssue>? issues)
     {
         if (call.Method && call.Function.ToLowerInvariant() is "waittill" or "waittillmatch" or "notify" or "endon")
         {
             if (call.Function.Equals("endon", StringComparison.OrdinalIgnoreCase) && call.Arguments != 1)
-                issues.Add(script.Issue(call.Position, "script-arguments", "'endon' requires exactly one event name."));
+                issues?.Add(script.Issue(call.Position, "script-arguments", "'endon' requires exactly one event name."));
             else if (call.Arguments == 0)
-                issues.Add(script.Issue(call.Position, "script-arguments", $"'{call.Function}' requires an event name."));
+                issues?.Add(script.Issue(call.Position, "script-arguments", $"'{call.Function}' requires an event name."));
             return true;
         }
         return WaWScriptBindings.Contains(call.Function, script.Name.EndsWith(".csc", StringComparison.OrdinalIgnoreCase), call.Method);

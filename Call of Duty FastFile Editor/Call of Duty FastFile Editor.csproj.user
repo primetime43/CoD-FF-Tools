@@ -40,6 +40,15 @@
     <Compile Update="UI\MainWindowForm.MenuDependencies.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Update="UI\MainWindowForm.ScriptNavigation.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\MainWindowForm.Scripts.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Update="UI\MainWindowForm.WaWRebuild.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Update="UI\MainWindowForm.WaWSave.cs">
       <SubType>Form</SubType>
     </Compile>

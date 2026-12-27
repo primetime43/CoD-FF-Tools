@@ -196,6 +196,7 @@ namespace Call_of_Duty_FastFile_Editor
             saveFastFileAsToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.S;
             _rawFileService = rawFileService;
             textEditorControlEx1.SyntaxHighlighting = "C#";
+            InitializeScriptTools();
             this.SetProgramTitle();
             localizeListView.DoubleClick += localizeListView_DoubleClick;
 
@@ -240,6 +241,7 @@ namespace Call_of_Duty_FastFile_Editor
             Disposed += (_, _) => ThemeManager.ThemeChanged -= RefreshEditorColors;
             void RefreshEditorColors()
             {
+                if (_activeScript != null) RunScriptCommand(ScriptCommand.Refresh);
                 darkModeToolStripMenuItem.Checked = ThemeManager.Current == AppTheme.Dark;
                 RefreshSelectionStatus();
                 if (_zoneHeader != null) _zoneHealth.ForeColor = CheckColor(_zoneHeader.OverallSeverity);
@@ -672,6 +674,7 @@ namespace Call_of_Duty_FastFile_Editor
             _zoneAssetRecords = _processResult.UpdatedRecords;
             RawFileNode.CurrentZone = zone;
             _rawFileNodes = _processResult.RawFileNodes;
+            ResetScriptWorkspace();
             _menuLists = _processResult.MenuLists;
             _localizedEntries = _processResult.LocalizedEntries;
             _techSets = _processResult.TechSets;
@@ -1046,6 +1049,9 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void ShowRawFile(RawFileNode? node)
         {
+            HideScriptTools();
+            bool script = IsWaWPs3Open && node != null && WaWScriptDocument.IsScript(node.FileName);
+            ThemeManager.SetScriptMode(textEditorControlEx1, script);
             _rawImagePreview?.Dispose();
             _rawImagePreview = null;
             var image = node is { IsImage: true } ? node : null;
@@ -1064,6 +1070,7 @@ namespace Call_of_Duty_FastFile_Editor
                 _rawImagePreview = new RawFileImagePreview(image);
                 splitContainer1.Panel2.Controls.Add(_rawImagePreview);
             }
+            if (script) ShowScriptTools(node!);
             RefreshSelectionStatus();
         }
 
@@ -1115,6 +1122,7 @@ namespace Call_of_Duty_FastFile_Editor
             {
                 // Update the RawFileContent in memory
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
+                if (selectedNode == _activeScript) ScriptChanged();
                 // Mark the file as having unsaved changes (dirty)
                 if (IsWaWPs3Open)
                 {
@@ -1628,6 +1636,11 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void checkSyntaxToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            if (_activeScript != null)
+            {
+                RunScriptCommand(ScriptCommand.Check);
+                return;
+            }
             try
             {
                 SyntaxChecker.CheckSyntax(textEditorControlEx1.Text);
@@ -5636,6 +5649,7 @@ namespace Call_of_Duty_FastFile_Editor
             _tags = null;
 
             ClearZoneHeader();
+            ResetScriptWorkspace();
             ShowRawFile(null);
             loadedFileNameStatusLabel.Visible = false;
             selectedFileMaxSizeStatusLabel.Visible = false;

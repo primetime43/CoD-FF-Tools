@@ -7,8 +7,10 @@ namespace FastFileLib;
 /// Use the union of SP and MP because a zone alone does not establish the active mode.</summary>
 internal static class WaWScriptBindings
 {
-    public static bool Contains(string name, bool client, bool method) =>
-        (method ? Methods : client ? Clients : Globals).Contains(name);
+    public static FrozenSet<string> NamesFor(bool client, bool method) =>
+        method ? Methods : client ? Clients : Globals;
+
+    public static bool Contains(string name, bool client, bool method) => NamesFor(client, method).Contains(name);
 
     private static FrozenSet<string> Names(string text) =>
         text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToFrozenSet(StringComparer.OrdinalIgnoreCase);

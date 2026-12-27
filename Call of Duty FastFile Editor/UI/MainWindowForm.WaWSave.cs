@@ -186,6 +186,7 @@ public partial class MainWindowForm
 
         var selectedTab = mainTabControl.SelectedTab;
         string? selectedRawFile = (filesTreeView.SelectedNode?.Tag as RawFileNode)?.FileName;
+        int? scriptOffset = _activeScript != null ? ScriptArea.Caret.Offset : null;
         byte[] data = (byte[])file.OpenedFastFileZone.Data.Clone();
         var rawFiles = new Dictionary<int, byte[]>();
         foreach (var node in (_rawFileNodes ?? []).Where(node => node.HasUnsavedChanges || _pendingWaWRawSizes.ContainsKey(node)))
@@ -267,14 +268,20 @@ public partial class MainWindowForm
         _pendingWaWRawSizes.Clear();
         _hasUnsavedChanges = false;
         _directZoneValueEdits = 0;
+        var sources = _scriptProviders.ToArray();
         RefreshZoneData();
+        foreach (var (path, scripts) in sources) _scriptProviders[path] = scripts;
+        if (sources.Length > 0) ScriptSourcesChanged();
         EnableUI_Elements();
         this.SetProgramTitle(target ?? $"{zonePath} (Zone File)");
         UIManager.UpdateLoadedFileNameStatusStrip(loadedFileNameStatusLabel, _openedFastFile);
         if (selectedTab != null && mainTabControl.TabPages.Contains(selectedTab))
             mainTabControl.SelectedTab = selectedTab;
         if (selectedRawFile != null && _rawFileNodes?.FirstOrDefault(node => node.FileName == selectedRawFile) is { } raw)
+        {
             filesTreeView.SelectedNode = FindTreeNodeByTag(filesTreeView.Nodes, raw);
+            if (scriptOffset.HasValue && _activeScript == raw) Jump(textEditorControlEx1, scriptOffset.Value, 0);
+        }
         if (changeFile)
         {
             RememberOpenedFile(target!);

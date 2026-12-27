@@ -4,7 +4,7 @@ namespace FastFileLib;
 internal readonly record struct WaWScriptCall(string? Path, string Function, int Position, int? Arguments, bool Method);
 
 /// <summary>Checks WaW source syntax without running scripts or emitting VM bytecode.</summary>
-internal sealed class WaWScriptReader(string name, string source, int offset, string file)
+internal sealed class WaWScriptReader(string name, string source, int offset, string file, WaWScriptDocument? editor = null)
 {
     private enum Kind { End, Identifier, Number, String, Symbol }
     private enum OperandKind { Value, Writable, Call }
@@ -20,6 +20,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     private string _function = "";
     private int _cursor;
     private int _depth;
+    private int _braces;
     private bool _hasAnimTree;
     private ExitPaths? _breaks;
     private ExitPaths? _continues;
@@ -108,6 +109,27 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         Next();
         while (_token.Kind != Kind.End)
         {
+            try { ParseDeclarations(); }
+            catch (ScriptError error) when (editor != null && _braces > 0 && Diagnostics.Count < 100)
+            {
+                // In the editor a broken statement must not hide every later function.
+                // The offline validator still stops at the first parse failure.
+                Diagnostics.Add(Issue(error.Position, error.Unsupported ? "script-unsupported" : "script-syntax",
+                    error.Message, error.Unsupported));
+                if (_token.Kind == Kind.End) return;
+                while (_braces > 0 && _token.Kind != Kind.End) Next();
+                _depth = 0;
+                _breaks = _continues = null;
+                _updateReads = null;
+                editor.EndFunction(_previous.Start + 1);
+            }
+        }
+    }
+
+    private void ParseDeclarations()
+    {
+        while (_token.Kind != Kind.End)
+        {
             if (Take("#") || _token.Text == "include")
             {
                 var directive = Identifier();
@@ -147,6 +169,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             _function = function.Text;
             _locals.Clear();
             _reportedLocals.Clear();
+            List<string>? parameters = editor != null ? [] : null;
             Expect("(");
             if (!Take(")"))
             {
@@ -156,11 +179,14 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                     if (_locals.Contains(parameter.Text))
                         throw new ScriptError(parameter.Start, $"Duplicate parameter '{parameter.Text}'.");
                     Declare(parameter);
+                    parameters?.Add(parameter.Text);
                 } while (Take(","));
                 Expect(")");
             }
             Functions.Add(function.Text, _locals.Count);
+            editor?.BeginFunction(function.Text, function.Start, parameters!);
             Block();
+            editor?.EndFunction(_previous.Start + 1);
         }
     }
 
@@ -387,6 +413,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             throw new ScriptError(variable.Start, $"'{variable.Text}' cannot be used as a local variable.");
         if (_locals.Add(variable.Text) && _locals.Count > 64)
             throw new ScriptError(variable.Start, $"Local variable limit of 64 exceeded in '{_function}'.");
+        editor?.Declare(variable.Text, variable.Start);
     }
 
     private void ReadLocal(Token? local)
@@ -650,6 +677,11 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     private void Next()
     {
         _previous = _token;
+        if (editor != null)
+        {
+            if (_previous.Text == "{") _braces++;
+            if (_previous.Text == "}") _braces--;
+        }
         ReadToken();
         while (_token.Text == "/#")
         {
@@ -657,13 +689,18 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             ReadToken();
             while (_token.Text != "#/")
             {
-                if (_token.Kind == Kind.End) throw new ScriptError(start, "Missing '#/'.");
+                if (_token.Kind == Kind.End)
+                {
+                    editor?.Ignore(start, source.Length + 1);
+                    throw new ScriptError(start, "Missing '#/'.");
+                }
                 if (_token.Text == "/#") throw new ScriptError(_token.Start, "Developer sections cannot be nested.");
                 bool directive = _token.Text == "#";
                 ReadToken();
                 if (directive && _token.Text == "using_animtree")
                     throw new ScriptError(_token.Start, "#using_animtree cannot appear inside a developer section.");
             }
+            editor?.Ignore(start, _cursor);
             ReadToken();
         }
         if (_token.Text == "#/") throw new ScriptError(_token.Start, "'#/' has no matching '/#'.");
@@ -679,11 +716,13 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             if (ch == '/' && Peek == '/')
             {
                 while (_cursor < source.Length && Peek is not ('\r' or '\n')) _cursor++;
+                editor?.Ignore(start, _cursor + 1);
                 continue;
             }
             if (ch == '/' && Peek == '*')
             {
                 int end = source.IndexOf("*/", _cursor + 1, StringComparison.Ordinal);
+                editor?.Ignore(start, end < 0 ? source.Length + 1 : end + 2);
                 if (end < 0) throw new ScriptError(start, "Missing '*/'.");
                 _cursor = end + 2;
                 continue;
@@ -695,11 +734,15 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 while (Peek != '"')
                 {
                     if (Peek is '\r' or '\n' or '\0')
+                    {
+                        editor?.Ignore(start, _cursor + 1);
                         throw new ScriptError(start, "Unterminated string.");
+                    }
                     if (Peek == '\\' && _cursor + 1 < source.Length) _cursor++;
                     _cursor++;
                 }
                 _cursor++;
+                editor?.Ignore(start, _cursor);
             }
             else if (char.IsAsciiLetter(ch) || ch == '_')
             {

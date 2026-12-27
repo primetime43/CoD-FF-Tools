@@ -1,6 +1,5 @@
 <?xml version="1.0"?>
-<!-- Dark-background recolor of the built-in C# syntax mode (used for GSC/CSC in the
-     editor's Raw Files tab when Dark Mode is on). Same keyword sets as the stock
+<!-- Dark-background recolor of the built-in C# syntax mode. Same keyword sets as the stock
      "C#" mode; only the colors were changed to VS-dark-style values for contrast. -->
 
 <SyntaxDefinition name = "C# Dark" extensions = ".csdark">

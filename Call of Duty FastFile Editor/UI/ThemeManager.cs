@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 using System.Xml;
 using Be.Windows.Forms;
+using FastFileLib;
 using Call_of_Duty_FastFile_Editor.Constants;
 using ICSharpCode.TextEditor; // TextEditorControlEx lives here (in the TextEditorEx assembly)
 using ICSharpCode.TextEditor.Document;
@@ -61,6 +62,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private sealed class ControlState
         {
             public string? Highlighting;
+            public bool Script;
             public bool GridLines;
             public bool VisualHeaders;
             public Color GridBackground;
@@ -513,6 +515,15 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private static bool _darkSyntaxRegistered;
 
+        internal static void SetScriptMode(TextEditorControlEx editor, bool enabled)
+        {
+            var state = States.GetValue(editor, WireControl);
+            if (state.Script == enabled) return;
+            state.Script = enabled;
+            RegisterDarkSyntaxMode();
+            ThemeTextEditor(editor, IsDark, state);
+        }
+
         private static void ThemeTextEditor(TextEditorControlEx editor, bool dark, ControlState state)
         {
             editor.BackColor = dark ? DarkControl : SystemColors.Window;
@@ -523,7 +534,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             // The stock "C#" token colors were authored for a white background (dark-blue
             // keywords, etc.) and become unreadable on dark. Swap to the dark-recolored
             // "C# Dark" definition in dark mode, and back to the original in light mode.
-            string targetHl = dark ? DarkHighlightingName : state.Highlighting;
+            string targetHl = state.Script ? (dark ? "WaW Dark" : "WaW") : dark ? DarkHighlightingName : state.Highlighting;
             try
             {
                 if (!string.Equals(editor.SyntaxHighlighting, targetHl, StringComparison.OrdinalIgnoreCase))
@@ -587,23 +598,51 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 using var reader = new StreamReader(stream);
                 string xshd = reader.ReadToEnd();
 
-                HighlightingManager.Manager.AddSyntaxModeFileProvider(new DarkSyntaxModeProvider(xshd));
+                HighlightingManager.Manager.AddSyntaxModeFileProvider(new EditorSyntaxModeProvider(xshd));
                 _darkSyntaxRegistered = true;
             }
             catch { /* fall back to the light highlighter if registration fails */ }
         }
 
-        private sealed class DarkSyntaxModeProvider : ISyntaxModeFileProvider
+        private sealed class EditorSyntaxModeProvider(string darkCSharp) : ISyntaxModeFileProvider
         {
-            private readonly string _xshd;
-            private readonly SyntaxMode _mode = new("CSharp-Dark.xshd", DarkHighlightingName, ".csdark");
-
-            public DarkSyntaxModeProvider(string xshd) => _xshd = xshd;
-
-            public ICollection<SyntaxMode> SyntaxModes => new List<SyntaxMode> { _mode };
+            public ICollection<SyntaxMode> SyntaxModes { get; } = [
+                new("CSharp-Dark.xshd", DarkHighlightingName, ".csdark"),
+                new("WaW.xshd", "WaW", ".gsc;.csc"),
+                new("WaW-Dark.xshd", "WaW Dark", ".gscdark")
+            ];
 
             public XmlTextReader GetSyntaxModeFile(SyntaxMode syntaxMode) =>
-                new(new StringReader(_xshd));
+                new(new StringReader(syntaxMode.Name == DarkHighlightingName ? darkCSharp :
+                    ScriptSyntax(syntaxMode.Name, syntaxMode.Name == "WaW Dark")));
+
+            private static string ScriptSyntax(string name, bool dark)
+            {
+                static string Keys(IEnumerable<string> words) => string.Concat(words.Select(w => $"<Key word=\"{w}\"/>"));
+                string comment = dark ? "#87B878" : "#21723C";
+                return $"""
+                    <SyntaxDefinition name="{name}" extensions=".gsc;.csc">
+                      <Properties><Property name="LineComment" value="//"/></Properties>
+                      <Digits name="Digits" bold="false" italic="false" color="{(dark ? "#B5CEA8" : "#755018")}"/>
+                      <RuleSets><RuleSet ignorecase="true">
+                        <Delimiters>&amp;&lt;&gt;~!%^*()-+=|\#/&#123;&#125;[]:;"' ,&#9;.?</Delimiters>
+                        <Span name="Comment" color="{comment}" stopateol="true"><Begin>//</Begin></Span>
+                        <Span name="Block" color="{comment}" stopateol="false"><Begin>/*</Begin><End>*/</End></Span>
+                        <Span name="Developer" color="{comment}" stopateol="false"><Begin>/#</Begin><End>#/</End></Span>
+                        <Span name="String" color="{(dark ? "#E6A789" : "#A31515")}" stopateol="true" escapecharacter="\">
+                          <Begin>"</Begin><End>"</End>
+                        </Span>
+                        <MarkPrevious bold="false" italic="false" color="{(dark ? "#DCDCAA" : "#795E26")}">(</MarkPrevious>
+                        <KeyWords name="Language" bold="true" italic="false" color="{(dark ? "#7CC6FF" : "#1649A8")}">
+                          {Keys(WaWScriptWorkspace.Keywords)}
+                        </KeyWords>
+                        <KeyWords name="Events" bold="true" italic="false" color="{(dark ? "#DA98D2" : "#843C91")}">
+                          <Key word="include"/><Key word="using_animtree"/>{Keys(WaWScriptWorkspace.Events)}
+                        </KeyWords>
+                      </RuleSet></RuleSets>
+                    </SyntaxDefinition>
+                    """;
+            }
 
             public void UpdateSyntaxModeList() { }
         }

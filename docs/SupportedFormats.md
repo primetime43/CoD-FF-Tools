@@ -192,6 +192,24 @@ For WaW PS3, the Raw Files tab and CLI use verified rawfile records, including e
 
 `ffcli patch` requests the exact replacement size. On WaW PS3, pass `--keep-allocation` to pad a shorter replacement and keep the original size.
 
+### GSC and CSC editing on WaW PS3
+
+Select a `.gsc` or `.csc` under **Raw Files**. The editor indexes the open FastFile's scripts, including pending changes and scripts hidden by the filename filter. The function list shows parameters and line numbers. Select a function to jump to its declaration.
+
+| Shortcut | Action |
+|---|---|
+| **Ctrl+Space** | Show completions for the current prefix. Suggestions also appear while typing. Use the arrow keys to select, **Tab** or **Enter** to accept, and **Esc** to dismiss. |
+| **F7** | Check the current script. Double-click a diagnostic to go to its location. |
+| **F12** | Jump from a function name or callback to its definition, or from an include path to the referenced script. |
+| **Shift+F12** | List uses of the selected function or include. Double-click a result to visit it. |
+| **Alt+Left** | Return to the previous location in the open FastFile. |
+
+Completion includes parameters, previously declared locals, language keywords, WaW native names, local and included functions, script paths and qualified calls such as `maps\mp\helper::start()`. Server and client scripts use separate file extensions and global bindings. Function references are linked by declaration, so an unrelated function with the same name in another script is excluded.
+
+Use **Sources → Add reference FastFiles…** to index scripts from a WaW PS3 FastFile or zone. External definitions open read-only. **Sources** also lets you remove individual files. Missing scripts and conflicting versions are marked **Unverified**. Adding a source does not copy any scripts into the open file.
+
+Live diagnostics use the offline validator's parser. The editor attempts to continue at the next function after a syntax error. An incomplete declaration or unclosed block can limit navigation until fixed. Extra arguments can be valid in retail scripts and appear as warnings. Indirect calls, the active game mode and native signatures require runtime checks. Saving uses the normal FastFile verification workflow and does not run the game compiler.
+
 ### Menus (menufile) Operations
 
 The **Menus** tab lists menu files and their named windows. Supported readers expose item layouts and properties. Supported menu fields such as rectangles and colors can be edited in place. See [Menu Parsing](Menu_Parsing.md) for platform coverage and edit limits.
