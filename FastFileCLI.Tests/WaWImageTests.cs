@@ -54,6 +54,19 @@ public class WaWImageTests
     }
 
     [Fact]
+    public void BilinearSamplingWrapsDiffuseEdgesAndClampsLightmaps()
+    {
+        var mip = new WaWModelTexture.Mip(2, 2, [0x00FF0000, 0x0000FF00, 0x000000FF, -1]);
+        Assert.Equal(0x00FF0000, mip.SampleBilinear(new Vector2(0.25f)));
+        Assert.Equal(0x40808080, mip.SampleBilinear(new Vector2(0.5f)));
+        Assert.Equal(0x00808000, mip.SampleBilinear(new Vector2(0, 0.25f)));
+        Assert.Equal(0x0000FF00, mip.SampleBilinear(new Vector2(-0.25f, 0.25f)));
+        Assert.Equal(0x00FF0000, mip.SampleBilinear(Vector2.Zero, clamp: true));
+        Assert.Equal(-1, mip.SampleBilinear(Vector2.One, clamp: true));
+        Assert.Equal(-1, new WaWModelTexture.Mip(1, 1, [-1]).SampleBilinear(Vector2.Zero));
+    }
+
+    [Fact]
     public void RectangularSwizzleAndRenderingUseStoredMips()
     {
         var zone = ImageZone(0x81, 8, 4, 4, 128);

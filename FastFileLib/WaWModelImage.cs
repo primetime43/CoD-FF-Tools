@@ -302,6 +302,37 @@ public sealed class WaWModelTexture
             return pixels[y * width + x];
         }
 
+        // Diffuse textures tile across UV seams. Lightmaps stop at the outer texel.
+        public int SampleBilinear(Vector2 uv, bool clamp = false)
+        {
+            static uint Axis(float value, int length, bool clamp, out int first, out int second)
+            {
+                if (!float.IsFinite(value)) value = 0;
+                float position = (clamp ? Math.Clamp(value, 0, 1) : value - MathF.Floor(value)) * length - 0.5f;
+                int floor = (int)MathF.Floor(position);
+                first = floor < 0 ? (clamp ? 0 : length - 1) : floor;
+                second = floor + 1 >= length ? (clamp ? length - 1 : 0) : floor + 1;
+                return (uint)((position - floor) * 256 + 0.5f);
+            }
+
+            // Interpolate two 8-bit channels at once with room for the weighted sum.
+            static uint Blend(uint a, uint b, uint f)
+            {
+                const uint mask = 0x00FF00FF;
+                uint rb = (a & mask) * (256 - f) + (b & mask) * f + 0x00800080;
+                uint ag = ((a >> 8) & mask) * (256 - f) + ((b >> 8) & mask) * f + 0x00800080;
+                return ((rb >> 8) & mask) | (ag & ~mask);
+            }
+
+            uint fx = Axis(uv.X, width, clamp, out int left, out int right);
+            uint fy = Axis(uv.Y, height, clamp, out int top, out int bottom);
+            top *= width;
+            bottom *= width;
+            uint a = Blend((uint)pixels[top + left], (uint)pixels[top + right], fx);
+            uint b = Blend((uint)pixels[bottom + left], (uint)pixels[bottom + right], fx);
+            return (int)Blend(a, b, fy);
+        }
+
         public int SampleClamped(Vector2 uv)
         {
             int x = Math.Clamp((int)(uv.X * width), 0, width - 1);

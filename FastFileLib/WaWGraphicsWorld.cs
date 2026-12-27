@@ -11,6 +11,9 @@ public readonly record struct WaWWorldSurface(uint LayerOffset, uint VertexBase,
 
 public readonly record struct WaWReflectionProbe(Vector3 Origin, uint ImagePointer, WaWModelImage? Image);
 
+public readonly record struct WaWWaterTriangle(int A, int B, int C, int Argb);
+public sealed record WaWWorldLayers(byte[] VertexAlpha, int[] BlendTriangles, WaWWaterTriangle[] Water);
+
 public readonly record struct WaWWorldLightmap(WaWModelImage? Primary, WaWModelImage? Secondary)
 {
     /// <summary>Combines the two stored RGB planes for a static lighting preview.</summary>
@@ -119,7 +122,10 @@ public sealed class WaWGraphicsWorld
         for (int i = 0; i < VertexCount; i++)
             positions[i] = ReadVector(zone[(PositionOffset + i * 16)..]);
 
-        var layerGroups = ReadLayerGroups(zone, coordinates, lightmapCoordinates);
+        var alpha = new byte[VertexCount];
+        var blends = new List<int>();
+        var water = new List<WaWWaterTriangle>();
+        var layerGroups = ReadLayerGroups(zone, coordinates, lightmapCoordinates, alpha);
         var indices = new List<int>(IndexCount);
         var materials = new List<WaWModelImage?>(IndexCount / 3);
         var missing = new List<WaWMissingTexture>();
@@ -128,13 +134,18 @@ public sealed class WaWGraphicsWorld
         foreach (var surface in Surfaces)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // These passes depend on game lighting, water simulation, or a separate sky render.
+            int waterColor = 0;
             if (surface.Material.Name is string name &&
                 (name.StartsWith("wc/sky_", StringComparison.OrdinalIgnoreCase) ||
-                 name.StartsWith("wc/water_", StringComparison.OrdinalIgnoreCase) ||
-                 name.StartsWith("w/water_", StringComparison.OrdinalIgnoreCase) ||
                  name.Equals("w/shadowcaster", StringComparison.OrdinalIgnoreCase)))
                 continue;
+            if (surface.Material.Name is string waterName &&
+                (waterName.StartsWith("wc/water_", StringComparison.OrdinalIgnoreCase) ||
+                 waterName.StartsWith("w/water_", StringComparison.OrdinalIgnoreCase)))
+            {
+                waterColor = WaterPreviewColor(surface.Material.Details);
+                if (waterColor == 0) continue;
+            }
             uint first = surface.FirstVertex;
             uint count = (uint)surface.VertexCount;
             ulong groupEnd = (ulong)first + count;
@@ -143,6 +154,8 @@ public sealed class WaWGraphicsWorld
                 continue;
 
             bool hasLayers = layerGroups.Contains((surface.VertexBase, surface.LayerOffset));
+            if (waterColor != 0 && !hasLayers) continue;
+            bool blend = hasLayers && UsesLayerAlpha(surface.Material.Details);
             var texture = hasLayers ? surface.Material.ColorImage : null;
             int lightmapIndex = -1;
             if (hasLayers && surface.LightmapIndex != 0x1F && (uint)surface.LightmapIndex < Lightmaps.Count)
@@ -167,6 +180,12 @@ public sealed class WaWGraphicsWorld
                 if (a < first || b < first || c < first || a >= groupEnd || b >= groupEnd || c >= groupEnd)
                     continue;
                 int vertexBase = (int)surface.VertexBase;
+                if (waterColor != 0)
+                {
+                    water.Add(new(vertexBase + a, vertexBase + b, vertexBase + c, waterColor));
+                    continue;
+                }
+                if (blend) blends.Add(materials.Count);
                 indices.Add(vertexBase + a);
                 indices.Add(vertexBase + b);
                 indices.Add(vertexBase + c);
@@ -190,9 +209,40 @@ public sealed class WaWGraphicsWorld
             {
                 LightmapCoordinates = lightmapCoordinates,
                 LightmapIndices = lightmapIndices.ToArray(),
+                Layers = blends.Count == 0 && water.Count == 0 ? null : new(alpha, blends.ToArray(), water.ToArray()),
                 MissingTextures = missing
             }
             : null;
+    }
+
+    private static bool UsesLayerAlpha(WaWMaterialDetails? material)
+    {
+        if (material?.TechniqueSetName?.TrimStart(',') is not ("wc_l_sm_b0c0n0s0" or "w_l_sm_b0c0n0s0"))
+            return false;
+        return material.States.Entries.Any(state => state.Words?.ColorBlend is
+            { Source: WaWBlendFactor.SourceAlpha, Destination: WaWBlendFactor.InverseSourceAlpha, Operation: WaWBlendOperation.Add });
+    }
+
+    // Static preview only. Dynamic water uses the reflected sky tint, since its
+    // waterColor RGB can be a placeholder. Do not treat a normal map as diffuse.
+    private static int WaterPreviewColor(WaWMaterialDetails? material)
+    {
+        if (material == null) return 0;
+        var technique = material.TechniqueSetName?.TrimStart(',');
+        if (technique is not ("wc_water_dynamic" or "wc_water" or "w_water")) return 0;
+        var constants = material.Constants.Entries;
+        var color = constants.FirstOrDefault(c => c.Name == "waterColor").Value;
+        if (!(color.W is > 0 and <= 1)) return 0;
+        if (technique == "wc_water_dynamic")
+        {
+            var sky = constants.FirstOrDefault(c => c.Name == "waterSkyColo");
+            if (sky.Name == null) return 0;
+            color = sky.Value with { W = color.W };
+        }
+        static int Byte(float value) => (int)MathF.Round(value * 255);
+        return color is { X: >= 0 and <= 1, Y: >= 0 and <= 1, Z: >= 0 and <= 1 }
+            ? Byte(color.W) << 24 | Byte(color.X) << 16 | Byte(color.Y) << 8 | Byte(color.Z)
+            : 0;
     }
 
     public WaWWorldMesh ReadPlacedModels(ReadOnlySpan<byte> zone) => ReadPlacedModels(zone, CancellationToken.None);
@@ -201,6 +251,7 @@ public sealed class WaWGraphicsWorld
     {
         cancellationToken.ThrowIfCancellationRequested();
         var prototypes = new Dictionary<WaWModel, WaWWorldMesh>();
+        int detail = SelectPropDetail(cancellationToken);
         // Size the mesh from valid instances before allocating the large vertex and triangle arrays.
         var instances = new List<(WaWWorldMesh Mesh, Matrix4x4 Transform, string? Name)>(Models.Count);
         int vertexCount = 0, indexCount = 0, surfaces = 0, texturedSurfaces = 0;
@@ -212,7 +263,7 @@ public sealed class WaWGraphicsWorld
 
             if (!prototypes.TryGetValue(model, out var prototype))
             {
-                prototype = ReadModelLod(zone, model);
+                prototype = ReadModelLod(zone, model, detail);
                 prototypes.Add(model, prototype);
             }
             if (prototype.Indices.Length == 0)
@@ -267,10 +318,39 @@ public sealed class WaWGraphicsWorld
         };
     }
 
-    private static WaWWorldMesh ReadModelLod(ReadOnlySpan<byte> zone, WaWModel model)
+    private static WaWModelLod PropLod(WaWModel model, int detail) =>
+        model.Lods.Count == 0 ? new WaWModelLod(0, 0, 0, model.Surfaces.Count)
+            : model.Lods[Math.Min(detail, model.Lods.Count - 1)];
+
+    // The preview expands every placement. Count instances, including repeated props,
+    // before allocating meshes and retain all placements even on unusually dense maps.
+    private int SelectPropDetail(CancellationToken token)
     {
-        // A map-wide view uses each prop's lowest published level of detail.
-        var lod = model.Lods.Count > 0 ? model.Lods[^1] : new WaWModelLod(0, 0, 0, model.Surfaces.Count);
+        const int triangleBudget = 300_000, vertexBudget = 450_000;
+        for (int detail = 0; ; detail++)
+        {
+            long triangles = 0, vertices = 0;
+            bool canReduce = false;
+            foreach (var instance in Models)
+            {
+                token.ThrowIfCancellationRequested();
+                if (instance.Model is not { } model) continue;
+                canReduce |= detail + 1 < model.Lods.Count;
+                var lod = PropLod(model, detail);
+                for (int i = lod.FirstSurface; i < lod.FirstSurface + lod.SurfaceCount; i++)
+                {
+                    triangles += model.Surfaces[i].TriangleCount;
+                    vertices += model.Surfaces[i].VertexCount;
+                }
+            }
+            if (!canReduce || (triangles <= triangleBudget && vertices <= vertexBudget))
+                return detail;
+        }
+    }
+
+    private static WaWWorldMesh ReadModelLod(ReadOnlySpan<byte> zone, WaWModel model, int detail)
+    {
+        var lod = PropLod(model, detail);
         var positions = new List<Vector3>();
         var indices = new List<int>();
         var coordinates = new List<Vector2>();
@@ -318,7 +398,7 @@ public sealed class WaWGraphicsWorld
     }
 
     private HashSet<(uint VertexBase, uint LayerOffset)> ReadLayerGroups(ReadOnlySpan<byte> zone, Span<Vector2> coordinates,
-        Span<Vector2> lightmapCoordinates)
+        Span<Vector2> lightmapCoordinates, Span<byte> alpha)
     {
         var decoded = new HashSet<(uint, uint)>();
         if (!WaWModel.Contains(zone, LayerOffset, LayerSize, 1))
@@ -354,6 +434,7 @@ public sealed class WaWGraphicsWorld
                     break;
                 }
                 int index = (int)(vertexStart + j);
+                alpha[index] = zone[LayerOffset + (int)(layerStart + stride * j) + 3];
                 coordinates[index] = new Vector2(u, v);
                 if (!lightmapCoordinates.IsEmpty)
                     lightmapCoordinates[index] = new Vector2(BinaryPrimitives.ReadSingleBigEndian(data[8..]),
@@ -373,6 +454,7 @@ public sealed record WaWWorldMesh(Vector3[] Positions, int[] Indices, Vector2[] 
     WaWModelImage?[] Textures, int SurfaceCount, int TexturedSurfaceCount, int InstanceCount = 0)
 {
     public IReadOnlyList<WaWPropPlacement> Placements { get; init; } = [];
+    public WaWWorldLayers? Layers { get; init; }
     public IReadOnlyList<WaWMissingTexture> MissingTextures { get; init; } = [];
     public Vector2[] LightmapCoordinates { get; init; } = [];
     public int[] LightmapIndices { get; init; } = [];

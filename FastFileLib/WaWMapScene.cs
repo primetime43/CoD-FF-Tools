@@ -9,6 +9,7 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
     IReadOnlyDictionary<WaWModelTexture, string> TextureNames, int SurfaceCount)
 {
     public IReadOnlyList<WaWMissingTexture> MissingTextures { get; init; } = [];
+    public WaWWorldLayers? Layers { get; init; }
     public string[] MissingNames => MissingTextures.Select(m => m.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     /// <summary>Resolve named color images against their owning zone without retaining the provider's bytes.</summary>
@@ -78,6 +79,7 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
         return new WaWMapScene(positions, mesh.Indices, indices, coordinates, textures,
             mesh.LightmapCoordinates, lightmaps, props.BakedTriangleLighting, props.Placements, names, mesh.SurfaceCount)
         {
+            Layers = mesh.Layers,
             MissingTextures = [.. mesh.MissingTextures, .. props.MissingTextures.Select(m =>
                 m with { FirstTriangle = m.FirstTriangle + mesh.Indices.Length / 3 })]
         };

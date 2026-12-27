@@ -239,7 +239,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _brushes = brushes;
             _bones = bones ?? [];
             _focusBounds = focusBounds;
-            _surface = new CollisionSurfaceRenderer(vertices.Length);
+            _surface = new CollisionSurfaceRenderer(vertices.Length, highQuality: interactiveRendering);
             _projected = new Vector3[vertices.Length];
             _projectedBrushes = new (Vector2, Vector2)[brushes.Length];
             if (interactiveRendering)
@@ -309,14 +309,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Vector2 min = new(float.PositiveInfinity);
             Vector2 max = new(float.NegativeInfinity);
             bool hasMesh = _surfaceMode != SurfaceMode.Hidden && _indices.Length > 0;
-            if (_focusBounds == null)
-            {
-                UpdateProjectedGeometry();
-                if (hasMesh)
-                    UpdateMeshBounds();
-            }
+            UpdateProjectedGeometry();
             if (hasMesh)
             {
+                UpdateMeshBounds();
                 min = _meshBounds.Minimum;
                 max = _meshBounds.Maximum;
             }
@@ -337,7 +333,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 }
             }
             float focusDepth = hasMesh ? _meshDepth : _brushDepth;
-            if (_focusBounds is { } bounds)
+            if (_focusBounds is { } bounds && (!IsFinite(min) || !IsFinite(max)))
             {
                 min = new Vector2(float.PositiveInfinity);
                 max = new Vector2(float.NegativeInfinity);
@@ -354,7 +350,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (IsFinite(size))
             {
                 _center = min / 2 + max / 2;
-                _extent = Vector2.Max(size, Vector2.One);
+                _extent = Vector2.Max(_focusBounds != null ? size * 1.05f : size, Vector2.One);
                 _pivotDepth = focusDepth;
             }
             _zoom = 1;
@@ -443,9 +439,21 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             Vector2 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
             float near = float.NegativeInfinity, far = float.PositiveInfinity;
+            // Fit the projected terrain itself. Ignore distant scenery outside the
+            // playable area, allowing some room for props and shoreline.
+            Vector2 lower = new(float.NegativeInfinity), upper = new(float.PositiveInfinity);
+            if (_focusBounds is { } bounds)
+            {
+                Vector2 margin = Plane(bounds.Max - bounds.Min) * 0.1f;
+                lower = Plane(bounds.Min) - margin;
+                upper = Plane(bounds.Max) + margin;
+            }
             foreach (int index in _indices)
             {
                 if (index >= _projected.Length || !IsFinite(Plane(_projected[index])))
+                    continue;
+                if (_focusBounds != null && (_vertices[index].X < lower.X || _vertices[index].X > upper.X ||
+                    _vertices[index].Y < lower.Y || _vertices[index].Y > upper.Y))
                     continue;
                 Vector2 point = Plane(_projected[index]);
                 min = Vector2.Min(min, point);
@@ -482,7 +490,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             return stream =>
             {
                 using var image = new Bitmap(size.Width, size.Height);
-                using var renderer = new CollisionSurfaceRenderer(vertices.Length);
+                using var renderer = new CollisionSurfaceRenderer(vertices.Length, highQuality: true);
                 using (var graphics = Graphics.FromImage(image))
                     renderer.Draw(graphics, vertices, indices, [], size, center, origin, scale,
                         textures, lightmaps, lighting, interactive: false);

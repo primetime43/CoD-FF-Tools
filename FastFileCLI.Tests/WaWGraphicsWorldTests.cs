@@ -153,9 +153,10 @@ public class WaWGraphicsWorldTests
     }
 
     [Theory]
-    [InlineData(0, false)]
-    [InlineData(1, true)]
-    public void PlacedModelLightingInterpolatesRowsAndUsesTriangleDirection(int rowAxis, bool wideRun)
+    [InlineData(0, false, false)]
+    [InlineData(1, true, false)]
+    [InlineData(0, false, true)]
+    public void PlacedModelLightingUsesBestAvailableDetailAndTriangleDirection(int rowAxis, bool wideRun, bool twoLods)
     {
         byte[] prefix = new byte[0x3C];
         Word(prefix, 0x18, 0x1000);
@@ -216,6 +217,20 @@ public class WaWGraphicsWorldTests
         Float(positions, 0x10, 1);
         Float(positions, 0x24, 1);
         byte[] mesh = [.. model, .. surface, .. positions, 0, 0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 1];
+        if (twoLods)
+        {
+            // A small scene should use the two-triangle first LOD, leaving the
+            // single-triangle distant LOD out of the lighting and placement ranges.
+            model[6] = 2;
+            Half(model, 0xB4, 2);
+            Half(model, 0x2C, 1);
+            Half(model, 0x44, 1);
+            Half(model, 0x46, 1);
+            var distant = (byte[])surface.Clone();
+            Half(distant, 4, 1);
+            mesh = [.. model, .. surface, .. distant, .. positions, 0, 0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 1,
+                .. positions, 0, 0, 0, 1, 0, 2];
+        }
         byte[] zone = [.. prefix, .. world, 0, 0, 0, 4, .. runs, 0, 0, 0, 0, 0, 1, 0, 0,
             .. palette, .. instance, .. outsideGrid, .. mesh, .. mesh];
 
