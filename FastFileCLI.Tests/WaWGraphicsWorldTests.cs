@@ -76,6 +76,62 @@ public class WaWGraphicsWorldTests
         Assert.Equal("*lightmap0_secondary", atlas.Secondary?.Name);
         var preview = Assert.IsType<WaWModelTexture>(atlas.DecodePreview(zone));
         Assert.Equal(unchecked((int)0xFF2E50FF), preview.Sample(mesh.LightmapCoordinates[1]));
+
+        var scene = Assert.IsType<WaWMapScene>(WaWMapScene.Read(range.GraphicsWorld, zone));
+        Assert.Equal(mesh.Indices, scene.AllIndices);
+        Assert.NotNull(scene.Lightmaps[0]);
+        Assert.Null(scene.Lightmaps[1]);
+
+        // Resolve a named color image using the donor's offsets and leave the original scene intact.
+        scene = scene with { MissingTextures = [new("*lightmap0_secondary", 1, 1)] };
+        var resolved = scene.WithImages(zone, [range]);
+        Assert.Empty(resolved.MissingNames);
+        Assert.Null(scene.Textures[1]);
+        Assert.NotNull(resolved.Textures[1]);
+        Assert.Null(resolved.Textures[0]);
+        using var output = new MemoryStream();
+        var report = WaWMapGlb.Write(output, "test", resolved, [], _ => [1, 2, 3]);
+        Assert.Equal(new WaWMapExportResult(2, 0, 1, 1, 1, 1), report);
+        var glb = WaWModelTests.ReadGlb(output);
+        var first = glb.GetProperty("meshes")[0].GetProperty("primitives")[0];
+        var attributes = first.GetProperty("attributes");
+        Assert.True(attributes.TryGetProperty("TEXCOORD_1", out _));
+        var color = glb.GetProperty("accessors")[attributes.GetProperty("COLOR_0").GetInt32()];
+        Assert.True(color.GetProperty("normalized").GetBoolean());
+        var view = glb.GetProperty("bufferViews")[color.GetProperty("bufferView").GetInt32()];
+        byte[] bytes = output.ToArray();
+        int colorOffset = 28 + BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(12)) +
+            view.GetProperty("byteOffset").GetInt32() + view.GetProperty("byteStride").GetInt32() + color.GetProperty("byteOffset").GetInt32();
+        Assert.Equal(new byte[] { 0x2E, 0x50, 0xFF, 255 }, bytes[colorOffset..(colorOffset + 4)]);
+        var material = glb.GetProperty("materials")[first.GetProperty("material").GetInt32()];
+        Assert.Equal(1, material.GetProperty("extras").GetProperty("lightmapTexCoord").GetInt32());
+        Assert.Equal(2, glb.GetProperty("images").GetArrayLength());
+        Assert.All(glb.GetProperty("bufferViews").EnumerateArray(), b => Assert.Equal(0, b.GetProperty("byteOffset").GetInt32() % 4));
+    }
+
+    [Fact]
+    public void MapExportRetainsPropOriginAndFaceLightingAndRejectsIncompletePlacementData()
+    {
+        Vector3 origin = new(10, 20, 30);
+        var scene = new WaWMapScene([Vector3.Zero, Vector3.UnitX, Vector3.UnitZ,
+                origin, origin + Vector3.UnitX, origin + Vector3.UnitZ],
+            [0, 1, 2], [0, 1, 2, 3, 4, 5, 5, 4, 3], new Vector2[6], new WaWModelTexture?[3], [], [],
+            [unchecked((int)0xFF345678), unchecked((int)0xFF987654)],
+            [new("crate", origin, 0, 2)], new Dictionary<WaWModelTexture, string>(), 1);
+        using var output = new MemoryStream();
+        var report = WaWMapGlb.Write(output, "map", scene, [], _ => throw new InvalidOperationException());
+        Assert.Equal(new WaWMapExportResult(3, 1, 0, 0, 0, 2), report);
+        var root = WaWModelTests.ReadGlb(output);
+        var prop = root.GetProperty("nodes")[1];
+        Assert.Equal("crate", prop.GetProperty("name").GetString());
+        var position = prop.GetProperty("translation");
+        Assert.Equal(0.254f, position[0].GetSingle(), 5);
+        Assert.Equal(0.762f, position[1].GetSingle(), 5);
+        Assert.Equal(-0.508f, position[2].GetSingle(), 5);
+        var attr = root.GetProperty("meshes")[1].GetProperty("primitives")[0].GetProperty("attributes");
+        Assert.Equal(6, root.GetProperty("accessors")[attr.GetProperty("COLOR_0").GetInt32()].GetProperty("count").GetInt32());
+        Assert.Throws<InvalidDataException>(() => WaWMapGlb.Write(output, "bad", scene with { Props = [] }, [], _ => []));
+        Assert.Throws<OperationCanceledException>(() => WaWMapGlb.Write(output, "cancel", scene, [], _ => [], new(true)));
     }
 
     [Fact]
@@ -168,6 +224,8 @@ public class WaWGraphicsWorldTests
         var props = range.GraphicsWorld!.ReadPlacedModels(zone);
         Assert.Throws<OperationCanceledException>(() => range.GraphicsWorld.ReadPlacedModels(zone, new CancellationToken(true)));
         Assert.Equal(2, props.InstanceCount);
+        Assert.Equal(new[] { 0, 2 }, props.Placements.Select(prop => prop.FirstTriangle));
+        Assert.All(props.Placements, prop => Assert.Equal(2, prop.TriangleCount));
         Assert.Equal(new[] { 0, 1, 2, 0, 2, 1, 3, 4, 5, 3, 5, 4 }, props.Indices);
         Assert.Equal(props.Positions.Length, props.Coordinates.Length);
         Assert.Equal(props.Indices.Length / 3, props.Textures.Length);

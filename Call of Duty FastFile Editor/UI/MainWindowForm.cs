@@ -3850,8 +3850,8 @@ namespace Call_of_Duty_FastFile_Editor
                     navigation = WaWNavigationLinkEditor.WithEdits(navigation, pending.Links);
                 var lights = pair.Lights?.Select(light => _pendingLightEdits.TryGetValue(light.RecordOffset, out var bytes)
                     ? WaWPrimaryLightEditor.ReadPatch(bytes, light) : light).ToArray() ?? [];
-                preview = new WaWGraphicsWorldPreview(pair.World.GraphicsWorld!, pair.Collision.CollisionMap.GetValueOrDefault(),
-                    zone, pair.Entities?.Entities ?? [], navigation, lights, lightDefinitions, pair.Entities is { } source
+                preview = new WaWGraphicsWorldPreview(pair.World.Name!, pair.World.GraphicsWorld!, pair.Collision.CollisionMap.GetValueOrDefault(),
+                    zone, _processResult.WaWAssetRanges, pair.Entities?.Entities ?? [], navigation, lights, lightDefinitions, pair.Entities is { } source
                         ? (entity, position) => StageCollisionEntityMove(source, entity, position)
                         : null, StagePrimaryLight, pair.Navigation is { CanEditLinks: true } graph
                         ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null) { Dock = DockStyle.Fill };

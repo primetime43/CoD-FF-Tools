@@ -466,6 +466,30 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         private bool UseInteractiveResolution => _cameraSettleTimer != null && (_cameraDragging || _cameraSettleTimer.Enabled);
 
+        // Capture mutable camera state on the UI thread. The worker owns its renderer and bitmap.
+        public Action<Stream> CaptureShadedView()
+        {
+            UpdateProjectedGeometry();
+            var vertices = (Vector3[])_projected.Clone();
+            var indices = _indices;
+            var size = ClientSize;
+            var center = _center;
+            var origin = new Vector2(Width, Height) / 2 + _pan;
+            float scale = ViewScale;
+            var textures = _textures;
+            var lightmaps = _lightmaps;
+            var lighting = _modelLighting;
+            return stream =>
+            {
+                using var image = new Bitmap(size.Width, size.Height);
+                using var renderer = new CollisionSurfaceRenderer(vertices.Length);
+                using (var graphics = Graphics.FromImage(image))
+                    renderer.Draw(graphics, vertices, indices, [], size, center, origin, scale,
+                        textures, lightmaps, lighting, interactive: false);
+                image.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+            };
+        }
+
         protected override void OnPaintBackground(PaintEventArgs e) => e.Graphics.Clear(CollisionSurfaceRenderer.Background);
 
         protected override void OnPaint(PaintEventArgs e)

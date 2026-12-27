@@ -26,8 +26,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly CancellationTokenSource _loading = new();
     private (MapEntity Entity, Vector3 Position)? _selectedEntity;
 
-    public WaWGraphicsWorldPreview(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
-        IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, IReadOnlyList<WaWPrimaryLight> primaryLights,
+    public WaWGraphicsWorldPreview(string mapName, WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
+        IReadOnlyList<WaWAssetRange> ranges, IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, IReadOnlyList<WaWPrimaryLight> primaryLights,
         IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity,
         Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
         Func<int, int, bool, WaWNavigationGraph>? editLink)
@@ -88,7 +88,13 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _entityClass.Items.Add(name);
         _entityClass.SelectedIndex = 0;
         _entityClass.Enabled = _entityOverlay.Enabled = _entityClass.Items.Count > 1;
-        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), display, textures, bakedLighting, props,
+        var export = new ToolStripDropDownButton("Export");
+        var loadTextures = new ToolStripButton("Load textures…") { Available = false };
+        var saveScene = export.DropDownItems.Add("Full 3D map (.glb)…");
+        saveScene.ToolTipText = "Includes all decoded textures, baked lighting and props, even when hidden.";
+        var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
+        savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
+        var toolbar = new ToolStrip(views, fit, export, loadTextures, new ToolStripSeparator(), display, textures, bakedLighting, props,
             new ToolStripSeparator(), showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
             _clearMarker, showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
@@ -245,7 +251,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         {
             try
             {
-                var data = await Task.Run(() => PrepareMap(world, collision, zone, token), token);
+                var (data, bounds) = await Task.Run(() =>
+                    (WaWMapScene.Read(world, zone, token)?.WithImages(zone, ranges, token), collision.ReadDryMeshBounds(zone)), token);
                 if (token.IsCancellationRequested) return;
                 if (data == null)
                 {
@@ -254,7 +261,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     return;
                 }
 
-                ShowMap(data);
+                ShowMap(data, bounds);
                 loading.Dispose();
                 toolbar.Enabled = true;
             }
@@ -271,20 +278,73 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             }
         }
 
-        void ShowMap(PreparedMap data)
+        void ShowMap(WaWMapScene data, (Vector3 Min, Vector3 Max)? bounds)
         {
-            mapping = data.Textures;
-            lightmapMapping = data.Lightmaps;
-            modelLighting = data.Lighting;
+            mapping = data.Textures.Any(t => t != null) ? new(data.Coordinates, data.Textures) : null;
+            lightmapMapping = data.Lightmaps.Any(t => t != null) ? new(data.LightmapCoordinates, data.Lightmaps) : null;
+            modelLighting = data.PropLighting.Any(c => c != 0) ? new(data.WorldIndices.Length / 3, data.PropLighting) : null;
             bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
             int view = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             views.SelectedIndex = view;
-            _preview = new CollisionPreview(data.Positions, data.AllIndices, [], focusBounds: data.Bounds, interactiveRendering: true)
+            _preview = new CollisionPreview(data.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
             ApplyDisplayMode();
             _preview.SetTextures(textures.Checked ? mapping : null);
             ApplyLighting();
             _preview.SetView(view);
+            saveScene.Click += async (_, _) => await ExportAsync(data, asImage: false);
+            savePicture.Click += async (_, _) => await ExportAsync(data, asImage: true);
+            RefreshMissing();
+            loadTextures.Click += async (_, _) =>
+            {
+                using var dialog = new OpenFileDialog
+                {
+                    Title = "Choose WaW PS3 files containing the missing color textures",
+                    Filter = "WaW PS3 FastFiles and zones|*.ff;*.zone", Multiselect = true
+                };
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                var paths = dialog.FileNames;
+                var token = _loading.Token;
+                export.Enabled = loadTextures.Enabled = false;
+                loadTextures.Text = "Loading textures…";
+                try
+                {
+                    var before = data;
+                    var updated = await Task.Run(() => LoadTextures(before, paths, token), token);
+                    if (token.IsCancellationRequested) return;
+                    if (updated != before)
+                    {
+                        data = updated;
+                        mapping = new(data.Coordinates, data.Textures);
+                        ApplyDisplayMode();
+                        _preview.SetTextures(textures.Checked ? mapping : null);
+                    }
+                    if (data.MissingTextures.Count > 0)
+                        MessageBox.Show(this, "Still missing the following color images\n" + string.Join("\n", data.MissingNames),
+                            "Map textures", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    if (!token.IsCancellationRequested)
+                        MessageBox.Show(this, ex.Message, "Could not load textures", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                finally
+                {
+                    if (!token.IsCancellationRequested)
+                    {
+                        export.Enabled = loadTextures.Enabled = true;
+                        RefreshMissing();
+                    }
+                }
+            };
+
+            void RefreshMissing()
+            {
+                string[] missing = data.MissingNames;
+                loadTextures.Available = missing.Length > 0;
+                loadTextures.Text = $"Load textures ({missing.Length} missing)…";
+                loadTextures.ToolTipText = "Choose additional FastFiles for these color images\n" + string.Join("\n", missing);
+            }
             _preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
             _preview.SetNavigationOverlay(showNavigation.Checked ? routes : null);
             _preview.NavigationSelectionChanged += (_, _) => RefreshNavigationDetails();
@@ -306,10 +366,69 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
             void UpdateCounts()
             {
-                int propCount = props.Checked ? data.PropCount : 0;
+                int propCount = props.Checked ? data.Props.Count : 0;
                 int triangles = (props.Checked ? data.AllIndices : data.WorldIndices).Length / 3;
                 geometryCounts = $"{data.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {triangles:N0} triangles";
                 UpdateControls();
+            }
+        }
+
+        async Task ExportAsync(WaWMapScene data, bool asImage)
+        {
+            if (_preview == null || !export.Enabled) return;
+            string extension = asImage ? ".png" : ".glb";
+            var invalid = Path.GetInvalidFileNameChars();
+            string stem = Path.GetFileNameWithoutExtension(mapName);
+            using var dialog = new SaveFileDialog
+            {
+                Title = asImage ? "Export Shaded View" : "Export Full 3D Map",
+                Filter = asImage ? "PNG image (*.png)|*.png" : "Binary glTF (*.glb)|*.glb",
+                DefaultExt = extension[1..],
+                FileName = string.Concat(stem.Select(c => invalid.Contains(c) ? '_' : c)) + extension
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            string path = dialog.FileName;
+            var token = _loading.Token;
+            export.Enabled = false;
+            loadTextures.Enabled = false;
+            export.Text = "Exporting…";
+            try
+            {
+                var picture = asImage ? _preview.CaptureShadedView() : null;
+                var sources = Enumerable.Range(0, lights.Count).Select(i => lights[i]).ToArray();
+                string result = await Task.Run(() => AssetExportFile.Save(path, extension, stream =>
+                {
+                    if (picture != null)
+                    {
+                        picture(stream);
+                        token.ThrowIfCancellationRequested();
+                        return "Saved the shaded view without editor markers.";
+                    }
+                    var report = WaWMapGlb.Write(stream, stem, data, sources, WaWTextureBitmap.EncodePng, token);
+                    token.ThrowIfCancellationRequested();
+                    return $"{report.Triangles:N0} triangles  •  {report.Props:N0} props\n" +
+                        $"{report.Textures:N0} color textures  •  {report.Lightmaps:N0} lightmaps\n" +
+                        (data.MissingTextures.Count > 0 ? $"Missing color images · {string.Join(", ", data.MissingNames)}\n" : "") +
+                        $"{report.TexturedTriangles:N0} textured triangles  •  {report.LitTriangles:N0} with baked lighting\n\n" +
+                        "Standard viewers use vertex lighting. Full lightmaps and primary light data are embedded for custom importers.";
+                }), token);
+                if (!token.IsCancellationRequested)
+                    MessageBox.Show(this, $"{Path.GetFileName(path)}\n{result}", "Map exported", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (!token.IsCancellationRequested)
+                    MessageBox.Show(this, ex.Message, "Map export failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!token.IsCancellationRequested)
+                {
+                    export.Text = "Export";
+                    loadTextures.Enabled = true;
+                    export.Enabled = true;
+                }
             }
         }
 
@@ -317,6 +436,20 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _clearMarker.VisibleChanged += (_, _) => UpdateControls();
         UpdateControls();
         _ = LoadGeometryAsync(_loading.Token);
+    }
+
+    private static WaWMapScene LoadTextures(WaWMapScene scene, string[] paths, CancellationToken token)
+    {
+        foreach (string path in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            var (bytes, error) = WaWDependencyFiles.TryReadPs3Zone(path);
+            if (bytes == null) throw new InvalidDataException($"{Path.GetFileName(path)} · {error}");
+            var source = WaWStringReferences.Create(bytes, false, [], collectAssetRanges: true);
+            scene = scene.WithImages(bytes, source.AssetRanges, token);
+            if (scene.MissingTextures.Count == 0) break;
+        }
+        return scene;
     }
 
     protected override void Dispose(bool disposing)
@@ -327,64 +460,6 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _loading.Dispose();
         }
         base.Dispose(disposing);
-    }
-
-    private sealed record PreparedMap(Vector3[] Positions, int[] WorldIndices, int[] AllIndices,
-        ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps, ModelBakedLighting? Lighting,
-        (Vector3 Min, Vector3 Max)? Bounds, int SurfaceCount, int PropCount);
-
-    private static PreparedMap? PrepareMap(WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
-        CancellationToken token)
-    {
-        var mesh = world.ReadMesh(zone, token);
-        if (mesh == null) return null;
-        var bounds = collision.ReadDryMeshBounds(zone);
-        var atlases = world.Lightmaps.Select(atlas =>
-        {
-            token.ThrowIfCancellationRequested();
-            return atlas.DecodePreview(zone);
-        }).ToArray();
-        var lightmaps = Array.ConvertAll(mesh.LightmapIndices, index => index >= 0 ? atlases[index] : null);
-        var positions = mesh.Positions;
-        var coordinates = mesh.Coordinates;
-        var indices = mesh.Indices;
-        ModelBakedLighting? lighting = null;
-        var props = world.ReadPlacedModels(zone, token);
-        if (props.Indices.Length > 0)
-        {
-            // World triangles stay first so the same UVs, lights and textures work with props hidden.
-            positions = [.. mesh.Positions, .. props.Positions];
-            coordinates = [.. mesh.Coordinates, .. props.Coordinates];
-            indices = new int[mesh.Indices.Length + props.Indices.Length];
-            mesh.Indices.CopyTo(indices, 0);
-            for (int i = 0; i < props.Indices.Length; i++)
-                indices[mesh.Indices.Length + i] = props.Indices[i] + mesh.Positions.Length;
-            if (props.BakedTriangleLighting.Any(color => color != 0))
-                lighting = new ModelBakedLighting(mesh.Indices.Length / 3, props.BakedTriangleLighting);
-        }
-
-        var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
-        var textures = new WaWModelTexture?[indices.Length / 3];
-        Decode(mesh.Textures, 0);
-        Decode(props.Textures, mesh.Indices.Length / 3);
-        return new PreparedMap(positions, mesh.Indices, indices,
-            textures.Any(t => t != null) ? new ModelTextureMapping(coordinates, textures) : null,
-            lightmaps.Any(t => t != null) ? new ModelTextureMapping(mesh.LightmapCoordinates, lightmaps) : null,
-            lighting, bounds, mesh.SurfaceCount, props.InstanceCount);
-
-        void Decode(WaWModelImage?[] images, int start)
-        {
-            for (int i = 0; i < images.Length; i++)
-            {
-                if (images[i] is not { } image) continue;
-                if (!decoded.TryGetValue(image, out var texture))
-                {
-                    token.ThrowIfCancellationRequested();
-                    decoded.Add(image, texture = image.DecodeBaseMip(zone));
-                }
-                textures[start + i] = texture;
-            }
-        }
     }
 
     public bool ShowEntity(MapEntity entity, bool center = true)

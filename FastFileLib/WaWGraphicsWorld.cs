@@ -122,6 +122,7 @@ public sealed class WaWGraphicsWorld
         var layerGroups = ReadLayerGroups(zone, coordinates, lightmapCoordinates);
         var indices = new List<int>(IndexCount);
         var materials = new List<WaWModelImage?>(IndexCount / 3);
+        var missing = new List<WaWMissingTexture>();
         var lightmapIndices = new List<int>(Lightmaps.Count == 0 ? 0 : IndexCount / 3);
         int surfacesRead = 0, texturedSurfaces = 0;
         foreach (var surface in Surfaces)
@@ -156,6 +157,7 @@ public sealed class WaWGraphicsWorld
                     }
             }
             bool any = false;
+            int firstTriangle = materials.Count;
             int offset = IndexOffset + (int)surface.FirstIndex * 2;
             for (int triangle = 0; triangle < surface.TriangleCount; triangle++, offset += 6)
             {
@@ -175,6 +177,8 @@ public sealed class WaWGraphicsWorld
             }
             if (any)
             {
+                if (hasLayers && texture == null && ColorReference(surface.Material) is { } reference)
+                    missing.Add(new(reference, firstTriangle, materials.Count - firstTriangle));
                 surfacesRead++;
                 if (texture?.FileOffset >= 0)
                     texturedSurfaces++;
@@ -185,7 +189,8 @@ public sealed class WaWGraphicsWorld
             ? new WaWWorldMesh(positions, indices.ToArray(), coordinates, materials.ToArray(), surfacesRead, texturedSurfaces)
             {
                 LightmapCoordinates = lightmapCoordinates,
-                LightmapIndices = lightmapIndices.ToArray()
+                LightmapIndices = lightmapIndices.ToArray(),
+                MissingTextures = missing
             }
             : null;
     }
@@ -197,7 +202,7 @@ public sealed class WaWGraphicsWorld
         cancellationToken.ThrowIfCancellationRequested();
         var prototypes = new Dictionary<WaWModel, WaWWorldMesh>();
         // Size the mesh from valid instances before allocating the large vertex and triangle arrays.
-        var instances = new List<(WaWWorldMesh Mesh, Matrix4x4 Transform)>(Models.Count);
+        var instances = new List<(WaWWorldMesh Mesh, Matrix4x4 Transform, string? Name)>(Models.Count);
         int vertexCount = 0, indexCount = 0, surfaces = 0, texturedSurfaces = 0;
         foreach (var instance in Models)
         {
@@ -213,7 +218,7 @@ public sealed class WaWGraphicsWorld
             if (prototype.Indices.Length == 0)
                 continue;
 
-            instances.Add((prototype, transform));
+            instances.Add((prototype, transform, model.AssetName));
             vertexCount = checked(vertexCount + prototype.Positions.Length);
             indexCount = checked(indexCount + prototype.Indices.Length);
             surfaces += prototype.SurfaceCount;
@@ -227,9 +232,14 @@ public sealed class WaWGraphicsWorld
         var sampler = _lightGrid is { } grid ? new WaWLightGridSampler(zone, grid) : default;
         int[] triangleLights = sampler.IsAvailable ? new int[indexCount / 3] : [];
         int vertexStart = 0, indexStart = 0;
-        foreach (var (prototype, transform) in instances)
+        var placements = new List<WaWPropPlacement>(instances.Count);
+        var missing = new List<WaWMissingTexture>();
+        foreach (var (prototype, transform, name) in instances)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            placements.Add(new(name, transform.Translation, indexStart / 3, prototype.Indices.Length / 3));
+            foreach (var entry in prototype.MissingTextures)
+                missing.Add(entry with { FirstTriangle = entry.FirstTriangle + indexStart / 3 });
             for (int i = 0; i < prototype.Positions.Length; i++)
                 positions[vertexStart + i] = Vector3.Transform(prototype.Positions[i], transform);
             for (int i = 0; i < prototype.Indices.Length; i++)
@@ -251,7 +261,9 @@ public sealed class WaWGraphicsWorld
         }
         return new WaWWorldMesh(positions, indices, coordinates, textures, surfaces, texturedSurfaces, instances.Count)
         {
-            BakedTriangleLighting = triangleLights
+            BakedTriangleLighting = triangleLights,
+            Placements = placements,
+            MissingTextures = missing
         };
     }
 
@@ -263,6 +275,7 @@ public sealed class WaWGraphicsWorld
         var indices = new List<int>();
         var coordinates = new List<Vector2>();
         var textures = new List<WaWModelImage?>();
+        var missing = new List<WaWMissingTexture>();
         int count = 0, texturedCount = 0;
         for (int i = lod.FirstSurface; i < lod.FirstSurface + lod.SurfaceCount; i++)
         {
@@ -273,11 +286,16 @@ public sealed class WaWGraphicsWorld
             positions.AddRange(vertices);
             foreach (ushort index in triangles)
                 indices.Add(start + index);
-            var texture = i < model.Materials.Count ? model.Materials[i].ColorImage : null;
-            if (texture?.FileOffset >= 0 && surface.TryReadTextureCoordinates(zone, out var uv))
+            var material = i < model.Materials.Count ? model.Materials[i] : default;
+            var texture = material.ColorImage;
+            string? reference = texture == null ? ColorReference(material) : null;
+            if ((texture?.FileOffset >= 0 || reference != null) && surface.TryReadTextureCoordinates(zone, out var uv))
             {
                 coordinates.AddRange(uv);
-                texturedCount++;
+                if (reference != null)
+                    missing.Add(new(reference, textures.Count, triangles.Length / 3));
+                else
+                    texturedCount++;
             }
             else
             {
@@ -287,7 +305,16 @@ public sealed class WaWGraphicsWorld
             textures.AddRange(Enumerable.Repeat(texture, triangles.Length / 3));
             count++;
         }
-        return new WaWWorldMesh(positions.ToArray(), indices.ToArray(), coordinates.ToArray(), textures.ToArray(), count, texturedCount);
+        return new WaWWorldMesh(positions.ToArray(), indices.ToArray(), coordinates.ToArray(), textures.ToArray(), count, texturedCount)
+        {
+            MissingTextures = missing
+        };
+    }
+
+    private static string? ColorReference(WaWModelMaterial material)
+    {
+        var name = material.Details?.Textures.Entries.FirstOrDefault(t => t.Semantic == 2).ImageName?.TrimStart(',');
+        return string.IsNullOrEmpty(name) ? null : name;
     }
 
     private HashSet<(uint VertexBase, uint LayerOffset)> ReadLayerGroups(ReadOnlySpan<byte> zone, Span<Vector2> coordinates,
@@ -345,8 +372,13 @@ public sealed class WaWGraphicsWorld
 public sealed record WaWWorldMesh(Vector3[] Positions, int[] Indices, Vector2[] Coordinates,
     WaWModelImage?[] Textures, int SurfaceCount, int TexturedSurfaceCount, int InstanceCount = 0)
 {
+    public IReadOnlyList<WaWPropPlacement> Placements { get; init; } = [];
+    public IReadOnlyList<WaWMissingTexture> MissingTextures { get; init; } = [];
     public Vector2[] LightmapCoordinates { get; init; } = [];
     public int[] LightmapIndices { get; init; } = [];
     /// <summary>Placed-model light-grid RGB in ARGB form. Zero indicates that a triangle has no sample.</summary>
     public int[] BakedTriangleLighting { get; init; } = [];
 }
+
+public readonly record struct WaWPropPlacement(string? Name, Vector3 Origin, int FirstTriangle, int TriangleCount);
+public readonly record struct WaWMissingTexture(string Name, int FirstTriangle, int TriangleCount);

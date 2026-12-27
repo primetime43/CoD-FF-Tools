@@ -279,6 +279,7 @@ public sealed class WaWModelTexture
     }
 
     public int Sample(Vector2 uv) => _mips[0].Sample(uv);
+    public int SampleClamped(Vector2 uv) => _mips[0].SampleClamped(uv);
 
     public Mip ForFootprint(Vector2 dx, Vector2 dy)
     {

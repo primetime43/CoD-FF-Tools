@@ -224,23 +224,7 @@ internal static class WaWGlbWriter
             document["images"] = images;
             document["textures"] = textures;
         }
-        byte[] json = JsonSerializer.SerializeToUtf8Bytes(document);
-        int jsonPadding = Padding(json.Length);
-        int binaryPadding = Padding(binary.Length);
-        using var glb = new BinaryWriter(destination, System.Text.Encoding.UTF8, leaveOpen: true);
-        glb.Write(0x46546C67u);
-        glb.Write(2u);
-        glb.Write(checked((uint)(28L + json.Length + jsonPadding + binary.Length + binaryPadding)));
-        glb.Write(json.Length + jsonPadding);
-        glb.Write(0x4E4F534Au);
-        glb.Write(json);
-        for (int i = 0; i < jsonPadding; i++)
-            glb.Write((byte)0x20);
-        glb.Write(checked((uint)(binary.Length + binaryPadding)));
-        glb.Write(0x004E4942u);
-        binary.WriteTo(destination);
-        for (int i = 0; i < binaryPadding; i++)
-            glb.Write((byte)0);
+        WriteContainer(destination, document, binary);
 
         void AddAnimation(Animation data)
         {
@@ -354,7 +338,28 @@ internal static class WaWGlbWriter
         }
     }
 
-    private static bool HasCutout(WaWModelTexture texture)
+    internal static void WriteContainer(Stream destination, Dictionary<string, object> document, MemoryStream binary)
+    {
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(document);
+        int jsonPadding = Padding(json.Length);
+        int binaryPadding = Padding(binary.Length);
+        using var glb = new BinaryWriter(destination, System.Text.Encoding.UTF8, leaveOpen: true);
+        glb.Write(0x46546C67u);
+        glb.Write(2u);
+        glb.Write(checked((uint)(28L + json.Length + jsonPadding + binary.Length + binaryPadding)));
+        glb.Write(json.Length + jsonPadding);
+        glb.Write(0x4E4F534Au);
+        glb.Write(json);
+        for (int i = 0; i < jsonPadding; i++)
+            glb.Write((byte)0x20);
+        glb.Write(checked((uint)(binary.Length + binaryPadding)));
+        glb.Write(0x004E4942u);
+        binary.WriteTo(destination);
+        for (int i = 0; i < binaryPadding; i++)
+            glb.Write((byte)0);
+    }
+
+    internal static bool HasCutout(WaWModelTexture texture)
     {
         foreach (int color in texture.Pixels.Span)
             if ((uint)color >> 24 < 128)
@@ -363,7 +368,7 @@ internal static class WaWGlbWriter
     }
 
     private static int Padding(long length) => (int)(-length & 3);
-    private static Vector3 ConvertPosition(Vector3 position) => new Vector3(position.X, position.Z, -position.Y) * MetersPerUnit;
+    internal static Vector3 ConvertPosition(Vector3 position) => new Vector3(position.X, position.Z, -position.Y) * MetersPerUnit;
     private static Quaternion ConvertRotation(Quaternion rotation) => Quaternion.Normalize(YUp * rotation * Quaternion.Conjugate(YUp));
     private static float[] Values(Vector3 value) => [value.X, value.Y, value.Z];
     private static float[] Values(Quaternion value) => [value.X, value.Y, value.Z, value.W];

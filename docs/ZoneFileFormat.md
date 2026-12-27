@@ -586,6 +586,14 @@ Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjus
 
 **Collision Map → Rendered Map** uses the matching `gfx_map` for terrain and buildings. Choose **Shaded** or **Wireframe** from the display dropdown. In **Shaded**, **Textures** shows material color maps and **Baked lighting** applies the zone's lightmaps and prop light grid. **Props** adds placed XModels at their lowest stored LOD. Draws without a usable baked sample use simple shading. **Fit** frames the dry collision bounds. The preview skips sky, dynamic water, and shadow-caster passes.
 
+**Load textures** appears when a color map has a named external image reference and usable UVs. Hover to see the names. Choose one or more WaW PS3 FastFiles or zones. The preview resolves the names against decoded image definitions in those files. Loaded textures apply to this preview and its exports. They leave the source zone unchanged.
+
+**Export → Full 3D map (.glb)** includes the entire decoded world and a separate node for each placed prop, even when props or textures are hidden. Coordinates use meters with Y up. Each prop has its own pivot at the stored origin, with its scale and rotation applied to its mesh. The export embeds the available color maps as PNGs and reports missing image names. It covers the same geometry passes and model detail level as the preview. Editor overlays, game scripts and runtime effects are excluded.
+
+Lit materials use `KHR_materials_unlit` and linear `COLOR_0` samples from the world lightmaps or prop light grid. Standard viewers interpolate the world lighting across each triangle, which can soften shadows. For per-pixel lighting, custom importers can multiply the linear base color by the embedded lightmap in place of the vertex multiplier. Material `extras.lightmapTexture` indexes the glTF textures array and `extras.lightmapTexCoord` selects `TEXCOORD_1`. The lightmap PNG channels represent linear values. Scene `extras.primaryLights` records the active primary light settings in original WaW coordinates. These records do not add a second set of lights on top of the baked lighting.
+
+**Export → Shaded view (.png)** draws the current camera at viewport resolution using the selected textures, lighting and props. It excludes editor markers and guides and always uses shaded surfaces.
+
 The shaded preview lowers its resolution during camera movement and redraws at full resolution when the camera stops.
 
 The `0x38`-byte draw surfaces use the layer byte offset at `+0x00`, position batch base at `+0x04`, first vertex and vertex count at `+0x08` and `+0x0C`, and triangle count and first index at `+0x0E` and `+0x10`. The 16-bit indices are relative to the position batch. The material pointer is at `+0x18`. The lightmap index byte is at `+0x1C`, with `0x1F` indicating no lightmap. Adjacent batches give the layer stride. Material UVs start at layer record `+0x04` and lightmap UVs at `+0x0C`. Both are big-endian float pairs.
