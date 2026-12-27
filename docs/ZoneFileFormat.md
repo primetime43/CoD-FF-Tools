@@ -588,7 +588,11 @@ Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjus
 
 **Props** adds placed XModels. The editor starts with the most detailed stored meshes and steps down one level across the scene until the expanded props fit within 300,000 triangles and 450,000 vertices, or all models reach their last available level. These limits are editor performance targets. Every valid placement is retained.
 
-Camera movement uses a reduced-resolution preview. Once the camera settles, the renderer samples a 3 × 3 grid per pixel in parallel strips. Bilinear filtering wraps tiled color maps and clamps lightmap edges. For `wc_l_sm_b0c0n0s0` and `w_l_sm_b0c0n0s0` with source-alpha blending, the preview multiplies texture alpha by the interpolated layer byte at vertex offset `+0x03` and draws these surfaces after opaque geometry.
+Shaded maps, collision geometry, XModels and XAnim meshes use Direct3D 11 when the Windows graphics driver supports feature level 11.0. The **Rendered Map** status bar shows **GPU · Direct3D 11** or **CPU · Software**. Hover over the software label for the reason. The editor automatically falls back to software on initialization or rendering errors. Wireframes and editor overlays still use WinForms drawing. XAnim bone transforms and skinning run on the CPU and update the GPU position buffer.
+
+The hardware path keeps geometry and decoded texture levels on the GPU. Camera movement and animation playback use viewport resolution. Settled frames use a 3 × 3 sampling grid, reduced to 2 × 2 or native resolution if the larger frame would exceed 20 million pixels or the Direct3D texture limit. Tiled color maps use anisotropic filtering. Lightmap edges are clamped. The software map fallback uses reduced resolution during movement and a 3 × 3 sampling grid with bilinear filtering in parallel strips when stationary.
+
+For `wc_l_sm_b0c0n0s0` and `w_l_sm_b0c0n0s0` with source-alpha blending, the preview multiplies texture alpha by the interpolated layer byte at vertex offset `+0x03` and draws these surfaces after opaque geometry.
 
 **Water** appears for supported water geometry with decoded material constants. With **Textures** enabled, the preview uses `waterColor` for `w_water` and `wc_water`. For `wc_water_dynamic` it uses the stored `waterSkyColo` RGB and `waterColor` opacity. Vertex alpha modulates the result. This static approximation omits waves, live reflections, sky and shadow-caster passes.
 
@@ -598,7 +602,7 @@ Camera movement uses a reduced-resolution preview. Once the camera settles, the 
 
 Lit materials use `KHR_materials_unlit` and linear `COLOR_0` samples from the world lightmaps or prop light grid. Standard viewers interpolate the world lighting across each triangle, which can soften shadows. For per-pixel lighting, custom importers can multiply the linear base color by the embedded lightmap in place of the vertex multiplier. Material `extras.lightmapTexture` indexes the glTF textures array and `extras.lightmapTexCoord` selects `TEXCOORD_1`. The lightmap PNG channels represent linear values. Scene `extras.primaryLights` records the active primary light settings in original WaW coordinates. These records do not add a second set of lights on top of the baked lighting.
 
-**Export → Shaded view (.png)** uses the settled view's nine samples per pixel at viewport resolution, including the selected textures, water, lighting and props. It excludes editor markers and guides and always uses shaded surfaces. The static water pass and terrain blending are preview and PNG effects. GLB retains the underlying terrain geometry and materials without those effects.
+**Export → Shaded view (.png)** uses the settled view's sampling quality at viewport resolution, including the selected textures, water, lighting and props. It excludes editor markers and guides and always uses shaded surfaces. The static water pass and terrain blending are preview and PNG effects. GLB retains the underlying terrain geometry and materials without those effects.
 
 The shaded preview lowers its resolution during camera movement and redraws at full resolution when the camera stops.
 

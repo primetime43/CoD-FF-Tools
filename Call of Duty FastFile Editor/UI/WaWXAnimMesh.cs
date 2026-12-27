@@ -13,6 +13,7 @@ internal sealed class WaWXAnimMesh : IDisposable
     private readonly int[] indices;
     private readonly ModelTextureMapping? textures;
     private readonly CollisionSurfaceRenderer renderer;
+    private readonly GpuPreviewRenderer gpu = new();
     public int SurfaceCount { get; }
     public int TotalSurfaces { get; }
     public int TriangleCount => indices.Length / 3;
@@ -129,10 +130,22 @@ internal sealed class WaWXAnimMesh : IDisposable
 
     public void Draw(Graphics graphics, Size size, Vector2 center, float scale, bool interactive)
     {
+        var camera = new PreviewCamera(size, center, new Vector2(size.Width, size.Height) / 2,
+            scale, Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, interactive);
+        var mesh = new PreviewMesh(projected, indices, [], textures, null, null);
+        if (gpu.Render(mesh, camera, animated: true) is { } image)
+        {
+            graphics.DrawImageUnscaled(image, Point.Empty);
+            return;
+        }
         renderer.InvalidateProjection();
         renderer.Draw(graphics, projected, indices, [], size, new Vector2(center.X, center.Y),
             new Vector2(size.Width, size.Height) / 2, scale, textures, null, null, interactive);
     }
 
-    public void Dispose() => renderer.Dispose();
+    public void Dispose()
+    {
+        gpu.Dispose();
+        renderer.Dispose();
+    }
 }

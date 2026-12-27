@@ -190,7 +190,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private int[] _triangleColors = [];
         private readonly (Vector3 Minimum, Vector3 Maximum)[] _brushes;
         private readonly CollisionSurfaceRenderer _surface;
-        private readonly System.Windows.Forms.Timer? _cameraSettleTimer;
+        private readonly GpuPreviewRenderer _gpu = new();
+        private string? _backend;
+        public event Action<string>? RendererChanged;
+        public string? RendererFailure => _gpu.Failure;
+        private readonly System.Windows.Forms.Timer _cameraSettleTimer = new() { Interval = 120 };
+        private readonly bool _asyncSoftware;
         private CollisionSurfaceRenderer? _interactiveSurface;
         private readonly Vector3[] _projected;
         private readonly (Vector2 Minimum, Vector2 Maximum)[] _projectedBrushes;
@@ -242,15 +247,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _surface = new CollisionSurfaceRenderer(vertices.Length, highQuality: interactiveRendering);
             _projected = new Vector3[vertices.Length];
             _projectedBrushes = new (Vector2, Vector2)[brushes.Length];
-            if (interactiveRendering)
+            _asyncSoftware = interactiveRendering;
+            _cameraSettleTimer.Tick += (_, _) =>
             {
-                _cameraSettleTimer = new System.Windows.Forms.Timer { Interval = 120 };
-                _cameraSettleTimer.Tick += (_, _) =>
-                {
-                    _cameraSettleTimer.Stop();
-                    Invalidate();
-                };
-            }
+                _cameraSettleTimer.Stop();
+                Invalidate();
+            };
             DoubleBuffered = true;
             ResizeRedraw = true;
             TabStop = true;
@@ -472,11 +474,26 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private float ViewScale => Math.Min(Math.Max(1, Width - 32) / _extent.X,
             Math.Max(1, Height - 32) / _extent.Y) * _zoom;
 
-        private bool UseInteractiveResolution => _cameraSettleTimer != null && (_cameraDragging || _cameraSettleTimer.Enabled);
+        private bool UseInteractiveResolution => _cameraDragging || _cameraSettleTimer.Enabled;
 
-        // Capture mutable camera state on the UI thread. The worker owns its renderer and bitmap.
+        private Bitmap? RenderGpu(int[] colors, bool moving)
+        {
+            var camera = new PreviewCamera(ClientSize, _center, new Vector2(Width, Height) / 2 + _pan,
+                ViewScale, _right, _down, _depth, moving);
+            return _gpu.Render(new PreviewMesh(_vertices, _indices, colors, _textures, _lightmaps, _modelLighting), camera);
+        }
+
+        // Keep Direct3D on the control thread. Only pass a private copy to the PNG encoder.
         public Action<Stream> CaptureShadedView()
         {
+            if (RenderGpu([], false) is { } rendered)
+            {
+                var copy = (Bitmap)rendered.Clone();
+                return stream =>
+                {
+                    using (copy) copy.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                };
+            }
             UpdateProjectedGeometry();
             var vertices = (Vector3[])_projected.Clone();
             var indices = _indices;
@@ -512,20 +529,33 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
             Vector2 origin = new Vector2(Width, Height) / 2 + _pan;
             float scale = ViewScale;
-            UpdateProjectedGeometry();
             bool interactive = UseInteractiveResolution;
+            if (_showBrushes || _surfaceMode == SurfaceMode.Wireframe) UpdateProjectedGeometry();
             Vector2 Screen(Vector2 point) => (point - _center) * scale + origin;
             bool Visible(Vector2 min, Vector2 max) => max.X >= 0 && min.X <= Width && max.Y >= 0 && min.Y <= Height;
 
             if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
             {
                 int[] colors = _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [];
-                if (interactive || !_surface.Draw(e.Graphics, _projected, _indices, colors, ClientSize, _center,
-                    origin, scale, _textures, _lightmaps, _modelLighting, false, _cameraSettleTimer != null ? Invalidate : null))
+                var rendered = RenderGpu(colors, interactive);
+                string backend = rendered != null ? "GPU · Direct3D 11" : "CPU · Software";
+                if (_backend != backend)
                 {
-                    _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length);
-                    _interactiveSurface.Draw(e.Graphics, _projected, _indices, colors, ClientSize, _center,
-                        origin, scale, _textures, _lightmaps, _modelLighting, true);
+                    _backend = backend;
+                    RendererChanged?.Invoke(backend);
+                }
+                if (rendered != null)
+                    e.Graphics.DrawImageUnscaled(rendered, Point.Empty);
+                else
+                {
+                    UpdateProjectedGeometry();
+                    if ((_asyncSoftware && interactive) || !_surface.Draw(e.Graphics, _projected, _indices, colors,
+                        ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, false, _asyncSoftware ? Invalidate : null))
+                    {
+                        _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length);
+                        _interactiveSurface.Draw(e.Graphics, _projected, _indices, colors, ClientSize, _center,
+                            origin, scale, _textures, _lightmaps, _modelLighting, true);
+                    }
                 }
             }
             else if (_surfaceMode == SurfaceMode.Wireframe)
@@ -929,17 +959,18 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         private void DeferFullResolution()
         {
-            _cameraSettleTimer?.Stop();
-            _cameraSettleTimer?.Start();
+            _cameraSettleTimer.Stop();
+            _cameraSettleTimer.Start();
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                _gpu.Dispose();
                 _surface.Dispose();
                 _interactiveSurface?.Dispose();
-                _cameraSettleTimer?.Dispose();
+                _cameraSettleTimer.Dispose();
             }
             base.Dispose(disposing);
         }

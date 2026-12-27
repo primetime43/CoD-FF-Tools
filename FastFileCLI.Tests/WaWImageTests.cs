@@ -80,6 +80,11 @@ public class WaWImageTests
         Assert.Equal(0xFF7F7F7Fu, (uint)mip.Pixels.Span[2]);
         Assert.Equal(0xFFFFFFFFu, (uint)mip.Pixels.Span[4]);
         var texture = Assert.IsType<WaWModelTexture>(image.DecodeBaseMip(zone));
+        // The GPU uploads the same decoded levels, including the original non-square chain.
+        Assert.Equal(4, texture.MipLevels.Length);
+        Assert.Equal((4, 2), (texture.MipLevels[1].Width, texture.MipLevels[1].Height));
+        Assert.Equal(mip.Pixels.ToArray(), texture.MipLevels[1].Pixels.ToArray());
+        Assert.Equal(0xFF404040u, (uint)texture.MipLevels[3].Pixels.Span[0]);
         Assert.Equal(0xFF404040u, (uint)texture.ForFootprint(Vector2.UnitX, Vector2.Zero).Sample(Vector2.Zero));
         Assert.Null(image.DecodeMip(zone, 1, 1));
     }

@@ -1,0 +1,222 @@
+using System.Drawing.Imaging;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Vortice.D3DCompiler;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+using Size = System.Drawing.Size;
+using MapFlags = Vortice.Direct3D11.MapFlags;
+
+namespace Call_of_Duty_FastFile_Editor.UI;
+
+internal readonly record struct PreviewCamera(Size Size, Vector2 Center, Vector2 Origin, float Scale,
+    Vector3 Right, Vector3 Down, Vector3 Depth, bool Moving);
+
+/// <summary>Offscreen Direct3D rendering. WinForms draws the editor overlays on the cached result.</summary>
+internal sealed class GpuPreviewRenderer : IDisposable
+{
+    private sealed record Shaders(ReadOnlyMemory<byte> Vertex, ReadOnlyMemory<byte> Shade,
+        ReadOnlyMemory<byte> FullScreen, ReadOnlyMemory<byte> Resolve);
+
+    private static readonly Lazy<Shaders> Programs = new(() =>
+    {
+        using var stream = typeof(GpuPreviewRenderer).Assembly.GetManifestResourceStream("Preview.hlsl")!;
+        using var reader = new StreamReader(stream);
+        string code = reader.ReadToEnd();
+        ReadOnlyMemory<byte> Compile(string entry, string profile) => Compiler.Compile(code, entry, "Preview.hlsl", profile);
+        return new(Compile("Vertex", "vs_5_0"), Compile("Shade", "ps_5_0"),
+            Compile("FullScreen", "vs_5_0"), Compile("Resolve", "ps_5_0"));
+    });
+
+    private readonly Stack<IDisposable> _resources = new();
+    private readonly Stack<IDisposable> _targets = new();
+    private ID3D11Device _device = null!;
+    private ID3D11DeviceContext _context = null!;
+    private ID3D11VertexShader _vertex = null!, _fullScreen = null!;
+    private ID3D11PixelShader _shade = null!, _resolve = null!;
+    private ID3D11Buffer _camera = null!;
+    private ID3D11BlendState _blend = null!;
+    private ID3D11DepthStencilState _readOnlyDepth = null!;
+    private ID3D11RenderTargetView _output = null!, _large = null!;
+    private ID3D11ShaderResourceView _samples = null!;
+    private ID3D11DepthStencilView _depth = null!, _largeDepth = null!;
+    private ID3D11Texture2D _color = null!, _staging = null!;
+    private int _factor;
+    private Bitmap? _image;
+    private PreviewCamera? _lastCamera;
+    private GpuPreviewScene? _scene;
+    private bool _disabled;
+
+    public string? Failure { get; private set; }
+
+    public Bitmap? Render(PreviewMesh mesh, PreviewCamera camera, bool animated = false)
+    {
+        if (_disabled || camera.Size.Width <= 0 || camera.Size.Height <= 0 || mesh.Indices.Length == 0)
+            return null;
+        try
+        {
+            if (_resources.Count == 0) Initialize();
+            if (_scene?.Mesh != mesh)
+            {
+                _scene?.Dispose();
+                _scene = new GpuPreviewScene(mesh);
+                _scene.Upload(_device, _context);
+            }
+            else if (animated)
+                _scene.UpdatePose(_context);
+            else if (camera == _lastCamera)
+                return _image;
+
+            if (_image?.Size != camera.Size) Resize(camera.Size);
+            Draw(camera, _scene);
+            ReadBack(_image!);
+            _lastCamera = camera;
+            return _image;
+        }
+        catch (Exception ex)
+        {
+            Failure = ex.Message;
+            System.Diagnostics.Trace.TraceWarning($"Direct3D preview unavailable. Using software rendering. {ex}");
+            Dispose();
+            return null;
+        }
+    }
+
+    private void Initialize()
+    {
+        var shaders = Programs.Value;
+        _device = Own(D3D11.D3D11CreateDevice(DriverType.Hardware, DeviceCreationFlags.BgraSupport, FeatureLevel.Level_11_0));
+        _context = Own(_device.ImmediateContext);
+        _vertex = Own(_device.CreateVertexShader(shaders.Vertex.Span));
+        _shade = Own(_device.CreatePixelShader(shaders.Shade.Span));
+        _fullScreen = Own(_device.CreateVertexShader(shaders.FullScreen.Span));
+        _resolve = Own(_device.CreatePixelShader(shaders.Resolve.Span));
+        _camera = Own(_device.CreateBuffer(64, BindFlags.ConstantBuffer));
+        _blend = Own(_device.CreateBlendState(BlendDescription.AlphaBlend));
+        _readOnlyDepth = Own(_device.CreateDepthStencilState(DepthStencilDescription.DepthRead));
+        _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        _context.RSSetState(Own(_device.CreateRasterizerState(RasterizerDescription.CullNone)));
+        _context.PSSetSampler(0, Own(_device.CreateSamplerState(SamplerDescription.AnisotropicWrap)));
+        _context.PSSetSampler(1, Own(_device.CreateSamplerState(SamplerDescription.LinearClamp)));
+        _context.VSSetConstantBuffer(0, _camera);
+        _context.PSSetConstantBuffer(0, _camera);
+
+        T Own<T>(T resource) where T : IDisposable
+        {
+            _resources.Push(resource);
+            return resource;
+        }
+    }
+
+    private void Resize(Size size)
+    {
+        while (_targets.TryPop(out var target)) target.Dispose();
+        uint width = (uint)size.Width, height = (uint)size.Height;
+        // Keep the extra color and depth surfaces below 160 MiB on large monitors.
+        _factor = 3;
+        while (_factor > 1 && ((long)width * height * _factor * _factor > 20_000_000 ||
+            Math.Max(width, height) * _factor > 16384)) _factor--;
+        const Format format = Format.B8G8R8A8_UNorm;
+        _color = Own(_device.CreateTexture2D(new Texture2DDescription(format, width, height,
+            mipLevels: 1, bindFlags: BindFlags.RenderTarget)));
+        _output = Own(_device.CreateRenderTargetView(_color));
+        _depth = MakeDepth(width, height);
+        _staging = Own(_device.CreateTexture2D(new Texture2DDescription(format, width, height,
+            mipLevels: 1, bindFlags: BindFlags.None, usage: ResourceUsage.Staging, cpuAccessFlags: CpuAccessFlags.Read)));
+        _image = Own(new Bitmap(size.Width, size.Height, PixelFormat.Format32bppRgb));
+        if (_factor > 1)
+        {
+            uint w = width * (uint)_factor, h = height * (uint)_factor;
+            using var surface = _device.CreateTexture2D(new Texture2DDescription(format, w, h,
+                mipLevels: 1, bindFlags: BindFlags.RenderTarget | BindFlags.ShaderResource));
+            _large = Own(_device.CreateRenderTargetView(surface));
+            _samples = Own(_device.CreateShaderResourceView(surface));
+            _largeDepth = MakeDepth(w, h);
+        }
+
+        ID3D11DepthStencilView MakeDepth(uint w, uint h)
+        {
+            using var surface = _device.CreateTexture2D(new Texture2DDescription(Format.D32_Float, w, h,
+                mipLevels: 1, bindFlags: BindFlags.DepthStencil));
+            return Own(_device.CreateDepthStencilView(surface));
+        }
+
+        T Own<T>(T resource) where T : IDisposable
+        {
+            _targets.Push(resource);
+            return resource;
+        }
+    }
+
+    private void Draw(PreviewCamera camera, GpuPreviewScene scene)
+    {
+        var (size, center, origin, scale, right, down, depth, moving) = camera;
+        int factor = moving ? 1 : _factor;
+        var target = factor > 1 ? _large : _output;
+        var z = factor > 1 ? _largeDepth : _depth;
+        var clip = new Vector2(2f / size.Width, -2f / size.Height);
+        var shift = origin * clip + new Vector2(-1, 1);
+        var basis = new Matrix4x4(right.X, right.Y, right.Z, center.X, down.X, down.Y, down.Z, center.Y,
+            depth.X, depth.Y, depth.Z, scene.DepthScale, clip.X * scale, clip.Y * scale, shift.X, shift.Y);
+        _context.UpdateSubresource(in basis, _camera);
+        _context.OMSetRenderTargets(target, z);
+        _context.OMSetDepthStencilState(null);
+        _context.OMSetBlendState(null);
+        _context.RSSetViewport(0, 0, size.Width * factor, size.Height * factor);
+        var bg = CollisionSurfaceRenderer.Background;
+        _context.ClearRenderTargetView(target, new Color4(bg.R / 255f, bg.G / 255f, bg.B / 255f, 1));
+        _context.ClearDepthStencilView(z, DepthStencilClearFlags.Depth, 1, 0);
+        _context.VSSetShader(_vertex);
+        _context.PSSetShader(_shade);
+        scene.Draw(_context, _blend, _readOnlyDepth);
+        if (factor > 1)
+        {
+            basis.M11 = factor;
+            _context.UpdateSubresource(in basis, _camera);
+            _context.OMSetRenderTargets(_output, null);
+            _context.OMSetBlendState(null);
+            _context.RSSetViewport(0, 0, size.Width, size.Height);
+            _context.VSSetShader(_fullScreen);
+            _context.PSSetShader(_resolve);
+            _context.PSSetShaderResource(3, _samples);
+            _context.Draw(3, 0);
+        }
+        _context.PSUnsetShaderResource(3);
+        _context.PSUnsetShaderResource(4);
+        _context.UnsetRenderTargets();
+    }
+
+    private void ReadBack(Bitmap image)
+    {
+        _context.CopyResource(_staging, _color);
+        var mapped = _context.Map(_staging, 0, MapMode.Read, MapFlags.None);
+        try
+        {
+            if (mapped.DataPointer == IntPtr.Zero || mapped.RowPitch < image.Width * 4)
+                throw new InvalidOperationException("The GPU returned an incomplete preview frame.");
+            var bits = image.LockBits(new System.Drawing.Rectangle(0, 0, image.Width, image.Height),
+                ImageLockMode.WriteOnly, image.PixelFormat);
+            try
+            {
+                for (int y = 0; y < image.Height; y++)
+                    CopyMemory(bits.Scan0 + y * bits.Stride, mapped.DataPointer + y * (int)mapped.RowPitch, (nuint)image.Width * 4);
+            }
+            finally { image.UnlockBits(bits); }
+        }
+        finally { _context.Unmap(_staging, 0); }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")]
+    private static extern void CopyMemory(IntPtr destination, IntPtr source, nuint bytes);
+
+    public void Dispose()
+    {
+        _disabled = true;
+        _scene?.Dispose();
+        _scene = null;
+        while (_targets.TryPop(out var target)) target.Dispose();
+        while (_resources.TryPop(out var resource)) resource.Dispose();
+    }
+}

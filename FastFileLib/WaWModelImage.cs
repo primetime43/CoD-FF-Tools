@@ -241,6 +241,7 @@ public sealed class WaWModelTexture
     public int Width => _mips[0].Width;
     public int Height => _mips[0].Height;
     public ReadOnlyMemory<int> Pixels => _mips[0].Pixels;
+    public ReadOnlySpan<Mip> MipLevels => _mips;
 
     internal WaWModelTexture(Mip[] mips)
     {
@@ -291,9 +292,9 @@ public sealed class WaWModelTexture
 
     public readonly struct Mip(int width, int height, int[] pixels)
     {
-        internal int Width => width;
-        internal int Height => height;
-        internal ReadOnlyMemory<int> Pixels => pixels;
+        public int Width => width;
+        public int Height => height;
+        public ReadOnlyMemory<int> Pixels => pixels;
 
         public int Sample(Vector2 uv)
         {

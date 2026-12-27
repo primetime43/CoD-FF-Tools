@@ -103,7 +103,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             new ToolStripSeparator(), showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
             _clearMarker, showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
-        var status = new StatusStrip { SizingGrip = false };
+        var status = new StatusStrip { SizingGrip = false, ShowItemToolTips = true };
+        var backend = new ToolStripStatusLabel { BorderSides = ToolStripStatusLabelBorderSides.Right };
+        status.Items.Add(backend);
         var counts = new ToolStripStatusLabel();
         status.Items.Add(counts);
         var controls = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleRight };
@@ -254,6 +256,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         void ApplyDisplayMode()
         {
             bool shaded = display.Mode == SurfaceMode.Shaded;
+            backend.Visible = shaded;
             textures.Enabled = shaded && mapping != null;
             ApplyTextures();
             bakedLighting.Enabled = shaded && (lightmapMapping != null || modelLighting != null);
@@ -305,6 +308,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             views.SelectedIndex = view;
             _preview = new CollisionPreview(data.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
+            _preview.RendererChanged += name =>
+            {
+                backend.Text = name;
+                backend.ToolTipText = _preview.RendererFailure ?? "Hardware acceleration is active for shaded surfaces.";
+            };
             ApplyDisplayMode();
             ApplyLighting();
             _preview.SetView(view);
