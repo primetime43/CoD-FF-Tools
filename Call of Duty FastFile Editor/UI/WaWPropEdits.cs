@@ -4,7 +4,7 @@ using FastFileLib;
 namespace Call_of_Duty_FastFile_Editor.UI;
 
 /// <summary>Map-local preview state. The source scene remains available for export and exact resets.</summary>
-internal sealed class WaWPropEdits(Vector3[] source, Dictionary<int, WaWPropPose> changes)
+internal sealed class WaWPropEdits(Vector3[] source, Dictionary<int, WaWPropPose> changes, HashSet<int> removed)
 {
     private Vector3[]? _preview;
     private int _index;
@@ -27,14 +27,23 @@ internal sealed class WaWPropEdits(Vector3[] source, Dictionary<int, WaWPropPose
 
     public void Restore(WaWMapScene scene, WaWGraphicsWorld world, byte[] zone)
     {
-        if (changes.Count == 0) return;
+        if (changes.Count == 0 && removed.Count == 0) return;
         foreach (var prop in scene.Props)
         {
-            if (!changes.TryGetValue(prop.ModelIndex, out var pose)) continue;
+            if (!removed.Contains(prop.ModelIndex) && !changes.ContainsKey(prop.ModelIndex)) continue;
             Select(prop, VertexRange(scene, prop), world, zone);
-            if (Current.HasValue) Preview(pose);
+            if (removed.Contains(prop.ModelIndex)) Hide();
+            else if (Current is { } pose) Preview(pose);
         }
         Current = null;
+    }
+
+    // Degenerate triangles cannot render or be picked. Keep the source and any
+    // pending pose intact so restoring before Save recreates the previous view.
+    public void Hide()
+    {
+        _preview ??= (Vector3[])source.Clone();
+        _preview.AsSpan(_range.Start.._range.End).Fill(Original.Position);
     }
 
     // Each instance owns contiguous vertices. This survives GPU material batching and LOD changes.

@@ -192,12 +192,14 @@ public partial class MainWindowForm
             Dictionary<int, WaWPropPose>? placements = null;
             if (IsWaWPs3Open && !_pendingPlacements.TryGetValue(pair.World.PoolOffset, out placements))
                 _pendingPlacements[pair.World.PoolOffset] = placements = [];
+            if (!_removedPlacements.TryGetValue(pair.World.PoolOffset, out var removedProps))
+                _removedPlacements[pair.World.PoolOffset] = removedProps = [];
             var next = new WaWGraphicsWorldPreview(WorldName(pair.World), pair.World.GraphicsWorld!, pair.Collision,
                 zone.Data, ranges, source?.Entities ?? [], navigation, lights, lightDefinitions, source != null
                     ? (entity, position) => StageCollisionEntityMove(source, entity, position)
                     : null, StagePrimaryLight, pair.Game.Navigation is { CanEditLinks: true } graph
                     ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null,
-                placements, UpdateWaWSaveState) { Dock = DockStyle.Fill };
+                placements, removedProps, UpdateWaWSaveState) { Dock = DockStyle.Fill };
             if (showEntities && source != null)
                 next.EntityActivated += entity => SelectMapEntity(sourceIndex, entity);
             selected = index;

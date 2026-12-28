@@ -50,7 +50,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity,
         Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
         Func<int, int, bool, WaWNavigationGraph>? editLink,
-        Dictionary<int, WaWPropPose>? placements, Action updateSaveState)
+        Dictionary<int, WaWPropPose>? placements, HashSet<int> removedProps, Action updateSaveState)
     {
         _entities = entities;
         _moveEntity = moveEntity;
@@ -444,8 +444,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
             int view = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             views.SelectedIndex = view;
-            var edits = new WaWPropEdits(data.Positions, placements ?? []);
+            var edits = new WaWPropEdits(data.Positions, placements ?? [], removedProps);
             edits.Restore(data, world, zone);
+            inspector.ShowRemoved(removedProps, world);
             _preview = new CollisionPreview(edits.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
             _editMode.Available = data.Props.Count > 0;
@@ -492,13 +493,39 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 _preview.ClearProp();
                 _preview.Focus();
             };
+            int? selectedProp = null;
             _preview.PropSelected += selection =>
             {
+                selectedProp = selection?.ModelIndex;
                 edits.Select(selection, _preview.SelectedRange, world, zone);
                 gizmo.Pose = edits.Current;
                 inspector.Inspect(selection, world, edits.Current);
+                if (placements != null && selectedProp is int index)
+                    inspector.SetRemovalReason(WaWPropRemoval.BlockReason(zone, ranges, world, index, removedProps));
                 UpdateControls();
             };
+            inspector.RemoveRequested += () =>
+            {
+                if (selectedProp is not int index || !removedProps.Add(index)) return;
+                edits.Hide();
+                RefreshRemovals();
+            };
+            inspector.RestoreRequested += index =>
+            {
+                if (!removedProps.Remove(index)) return;
+                var prop = data.Props.First(p => p.ModelIndex == index);
+                edits.Select(prop, WaWPropEdits.VertexRange(data, prop), world, zone);
+                if (edits.Current is { } pose) edits.Preview(pose);
+                RefreshRemovals();
+            };
+            void RefreshRemovals()
+            {
+                _preview.ClearProp();
+                _preview.SetPositions(edits.Positions);
+                inspector.ShowRemoved(removedProps, world);
+                UpdateCounts();
+                updateSaveState();
+            }
             _refreshBrushes = () =>
             {
                 var current = ReadBrushTransforms();
@@ -635,8 +662,10 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
             void UpdateCounts()
             {
-                int propCount = props.Checked ? data.Props.Count : 0;
+                int propCount = props.Checked ? data.Props.Count - removedProps.Count : 0;
                 int triangles = (props.Checked ? data.AllIndices : data.WorldIndices).Length / 3;
+                if (props.Checked && removedProps.Count > 0)
+                    triangles -= data.Props.Where(p => removedProps.Contains(p.ModelIndex)).Sum(p => p.TriangleCount);
                 geometryCounts = $"{data.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {triangles:N0} triangles";
                 UpdateControls();
             }

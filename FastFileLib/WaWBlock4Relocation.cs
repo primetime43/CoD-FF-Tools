@@ -16,6 +16,16 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
     private int _index;
     private int _delta;
     public int RequiredSize { get; private set; }
+    internal WaWPropRemoval? Removal { get; init; }
+
+    // Called in allocation order, before the reader aligns the next array.
+    internal void Delete(int block, int length)
+    {
+        _payloads.Add((block, block + length));
+        Shift(block + length, checked(_delta - length));
+    }
+
+    internal void ForgetReference(int field) => _fields.Remove(field);
 
     // Pool changes are planned after reading all the records. Keep the allocation
     // boundaries in load order so alignment can be recalculated at the new address.
@@ -144,7 +154,7 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
         }
     }
 
-    private byte[] Apply(byte[] zone, WaWStringReferences ranges)
+    internal byte[] Apply(byte[] zone, WaWStringReferences ranges)
     {
         RequiredSize = checked(ranges.VerifiedEndBlockOffset + _delta);
         if (RequiredSize is < 0 or > 0x20000000)

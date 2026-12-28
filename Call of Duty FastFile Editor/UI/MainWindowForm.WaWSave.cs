@@ -235,12 +235,17 @@ public partial class MainWindowForm
         }
         foreach (var (offset, patch) in _pendingLightEdits)
             ApplyPatch(offset, patch);
+        int moved = 0;
         foreach (var (pool, placements) in _pendingPlacements)
         {
             if (placements.Count == 0) continue;
             var world = _processResult.WaWAssetRanges.FirstOrDefault(asset => asset.PoolOffset == pool);
             foreach (var (index, pose) in placements)
+            {
+                if (_removedPlacements.GetValueOrDefault(pool)?.Contains(index) == true) continue;
                 plan.ApplyPlacement(data, world, index, pose);
+                moved++;
+            }
         }
         foreach (var (offset, pending) in _pendingNavigationEdits)
             ApplyPatch(offset, WaWNavigationLinkEditor.CreatePatch(data, pending.Graph, pending.Links));
@@ -253,6 +258,9 @@ public partial class MainWindowForm
             data = WaWPs3RawFileEditor.Replace(data, rawFiles);
         else if (repairBlock4)
             plan.RepairWholeZoneBlock4(data);
+        foreach (var (pool, indices) in _removedPlacements)
+            if (indices.Count != 0)
+                data = plan.RemovePlacements(data, pool, indices);
 
         var verifiedEdits = new List<string>();
         if (repairBlock4)
@@ -261,7 +269,8 @@ public partial class MainWindowForm
         Add(_pendingWaWLocalize.Count, "localized strings");
         Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");
         Add(_pendingLightEdits.Count, "lights");
-        Add(_pendingPlacements.Values.Sum(edits => edits.Count), "XModel placements");
+        Add(moved, "XModel placements");
+        Add(_removedPlacements.Values.Sum(indices => indices.Count), "removed XModels with static collision");
         Add(_pendingNavigationEdits.Values.Sum(edit => edit.Links.Count), "navigation links");
         Add(menus + _pendingWaWValues.Count, "asset value edits");
 

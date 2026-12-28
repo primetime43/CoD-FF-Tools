@@ -14,10 +14,21 @@ internal sealed class WaWPropInspector : Panel
     private readonly Label _error = new() { AutoSize = true, Visible = false };
     private readonly Button _apply = new() { Text = "Apply", Dock = DockStyle.Top, AutoSize = true };
     private readonly Button _reset = new() { Text = "Reset prop", Dock = DockStyle.Top, AutoSize = true };
+    private readonly Button _remove = new() { Text = "Remove placement and collision", Dock = DockStyle.Top, AutoSize = true };
+    private readonly Label _reason = new() { AutoSize = true };
+    private readonly ComboBox _removed = new() { AccessibleName = "Pending removals", Dock = DockStyle.Top,
+        DropDownStyle = ComboBoxStyle.DropDownList, DropDownWidth = 380 };
+    private readonly GroupBox _pending = new() { Text = "Pending removals", Dock = DockStyle.Top, AutoSize = true, Visible = false };
+    private sealed record RemovedProp(int Index, string? Name)
+    {
+        public override string ToString() => $"#{Index}  {Name}";
+    }
     private readonly ComboBox _tool, _axes, _snap;
     private readonly TextBox[] _numbers;
     public event Action<WaWPropPose>? Edited;
     public event Action? ResetRequested;
+    public event Action? RemoveRequested;
+    public event Action<int>? RestoreRequested;
     public event Action? SettingsChanged;
     public bool Rotate => _tool.SelectedIndex == 1;
     public bool Local => _axes.SelectedIndex == 1;
@@ -37,6 +48,7 @@ internal sealed class WaWPropInspector : Panel
         _fields = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Visible = false };
         _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LogicalToDeviceUnits(92)));
         _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        Controls.Add(_pending);
         Controls.Add(_fields);
         Controls.Add(_hint);
         Controls.Add(title);
@@ -94,11 +106,44 @@ internal sealed class WaWPropInspector : Panel
         _fields.Controls.Add(_apply, 1, _fields.RowCount - 1);
         _apply.Click += (_, _) => ApplyFields();
         _reset.Click += (_, _) => ResetRequested?.Invoke();
+        if (canSave)
+        {
+            _fields.Controls.Add(_remove, 0, _fields.RowCount++);
+            _fields.SetColumnSpan(_remove, 2);
+            _reason.MaximumSize = new Size(Width - Padding.Horizontal - 10, 0);
+            _fields.Controls.Add(_reason, 0, _fields.RowCount++);
+            _fields.SetColumnSpan(_reason, 2);
+            _remove.Click += (_, _) => RemoveRequested?.Invoke();
+            var restore = new Button { Text = "Restore placement and collision", Dock = DockStyle.Top, AutoSize = true };
+            restore.Click += (_, _) =>
+            {
+                if (_removed.SelectedItem is RemovedProp prop) RestoreRequested?.Invoke(prop.Index);
+            };
+            _pending.Controls.Add(restore);
+            _pending.Controls.Add(_removed);
+        }
         var note = new Label { AutoSize = true, MaximumSize = new Size(Width - Padding.Horizontal - 10, 0),
-            Text = canSave ? "File → Save or Save As writes visual placements only. Collision stays in its original location. Save before exporting."
+            Text = canSave ? "Moving a prop leaves collision in place. Removal includes its static collider. Save before exporting."
                 : "Preview edits are excluded from saves and exports." };
         _fields.Controls.Add(note, 0, _fields.RowCount++);
         _fields.SetColumnSpan(note, 2);
+    }
+
+    public void SetRemovalReason(string? reason)
+    {
+        _remove.Enabled = reason == null;
+        _reason.Text = reason;
+        _reason.Visible = reason != null;
+    }
+
+    public void ShowRemoved(HashSet<int> indices, WaWGraphicsWorld world)
+    {
+        _removed.Items.Clear();
+        foreach (int index in indices)
+            _removed.Items.Add(new RemovedProp(index, world.Models[index].Model?.AssetName));
+        _removed.SelectedIndex = indices.Count - 1;
+        _pending.Text = $"Pending removals ({indices.Count})";
+        _pending.Visible = indices.Count != 0;
     }
 
     private ComboBox Choice(string label, params object[] options)

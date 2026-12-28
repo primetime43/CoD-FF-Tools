@@ -1,0 +1,141 @@
+using FastFileLib;
+using FastFileLib.GameDefinitions;
+using Xunit;
+using static System.Buffers.Binary.BinaryPrimitives;
+
+namespace FastFileCLI.Tests;
+
+public class WaWPropRemovalTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RemovesOnlySelectedPairsAndRemapsSharedTreeAndShadowIndices(bool multiple)
+    {
+        using var dir = new TempDir();
+        var zone = Map();
+        var snapshot = zone.ToArray();
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        Assert.Empty(check.Issues);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var result = plan.RemovePlacements(zone, world.PoolOffset, multiple ? [2, 1] : [1]);
+        Assert.Equal(snapshot, zone);
+        string path = Path.Combine(dir.Path, "saved.zone");
+        string ff = Path.Combine(dir.Path, "saved.ff");
+        Assert.Equal(3, WaWPs3VerifiedSave.Save(result, path, ff, plan));
+        var saved = File.ReadAllBytes(path);
+        WaWPs3Validator.VerifyStructure(saved, out var after);
+        var map = after!.AssetRanges.Single(r => r.GraphicsWorld != null).GraphicsWorld!;
+        var collision = after.AssetRanges.Single(r => r.CollisionMap.HasValue).CollisionMap!.Value.StaticModels;
+        float[] expected = multiple ? [1] : [1, 3];
+        Assert.Equal(expected, map.Models.Select(m => ReadSingleBigEndian(saved.AsSpan(m.InstanceOffset + 4))));
+        Assert.Equal(expected.Reverse(), collision.Select(c => c.Origin.X));
+        var trees = Assert.Single(map.Data!.Cells).Trees;
+        Assert.Equal(expected.Length, trees.Read(saved, 0).ModelCount);
+        var slice = trees.Read(saved, 1);
+        Assert.Equal(expected.Length - 1, slice.ModelCount);
+        // One earlier collider disappeared and the compacted slice starts at the second ushort.
+        Assert.Equal(multiple ? 0u : ListAddress - 80 + 2, slice.ModelIndices);
+        var shadows = Assert.Single(map.Data.Shadows).Models;
+        Assert.Equal(expected.Length, shadows.Count);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.Equal(i, ReadUInt16BigEndian(saved.AsSpan(trees.Offset + 80 + i * 2)));
+            Assert.Equal(expected.Length - 1 - i, shadows.Read(saved, i));
+        }
+        result[map.Models[0].BoundsOffset] ^= 1;
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(result, path, ff, plan));
+        Assert.Equal(saved, File.ReadAllBytes(path));
+    }
+
+    [Theory]
+    [InlineData("ambiguous")]
+    [InlineData("shared")]
+    [InlineData("rotation")]
+    [InlineData("sector")]
+    [InlineData("index")]
+    [InlineData("missing")]
+    [InlineData("alias")]
+    public void RefusesUnsafeRemovalWithoutChangingSource(string problem)
+    {
+        using var dir = new TempDir();
+        byte[] zone = Map(problem);
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var snapshot = zone.ToArray();
+        var error = Assert.Throws<InvalidDataException>(() => plan.RemovePlacements(zone, world.PoolOffset, [1]));
+        if (problem == "alias") Assert.Contains("would lose its target", error.Message);
+        Assert.Equal(snapshot, zone);
+    }
+
+    // Three pool slots, aligned clip name, three collision records, aligned world name,
+    // one cell and two trees. The second tree views the last two indices of the first.
+    private const uint ListAddress = 0x80000001 + 24 + 16 + 240 + 4 + 56 + 80;
+
+    private static byte[] Map(string? problem = null)
+    {
+        const uint inline = uint.MaxValue;
+        const uint model = 0x80000005;
+        static void Word(byte[] bytes, int field, uint value) => WriteUInt32BigEndian(bytes.AsSpan(field), value);
+        byte[] header = new byte[0x4C];
+        Word(header, 8, 0x10B0);
+        Word(header, 0x18, 0x1000);
+        Word(header, 0x2C, 3);
+        Word(header, 0x30, inline);
+        Word(header, 0x34, (uint)CoD5AssetTypePS3.xmodel);
+        Word(header, 0x38, inline);
+        Word(header, 0x3C, (uint)CoD5AssetTypePS3.col_map_mp);
+        Word(header, 0x40, inline);
+        Word(header, 0x44, (uint)CoD5AssetTypePS3.gfx_map);
+        Word(header, 0x48, inline);
+        byte[] clip = new byte[0x14C];
+        Word(clip, 0, inline);
+        Word(clip, 16, 3);
+        Word(clip, 20, inline);
+        byte[] collision = new byte[240], draw = new byte[180];
+        for (int i = 0; i < 3; i++)
+        {
+            int c = i * 80, d = i * 60;
+            Word(collision, c + 4, model);
+            WriteSingleBigEndian(collision.AsSpan(c + 8), problem == "ambiguous" && i == 0 ? 2 : 3 - i);
+            foreach (int axis in new[] { 20, 36, 52 }) WriteSingleBigEndian(collision.AsSpan(c + axis), 1);
+            WriteSingleBigEndian(draw.AsSpan(d + 4), problem == "shared" && i == 0 ? 2 : i + 1);
+            Word(draw, d + 16, 1023);
+            Word(draw, d + 20, 1023 << 11);
+            Word(draw, d + 24, 511 << 22);
+            WriteSingleBigEndian(draw.AsSpan(d + 28), 1);
+            Word(draw, d + 32, model);
+        }
+        if (problem == "sector") collision[1] = 1;
+        if (problem == "rotation") Word(collision, 100, 0);
+        if (problem == "missing") Word(collision, 88, 0);
+        // A surviving instance uses the XModel slot in the collider being deleted.
+        if (problem == "alias") Word(draw, 32, 0x80000001 + 24 + 16 + 80 + 4);
+        byte[] world = new byte[0x330], cell = new byte[56], trees = new byte[80], light = new byte[12];
+        Word(world, 4, inline);
+        Word(world, 0x118, 1);
+        Word(world, 0x12C, inline);
+        Word(world, 0xFC, 1);
+        Word(world, 0x264, inline);
+        Word(world, 0x26C, 3);
+        Word(world, 0x28C, 4);
+        Word(world, 0x2B4, inline);
+        Word(world, 0x2C0, inline);
+        Word(cell, 24, 2);
+        Word(cell, 28, inline);
+        trees[31] = 3;
+        Word(trees, 32, inline);
+        trees[71] = 2;
+        Word(trees, 72, ListAddress + 2);
+        light[3] = 3;
+        Word(light, 8, inline);
+        byte[] zone = [.. header, .. new byte[0xD4], .. clip, .. "maps/a.d3dbsp\0"u8, .. collision,
+            .. world, .. "a\0"u8, .. cell, .. trees, 0, 0, 0, 1, 0, (byte)(problem == "index" ? 3 : 2),
+            .. light, 0, 2, 0, 1, 0, 0, .. new byte[84], .. draw];
+        WriteInt32BigEndian(zone, zone.Length - 36);
+        WriteInt32BigEndian(zone.AsSpan(0x18), WaWPs3Validator.VerifyStructure(zone).VerifiedBlock4);
+        return zone;
+    }
+}

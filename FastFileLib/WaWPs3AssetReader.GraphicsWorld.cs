@@ -114,8 +114,11 @@ internal ref partial struct WaWPs3AssetReader
                     return false;
                 trees = tree;
                 for (; tree < treeEnd; tree += 0x28)
+                {
                     if (!PackedOrArray(tree + 0x20, HalfWord(tree + 0x1E), 2, 2))
                         return false;
+                    Streams?.Relocation?.Removal?.Indices(tree + 0x1E, tree + 0x20, _file, _block);
+                }
             }
 
             if (Word(cell + 0x24) != 0)
@@ -186,6 +189,7 @@ internal ref partial struct WaWPs3AssetReader
             if (!WorldArray(light + 4, HalfWord(light), 2, out int surfaces, 2) ||
                 !WorldArray(light + 8, HalfWord(light + 2), 2, out int models, 2))
                 return false;
+            Streams?.Relocation?.Removal?.Indices(light + 2, light + 8, _file, _block, shadow: true);
             if (_models != null) shadows[(light - start) / 12] = new(Shorts(surfaces, HalfWord(light)),
                 Shorts(models, HalfWord(light + 2)));
         }
@@ -230,8 +234,10 @@ internal ref partial struct WaWPs3AssetReader
             Runtime(draw + 0x28 + i * 4, Word(draw + (i < 3 ? 0x20 : 0x24)), 4, 128);
         Runtime(draw + 0x40, Word(draw + 0x20), 8, 128);
         if (!WorldArray(draw + 0x44, Word(draw + 4), 2, 2) ||
-            !WorldArray(draw + 0x48, Word(draw), 0x1C, out int bounds) ||
-            !WorldMaterials(draw + 0x4C, Word(world + 0x20), 0x38, 0x18, out surfaces) ||
+            !WorldArray(draw + 0x48, Word(draw), 0x1C, out int bounds))
+            return false;
+        Streams?.Relocation?.Removal?.DrawRecords(world, bounds, _block, 0x1C);
+        if (!WorldMaterials(draw + 0x4C, Word(world + 0x20), 0x38, 0x18, out surfaces) ||
             !WorldArray(draw + 0x50, Word(world + 0x100), 0x20))
             return false;
 
@@ -240,6 +246,7 @@ internal ref partial struct WaWPs3AssetReader
         int blockStart = (_block + 3) & ~3;
         if (!Array(Word(draw), 0x3C, out int start, out int end))
             return false;
+        Streams?.Relocation?.Removal?.DrawRecords(world, start, _block, 0x3C);
         if (_models != null)
             models = new WaWWorldModel[(end - start) / 0x3C];
         for (int instance = start; instance < end; instance += 0x3C)

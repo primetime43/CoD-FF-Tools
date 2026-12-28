@@ -12,6 +12,25 @@ public sealed class WaWPs3SavePlan
     private readonly IReadOnlyDictionary<int, byte[]> _rawFiles;
     private readonly Dictionary<int, Dictionary<int, string>> _weaponLinks = [];
     private readonly List<WaWPropPlacementEdit> _placements = [];
+    private byte[]? _removalDigest;
+    private int _remainingDraws, _remainingColliders;
+
+    /// <summary>Last operation after fixed edits and rawfile relocation. Re-read the candidate at its new offsets.</summary>
+    public byte[] RemovePlacements(byte[] data, int pool, IReadOnlyCollection<int> indices)
+    {
+        if (_removalDigest != null || _placements.Any(p => p.Pool == pool && indices.Contains(p.Index)))
+            throw new InvalidDataException("Apply all removals together and omit pose edits for removed instances.");
+        var structure = WaWPs3Validator.VerifyStructure(data, out var refs);
+        Verify(data, structure, refs);
+        var world = refs?.AssetRanges.FirstOrDefault(r => r.PoolOffset == pool).GraphicsWorld
+            ?? throw new InvalidDataException("Missing graphics world for placement removal.");
+        var removal = new WaWPropRemoval(data, refs.AssetRanges, world, indices);
+        var result = removal.Rebuild();
+        _remainingDraws = world.Models.Count - indices.Count;
+        _remainingColliders = refs.AssetRanges.Single(r => r.CollisionMap.HasValue).CollisionMap!.Value.StaticModels.Count - indices.Count;
+        _removalDigest = System.Security.Cryptography.SHA256.HashData(result);
+        return result;
+    }
 
     /// <summary>Apply to the save candidate before any rawfile relocation. Keep the open zone unchanged.</summary>
     public void ApplyPlacement(byte[] data, WaWAssetRange world, int index, WaWPropPose pose)
@@ -43,7 +62,7 @@ public sealed class WaWPs3SavePlan
     public void ExpectWeaponProvider(int pool, int field, string path) =>
         _providers[(pool, field)] = Path.GetFullPath(path);
 
-    internal bool NeedsAssetMetadata => _weaponLinks.Count != 0 || _providers.Count != 0 || _placements.Count != 0;
+    internal bool NeedsAssetMetadata => _weaponLinks.Count != 0 || _providers.Count != 0 || _placements.Count != 0 || _removalDigest != null;
 
     internal void VerifyProviders(WaWStringReferences? references, string zonePath, string? fastFilePath)
     {
@@ -113,6 +132,14 @@ public sealed class WaWPs3SavePlan
 
     internal void Verify(byte[] saved, WaWZoneValidation structure, WaWStringReferences? references = null)
     {
+        if (_removalDigest != null)
+        {
+            if (references?.AssetRanges.SingleOrDefault(r => r.GraphicsWorld != null).GraphicsWorld?.Models.Count != _remainingDraws ||
+                references.AssetRanges.SingleOrDefault(r => r.CollisionMap.HasValue).CollisionMap?.StaticModels.Count != _remainingColliders ||
+                !System.Security.Cryptography.SHA256.HashData(saved).AsSpan().SequenceEqual(_removalDigest))
+                throw new InvalidDataException("The reopened zone does not match the requested placement removals.");
+            return;
+        }
         foreach (var group in _placements.GroupBy(edit => edit.Pool))
         {
             var world = references?.AssetRanges.FirstOrDefault(asset => asset.PoolOffset == group.Key)

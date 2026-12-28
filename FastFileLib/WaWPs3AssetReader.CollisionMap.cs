@@ -78,6 +78,7 @@ internal ref partial struct WaWPs3AssetReader
         if (!Array(Word(map + 0x10), size, out int model, out int end))
             return false;
         int start = model;
+        Streams?.Relocation?.Removal?.CollisionRecords(map, start, _block - (end - start));
         if (_models != null) instances = new WaWCollisionInstance[Word(map + 0x10)];
         for (; model < end; model += size)
         {
