@@ -25,12 +25,13 @@ internal sealed class WaWEffectViewerForm : Form
     private readonly Label _sourceInfo = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly CheckBox _solo = new() { Text = "Selected emitter only", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Button _edit = new() { Text = "Edit emitter…", AutoSize = true };
+    private readonly Button _curves = new() { Text = "Edit curves…", AutoSize = true };
     private readonly Button _locate = new() { Text = "Find definition…", AutoSize = true };
     private readonly Func<WaWAssetRange, WaWEffectElement, WaWAssetRange>? _apply;
     private bool _loading;
 
     public WaWEffectViewerForm(WaWAssetRange asset, IEnumerable<WaWAssetRange> assets, WaWSoundPreviewSource preview,
-        Func<WaWAssetRange, WaWEffectElement, WaWAssetRange>? apply = null)
+        Func<WaWAssetRange, WaWEffectElement, WaWAssetRange>? apply = null, Action<WaWValueEdit>? record = null)
     {
         _preview = preview;
         _apply = apply;
@@ -63,7 +64,8 @@ internal sealed class WaWEffectViewerForm : Form
         var details = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
             Height = 330, SplitterDistance = 160, Panel1MinSize = 60, Panel2MinSize = 80 };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        bar.Controls.AddRange([_edit, _solo, _locate, _sourceInfo]);
+        bar.Controls.AddRange([_edit, _curves, _solo, _locate, _sourceInfo]);
+        _curves.Visible = record != null;
         details.Panel1.Controls.Add(_emitters);
         details.Panel1.Controls.Add(bar);
         _details = new WaWEffectDetails(WithHeader(_referenceSummary, _open, _references));
@@ -84,6 +86,23 @@ internal sealed class WaWEffectViewerForm : Form
         };
         _solo.CheckedChanged += (_, _) => ShowPreview();
         _locate.Click += async (_, _) => await LoadCompanion();
+        _curves.Click += (_, _) =>
+        {
+            if (record == null || _emitters.CurrentRow?.Tag is not WaWEffectElement element) return;
+            try
+            {
+                using var editor = new WaWEffectCurveForm(_preview.Zone, _current, element.Index, _materials);
+                if (editor.ShowDialog(this) != DialogResult.OK || editor.Result is not { } edit) return;
+                record(edit);
+                var updated = edit.References.AssetRanges.Single(a => a.PoolOffset == _current.PoolOffset);
+                _definitions[updated.Name!] = updated;
+                DisplayEffect(updated, element.Index);
+            }
+            catch (InvalidDataException error)
+            {
+                MessageBox.Show(this, error.Message, "Cannot edit curves", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
         _edit.Click += (_, _) =>
         {
             if (_apply == null || _emitters.CurrentRow?.Tag is not WaWEffectElement element) return;
@@ -215,6 +234,8 @@ internal sealed class WaWEffectViewerForm : Form
         _details.ShowElement(_preview.Zone, _current.Effect!, _emitters.CurrentRow?.Tag as WaWEffectElement);
         _references.Rows.Clear();
         _edit.Enabled = _emitters.CurrentRow?.Tag is WaWEffectElement;
+        _curves.Enabled = WaWEffectEditor.CanEdit(_current) && _emitters.CurrentRow?.Tag is WaWEffectElement selected &&
+            WaWEffectCurves.Available(selected);
         _open.Enabled = false;
         if (_emitters.CurrentRow?.Tag is not WaWEffectElement element)
         {

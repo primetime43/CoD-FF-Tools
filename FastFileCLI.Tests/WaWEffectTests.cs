@@ -51,6 +51,86 @@ public class WaWEffectTests
     }
 
     [Fact]
+    public void CurvesPreviewWithoutMutatingTheZoneAndSurviveVerifiedSave()
+    {
+        using var dir = new TempDir();
+        var zone = SpriteZone();
+        var original = zone.ToArray();
+        var asset = Read(zone);
+        var plan = new WaWPs3SavePlan(dir.Write("original.zone", zone),
+            WaWPs3Validator.VerifyStructure(zone).Catalog, new Dictionary<int, byte[]>());
+        var edit = new WaWEffectCurves(zone, asset, 0);
+        var stale = new WaWEffectCurves(zone, asset, 0);
+        edit.Set(WaWCurveChannel.Width, false, 0, 6);
+        edit.Set(WaWCurveChannel.Green, false, 0, 128);
+        edit.Set(WaWCurveChannel.Alpha, true, 1, 0);
+        edit.Set(WaWCurveChannel.LocalY, false, 1, .2f);
+        edit.Set(WaWCurveChannel.WorldZ, true, 0, -.4f);
+        var particle = Assert.Single(new WaWEffectPlayback(zone, [edit.Preview]).Sample(60));
+        Assert.Equal(6, particle.Radius.X);
+        Assert.Equal(5, particle.Position.Y, 4);
+        Assert.InRange(particle.Color.W, .5f, 1f);
+        Assert.Equal(original, zone);
+        var change = edit.Apply(zone);
+        plan.ExpectBytes(change.Offset, zone.AsSpan(change.Offset, change.Size));
+        var details = WaWEffectCurves.Compare(change.OriginalBytes, zone.AsSpan(change.Offset, change.Size).ToArray(), 2).ToArray();
+        Assert.Equal(7, details.Length);
+        Assert.Contains(details, d => d.After == "#FF8000FF");
+        string output = Path.Combine(dir.Path, "result.ff");
+        WaWPs3VerifiedSave.Save(zone, Path.Combine(dir.Path, "result.zone"), output, plan);
+        var (saved, read) = WaWEffectEditor.ReadCompanion(output);
+        Assert.Equal(zone, saved);
+        var emitter = read.AssetRanges[0].Effect!.Elements[0];
+        Assert.Equal(-.2f, emitter.ReadVelocity(saved, 1).World.DisplacementVariation.Z);
+        Assert.Equal(0x0000FF00u, emitter.ReadAppearance(saved, 1).Variation.Rgba);
+        Assert.Equal(particle, Assert.Single(new WaWEffectPlayback(saved, [emitter]).Sample(60)));
+        stale.Set(WaWCurveChannel.Red, false, 1, 111);
+        Assert.Throws<InvalidDataException>(() => stale.Apply(zone));
+        Assert.Equal(saved, zone);
+    }
+
+    [Fact]
+    public void EditingInteriorVelocitySampleUpdatesBothAdjacentIntervalsOnlyOnSelectedAxis()
+    {
+        const int velocity = 0x164;
+        var source = SpriteZone();
+        byte[] zone = [.. source.AsSpan(0, velocity + 0x60), .. new byte[0x60], .. source.AsSpan(velocity + 0x60)];
+        WriteWord(zone, 0, (uint)zone.Length - 0x24);
+        WriteWord(zone, 0x18, 556 + 0x60);
+        zone[0x64 + 0xB6] = 2;
+        var edit = new WaWEffectCurves(zone, Read(zone), 0);
+        var expected = zone.ToArray();
+        edit.Set(WaWCurveChannel.WorldZ, true, 1, .5f);
+        const int z = velocity + 0x30 + 12 + 8;
+        BinaryPrimitives.WriteSingleBigEndian(expected.AsSpan(z + 0x60), .5f);
+        BinaryPrimitives.WriteSingleBigEndian(expected.AsSpan(z + 0x60 + 24), .25f);
+        BinaryPrimitives.WriteSingleBigEndian(expected.AsSpan(z + 0xC0 + 24), .5f);
+        edit.Apply(zone);
+        Assert.Equal(expected, zone);
+    }
+
+    [Fact]
+    public void CurveResetInvalidInputAndDisplacementIntegration()
+    {
+        var zone = SpriteZone();
+        var edit = new WaWEffectCurves(zone, Read(zone), 0);
+        Assert.Throws<InvalidDataException>(() => edit.Set(WaWCurveChannel.Alpha, false, 0, 256));
+        Assert.Throws<InvalidDataException>(() => edit.Set(WaWCurveChannel.Height, false, 0, -1));
+        Assert.Throws<InvalidDataException>(() => edit.Set(WaWCurveChannel.LocalX, true, 0, float.NaN));
+        Assert.False(edit.Changed);
+        edit.Set(WaWCurveChannel.LocalX, false, 0, .25f);
+        edit.Set(WaWCurveChannel.LocalX, false, 1, .75f);
+        Assert.Equal(.6f, edit.Preview.ReadVelocity(zone, 1).Local.Displacement.X, 5);
+        edit.Set(WaWCurveChannel.LocalX, false, 0, 0);
+        edit.Set(WaWCurveChannel.LocalX, false, 1, 0);
+        Assert.False(edit.Changed);
+        edit.Set(WaWCurveChannel.Height, true, 1, -.5f);
+        edit.Reset();
+        Assert.False(edit.Changed);
+        Assert.Throws<InvalidDataException>(() => edit.Apply(zone));
+    }
+
+    [Fact]
     public void SamplesSerializedDisplacementColorAndSizeAtAnyTime()
     {
         var zone = SpriteZone();

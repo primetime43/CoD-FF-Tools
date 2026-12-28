@@ -822,16 +822,19 @@ When the piece array word is nonzero, align the block 4 cursor to four bytes and
 | Piece | `+0xC8` | Name XString |
 | Piece | `+0xCC`, `+0xF4` | Big-endian 16-bit script-string handles |
 | Piece | `+0xE0` | PhysConstraints pointer |
-| Piece | `+0xE4` | Base health word |
+| Piece | `+0xE4` | Base health (signed big-endian int32) |
 | Piece | `+0xE8`, `+0xEC`, `+0xF0` | Sound alias wrapper, FX pointer, second sound alias wrapper |
 | Stage | `+0x00` | XModel pointer |
+| Stage | `+0x04`, `+0x08` | Break health fraction (big-endian float32), flags |
 | Stage | `+0x0C`, `+0x10` | FX pointer, sound alias wrapper |
 | Stage | `+0x14`, `+0x18` | XStrings |
 | Stage | `+0x1C`, `+0x20`, `+0x24` | Additional XModel pointers |
 
 For each piece, visit the stage fixups in the order shown, followed by the piece name, constraints, first sound, FX and second sound. Packed asset pointers consume no inline payload. Inline sound alias wrappers allocate four bytes in block 4 and load the name XString using the same reader as weapon sound aliases.
 
-In the editor, open **Destructibles** and double-click an entry for a read-only look at the piece list and each piece's five stages. Resource fields show their serialized storage or packed address. Named references encountered while parsing are available in **Graph**.
+In **Destructibles**, double-click a definition and select a piece and stage. The preview uses the stage's XModel and the regular model viewer. The picker switches between the pristine model, selected stage and any extra model slots. Each appears separately. Missing local meshes and empty slots are identified in the preview. Named references encountered while parsing are available in **Graph**.
+
+**Apply health** changes one piece's base health to a positive integer. **Edit threshold…** changes the selected model stage's remaining health fraction, e.g. `0.5` for half. [WaWDestructibleEditor](../FastFileLib/WaWDestructibleEditor.cs) requires decreasing positive thresholds no greater than 1. Empty slots, stages without a model and nonpositive values such as the final `-0.01` in `mp_nachtfeuer.ff`'s `breakable_window` stay locked. This is an editor safeguard based on observed data. The preview selects models directly and does not simulate gameplay damage.
 
 The structural reader completed all 1,156 asset ranges in `mp_bgate.ff`, all 1,263 in `mp_nachtfeuer.ff`, and all 3,720 in `nazi_zombie_asylum.ff`. Each final block 4 cursor matched the zone header.
 
@@ -870,6 +873,12 @@ Packed model and material references can target a scalar visual slot or an array
 Open an effect from the Effects tab or Asset Pool to inspect emitters and references. Named references use a leading comma and open a local definition by full asset name when available. The inspector shows the stored pointer when a reference name cannot be resolved.
 
 #### Previewing sprites and trails and editing emitters
+
+For an emitter with stored samples, **Edit curves…** plots each channel over 0–100% of particle lifetime. Select a point and drag vertically or type a value and press Enter. **Pick color…** sets RGB at the selected sample and preserves opacity. **Both colors** applies the chosen color channel or alpha to both RGBA states. With it off, **Variation** selects the second color or the additive size or velocity variation. Change the base lifetime and random lifetime range in **Edit emitter…**. Timing changes stretch the sample positions across the new lifetime.
+
+[WaWEffectCurves](../FastFileLib/WaWEffectCurves.cs) previews a private copy of the selected emitter's sample tables. The original counts and sample times stay fixed. Local and world velocities use the stored per-interval values. For each edited axis the cumulative displacement change is the sum of the average velocity changes at the ends of each preceding interval, added to the original displacement. This preserves the baseline and avoids drift across repeated drags. The relationship was checked against serialized PS3 samples. The preview remains an approximation of in-game playback.
+
+**Reset all** restores the curve draft. **Apply curves** checks the original bytes, writes only the selected emitter's sample range and reparses before committing. Applied health and curve edits appear in the Changes inspector. Use **File → Save** or **Save As** for verified output.
 
 For local effects, **Edit emitter…** accepts a nonnegative cull radius at `+0x24` and wind influence at `+0xB0`. Editable ranges include X/Y/Z origin at `+0x38`, `+0x40`, `+0x48`, offset radius and height at `+0x50` and `+0x58`, initial rotation at `+0x90` and gravity at `+0x98`. Each range consists of big-endian float32 base and variation values. The preview samples origin and gravity. The game handles frustum culling and the preview does not simulate every emitter setting.
 

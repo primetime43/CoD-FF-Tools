@@ -4,7 +4,7 @@ using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
-public enum WaWValueKind { Asset, Sound, PhysicsPreset, Animation, PhysicsConstraint, Shader }
+public enum WaWValueKind { Asset, Sound, PhysicsPreset, Animation, PhysicsConstraint, Shader, BaseHealth, BreakHealth, EffectCurves }
 
 public sealed record WaWValueEdit(WaWZoneValidation Structure, WaWStringReferences References, int Offset, int Size)
 {
@@ -181,18 +181,30 @@ public static class WaWValueEditor
     {
         if (fields.Any(f => !float.IsFinite(f.Value))) throw new InvalidDataException("Enter finite numbers.");
         if (original.Equals(edit)) throw new InvalidDataException("Change a value before applying.");
-        var before = WaWPs3Validator.VerifyStructure(zone, out var refs);
-        if (refs == null || before.Issues.Any(i => i.Severity != WaWValidationSeverity.Warning) || !original.Equals(find(refs)))
-            throw new InvalidDataException("The zone is invalid or the selected settings have changed. Reopen the asset.");
-        byte[] staged = (byte[])zone.Clone();
-        foreach (var (field, value) in fields)
-            BinaryPrimitives.WriteSingleBigEndian(staged.AsSpan(start + field), value);
-        var after = WaWPs3Validator.VerifyStructure(staged, out var updated);
-        if (updated == null || after.Issues.Any(i => i.Severity != WaWValidationSeverity.Warning) ||
-            updated.AssetRanges.Count != refs.AssetRanges.Count || !edit.Equals(find(updated)))
-            throw new InvalidDataException("Could not verify the updated settings. No changes were applied.");
         int offset = start + fields[0].Field;
         int size = fields[^1].Field - fields[0].Field + sizeof(float);
+        if (offset < 0 || offset > zone.Length - size) throw new InvalidDataException("Invalid field range.");
+        var bytes = zone.AsSpan(offset, size).ToArray();
+        foreach (var (field, value) in fields)
+            BinaryPrimitives.WriteSingleBigEndian(bytes.AsSpan(start + field - offset), value);
+        return ApplyBytes(kind, zone, offset, bytes, (refs, changed) => (changed ? edit : original).Equals(find(refs)));
+    }
+
+    internal static WaWValueEdit ApplyBytes(WaWValueKind kind, byte[] zone, int offset, byte[] bytes,
+        Func<WaWStringReferences, bool, bool> matches)
+    {
+        int size = bytes.Length;
+        var before = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        if (offset < 0 || offset > zone.Length - size || refs == null ||
+            before.Issues.Any(i => i.Severity != WaWValidationSeverity.Warning) || !matches(refs, false))
+            throw new InvalidDataException("The zone is invalid or the selected settings have changed. Reopen the asset.");
+        if (zone.AsSpan(offset, size).SequenceEqual(bytes)) throw new InvalidDataException("Change a value before applying.");
+        byte[] staged = (byte[])zone.Clone();
+        bytes.CopyTo(staged, offset);
+        var after = WaWPs3Validator.VerifyStructure(staged, out var updated);
+        if (updated == null || after.Issues.Any(i => i.Severity != WaWValidationSeverity.Warning) ||
+            updated.AssetRanges.Count != refs.AssetRanges.Count || !matches(updated, true))
+            throw new InvalidDataException("Could not verify the updated settings. No changes were applied.");
         var result = new WaWValueEdit(after, updated, offset, size) { Kind = kind, OriginalBytes = zone.AsSpan(offset, size).ToArray() };
         staged.AsSpan(offset, size).CopyTo(zone.AsSpan(offset));
         return result;

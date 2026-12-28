@@ -5310,7 +5310,7 @@ namespace Call_of_Duty_FastFile_Editor
                 range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
                 range.Effect != null ? new WaWEffectViewerForm(range, _processResult!.WaWAssetRanges,
-                    GetSoundPreviewSource(zone), IsWaWPs3Open ? ApplyWaWEffectEdit : null) :
+                    GetSoundPreviewSource(zone), IsWaWPs3Open ? ApplyWaWEffectEdit : null, IsWaWPs3Open ? RecordWaWEdit : null) :
                 range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
                     _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone)) :
                 range.Font is { } font ? new WaWFontViewerForm(range, font, zone) :
@@ -5319,7 +5319,8 @@ namespace Call_of_Duty_FastFile_Editor
                 range.Shader is { } shader ? new WaWShaderPassViewerForm(range.Name, shader, _processResult?.WaWTechniques, zone) :
                 range.ModelPieces != null || range.PackIndex != null ? WaWStandaloneTables.Create(range) :
                 range.SoundDriverGlobals is { } settings ? WaWSoundDriverView.CreateDialog(range, settings) :
-                range.Destructible is { } destructible ? new WaWDestructibleViewerForm(range, destructible, zone) :
+                range.Destructible != null ? new WaWDestructibleViewerForm(range, zone, _processResult!.WaWAssetRanges,
+                    OpenWaWMaterialInspector, IsWaWPs3Open ? RecordWaWEdit : null) :
                 range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone,
                     IsWaWPs3Open ? ApplyWaWPresetEdit : null, IsWaWPs3Open ? RecordWaWEdit : null) :
                 range.Animation != null ? new WaWXAnimViewerForm(range, AnimationSource(zone),

@@ -58,6 +58,61 @@ public class WaWDestructibleTests
         Assert.Equal(0x44, parsed.VerifiedEndOffset);
     }
 
+    [Fact]
+    public void HealthAndStageEditsPreserveModelsAndSentinelsThroughVerifiedSave()
+    {
+        using var dir = new TempDir();
+        const int piece = 0x3C + 0x14 + 4;
+        var zone = new byte[piece + 0xF8 + 3 * 0xD8];
+        Write(zone, 0, (uint)zone.Length - 0x24);
+        Write(zone, 8, 0x10B0);
+        Write(zone, 0x18, 8 + 4 + 0xF8 + 12);
+        Write(zone, 0x2C, 1);
+        Write(zone, 0x30, uint.MaxValue);
+        Write(zone, 0x34, (uint)CoD5AssetTypePS3.destructibledef);
+        Write(zone, 0x38, uint.MaxValue);
+        Write(zone, 0x3C, uint.MaxValue);
+        Write(zone, 0x44, 1);
+        Write(zone, 0x48, uint.MaxValue);
+        "obj\0"u8.CopyTo(zone.AsSpan(0x50));
+        Write(zone, piece + 0xE4, 300);
+        float[] thresholds = [.999f, .5f, -.01f];
+        for (int i = 0; i < 3; i++)
+        {
+            Write(zone, piece + i * 0x28, uint.MaxValue);
+            Write(zone, piece + i * 0x28 + 4, BitConverter.SingleToUInt32Bits(thresholds[i]));
+            int model = piece + 0xF8 + i * 0xD8;
+            Write(zone, model, uint.MaxValue);
+            System.Text.Encoding.ASCII.GetBytes($"m0{i}\0").CopyTo(zone, model + 0xD4);
+        }
+
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        Assert.DoesNotContain(structure.Issues, issue => issue.Severity != WaWValidationSeverity.Warning);
+        var plan = new WaWPs3SavePlan(dir.Write("original.zone", zone), structure.Catalog, new Dictionary<int, byte[]>());
+        var asset = Assert.Single(refs!.AssetRanges);
+        var expected = zone.ToArray();
+        Assert.Throws<InvalidDataException>(() => WaWDestructibleEditor.SetBaseHealth(zone, asset, 0, 0));
+        foreach (var (stage, fraction) in new[] { (0, .3f), (1, float.NaN), (1, 1f), (2, .2f), (3, .1f) })
+            Assert.Throws<InvalidDataException>(() => WaWDestructibleEditor.SetBreakHealth(zone, asset, 0, stage, fraction));
+        Assert.Equal(expected, zone);
+        var health = WaWDestructibleEditor.SetBaseHealth(zone, asset, 0, 450);
+        Assert.Throws<InvalidDataException>(() => WaWDestructibleEditor.SetBreakHealth(zone, asset, 0, 1, .7f));
+        var stageEdit = WaWDestructibleEditor.SetBreakHealth(zone, health.References.AssetRanges[0], 0, 1, .7f);
+        Write(expected, piece + 0xE4, 450);
+        Write(expected, piece + 0x28 + 4, BitConverter.SingleToUInt32Bits(.7f));
+        foreach (var edit in new[] { health, stageEdit })
+            plan.ExpectBytes(edit.Offset, zone.AsSpan(edit.Offset, edit.Size));
+        string output = Path.Combine(dir.Path, "result.ff");
+        WaWPs3VerifiedSave.Save(zone, Path.Combine(dir.Path, "result.zone"), output, plan);
+        var (saved, read) = WaWEffectEditor.ReadCompanion(output);
+        Assert.Equal(expected, saved);
+        var result = Assert.Single(read.AssetRanges[0].Destructible!.Pieces);
+        Assert.Equal(450, result.BaseHealth);
+        Assert.Equal(.7f, result.Stages[1].BreakHealth);
+        Assert.Equal("m01", result.Stages[1].Model!.AssetName);
+        Assert.Equal(-.01f, result.Stages[2].BreakHealth);
+    }
+
     private static (byte[] Zone, int FollowingAsset) BuildZone()
     {
         var prefix = new byte[0x44];

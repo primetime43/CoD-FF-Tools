@@ -262,7 +262,7 @@ public sealed class WaWStringReferences
                     editable = range.Material?.Details?.Constants.Entries.Any(c =>
                             c.ValueOffset >= 0 && !sharedValues.Contains(c.ValueOffset)) == true ||
                         !xbox && (WaWValueEditor.CanEdit(range) || WaWEffectEditor.CanEdit(range) ||
-                            WaWValueEditor.CanEditTiming(range) ||
+                            WaWValueEditor.CanEditTiming(range) || WaWDestructibleEditor.CanEdit(range) ||
                             range.TopLevelPhysics is WaWPhysicsConstraints constraints && WaWValueEditor.CanEditConstraints(constraints) ||
                             TechSets.TryGetValue(index, out var set) && set.Techniques.Any(t =>
                                 t.Passes.Any(p => p.Arguments.Any(a => a.LiteralOffset.HasValue))) ||

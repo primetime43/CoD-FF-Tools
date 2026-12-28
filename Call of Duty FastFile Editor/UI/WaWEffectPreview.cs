@@ -68,8 +68,10 @@ internal sealed class WaWEffectPreview : UserControl
         _play.Text = _timer.Enabled ? "Pause" : "Play";
     }
 
-    public void ShowEmitters(byte[] zone, WaWEffectMaterials materials, IEnumerable<WaWEffectElement> elements, string? empty = null)
+    public void ShowEmitters(byte[] zone, WaWEffectMaterials materials, IEnumerable<WaWEffectElement> elements,
+        string? empty = null, bool preserveTime = false)
     {
+        bool resume = !preserveTime || _timer.Enabled;
         if (!ReferenceEquals(_zone, zone)) ClearTextures();
         _zone = zone;
         _materials = materials;
@@ -79,10 +81,10 @@ internal sealed class WaWEffectPreview : UserControl
         _trails = _clip.TrailEmitters > 0 ? new WaWTrailRenderer() : null;
         _path.Visible = _speed.Visible = _trails != null;
         _time.Maximum = Math.Max(350, _clip.Duration + 150) - 1;
-        _time.Value = 0;
+        if (!preserveTime) _time.Value = 0;
         _time.Enabled = _play.Enabled = _slow.Enabled = _clip.HasPreview;
         Fit();
-        Play(true);
+        Play(resume);
     }
 
     private void Fit()

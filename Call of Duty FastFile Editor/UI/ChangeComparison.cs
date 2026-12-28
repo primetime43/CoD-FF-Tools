@@ -52,6 +52,12 @@ internal static class ChangeComparison
             yield return new(field.Name, Display(old, oldLink), Display(current, newLink));
             yield break;
         }
+        if (format.StartsWith("Curves/", StringComparison.Ordinal) && int.TryParse(format.AsSpan(7), out int velocities))
+        {
+            foreach (var change in WaWEffectCurves.Compare(old, current, velocities))
+                yield return new(change.Field, change.Before, change.After);
+            yield break;
+        }
         if (format == "Image")
         {
             int first = 0, count = 0;
@@ -86,6 +92,8 @@ internal static class ChangeComparison
             "Physics preset" => ["Mass", "Bounce", "Friction", "Bullet force", "Explosive force", "", "Piece spread",
                 "Upward velocity", "", "Gravity scale"],
             "Animation" => ["Frame rate", "Frequency"],
+            "BaseHealth" => ["Base health"],
+            "BreakHealth" => ["Break threshold"],
             "Physics constraint" => ["Distance", "Damping", "Power", "", "", "", "Spin scale", "Minimum angle", "Maximum angle"],
             "Color" => ["Red", "Green", "Blue", "Alpha"],
             "Rect" => ["X", "Y", "Width", "Height"],
@@ -102,7 +110,7 @@ internal static class ChangeComparison
             if (label.Length == 0) label = $"0x{offset + i:X}";
             string Value(byte[] data) => step == 1 ? data[i].ToString() : format switch
             {
-                "Int" => BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(i)).ToString(),
+                "Int" or "BaseHealth" => BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(i)).ToString(),
                 "Asset" => $"0x{Convert.ToHexString(data, i, step)}",
                 "Material" when data.Length == 4 => $"0x{Convert.ToHexString(data)}",
                 _ => BinaryPrimitives.ReadSingleBigEndian(data.AsSpan(i)).ToString("R")

@@ -51,14 +51,6 @@ public partial class MainWindowForm
         if (!weapon.HasValue) UpdateWaWSaveState();
     }
 
-    private void TrackWaWValueEdit(WaWStringReferences references, int offset, byte[] before, string type, WaWZoneValidation? structure = null)
-    {
-        var ranges = references.AssetRanges;
-        var asset = ranges.FirstOrDefault(r => offset >= r.StartOffset && offset < r.EndOffset);
-        TrackWaWBytes(offset, before, type, asset.Name ?? $"Asset at 0x{asset.StartOffset:X}", type);
-        RefreshValueReferences(ranges, structure);
-    }
-
     private void RefreshValueReferences(IReadOnlyList<WaWAssetRange> ranges, WaWZoneValidation? structure = null)
     {
         _processResult!.WaWAssetRanges = ranges;
@@ -70,12 +62,35 @@ public partial class MainWindowForm
                 row.Tag = current;
     }
 
-    private void RecordWaWEdit(WaWValueEdit edit) =>
-        TrackWaWValueEdit(edit.References, edit.Offset, edit.OriginalBytes, edit.Kind switch
+    private void RecordWaWEdit(WaWValueEdit edit)
+    {
+        var range = edit.References.AssetRanges.FirstOrDefault(r => edit.Offset >= r.StartOffset && edit.Offset < r.EndOffset);
+        string name = range.Name ?? $"Asset at 0x{range.StartOffset:X}";
+        string format = edit.Kind switch
         {
             WaWValueKind.PhysicsConstraint => "Physics constraint", WaWValueKind.PhysicsPreset => "Physics preset",
             _ => edit.Kind.ToString()
-        }, edit.Structure);
+        };
+        string type = format;
+        if (edit.Kind == WaWValueKind.EffectCurves)
+        {
+            var element = range.Effect!.Elements.Single(e => (e.VelocityCount > 0 ? e.VelocityOffset : e.AppearanceOffset) == edit.Offset);
+            type = "Effect";
+            name += $" · emitter {element.Index} · curves";
+            format = $"Curves/{element.VelocityCount}";
+        }
+        else if (edit.Kind is WaWValueKind.BaseHealth or WaWValueKind.BreakHealth)
+        {
+            var pieces = range.Destructible!.Pieces;
+            int piece = Enumerable.Range(0, pieces.Count).Last(i => pieces[i].Offset <= edit.Offset);
+            type = "Destructible";
+            name += $" · piece {piece + 1}";
+            if (edit.Kind == WaWValueKind.BreakHealth)
+                name += $" · stage {pieces[piece].Stages.Count(s => s.Offset <= edit.Offset)}";
+        }
+        TrackWaWBytes(edit.Offset, edit.OriginalBytes, type, name, format);
+        RefreshValueReferences(edit.References.AssetRanges, edit.Structure);
+    }
 
     private WaWAssetRange ApplyWaWSoundEdit(WaWAssetRange asset, int index, WaWSoundAlias alias)
     {

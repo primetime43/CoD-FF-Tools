@@ -100,12 +100,15 @@ public sealed record WaWEffectElement(int Index, int Offset, WaWEffectElementGro
     internal const int VelocityStride = 0x60, AppearanceStride = 0x30;
     public int VelocityCount { get; init; }
     public int AppearanceCount { get; init; }
+    // The curve editor previews only the two sample tables. Texture and trail offsets still refer to the zone.
+    internal byte[]? PreviewSamples { get; init; }
 
     public (WaWEffectVelocity Local, WaWEffectVelocity World) ReadVelocity(ReadOnlySpan<byte> zone, int index)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, VelocityCount);
-        var data = zone.Slice(VelocityOffset + index * VelocityStride, VelocityStride);
+        if (PreviewSamples != null) zone = PreviewSamples;
+        var data = zone.Slice((PreviewSamples == null ? VelocityOffset : 0) + index * VelocityStride, VelocityStride);
         return (WaWEffectVelocity.Read(data), WaWEffectVelocity.Read(data[0x30..]));
     }
 
@@ -113,7 +116,9 @@ public sealed record WaWEffectElement(int Index, int Offset, WaWEffectElementGro
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, AppearanceCount);
-        var data = zone.Slice(AppearanceOffset + index * AppearanceStride, AppearanceStride);
+        if (PreviewSamples != null) zone = PreviewSamples;
+        int start = PreviewSamples == null ? AppearanceOffset : VelocityCount * VelocityStride;
+        var data = zone.Slice(start + index * AppearanceStride, AppearanceStride);
         return (WaWEffectAppearance.Read(data), WaWEffectAppearance.Read(data[0x18..]));
     }
 }
