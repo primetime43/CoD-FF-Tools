@@ -203,6 +203,7 @@ namespace Call_of_Duty_FastFile_Editor
             _rawFileService = rawFileService;
             textEditorControlEx1.SyntaxHighlighting = "C#";
             InitializeScriptTools();
+            InitializeAssistant();
             this.SetProgramTitle();
             localizeListView.DoubleClick += localizeListView_DoubleClick;
 
@@ -1053,6 +1054,7 @@ namespace Call_of_Duty_FastFile_Editor
                 splitContainer1.Panel2.Controls.Add(_rawImagePreview);
             }
             if (script) ShowScriptTools(node!);
+            UpdateAssistantToolbar(node);
             RefreshSelectionStatus();
         }
 

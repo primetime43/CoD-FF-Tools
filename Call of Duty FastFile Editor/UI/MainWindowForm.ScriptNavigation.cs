@@ -208,7 +208,13 @@ public partial class MainWindowForm
 
     private void ScriptSourcesChanged()
     {
+        CloseAssistant();
         _sources.Text = _scriptProviders.Count == 0 ? "Sources" : $"Sources (+{_scriptProviders.Count})";
+        RefreshScriptWorkspace();
+    }
+
+    private void RefreshScriptWorkspace()
+    {
         _scriptPanel.Hide();
         _suggestions.Hide();
         RunScriptCommand(ScriptCommand.Refresh);

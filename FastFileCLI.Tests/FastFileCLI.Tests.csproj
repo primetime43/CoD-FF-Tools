@@ -24,6 +24,7 @@
   <ItemGroup>
     <ProjectReference Include="..\FastFileCLI\FastFileCLI.csproj" />
     <ProjectReference Include="..\FastFileLib\FastFileLib.csproj" />
+    <ProjectReference Include="..\FastFileLib.AI\FastFileLib.AI.csproj" />
   </ItemGroup>
 
 </Project>

@@ -49,6 +49,19 @@ The CLI accepts a folder per run, for example `ffvalidate patch_mp.ff --game-fol
 
 Run `dotnet run --project FastFileValidatorGUI` from source or use `dotnet run --project FastFileValidator -- patch_mp.ff --json` for the CLI. The checks run offline. See [validator coverage and limitations](docs/ZoneFileFormat.md#offline-fastfile-validation) for provider setup, exit codes and script coverage.
 
+### Optional script assistant
+
+Open **Options → Settings** and enable the assistant. Choose OpenAI or Anthropic (Claude), enter the corresponding API key and select or type a model ID that supports tool calls. **Test key and list models** checks access to the model list only. Windows protects the saved key for the current user. Disabling the feature and saving removes the key and the assistant controls.
+
+Open a `.gsc` or `.csc` under **Raw Files** and select **Assistant**. Each request starts fresh. **Send** shares your prompt, the detected game and platform, in-scope script names and the beginning of the active script or selection. The model can search and read more text within that scope over multiple requests. Provider charges may apply.
+
+- **Current script** is the default. **Selection only** restricts access to highlighted text. **Workspace** permits access to all loaded scripts in the current FastFile, including unsaved changes.
+- **Ask only** is available for script text, including read-only files. **Review first** opens a side-by-side diff before changing the active script in CoD4, WaW or MW2. Edits must fit the available space on formats that use fixed allocations.
+- WaW PS3 also supports multi-file edits, one-step batch undo, the Changes inspector and optional read-only scripts from **Sources**. Its **Automatic** mode stages checked edits immediately and asks for review if the changed files have diagnostics.
+- **Stop** cancels further work. Switching scripts or closing the panel also cancels the request. Data already sent stays subject to the provider's policies.
+
+The separate `FastFileLib.AI` project handles provider calls, script search and proposed edits. It checks exact matches, scope and explicit size limits. WaW scripts also get syntax and reference checks. These offline checks cannot guarantee in-game behavior. Applied changes remain pending until you save.
+
 ### Compare FastFiles
 
 In the editor, open **Tools → Compare FastFiles** and select the original and patch archives. Raw files are matched by path. Select a changed GSC or other text file for a side-by-side line diff, then use **Previous change** and **Next change** to move between change blocks. Binary entries show their byte counts and comparison status. **Base only** means the patch has no matching entry in the scan.

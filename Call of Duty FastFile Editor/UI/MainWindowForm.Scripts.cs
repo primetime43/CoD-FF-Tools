@@ -121,6 +121,8 @@ public partial class MainWindowForm
 
     private void HideScriptTools()
     {
+        CloseAssistant();
+        _assistantScript = null;
         _scriptVersion++;
         _scriptDelay.Stop();
         _activeScript = null;

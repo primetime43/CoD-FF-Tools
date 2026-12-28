@@ -31,6 +31,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\FastFileLib\FastFileLib.csproj" />
+    <ProjectReference Include="..\FastFileLib.AI\FastFileLib.AI.csproj" />
     <ProjectReference Include="..\FastFileLib.WinForms\FastFileLib.WinForms.csproj" />
   </ItemGroup>
 
