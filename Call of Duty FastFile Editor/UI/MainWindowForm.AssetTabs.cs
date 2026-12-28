@@ -261,6 +261,7 @@ public partial class MainWindowForm
             if (type is ("physpreset" or "physconstraints") && mainTabControl.TabPages.ContainsKey(type))
                 continue;
             var dedicated = GetDedicatedAssetTab(type, hasMenuFiles);
+            if (dedicated != null && _mapSections.TabPages.Contains(dedicated)) continue;
             if (dedicated != null && mainTabControl.TabPages.Contains(dedicated) && usedPages.Add(dedicated))
                 continue;
 
@@ -450,8 +451,8 @@ public partial class MainWindowForm
                 };
                 for (int i = 0; i < worldColumns.Length; i++)
                     item.SubItems.Add(i < counts.Length ? counts[i].ToString("N0") : "—");
-                if (counts.Length > 0 && mainTabControl.TabPages.Contains(_renderedMapPage))
-                    item.ToolTipText += "\nDouble-click or press Enter to open the matching rendered map.";
+                if (counts.Length > 0 && mainTabControl.TabPages.Contains(_mapEditorPage))
+                    item.ToolTipText += "\nDouble-click or press Enter to open the matching map in Map Editor.";
             }
             if (type == "fx")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Effect: { } effect } range && range.Name?.StartsWith(',') != true

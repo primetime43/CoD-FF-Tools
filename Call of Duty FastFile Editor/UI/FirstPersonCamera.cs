@@ -116,18 +116,6 @@ internal sealed class FirstPersonCamera : IDisposable
         HitChanged?.Invoke();
     }
 
-    // Explicit inspection across tabs keeps the view of the obstruction. Each
-    // camera still owns its settings, spawn, input state and redraw callback.
-    public void CopyViewFrom(FirstPersonCamera source)
-    {
-        Stop();
-        ClearHit();
-        (_eye, _yaw, _pitch) = (source._eye, source._yaw, source._pitch);
-        Walking = source.Walking && CanWalk;
-        ModeChanged?.Invoke();
-        _redraw();
-    }
-
     public void SetWalking(bool enabled)
     {
         Stop();

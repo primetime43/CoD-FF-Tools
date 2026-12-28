@@ -159,6 +159,7 @@ namespace Call_of_Duty_FastFile_Editor
         public MainWindowForm(IRawFileService rawFileService)
         {
             InitializeComponent();
+            _mapEditorPage.Controls.Add(_mapSections);
             foreach (var page in new[] { _renderedMapPage, collision_Map_AssetTabPage, _entitiesPage })
                 page.VisibleChanged += (_, _) =>
                 {
@@ -3639,7 +3640,6 @@ namespace Call_of_Duty_FastFile_Editor
 
 
         private TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone,
-            Action<WaWAssetRange, CollisionMapPreviewControl> configure,
             out Func<int, CollisionMapPreviewControl> selectMap)
         {
             var tab = new TabPage("Geometry");
@@ -3680,7 +3680,6 @@ namespace Call_of_Duty_FastFile_Editor
                 var control = new CollisionMapPreviewControl(geometry[index], zone) { Dock = DockStyle.Fill };
                 if (IsWaWPs3Open)
                     control.EnablePlayerClips(geometry[index].CollisionMap!.Value, zone, ClipState, StagePlayerClip);
-                configure(geometry[index], control);
                 host.Controls.Add(control);
                 ThemeManager.ApplyTheme(control);
                 return control;
@@ -3691,6 +3690,7 @@ namespace Call_of_Duty_FastFile_Editor
         {
             _activateMapTab = null;
             _openMapAsset = null;
+            _mapSections.TabPages.Clear();
             _entitySourcePicker = null;
             foreach (var page in new[] { _renderedMapPage, collision_Map_AssetTabPage, _entitiesPage })
                 while (page.Controls.Count > 0)

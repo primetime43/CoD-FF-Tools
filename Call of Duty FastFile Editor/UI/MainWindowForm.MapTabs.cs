@@ -7,11 +7,24 @@ namespace Call_of_Duty_FastFile_Editor;
 
 public partial class MainWindowForm
 {
-    private readonly TabPage _renderedMapPage = new("Rendered Map") { Name = "renderedMap" };
+    private readonly TabPage _mapEditorPage = new("Map Editor") { Name = "mapEditor" };
+    private readonly TabControl _mapSections = new() { Dock = DockStyle.Fill, Padding = new Point(8, 4) };
+    private readonly TabPage _renderedMapPage = new("Scene") { Name = "renderedMap" };
     private readonly TabPage _entitiesPage = new("Entities") { Name = "entities" };
     private ToolStripComboBox? _entitySourcePicker;
     private Action<TabPage>? _activateMapTab;
     private Func<WaWAssetRange, bool>? _openMapAsset;
+
+    private void OpenMapPage(TabPage page)
+    {
+        if (_mapSections.TabPages.Contains(page))
+        {
+            _mapSections.SelectedTab = page;
+            mainTabControl.SelectedTab = _mapEditorPage;
+        }
+        else mainTabControl.SelectedTab = page;
+        _activateMapTab?.Invoke(page);
+    }
 
     private void PrepareMapTabs()
     {
@@ -29,10 +42,19 @@ public partial class MainWindowForm
 
         // Insert ahead of the asset inspectors, keeping Raw Files first when present.
         int slot = mainTabControl.TabPages.Contains(rawFilesPage) ? 1 : 0;
-        collision_Map_AssetTabPage.Text = "Collision Map";
-        Place(_renderedMapPage, worlds.Length > 0);
-        Place(collision_Map_AssetTabPage, geometry.Length > 0);
-        Place(_entitiesPage, showEntities);
+        bool workspace = worlds.Length > 0;
+        collision_Map_AssetTabPage.Text = workspace ? "Collision data" : "Collision Map";
+        _entitiesPage.Text = workspace ? "Entity browser" : "Entities";
+        Place(_mapEditorPage, workspace);
+        Place(collision_Map_AssetTabPage, !workspace && geometry.Length > 0);
+        Place(_entitiesPage, !workspace && showEntities);
+        if (workspace)
+        {
+            _mapSections.TabPages.Add(_renderedMapPage);
+            if (showEntities) _mapSections.TabPages.Add(_entitiesPage);
+            if (geometry.Length > 0) _mapSections.TabPages.Add(collision_Map_AssetTabPage);
+            ThemeManager.ApplyTheme(_mapEditorPage);
+        }
         if (worlds.Length == 0 && geometry.Length == 0 && !showEntities) return;
 
         void Place(TabPage page, bool visible)
@@ -74,7 +96,6 @@ public partial class MainWindowForm
         }).ToArray();
 
         Func<int, CollisionMapPreviewControl>? selectGeometry = null;
-        CollisionMapPreviewControl? activeGeometry = null;
         WaWGraphicsWorldPreview? preview = null;
         ComboBox? picker = null;
         int selected = 0, revision = _textureRevision;
@@ -84,8 +105,6 @@ public partial class MainWindowForm
             try
             {
                 if (page == _renderedMapPage) ShowWorld(selected).RefreshEntities();
-                else if (page == collision_Map_AssetTabPage && page.Controls.Count != 0)
-                    activeGeometry?.RefreshRenderedMap();
                 else if (page.Controls.Count == 0)
                 {
                     if (page == collision_Map_AssetTabPage) LoadCollision();
@@ -108,7 +127,8 @@ public partial class MainWindowForm
             OpenWorld(index).ShowOverlay(asset.Navigation != null, asset.PrimaryLights != null);
             return true;
         };
-        if (mainTabControl.SelectedTab is { Visible: true } active) _activateMapTab(active);
+        if (mainTabControl.SelectedTab is { Visible: true } active)
+            _activateMapTab(active == _mapEditorPage ? _renderedMapPage : active);
 
         void LoadCollision()
         {
@@ -116,14 +136,7 @@ public partial class MainWindowForm
             var first = sources.Value.FirstOrDefault().Data;
             _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, materials, _mapEntsData ?? first);
             var sections = new TabControl { Dock = DockStyle.Fill, Padding = new Point(6, 3) };
-            sections.TabPages.Add(BuildCollisionGeometryTab(geometry, zone.Data, (asset, control) =>
-            {
-                activeGeometry = control;
-                int match = Array.FindIndex(maps, m => m.Collision.HasValue && m.ClipPool == asset.PoolOffset);
-                if (match >= 0 && maps.Count(m => m.Collision.HasValue && m.ClipPool == asset.PoolOffset) == 1)
-                    control.EnableRenderedMap(() => ShowWorld(match).GetBackdropAsync(),
-                        (index, camera) => OpenWorld(match).SelectWalkModel?.Invoke(index, camera) == true);
-            }, out selectGeometry));
+            sections.TabPages.Add(BuildCollisionGeometryTab(geometry, zone.Data, out selectGeometry));
             if (_clipMapAsset.Materials.Count > 0)
             {
                 var materialsTab = new TabPage("Materials");
@@ -157,7 +170,7 @@ public partial class MainWindowForm
                     {
                         if (world >= 0 && OpenWorld(world).ShowEntity(entity)) return;
                         if (clip < 0) return;
-                        mainTabControl.SelectedTab = collision_Map_AssetTabPage;
+                        OpenMapPage(collision_Map_AssetTabPage);
                         if (collision_Map_AssetTabPage.Controls[0] is TabControl sections) sections.SelectedIndex = 0;
                         selectGeometry?.Invoke(clip).ShowEntity(origin, entity.DisplayName,
                             position => StageCollisionEntityMove(source, entity, position));
@@ -171,7 +184,7 @@ public partial class MainWindowForm
         WaWGraphicsWorldPreview OpenWorld(int index)
         {
             var view = ShowWorld(index);
-            mainTabControl.SelectedTab = _renderedMapPage;
+            OpenMapPage(_renderedMapPage);
             return view;
         }
 
@@ -205,20 +218,14 @@ public partial class MainWindowForm
                 _pendingPlacements[pair.World.PoolOffset] = placements = [];
             if (!_removedPlacements.TryGetValue(pair.World.PoolOffset, out var removedProps))
                 _removedPlacements[pair.World.PoolOffset] = removedProps = [];
+            bool hasGeometry = pair.Collision.HasValue && geometry.Any(r => r.PoolOffset == pair.ClipPool);
             var next = new WaWGraphicsWorldPreview(WorldName(pair.World), pair.World.GraphicsWorld!, pair.Collision,
                 zone.Data, ranges, source?.Entities ?? [], navigation, lights, lightDefinitions, source != null
                     ? (entity, position) => StageCollisionEntityMove(source, entity, position)
                     : null, StagePrimaryLight, pair.Game.Navigation is { CanEditLinks: true } graph
                     ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null,
-                placements, removedProps, ClipState, UpdateWaWSaveState) { Dock = DockStyle.Fill };
-            int clipIndex = Array.FindIndex(geometry, r => pair.Collision.HasValue && r.PoolOffset == pair.ClipPool);
-            if (clipIndex >= 0 && IsWaWPs3Open)
-                next.SelectWalkClip = (brush, camera) =>
-                {
-                    mainTabControl.SelectedTab = collision_Map_AssetTabPage;
-                    if (collision_Map_AssetTabPage.Controls[0] is TabControl sections) sections.SelectedIndex = 0;
-                    return selectGeometry?.Invoke(clipIndex).SelectWalkClip?.Invoke(brush, camera) == true;
-                };
+                placements, removedProps, ClipState, hasGeometry && IsWaWPs3Open ? StagePlayerClip : null,
+                UpdateWaWSaveState) { Dock = DockStyle.Fill };
             if (showEntities && source != null)
                 next.EntityActivated += entity => SelectMapEntity(sourceIndex, entity);
             selected = index;
@@ -255,7 +262,7 @@ public partial class MainWindowForm
 
     private void SelectMapEntity(int source, MapEntity entity)
     {
-        mainTabControl.SelectedTab = _entitiesPage;
+        OpenMapPage(_entitiesPage);
         if (_collisionEntityTreeView == null) return;
         if (_entitySourcePicker != null) _entitySourcePicker.SelectedIndex = source;
         TreeNode? Find() => _collisionEntityTreeView.Nodes.Cast<TreeNode>().SelectMany(group => group.Nodes.Cast<TreeNode>())

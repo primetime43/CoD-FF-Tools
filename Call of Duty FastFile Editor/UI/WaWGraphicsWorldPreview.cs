@@ -10,9 +10,13 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly IReadOnlyList<MapEntity> _entities;
     private readonly Action<MapEntity, Vector3>? _moveEntity;
     private readonly ToolStripCheckBox _entityOverlay = new("Entities");
-    private readonly ToolStripCheckBox _editMode = new("Edit mode")
+    private readonly ToolStripCheckBox _editMode = new("Edit props")
     {
         ToolTipText = "Drag a prop across surfaces or drag an arrow along one axis."
+    };
+    private readonly ToolStripCheckBox _playerClips = new("Player clips")
+    {
+        ToolTipText = "Select, resize and test invisible player barriers in the scene."
     };
     private readonly ToolStripComboBox _entityClass = new()
     {
@@ -26,7 +30,6 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripButton _clearMarker = new("Clear marker") { Visible = false };
     private readonly List<MapEntity> _visibleEntities = new();
     private CollisionPreview? _preview;
-    private readonly Task _geometryReady;
     private Action? _refreshBrushes;
     private bool _unavailable;
     private readonly CancellationTokenSource _loading = new();
@@ -36,13 +39,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripCheckBox _showLights = new("Lights");
     private readonly ToolStripCheckBox _showNavigation = new("Navigation") { ToolTipText = "Show AI path nodes and links" };
     public event Action<MapEntity>? EntityActivated;
-    public Func<int, FirstPersonCamera, bool>? SelectWalkClip { get; set; }
-    public Func<int, FirstPersonCamera, bool>? SelectWalkModel { get; private set; }
 
     public void ShowOverlay(bool navigation, bool lights)
     {
         if (!navigation && !lights) return;
         _editMode.Checked = false;
+        _playerClips.Checked = false;
         _preview?.ExitFirstPerson();
         if (navigation && _showNavigation.Available) _showNavigation.Checked = true;
         if (lights && _showLights.Available) _showLights.Checked = true;
@@ -54,7 +56,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
         Func<int, int, bool, WaWNavigationGraph>? editLink,
         Dictionary<int, WaWPropPose>? placements, HashSet<int> removedProps, Func<WaWPlayerClip, WaWClipState> clipState,
-        Action updateSaveState)
+        Action<WaWPlayerClip, WaWClipState>? stageClip, Action updateSaveState)
     {
         _entities = entities;
         _moveEntity = moveEntity;
@@ -138,10 +140,29 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
         var movement = new FirstPersonMode(() => _preview);
-        var toolbar = new ToolStrip(views, fit, firstPerson, movement, camera, _editMode, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, shadows, props, water, animate, fog,
-            overlayDivider, _showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
-            _clearMarker, _showLights, lightPicker, editLightButton)
+        var toolbar = new ToolStrip(views, fit, firstPerson, movement, camera, new ToolStripSeparator(), display,
+            textures, detail, bakedLighting, shadows, props, water, animate, fog, new ToolStripSeparator(), export, loadTextures)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
+        bool hasCollision = stageClip != null && collision?.Data != null;
+        _playerClips.Available = hasCollision && collision?.BrushCount > 0;
+        var mesh = new ToolStripComboBox
+        {
+            AccessibleName = "Collision overlay", DropDownStyle = ComboBoxStyle.DropDownList,
+            AutoSize = false, Width = 132, Available = hasCollision && collision?.TriangleCount > 0,
+            ToolTipText = "Blend material-colored collision triangles over the scene."
+        };
+        int[] amounts = [0, 15, 35, 60, 85];
+        foreach (int amount in amounts) mesh.Items.Add(amount == 0 ? "Collision mesh off" : $"Collision {amount}%");
+        mesh.SelectedIndex = 0;
+        var brushBounds = new ToolStripCheckBox("Brush bounds") { Available = _playerClips.Available };
+        var tools = new ToolStrip(new ToolStripLabel("Tools"), _editMode, _playerClips, mesh, brushBounds,
+            overlayDivider, _entityOverlay, _showLights, _showNavigation, _entityClass, _clearMarker, lightPicker,
+            editLightButton, linkPicker, linkAction)
+        {
+            AccessibleName = "Map tools", Enabled = false, GripStyle = ToolStripGripStyle.Hidden,
+            LayoutStyle = ToolStripLayoutStyle.Flow
+        };
+        _entityClass.Available = false;
         var status = new StatusStrip { SizingGrip = false, ShowItemToolTips = true };
         var backend = new ToolStripStatusLabel { BorderSides = ToolStripStatusLabelBorderSides.Right };
         status.Items.Add(backend);
@@ -150,6 +171,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var controls = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleRight };
         status.Items.Add(controls);
         Controls.Add(host);
+        Controls.Add(tools);
         Controls.Add(toolbar);
         Controls.Add(status);
 
@@ -210,7 +232,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             };
         _showNavigation.CheckedChanged += (_, _) =>
         {
-            if (_showNavigation.Checked) _editMode.Checked = false;
+            if (_showNavigation.Checked) _playerClips.Checked = _editMode.Checked = false;
             _preview?.SetNavigationOverlay(_showNavigation.Checked ? routes : null);
             RefreshNavigationDetails();
         };
@@ -234,7 +256,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         _showLights.CheckedChanged += (_, _) =>
         {
-            if (_showLights.Checked) _editMode.Checked = false;
+            if (_showLights.Checked) _playerClips.Checked = _editMode.Checked = false;
             _preview?.SetLightOverlay(_showLights.Checked ? lights : null);
             lightPicker.Available = _showLights.Checked;
             RefreshLightDetails();
@@ -260,7 +282,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         _entityOverlay.CheckedChanged += (_, _) =>
         {
-            if (_entityOverlay.Checked) _editMode.Checked = false;
+            if (_entityOverlay.Checked) _playerClips.Checked = _editMode.Checked = false;
+            _entityClass.Available = _entityOverlay.Checked;
             RefreshEntities();
         };
         _entityClass.SelectedIndexChanged += (_, _) =>
@@ -287,6 +310,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 counts.Text = _preview.MouseLook ? "Mouse look" : "First person";
                 camera.Text = $"Camera {settings.Speed}×";
                 controls.Text = (_preview.MouseLook ? "Click or Esc to release" :
+                    _playerClips.Checked ? "Click wall  •  Drag handles  •  Right click to look" :
                     _editMode.Checked ? propHint + "  •  Right click to look around" : "Click to look around  •  Drag or arrows to turn") +
                     _preview.MovementHint +
                     (_preview.MouseLook ? "" : _preview.HasSelectedProp ? "  •  Esc clear" : "  •  Esc exit");
@@ -296,6 +320,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 return;
             }
             controls.ToolTipText = "";
+            if (_playerClips.Checked)
+            {
+                counts.Text = "Player clips";
+                controls.Text = "Click a barrier  •  Drag a face handle to resize  •  Drag elsewhere to pan  •  Right drag to orbit";
+                return;
+            }
             if (_editMode.Checked)
             {
                 counts.Text = placements != null ? "XModel placements" : "XModel preview";
@@ -424,7 +454,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
                 ShowMap(data, bounds, environment, transforms);
                 loading.Dispose();
-                toolbar.Enabled = true;
+                toolbar.Enabled = tools.Enabled = true;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex)
@@ -473,10 +503,67 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             { Dock = DockStyle.Fill };
             _editMode.Available = data.Props.Count > 0;
             var gizmo = _preview.Gizmo;
-            toolbar.Items.Insert(toolbar.Items.IndexOf(camera) + 1, new WalkInspector(_preview, (source, from) =>
-                (source.Kind == WaWWalkKind.XModel ? SelectWalkModel : SelectWalkClip)?.Invoke(source.Index, from) == true));
-            SelectWalkModel = (index, from) =>
+            Lazy<IReadOnlyList<WaWPlayerClip>>? clips = null;
+            WaWClipInspector? clipInspector = null;
+            bool PrepareCollision()
             {
+                if (_preview.CollisionLayer != null) return true;
+                if (collision is not { } map || !map.TryReadGeometry(zone, out var points, out var triangles, out var brushes))
+                {
+                    MessageBox.Show(this, "This map's collision geometry could not be read.", "Collision",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+                _preview.SetBrushBounds(brushes);
+                clips = _preview.BindPlayerClips(zone, map, clipState);
+                _preview.CollisionLayer = new WaWCollisionLayer(zone, map, points, triangles);
+                return true;
+            }
+            mesh.SelectedIndexChanged += (_, _) =>
+            {
+                if (mesh.SelectedIndex < 0) return;
+                if (mesh.SelectedIndex > 0 && !PrepareCollision()) { mesh.SelectedIndex = 0; return; }
+                if (_preview.CollisionLayer != null) _preview.CollisionLayer.Opacity = amounts[mesh.SelectedIndex] / 100f;
+                _preview.Invalidate();
+                _preview.Focus();
+            };
+            brushBounds.CheckedChanged += (_, _) =>
+            {
+                if (brushBounds.Checked && !PrepareCollision()) { brushBounds.Checked = false; return; }
+                _preview.ShowBrushes(brushBounds.Checked);
+                _preview.Focus();
+            };
+            _playerClips.CheckedChanged += (_, _) =>
+            {
+                _preview.SuspendCamera();
+                if (_playerClips.Checked)
+                {
+                    if (!PrepareCollision()) { _playerClips.Checked = false; return; }
+                    _editMode.Checked = _showLights.Checked = _showNavigation.Checked = _entityOverlay.Checked = false;
+                    ClearEntity();
+                    if (clipInspector == null)
+                    {
+                        clipInspector = new WaWClipInspector(clips!.Value, clipState, stageClip!, _preview);
+                        host.Controls.Add(clipInspector);
+                        _preview.BringToFront();
+                        ThemeManager.ApplyTheme(clipInspector);
+                    }
+                }
+                if (clipInspector != null) clipInspector.Visible = _playerClips.Checked;
+                _preview.SetClips(_playerClips.Checked ? clipInspector : null);
+                _preview.Invalidate();
+                _preview.Focus();
+                UpdateControls();
+            };
+            toolbar.Items.Insert(toolbar.Items.IndexOf(camera) + 1, new WalkInspector(_preview, source =>
+            {
+                int index = source.Index;
+                if (source.Kind == WaWWalkKind.PlayerClip)
+                {
+                    if (!_playerClips.Available) return false;
+                    _playerClips.Checked = true;
+                    return clipInspector?.SelectBrush(index) == true;
+                }
                 if (removedProps.Contains(index)) return false;
                 foreach (var prop in data.Props)
                 {
@@ -484,15 +571,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     display.SelectedIndex = 0;
                     _editMode.Checked = true;
                     inspector.ShowCollision.Checked = true;
-                    if (_preview.FirstPerson == null)
-                        _preview.EnterFirstPerson(_preview.CreateCamera!(_preview.RefreshCamera, settings));
-                    if (_preview.FirstPerson != from) _preview.FirstPerson!.CopyViewFrom(from);
                     _preview.SelectProp(data, prop);
                     _preview.Focus();
                     return true;
                 }
                 return false;
-            };
+            }));
             void UpdateCollision()
             {
                 var mesh = selectedProp is int index && !removedProps.Contains(index) && pairs != null
@@ -538,6 +622,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             {
                 if (_editMode.Checked)
                 {
+                    _playerClips.Checked = false;
                     props.Checked = true;
                     _showLights.Checked = _showNavigation.Checked = _entityOverlay.Checked = false;
                     ClearEntity();
@@ -643,25 +728,32 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 fit.Text = exploring ? "Reset view" : "Fit";
                 if (exploring)
                 {
-                    overviewTools.AddRange(toolbar.Items.Cast<ToolStripItem>().SkipWhile(item => item != overlayDivider)
+                    overviewTools.AddRange(tools.Items.Cast<ToolStripItem>().SkipWhile(item => item != overlayDivider)
                         .Where(item => item.Available));
+                    if (brushBounds.Available) overviewTools.Add(brushBounds);
                     overviewTools.AddRange([views, display]);
                 }
                 foreach (var tool in overviewTools) tool.Available = !exploring;
-                if (!exploring) overviewTools.Clear();
+                if (!exploring)
+                {
+                    overviewTools.Clear();
+                    _entityClass.Available = _entityOverlay.Checked;
+                    _clearMarker.Available = _selectedEntity.HasValue;
+                    lightPicker.Available = _showLights.Checked;
+                    RefreshLightDetails();
+                    RefreshNavigationDetails(Math.Max(0, linkPicker.SelectedIndex));
+                }
                 lightDetails.Visible = !exploring && _showLights.Checked && lightDetails.Text.Length > 0;
                 UpdateFirstPersonButton();
                 UpdateControls();
             };
-            // Both views use the same map, spawn data and terrain bounds with independent camera positions.
-            _preview.CreateCamera = (redraw, options) => new FirstPersonCamera(_selectedEntity?.Entity, _entities,
-                data, bounds ?? TerrainBounds(data), redraw, options, collision?.Data != null ? WalkWorld : null);
             firstPerson.Click += (_, _) =>
             {
                 if (_preview.InFirstPerson)
                     _preview.ExitFirstPerson();
                 else
-                    _preview.EnterFirstPerson(_preview.CreateCamera(_preview.RefreshCamera, settings));
+                    _preview.EnterFirstPerson(new FirstPersonCamera(_selectedEntity?.Entity, _entities, data,
+                        bounds ?? TerrainBounds(data), _preview.RefreshCamera, settings, collision?.Data != null ? WalkWorld : null));
                 _preview.Focus();
             };
             ApplyDisplayMode();
@@ -818,18 +910,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _entityOverlay.CheckedChanged += (_, _) => UpdateControls();
         _clearMarker.VisibleChanged += (_, _) => UpdateControls();
         UpdateControls();
-        _geometryReady = LoadGeometryAsync(_loading.Token);
-    }
-
-    // The collision tab borrows only this scene, never its camera, selection or overlays.
-    internal async Task<CollisionPreview> GetBackdropAsync()
-    {
-        await _geometryReady;
-        if (IsDisposed) throw new OperationCanceledException();
-        if (_unavailable || _preview == null)
-            throw new InvalidDataException("The graphics world could not be loaded. See the Rendered Map tab for details.");
-        _refreshBrushes?.Invoke();
-        return _preview;
+        _ = LoadGeometryAsync(_loading.Token);
     }
 
     private static WaWMapScene LoadTextures(WaWMapScene scene, string[] paths, CancellationToken token)
@@ -854,7 +935,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview.Focus();
             return true;
         }
-        if (keyData == Keys.Escape && _preview?.InFirstPerson == true)
+        if (keyData == Keys.Escape && _preview != null && (_preview.InFirstPerson || _preview.Clips?.Dragging == true))
         {
             _preview.EscapeFirstPerson();
             _preview.Focus();
@@ -891,6 +972,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             return false;
 
         _editMode.Checked = false;
+        _playerClips.Checked = false;
         _selectedEntity = (entity, position);
         if (_preview == null) return true; // Center the marker once the map finishes loading.
         _preview.ShowEntity(position, entity.DisplayName, moved =>

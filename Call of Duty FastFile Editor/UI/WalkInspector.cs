@@ -3,14 +3,14 @@ using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-/// <summary>Reports the last rejected step in either first-person viewport.</summary>
+/// <summary>Reports the last rejected step in the map editor.</summary>
 internal sealed class WalkInspector : ToolStripSplitButton
 {
     private readonly CollisionPreview _view;
-    private readonly Func<WaWWalkSource, FirstPersonCamera, bool> _select;
+    private readonly Func<WaWWalkSource, bool> _select;
     private bool _unavailable;
 
-    public WalkInspector(CollisionPreview view, Func<WaWWalkSource, FirstPersonCamera, bool> select)
+    public WalkInspector(CollisionPreview view, Func<WaWWalkSource, bool> select)
     {
         _view = view;
         _select = select;
@@ -97,7 +97,7 @@ internal sealed class WalkInspector : ToolStripSplitButton
         _view.SuspendCamera();
         if (hit.Source is { Kind: WaWWalkKind.XModel or WaWWalkKind.PlayerClip } source)
         {
-            if (_select(source, camera))
+            if (_select(source))
             {
                 camera.ClearHit();
                 return;

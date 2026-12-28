@@ -41,7 +41,6 @@ internal sealed class WaWClipInspector : Panel
     private (Face Face, Vector2 Down, Item Start)? _drag;
     private Item? _previewItem;
     public bool Dragging => _drag.HasValue;
-    public WaWClipState? SelectedState => Selected?.State;
 
     public WaWClipInspector(IReadOnlyList<WaWPlayerClip> clips, Func<WaWPlayerClip, WaWClipState> read,
         Action<WaWPlayerClip, WaWClipState> stage, CollisionMapPreviewControl.CollisionPreview preview)
@@ -110,6 +109,7 @@ internal sealed class WaWClipInspector : Panel
             Change(item, item.State with { Minimum = new(values[..3]), Maximum = new(values[3..]) });
         };
         RefreshList();
+        VisibleChanged += (_, _) => { if (Visible) RefreshList(); };
 
         void Full(Control control)
         {
