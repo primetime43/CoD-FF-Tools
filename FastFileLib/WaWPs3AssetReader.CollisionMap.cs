@@ -91,7 +91,7 @@ internal ref partial struct WaWPs3AssetReader
             if (_models != null)
                 instances[(model - start) / size] = new(HalfWord(model), Word(model + 4), ModelVector(model + 8),
                     ModelVector(model + 20), ModelVector(model + 32), ModelVector(model + 44),
-                    ModelVector(model + 56), ModelVector(model + 68));
+                    ModelVector(model + 56), ModelVector(model + 68)) { Offset = model };
         }
         return true;
     }

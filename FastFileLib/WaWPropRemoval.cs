@@ -1,4 +1,3 @@
-using System.Numerics;
 using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace FastFileLib;
@@ -19,27 +18,29 @@ public sealed class WaWPropRemoval
 
     /// <summary>Null when this placement has one unambiguous static collision partner.</summary>
     public static string? BlockReason(byte[] zone, IReadOnlyList<WaWAssetRange> ranges, WaWGraphicsWorld world, int index,
-        IEnumerable<int>? pending = null)
+        IEnumerable<int>? pending = null, WaWPropCollision? pairs = null)
     {
         try
         {
-            _ = new WaWPropRemoval(zone, ranges, world, (pending ?? []).Append(index));
+            _ = new WaWPropRemoval(zone, ranges, world, (pending ?? []).Append(index), pairs);
             return null;
         }
         catch (InvalidDataException error) { return error.Message; }
     }
 
-    internal WaWPropRemoval(byte[] zone, IReadOnlyList<WaWAssetRange> ranges, WaWGraphicsWorld world, IEnumerable<int> indices)
+    internal WaWPropRemoval(byte[] zone, IReadOnlyList<WaWAssetRange> ranges, WaWGraphicsWorld world,
+        IEnumerable<int> indices, WaWPropCollision? pairs = null)
     {
         _zone = zone;
         _trace = new WaWBlock4Relocation(new Dictionary<int, byte[]>()) { Removal = this };
         var worlds = ranges.Where(r => r.GraphicsWorld != null).ToArray();
-        var clips = ranges.Where(r => r.CollisionMap.HasValue).ToArray();
-        if (worlds.Length != 1 || worlds[0].GraphicsWorld != world || clips.Length != 1 ||
-            string.IsNullOrEmpty(worlds[0].Name) || !string.Equals(MapName(worlds[0]), MapName(clips[0]), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Removal requires one matching graphics world and collision map.");
+        if (worlds.Length != 1 || worlds[0].GraphicsWorld != world)
+            throw new InvalidDataException("Removal requires one graphics world.");
         _world = worlds[0];
-        _clip = clips[0];
+        pairs ??= new WaWPropCollision(zone, ranges, world);
+        _clip = pairs.Clip;
+        if (!_clip.CollisionMap.HasValue)
+            throw new InvalidDataException("Removal requires a matching collision map.");
         var models = world.Models;
         var collision = _clip.CollisionMap!.Value.StaticModels;
         int draw = _world.StartOffset + 0x26C;
@@ -52,7 +53,8 @@ public sealed class WaWPropRemoval
             collision.Any(c => c.NextInSector != 0))
             throw new InvalidDataException("Missing placement arrays or linked collision sectors prevent safe removal.");
 
-        _colliders = _draws.Select(Match).Order().ToArray();
+        _colliders = _draws.Select(index => pairs.Find(index) ??
+            throw new InvalidDataException("No matching static collider. Removal is disabled.")).Order().ToArray();
         int remaining = models.Count - _draws.Length;
         if (remaining == 0 || collision.Count == _colliders.Length)
             throw new InvalidDataException("Removing the last placement or static collider is unsupported.");
@@ -64,42 +66,6 @@ public sealed class WaWPropRemoval
         int next = 0;
         for (int i = 0; i < models.Count; i++)
             _remap[i] = Array.BinarySearch(_draws, i) >= 0 ? -1 : next++;
-
-        int Match(int index)
-        {
-            var model = models[index];
-            if (!model.TryReadTransform(zone, out var transform))
-                throw new InvalidDataException("The placement transform is invalid.");
-            uint pointer = Word(model.InstanceOffset + 0x20);
-            if (pointer is < 0x80000001 or > 0xA0000000)
-                throw new InvalidDataException("Removal requires a shared XModel pointer.");
-            int match = -1;
-            for (int i = 0; i < collision.Count; i++)
-            {
-                var c = collision[i];
-                if (c.ModelPointer != pointer || !Matches(c, transform)) continue;
-                if (match >= 0) throw new InvalidDataException("Multiple static colliders match this placement.");
-                match = i;
-            }
-            if (match < 0) throw new InvalidDataException("No matching static collider. Removal is disabled.");
-            for (int i = 0; i < models.Count; i++)
-                if (i != index && Word(models[i].InstanceOffset + 0x20) == pointer &&
-                    models[i].TryReadTransform(zone, out var other) && Matches(collision[match], other))
-                    throw new InvalidDataException("Multiple placements match this static collider.");
-            return match;
-        }
-
-        static string? MapName(WaWAssetRange r) => Path.GetFileNameWithoutExtension(r.Name?.Replace('\\', '/'));
-    }
-
-    private static bool Matches(WaWCollisionInstance c, Matrix4x4 transform)
-    {
-        // The draw axes are quantized. The collision record stores a float inverse.
-        const float tolerance = 0.003f;
-        return c.Origin == transform.Translation &&
-            Vector3.Distance(Vector3.TransformNormal(c.InverseAxisX, transform), Vector3.UnitX) <= tolerance &&
-            Vector3.Distance(Vector3.TransformNormal(c.InverseAxisY, transform), Vector3.UnitY) <= tolerance &&
-            Vector3.Distance(Vector3.TransformNormal(c.InverseAxisZ, transform), Vector3.UnitZ) <= tolerance;
     }
 
     private uint Word(int field) => ReadUInt32BigEndian(_zone.AsSpan(field));

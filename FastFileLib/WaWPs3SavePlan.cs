@@ -12,6 +12,7 @@ public sealed class WaWPs3SavePlan
     private readonly IReadOnlyDictionary<int, byte[]> _rawFiles;
     private readonly Dictionary<int, Dictionary<int, string>> _weaponLinks = [];
     private readonly List<WaWPropPlacementEdit> _placements = [];
+    private readonly Dictionary<int, WaWPropCollision> _collisionPairs = [];
     private byte[]? _removalDigest;
     private int _remainingDraws, _remainingColliders;
 
@@ -33,18 +34,45 @@ public sealed class WaWPs3SavePlan
     }
 
     /// <summary>Apply to the save candidate before any rawfile relocation. Keep the open zone unchanged.</summary>
-    public void ApplyPlacement(byte[] data, WaWAssetRange world, int index, WaWPropPose pose)
+    public void ApplyPlacement(byte[] data, WaWAssetRange world, int index, WaWPropPose pose) =>
+        ApplyPlacement(data, world, index, pose, null);
+
+    /// <summary>Returns true when the draw and its matching static collider were both updated.</summary>
+    public bool ApplyPlacement(byte[] data, WaWAssetRange world, int index, WaWPropPose pose,
+        IReadOnlyList<WaWAssetRange>? ranges)
     {
+        if (data.Length != _expected.Length || _removalDigest != null)
+            throw new InvalidDataException("Apply placement edits before raw file resizing or removal.");
         var edit = WaWPropPlacementEdit.Create(data, world, index, pose);
-        if (data.Length != _expected.Length || !Matches(edit.TransformOffset - 4, 0x3C) ||
-            edit.Bounds != null && !Matches(edit.BoundsOffset, 0x1C))
+        if (!_collisionPairs.TryGetValue(world.PoolOffset, out var pairs))
+        {
+            if (ranges == null)
+            {
+                WaWPs3Validator.VerifyStructure(_expected, out var source);
+                ranges = source?.AssetRanges ?? throw new InvalidDataException("Missing placement metadata.");
+            }
+            var original = ranges.FirstOrDefault(r => r.PoolOffset == world.PoolOffset).GraphicsWorld
+                ?? throw new InvalidDataException("Missing original graphics world.");
+            pairs = new WaWPropCollision(_expected, ranges, original);
+            _collisionPairs.Add(world.PoolOffset, pairs);
+        }
+        var collision = WaWPropCollisionEdit.Create(data, pairs, world.GraphicsWorld!.Models[index], edit);
+        if (!Matches(edit.TransformOffset - 4, 0x3C) ||
+            edit.Bounds != null && !Matches(edit.BoundsOffset, 0x1C) ||
+            collision != null && !Matches(collision.Offset, 0x50))
             throw new InvalidDataException($"XModel instance {index} has changed since the map was opened. Reload the original file.");
 
         ExpectBytes(edit.TransformOffset, edit.Transform);
         if (edit.Bounds != null) ExpectBytes(edit.BoundsOffset, edit.Bounds);
+        if (collision != null)
+        {
+            ExpectBytes(collision.Offset + 8, collision.Bytes);
+            collision.Bytes.CopyTo(data, collision.Offset + 8);
+        }
         edit.Transform.CopyTo(data, edit.TransformOffset);
         edit.Bounds?.CopyTo(data, edit.BoundsOffset);
-        _placements.Add(edit);
+        _placements.Add(edit with { Collision = collision });
+        return collision != null;
 
         bool Matches(int offset, int size) => data.AsSpan(offset, size).SequenceEqual(_expected.AsSpan(offset, size));
     }
@@ -142,9 +170,18 @@ public sealed class WaWPs3SavePlan
         }
         foreach (var group in _placements.GroupBy(edit => edit.Pool))
         {
-            var world = references?.AssetRanges.FirstOrDefault(asset => asset.PoolOffset == group.Key)
+            var ranges = references?.AssetRanges ?? throw new InvalidDataException("Missing placement metadata.");
+            var world = ranges.FirstOrDefault(asset => asset.PoolOffset == group.Key);
+            var graphics = world.GraphicsWorld
                 ?? throw new InvalidDataException("Missing graphics world metadata.");
-            foreach (var edit in group) edit.Verify(saved, world);
+            var pairs = new WaWPropCollision(saved, ranges, graphics);
+            foreach (var edit in group)
+            {
+                edit.Verify(saved, world);
+                if (pairs.Find(edit.Index) != edit.Collision?.Index)
+                    throw new InvalidDataException($"The collision link changed for XModel #{edit.Index}.");
+                edit.Collision?.Verify(saved, graphics.Models[edit.Index], ranges);
+            }
         }
         foreach (var (pool, links) in _weaponLinks)
             WaWWeaponLinkEditor.CheckLinks(references ?? throw new InvalidDataException("Missing weapon metadata."), pool, links);

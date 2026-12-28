@@ -64,7 +64,10 @@ public readonly record struct WaWMapEntities(int HeaderOffset, int TextOffset, i
 }
 
 public readonly record struct WaWCollisionInstance(ushort NextInSector, uint ModelPointer, Vector3 Origin,
-    Vector3 InverseAxisX, Vector3 InverseAxisY, Vector3 InverseAxisZ, Vector3 Minimum, Vector3 Maximum);
+    Vector3 InverseAxisX, Vector3 InverseAxisY, Vector3 InverseAxisZ, Vector3 Minimum, Vector3 Maximum)
+{
+    public int Offset { get; internal init; } = -1;
+}
 
 public readonly record struct WaWDynamicEntity(uint Type, Quaternion Rotation, Vector3 Origin, uint ModelPointer,
     ushort BrushModel, ushort PhysicsBrush, uint EffectPointer, uint PiecesPointer, uint PresetPointer,

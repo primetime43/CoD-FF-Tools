@@ -495,6 +495,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 _preview.Focus();
             };
             int? selectedProp = null;
+            WaWPropCollision? pairs = null;
             _preview.PropSelected += selection =>
             {
                 selectedProp = selection?.ModelIndex;
@@ -502,7 +503,21 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 gizmo.Pose = edits.Current;
                 inspector.Inspect(selection, world, edits.Current);
                 if (placements != null && selectedProp is int index)
-                    inspector.SetRemovalReason(WaWPropRemoval.BlockReason(zone, ranges, world, index, removedProps));
+                {
+                    try
+                    {
+                        pairs ??= new WaWPropCollision(zone, ranges, world);
+                        int? collider = pairs.Find(index);
+                        inspector.SetCollision(collider, collider.HasValue
+                            ? WaWPropRemoval.BlockReason(zone, ranges, world, index, removedProps, pairs)
+                            : "No matching static collider. Only the visible model will change.");
+                    }
+                    catch (InvalidDataException error)
+                    {
+                        gizmo.Pose = null;
+                        inspector.SetCollision(null, error.Message, blocked: true);
+                    }
+                }
                 UpdateControls();
             };
             inspector.RemoveRequested += () =>

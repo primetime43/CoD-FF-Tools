@@ -238,7 +238,7 @@ public partial class MainWindowForm
         foreach (var (brush, state) in _pendingClips.Values)
             foreach (var (offset, bytes) in brush.Patches(data, state))
                 ApplyPatch(offset, bytes);
-        int moved = 0;
+        int moved = 0, synchronized = 0;
         foreach (var (pool, placements) in _pendingPlacements)
         {
             if (placements.Count == 0) continue;
@@ -246,7 +246,7 @@ public partial class MainWindowForm
             foreach (var (index, pose) in placements)
             {
                 if (_removedPlacements.GetValueOrDefault(pool)?.Contains(index) == true) continue;
-                plan.ApplyPlacement(data, world, index, pose);
+                if (plan.ApplyPlacement(data, world, index, pose, _processResult.WaWAssetRanges)) synchronized++;
                 moved++;
             }
         }
@@ -273,7 +273,8 @@ public partial class MainWindowForm
         Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");
         Add(_pendingLightEdits.Count, "lights");
         Add(_pendingClips.Count, "player collision brushes");
-        Add(moved, "XModel placements");
+        Add(synchronized, "XModel placements with static collision");
+        Add(moved - synchronized, "visual-only XModel placements");
         Add(_removedPlacements.Values.Sum(indices => indices.Count), "removed XModels with static collision");
         Add(_pendingNavigationEdits.Values.Sum(edit => edit.Links.Count), "navigation links");
         Add(menus + _pendingWaWValues.Count, "asset value edits");

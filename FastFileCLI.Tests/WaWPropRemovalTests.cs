@@ -1,5 +1,6 @@
 using FastFileLib;
 using FastFileLib.GameDefinitions;
+using System.Numerics;
 using Xunit;
 using static System.Buffers.Binary.BinaryPrimitives;
 
@@ -7,6 +8,117 @@ namespace FastFileCLI.Tests;
 
 public class WaWPropRemovalTests
 {
+    [Fact]
+    public void TwoPlacementsCanSwapButCannotEndWithAmbiguousCollision()
+    {
+        using var dir = new TempDir();
+        var zone = Map();
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var output = Path.Combine(dir.Path, "result.zone");
+        plan.ApplyPlacement(zone, world, 0, new(new(2, 0, 0), Vector3.Zero, 1));
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(zone, output, null, plan));
+        Assert.False(File.Exists(output));
+        plan.ApplyPlacement(zone, world, 1, new(new(1, 0, 0), Vector3.Zero, 1));
+        Assert.Equal(3, WaWPs3VerifiedSave.Save(zone, output, null, plan));
+    }
+
+    [Fact]
+    public void UnmatchedPlacementLeavesAllStaticRecordsAlone()
+    {
+        using var dir = new TempDir();
+        var zone = Map("missing");
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var before = zone[..world.StartOffset];
+        Assert.False(plan.ApplyPlacement(zone, world, 1, new(new(7, 0, 0), Vector3.Zero, 1), refs.AssetRanges));
+        Assert.Equal(before, zone[..world.StartOffset]);
+        Assert.Equal(3, WaWPs3VerifiedSave.Save(zone, Path.Combine(dir.Path, "out.zone"), null, plan));
+    }
+
+    [Fact]
+    public void RotationAndScaleUpdateInverseAndCollisionSurfaceBoundsInReversedArray()
+    {
+        using var dir = new TempDir();
+        var zone = Map("surfaces");
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var records = refs.AssetRanges.Single(r => r.CollisionMap.HasValue).CollisionMap!.Value.StaticModels;
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var pose = new WaWPropPose(new(30, 40, 50), new(0, 90, 0), 2);
+        var before = zone.ToArray();
+        plan.ApplyPlacement(zone, world, 0, pose);
+        int offset = records[2].Offset;
+        Assert.Equal(before[..(offset + 8)], zone[..(offset + 8)]);
+        string output = Path.Combine(dir.Path, "after.zone");
+        string ff = Path.Combine(dir.Path, "after.ff");
+        Assert.Equal(3, WaWPs3VerifiedSave.Save(zone, output, ff, plan));
+        var saved = File.ReadAllBytes(output);
+        WaWPs3Validator.VerifyStructure(saved, out var next);
+        var collider = next!.AssetRanges.Single(r => r.CollisionMap.HasValue).CollisionMap!.Value.StaticModels[2];
+        Assert.Equal(pose.Position, collider.Origin);
+        Assert.True(Vector3.Distance(new(0, -0.5f, 0), collider.InverseAxisX) < 1e-5f);
+        Assert.True(Vector3.Distance(new(0.5f, 0, 0), collider.InverseAxisY) < 1e-5f);
+        Assert.Equal(new Vector3(0, 0, 0.5f), collider.InverseAxisZ);
+        Assert.True(Vector3.Distance(new(26, 40, 50), collider.Minimum) < 1e-5f);
+        Assert.True(Vector3.Distance(new(30, 42, 56), collider.Maximum) < 1e-5f);
+        var reopened = next.AssetRanges.Single(r => r.GraphicsWorld != null).GraphicsWorld!;
+        Assert.Equal(2, new WaWPropCollision(saved, next.AssetRanges, reopened).Find(0));
+        foreach (int field in new[] { 8, 20, 56, 68 })
+        {
+            var corrupt = saved.ToArray();
+            corrupt[offset + field] ^= 1;
+            Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(corrupt, output, ff, plan));
+            Assert.Equal(saved, File.ReadAllBytes(output));
+        }
+    }
+
+    [Fact]
+    public void MovingAndRemovingDifferentInstancesPreservesPreciseInverseAndRemapsBoth()
+    {
+        using var dir = new TempDir();
+        var zone = Map();
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var collider = refs.AssetRanges.Single(r => r.CollisionMap.HasValue).CollisionMap!.Value.StaticModels[0];
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var pose = new WaWPropPose(new(30, 40, 50), Vector3.Zero, 1);
+        var stale = zone.ToArray();
+        stale[collider.Offset + 24] ^= 1;
+        var snapshot = stale.ToArray();
+        Assert.Throws<InvalidDataException>(() => plan.ApplyPlacement(stale, world, 2, pose, refs.AssetRanges));
+        Assert.Equal(snapshot, stale);
+        Assert.True(plan.ApplyPlacement(zone, world, 2, pose, refs.AssetRanges));
+        var saved = plan.RemovePlacements(zone, world.PoolOffset, [0]);
+        Assert.Equal(3, WaWPs3VerifiedSave.Save(saved, Path.Combine(dir.Path, "out.zone"), null, plan));
+        WaWPs3Validator.VerifyStructure(saved, out var next);
+        var moved = next!.AssetRanges.Single(r => r.CollisionMap.HasValue).CollisionMap!.Value.StaticModels[0];
+        Assert.Equal(pose.Position, moved.Origin);
+        Assert.Equal(collider.InverseAxisX, moved.InverseAxisX);
+        Assert.Equal(collider.Minimum + pose.Position - collider.Origin, moved.Minimum);
+        Assert.Equal(0, new WaWPropCollision(saved, next.AssetRanges,
+            next.AssetRanges.Single(r => r.GraphicsWorld != null).GraphicsWorld!).Find(1));
+    }
+
+    [Theory]
+    [InlineData("ambiguous")]
+    [InlineData("shared")]
+    [InlineData("rotation")]
+    [InlineData("sector")]
+    public void UnsafeCollisionLinksBlockPoseEditsWithoutWriting(string problem)
+    {
+        using var dir = new TempDir();
+        var zone = Map(problem);
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var snapshot = zone.ToArray();
+        Assert.Throws<InvalidDataException>(() => plan.ApplyPlacement(zone, world, 1, new(new(5), Vector3.Zero, 1)));
+        Assert.Equal(snapshot, zone);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -131,7 +243,16 @@ public class WaWPropRemovalTests
         Word(trees, 72, ListAddress + 2);
         light[3] = 3;
         Word(light, 8, inline);
-        byte[] zone = [.. header, .. new byte[0xD4], .. clip, .. "maps/a.d3dbsp\0"u8, .. collision,
+        var modelData = new byte[problem == "surfaces" ? 0xD4 + 0x24 : 0xD4];
+        if (problem == "surfaces")
+        {
+            Word(modelData, 0x88, inline);
+            Word(modelData, 0x8C, 1);
+            for (int i = 0; i < 3; i++)
+                WriteSingleBigEndian(modelData.AsSpan(0xD4 + 12 + i * 4), i + 1);
+            Word(trees, 72, ListAddress + 0x24 + 2);
+        }
+        byte[] zone = [.. header, .. modelData, .. clip, .. "maps/a.d3dbsp\0"u8, .. collision,
             .. world, .. "a\0"u8, .. cell, .. trees, 0, 0, 0, 1, 0, (byte)(problem == "index" ? 3 : 2),
             .. light, 0, 2, 0, 1, 0, 0, .. new byte[84], .. draw];
         WriteInt32BigEndian(zone, zone.Length - 36);

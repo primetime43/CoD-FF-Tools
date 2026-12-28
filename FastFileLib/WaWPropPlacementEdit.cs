@@ -8,6 +8,8 @@ namespace FastFileLib;
 internal sealed record WaWPropPlacementEdit(int Pool, int Index, string? ModelName, WaWPropPose Pose, bool Rotated,
     int TransformOffset, byte[] Transform, int BoundsOffset, byte[]? Bounds)
 {
+    public WaWPropCollisionEdit? Collision { get; init; }
+
     public static WaWPropPlacementEdit Create(byte[] zone, WaWAssetRange asset, int index, WaWPropPose pose)
     {
         var instance = RequireInstance(asset, index);
@@ -43,16 +45,7 @@ internal sealed record WaWPropPlacementEdit(int Pool, int Index, string? ModelNa
                 var x = WaWGraphicsWorld.ReadPackedDirection(bytes.AsSpan(12)) * pose.Scale;
                 var y = WaWGraphicsWorld.ReadPackedDirection(bytes.AsSpan(16)) * pose.Scale;
                 var z = WaWGraphicsWorld.ReadPackedDirection(bytes.AsSpan(20)) * pose.Scale;
-                Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
-                for (int corner = 0; corner < 8; corner++)
-                {
-                    var point = pose.Position + x * ((corner & 1) == 0 ? local.Min.X : local.Max.X)
-                        + y * ((corner & 2) == 0 ? local.Min.Y : local.Max.Y)
-                        + z * ((corner & 4) == 0 ? local.Min.Z : local.Max.Z);
-                    min = Vector3.Min(min, point);
-                    max = Vector3.Max(max, point);
-                }
-                updated = new(min, max);
+                updated = TransformBounds(local, pose.Position, x, y, z);
             }
             else
             {
@@ -102,7 +95,21 @@ internal sealed record WaWPropPlacementEdit(int Pool, int Index, string? ModelNa
 
     private static bool Finite(Vector3 value) => float.IsFinite(value.LengthSquared());
 
-    private static void ValidateBounds(WaWModelBounds bounds, int index)
+    internal static WaWModelBounds TransformBounds(WaWModelBounds local, Vector3 position, Vector3 x, Vector3 y, Vector3 z)
+    {
+        Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+        for (int corner = 0; corner < 8; corner++)
+        {
+            var point = position + x * ((corner & 1) == 0 ? local.Min.X : local.Max.X)
+                + y * ((corner & 2) == 0 ? local.Min.Y : local.Max.Y)
+                + z * ((corner & 4) == 0 ? local.Min.Z : local.Max.Z);
+            min = Vector3.Min(min, point);
+            max = Vector3.Max(max, point);
+        }
+        return new(min, max);
+    }
+
+    internal static void ValidateBounds(WaWModelBounds bounds, int index)
     {
         if (!Finite(bounds.Min) || !Finite(bounds.Max) || Vector3.Min(bounds.Min, bounds.Max) != bounds.Min)
             throw new InvalidDataException($"Invalid bounds for XModel instance {index}.");
@@ -115,7 +122,7 @@ internal sealed record WaWPropPlacementEdit(int Pool, int Index, string? ModelNa
         return Signed(axis.X, 1023) | (Signed(axis.Y, 1023) << 11) | (Signed(axis.Z, 511) << 22);
     }
 
-    private static void WriteVector(Span<byte> destination, Vector3 vector)
+    internal static void WriteVector(Span<byte> destination, Vector3 vector)
     {
         WriteSingleBigEndian(destination, vector.X);
         WriteSingleBigEndian(destination[4..], vector.Y);
