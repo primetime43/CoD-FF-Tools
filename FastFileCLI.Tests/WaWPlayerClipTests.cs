@@ -9,6 +9,32 @@ namespace FastFileCLI.Tests;
 public class WaWPlayerClipTests
 {
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void FaceDragClampsInsideLoadedBoxAndPreservesOtherFaces(int axis)
+    {
+        var brush = Read(Map());
+        var start = brush.Original with { BlocksPlayers = false };
+        var low = brush.ResizeFace(start, axis, false, 2);
+        var inset = brush.ResizeFace(low, axis, true, -3);
+        Assert.Equal(2, inset.Minimum[axis]);
+        Assert.Equal(7, inset.Maximum[axis]);
+        Assert.Equal(low, brush.ResizeFace(inset, axis, true, 100));
+        Assert.Equal(start, brush.ResizeFace(low, axis, false, -100));
+        foreach (bool maximum in new[] { false, true })
+        {
+            var thin = brush.ResizeFace(inset, axis, maximum, maximum ? -100 : 100);
+            brush.Validate(thin);
+            Assert.Equal(0.125f, thin.Maximum[axis] - thin.Minimum[axis]);
+            Assert.False(thin.BlocksPlayers);
+            Assert.Equal(thin, brush.ResizeFace(thin, axis, maximum, 0));
+        }
+        Assert.Throws<InvalidDataException>(() => Read(Map(shared: true)).ResizeFace(start, axis, false, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => brush.ResizeFace(start, axis, true, float.NaN));
+    }
+
+    [Theory]
     [InlineData(0x08010000u)]
     [InlineData(0x08030200u)]
     public void ToggleRoundTripsOnlyPlayerBitAndPreservesSharedFlags(uint flags)

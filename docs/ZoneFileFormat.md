@@ -570,6 +570,10 @@ A brush is a convex volume defined by six axial bounds and optional additional p
 
 Open **Collision Map → Geometry → Player clips**. **Player only** shows dedicated barriers. **All player clips** includes brushes with other collision flags. Orange outlines block players, dashed blue outlines are passable and gold marks the selection. Click again to cycle through overlapping brushes or double-click a list row to focus. The overlay projects the stored vertices and uses a labeled bounding box when they are unavailable.
 
+**First person** opens the matching rendered map with player clips enabled. It requires Direct3D 11. Select a brush before entering to start facing it, or use **Focus** while flying. Move with WASD, use Q/E for down/up, hold Shift to move faster and scroll to change speed. Drag empty space to turn or right-click for mouse look. Click or press Esc to release the mouse. Home returns to the starting position. Esc exits first person when no drag or mouse look is active. The Rendered Map tab keeps its own camera position.
+
+In either view, select a **Resizable boxes** entry and drag a face handle. Red, green and blue indicate X, Y and Z. Minus moves the minimum face and plus moves the maximum. Turn the camera if an axis points straight toward you. Bounds update during the drag. Release to stage the change, or press Esc before releasing to cancel. **Apply bounds** is for typing coordinates.
+
 **Let players pass** clears only the player bit. **Restore player collision** sets it again, including after reopening the saved file. **Reset brush** discards the pending changes to that brush. **File → Save As** writes and verifies a separate copy. Other brushes, terrain, props or game scripts may still block the same location.
 
 | PS3 field | Meaning |

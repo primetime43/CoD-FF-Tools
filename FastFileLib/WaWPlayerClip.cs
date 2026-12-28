@@ -171,6 +171,30 @@ public sealed class WaWPlayerClip
             throw new InvalidDataException("Keep the brush inside its loaded bounds. Expanding it requires rebuilding the spatial tree.");
     }
 
+    // Dragging is relative to the mouse-down bounds. Keep a small positive
+    // thickness even when the pointer passes through the opposite face.
+    public WaWClipState ResizeFace(WaWClipState start, int axis, bool maximum, float delta)
+    {
+        if (!CanResize) throw new InvalidDataException("This brush only supports changing player collision.");
+        if ((uint)axis >= 3) throw new ArgumentOutOfRangeException(nameof(axis));
+        if (!float.IsFinite(delta)) throw new ArgumentOutOfRangeException(nameof(delta));
+        Validate(start);
+        var low = start.Minimum;
+        var high = start.Maximum;
+        const float thickness = 0.125f;
+        if (maximum)
+        {
+            float limit = Math.Max(MathF.BitIncrement(low[axis]), low[axis] + thickness);
+            high[axis] = Math.Clamp(high[axis] + delta, Math.Min(high[axis], limit), Original.Maximum[axis]);
+        }
+        else
+        {
+            float limit = Math.Min(MathF.BitDecrement(high[axis]), high[axis] - thickness);
+            low[axis] = Math.Clamp(low[axis] + delta, Original.Minimum[axis], Math.Max(low[axis], limit));
+        }
+        return start with { Minimum = low, Maximum = high };
+    }
+
     public IReadOnlyList<Vector3> OutlinePoints(WaWClipState state)
     {
         Validate(state);

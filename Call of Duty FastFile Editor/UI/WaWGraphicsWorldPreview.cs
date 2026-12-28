@@ -153,7 +153,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         ModelTextureMapping? lightmapMapping = null;
         ModelBakedLighting? modelLighting = null;
         string geometryCounts = "";
-        ConfigureCamera(camera, settings, UpdateControls);
+        FirstPersonSettings.ConfigureCamera(camera, settings, UpdateControls, () => _preview?.Focus());
         var loading = new Label
         {
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
@@ -568,16 +568,15 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 UpdateFirstPersonButton();
                 UpdateControls();
             };
+            // Both views use the same map, spawn data and terrain bounds with independent camera positions.
+            _preview.CreateCamera = (redraw, options) => new FirstPersonCamera(_selectedEntity?.Entity, _entities,
+                data, bounds ?? TerrainBounds(data), redraw, options);
             firstPerson.Click += (_, _) =>
             {
                 if (_preview.InFirstPerson)
                     _preview.ExitFirstPerson();
                 else
-                {
-                    // Unused vertices can include the far ocean or sky. Frame the rendered terrain.
-                    var area = bounds ?? TerrainBounds(data);
-                    _preview.EnterFirstPerson(new FirstPersonCamera(_selectedEntity?.Entity, _entities, data, area, _preview.RefreshCamera, settings));
-                }
+                    _preview.EnterFirstPerson(_preview.CreateCamera(_preview.RefreshCamera, settings));
                 _preview.Focus();
             };
             ApplyDisplayMode();
@@ -760,41 +759,6 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             if (scene.MissingTextures.Count == 0) break;
         }
         return scene;
-    }
-
-    private void ConfigureCamera(ToolStripDropDownButton camera, FirstPersonSettings settings, Action updateControls)
-    {
-        var speedMenu = new ToolStripMenuItem("Movement speed");
-        var sensitivityMenu = new ToolStripMenuItem("Mouse sensitivity");
-        var fly = new ToolStripMenuItem("Fly in view direction") { CheckOnClick = true,
-            ToolTipText = "Turn on to climb or dive with W and S. Turn off to keep movement level." };
-        camera.DropDownItems.AddRange(new ToolStripItem[] { speedMenu, sensitivityMenu, fly });
-        for (int i = 0; i < FirstPersonSettings.Speeds.Length; i++)
-        {
-            int index = i;
-            var item = new ToolStripMenuItem($"{FirstPersonSettings.Speeds[i]}×");
-            item.Click += (_, _) =>
-            {
-                settings.SpeedIndex = index;
-                updateControls();
-                _preview?.Focus();
-            };
-            speedMenu.DropDownItems.Add(item);
-        }
-        foreach (var (label, sensitivity) in new[] { ("Low", 0.0015f), ("Medium", 0.003f), ("High", 0.005f) })
-        {
-            var item = new ToolStripMenuItem(label) { Tag = sensitivity };
-            item.Click += (_, _) => { settings.Sensitivity = sensitivity; _preview?.Focus(); };
-            sensitivityMenu.DropDownItems.Add(item);
-        }
-        fly.CheckedChanged += (_, _) => { settings.FlyAlongView = fly.Checked; _preview?.Focus(); };
-        camera.DropDownOpening += (_, _) =>
-        {
-            for (int i = 0; i < speedMenu.DropDownItems.Count; i++)
-                ((ToolStripMenuItem)speedMenu.DropDownItems[i]).Checked = i == settings.SpeedIndex;
-            foreach (ToolStripMenuItem item in sensitivityMenu.DropDownItems)
-                item.Checked = item.Tag is float value && value == settings.Sensitivity;
-        };
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

@@ -19,6 +19,23 @@ internal readonly record struct PreviewCamera(Size Size, Vector2 Center, Vector2
     public float WaterTime { get; init; }
     public PreviewHighlight Highlight { get; init; }
 
+    public Vector2 Plane(Vector3 vector) => new(Vector3.Dot(vector, Right), Vector3.Dot(vector, Down));
+
+    // The screen direction of an off-center perspective axis depends on the pivot.
+    public Vector2 AxisDirection(Vector3 relative, float depth, Vector3 axis, out float depthRate)
+    {
+        depthRate = Eye.HasValue ? Vector3.Dot(axis, Depth) / depth : 0;
+        return Plane(axis) - Plane(relative) * depthRate;
+    }
+
+    public static bool TryAxisDelta(float pixels, float pixelsPerUnit, float depthRate, out float delta)
+    {
+        // Invert perspective displacement up to the axis' vanishing point.
+        float denominator = pixelsPerUnit - pixels * depthRate;
+        delta = pixels / denominator;
+        return denominator > 0 && float.IsFinite(delta);
+    }
+
     public FastFileLib.WaWMapRay Ray(System.Drawing.Point point)
     {
         var plane = (new Vector2(point.X + 0.5f, point.Y + 0.5f) - Origin) / Scale + Center;

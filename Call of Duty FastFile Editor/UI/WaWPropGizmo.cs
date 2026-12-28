@@ -36,32 +36,23 @@ internal sealed class WaWPropGizmo
     private IEnumerable<Handle> Handles(PreviewCamera camera, float dpi)
     {
         if (Pose is not { } pose || camera.Scale <= 0) yield break;
-        Vector2 Project(Vector3 v) => new(Vector3.Dot(v, camera.Right), Vector3.Dot(v, camera.Down));
         var relative = pose.Position - camera.Eye.GetValueOrDefault();
         float depth = camera.Eye.HasValue ? Vector3.Dot(relative, camera.Depth) : 1;
         if (depth < 1) yield break;
         float scale = camera.Scale / depth;
-        var center = camera.Origin + (Project(relative) - camera.Center) * scale;
+        var center = camera.Origin + (camera.Plane(relative) - camera.Center) * scale;
         float radius = 84 * dpi;
         if (center.X < -radius || center.Y < -radius || center.X > camera.Size.Width + radius ||
             center.Y > camera.Size.Height + radius) yield break;
 
-        // Off-center perspective changes the apparent direction and speed of each axis.
-        Vector2 Direction(int i)
-        {
-            var axis = pose.Axis(i % 3, Local);
-            var projected = Project(axis);
-            if (camera.Eye.HasValue) projected -= Project(relative) * (Vector3.Dot(axis, camera.Depth) / depth);
-            return projected;
-        }
+        Vector2 Direction(int i) => camera.AxisDirection(relative, depth, pose.Axis(i % 3, Local), out _);
         for (int i = 0; i < 3; i++)
         {
             if (!Rotate)
             {
-                var direction = Direction(i);
+                var direction = camera.AxisDirection(relative, depth, pose.Axis(i, Local), out float depthRate);
                 float length = direction.Length();
                 if (length < 0.12f) continue;
-                float depthRate = camera.Eye.HasValue ? Vector3.Dot(pose.Axis(i, Local), camera.Depth) / depth : 0;
                 yield return new(i, center, direction * (radius / Math.Max(1, length)), default, scale * length, depthRate);
             }
             else
@@ -193,12 +184,8 @@ internal sealed class WaWPropGizmo
         }
         else
         {
-            // In perspective the pivot gets nearer or farther along an oblique axis.
-            // Invert its screen displacement, stopping at the axis' vanishing point.
             float pixels = Vector2.Dot(mouse - _down, Vector2.Normalize(handle.U));
-            float denominator = handle.PixelsPerUnit - pixels * handle.DepthRate;
-            if (denominator <= 0) return;
-            delta = pixels / denominator;
+            if (!PreviewCamera.TryAxisDelta(pixels, handle.PixelsPerUnit, handle.DepthRate, out delta)) return;
         }
         var pose = _start.Drag(handle.Axis, Local, Rotate, delta, Step);
         if (pose != Pose) Changed?.Invoke(pose);

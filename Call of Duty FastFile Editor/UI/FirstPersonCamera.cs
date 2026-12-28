@@ -14,6 +14,41 @@ internal sealed class FirstPersonSettings
     public float Speed => Speeds[SpeedIndex];
     public float Sensitivity { get; set; } = 0.003f;
     public bool FlyAlongView { get; set; }
+
+    public static void ConfigureCamera(ToolStripDropDownButton camera, FirstPersonSettings settings, Action updateControls, Action focus)
+    {
+        var speedMenu = new ToolStripMenuItem("Movement speed");
+        var sensitivityMenu = new ToolStripMenuItem("Mouse sensitivity");
+        var fly = new ToolStripMenuItem("Fly in view direction") { CheckOnClick = true,
+            ToolTipText = "Turn on to climb or dive with W and S. Turn off to keep movement level." };
+        camera.DropDownItems.AddRange(new ToolStripItem[] { speedMenu, sensitivityMenu, fly });
+        for (int i = 0; i < FirstPersonSettings.Speeds.Length; i++)
+        {
+            int index = i;
+            var item = new ToolStripMenuItem($"{FirstPersonSettings.Speeds[i]}×");
+            item.Click += (_, _) =>
+            {
+                settings.SpeedIndex = index;
+                updateControls();
+                focus();
+            };
+            speedMenu.DropDownItems.Add(item);
+        }
+        foreach (var (label, sensitivity) in new[] { ("Low", 0.0015f), ("Medium", 0.003f), ("High", 0.005f) })
+        {
+            var item = new ToolStripMenuItem(label) { Tag = sensitivity };
+            item.Click += (_, _) => { settings.Sensitivity = sensitivity; focus(); };
+            sensitivityMenu.DropDownItems.Add(item);
+        }
+        fly.CheckedChanged += (_, _) => { settings.FlyAlongView = fly.Checked; focus(); };
+        camera.DropDownOpening += (_, _) =>
+        {
+            for (int i = 0; i < speedMenu.DropDownItems.Count; i++)
+                ((ToolStripMenuItem)speedMenu.DropDownItems[i]).Checked = i == settings.SpeedIndex;
+            foreach (ToolStripMenuItem item in sensitivityMenu.DropDownItems)
+                item.Checked = item.Tag is float value && value == settings.Sensitivity;
+        };
+    }
 }
 
 /// <summary>A free camera in WaW's Z-up coordinate system. Never writes to map entities.</summary>
@@ -85,6 +120,19 @@ internal sealed class FirstPersonCamera : IDisposable
                 floor = z;
         }
         return origin with { Z = (floor ?? origin.Z) + eyeHeight };
+    }
+
+    public void FocusClip(WaWClipState box, Size viewport)
+    {
+        Stop();
+        var extent = box.Maximum - box.Minimum;
+        _yaw = extent.X < extent.Y ? 0.45f : 1.12f;
+        _pitch = -0.32f;
+        var view = View(viewport, false);
+        float shortest = Math.Max(1, Math.Min(viewport.Width, viewport.Height));
+        float distance = Math.Max(4, extent.Length() * (0.5f + 1.4f * view.Scale / shortest));
+        _eye = (box.Minimum + box.Maximum) * 0.5f - view.Depth * distance;
+        _redraw();
     }
 
     public void Reset()

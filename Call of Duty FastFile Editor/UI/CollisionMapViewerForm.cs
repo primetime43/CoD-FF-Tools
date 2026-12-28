@@ -34,6 +34,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
     private readonly CollisionPreview _preview;
     private readonly ToolStrip _toolbar;
     private Action? _refreshRenderedMap;
+    private ToolStripCheckBox? _playerClips;
+    private readonly ToolStripStatusLabel _counts;
     private readonly ToolStripButton _clearEntityMarker = new("Clear marker") { Visible = false };
     private readonly ToolStripStatusLabel _controlsHint = new()
     {
@@ -86,7 +88,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         var toolbar = _toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), surface, bounds)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
-        var counts = new ToolStripStatusLabel(hasGeometry
+        var counts = _counts = new ToolStripStatusLabel(hasGeometry
             ? $"{map.TriangleCount:N0} triangles  •  {map.BrushCount:N0} brushes  •  {map.StaticModelCount:N0} static models"
             : "Geometry could not be read from the zone.");
         status.Items.Add(counts);
@@ -170,6 +172,17 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
     public void RefreshRenderedMap() => _refreshRenderedMap?.Invoke();
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape && (_preview.Clips?.Dragging == true || _preview.InFirstPerson))
+        {
+            _preview.EscapeFirstPerson();
+            _preview.Focus();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     public void EnableRenderedMap(Func<Task<CollisionPreview>> load)
     {
         var show = new ToolStripCheckBox("Rendered map")
@@ -189,7 +202,62 @@ internal sealed class CollisionMapPreviewControl : UserControl
         _toolbar.Items.Add(new ToolStripSeparator());
         _toolbar.Items.Add(show);
         _toolbar.Items.Add(blend);
+        var first = new ToolStripButton("First person")
+        {
+            ToolTipText = "Fly through the rendered map and edit player clips. Requires Direct3D 11."
+        };
+        var camera = new ToolStripDropDownButton("Camera") { Available = false };
+        _toolbar.Items.Insert(2, first);
+        _toolbar.Items.Insert(3, camera);
+        var settings = new FirstPersonSettings();
+        var overview = new List<ToolStripItem>();
+        string? overviewHint = null;
+        const string requiresGpu = "First person requires Direct3D 11. Use the overview to edit player clips.";
+        FirstPersonSettings.ConfigureCamera(camera, settings, UpdateControls, FocusViewport);
+        bool entering = false;
         int request = 0;
+        first.Click += (_, _) =>
+        {
+            if (_preview.InFirstPerson)
+            {
+                _preview.ExitFirstPerson();
+                FocusViewport();
+                return;
+            }
+            entering = true;
+            first.Enabled = false;
+            if (!show.Checked) show.Checked = true;
+            else RefreshRenderedMap();
+        };
+        _preview.FirstPersonChanged += () =>
+        {
+            bool exploring = _preview.InFirstPerson;
+            if (exploring)
+            {
+                overviewHint = _controlsHint.Text;
+                overview.AddRange(_toolbar.Items.Cast<ToolStripItem>().Where(tool =>
+                    tool.Available && tool != first && tool != _playerClips));
+            }
+            foreach (var tool in overview) tool.Available = !exploring;
+            if (!exploring) overview.Clear();
+            first.Text = exploring ? "Exit first person" : "First person";
+            camera.Available = exploring;
+            _counts.Available = !exploring;
+            UpdateControls();
+            if (!exploring && _preview.BackdropFailed) _controlsHint.Text = requiresGpu;
+        };
+        _preview.CameraControlsChanged += UpdateControls;
+        VisibleChanged += (_, _) => { if (!Visible) _preview.SuspendCamera(); };
+
+        void UpdateControls()
+        {
+            camera.Text = $"Camera {settings.Speed}×";
+            string action = _preview.Clips == null ? "Click to look around" : "Click a wall  •  Drag handles  •  Right click to look";
+            _controlsHint.Text = !_preview.InFirstPerson ? overviewHint :
+                (_preview.MouseLook ? "Click or Esc to release" : action + "  •  Esc exit") +
+                "  •  WASD move  •  Q / E down / up  •  Wheel speed  •  Shift faster  •  Home reset";
+        }
+
         show.CheckedChanged += (_, _) => RefreshRenderedMap();
         blend.SelectedIndexChanged += (_, _) =>
         {
@@ -202,6 +270,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             int id = ++request;
             if (!show.Checked)
             {
+                entering = false;
+                first.Enabled = true;
                 blend.Available = false;
                 show.Text = "Rendered map";
                 _preview.SetBackdrop(null);
@@ -213,9 +283,21 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 var scene = await load();
                 if (IsDisposed || id != request) return;
                 show.Text = "Rendered map";
-                blend.Available = true;
+                blend.Available = !_preview.InFirstPerson;
                 _preview.CollisionOpacity = amounts[blend.SelectedIndex] / 100f;
                 _preview.SetBackdrop(scene);
+                if (!entering) return;
+                entering = false;
+                first.Enabled = true;
+                if (!Visible) return;
+                if (scene.CreateCamera == null || _preview.BackdropFailed)
+                {
+                    _controlsHint.Text = requiresGpu;
+                    return;
+                }
+                if (_playerClips != null) _playerClips.Checked = true;
+                _preview.EnterFirstPerson(scene.CreateCamera(_preview.RefreshCamera, settings));
+                if (_preview.Clips?.SelectedState is { } selected) _preview.FocusClip(selected);
             }
             catch (Exception ex)
             {
@@ -231,7 +313,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         Action<WaWPlayerClip, WaWClipState> stage)
     {
         if (map.BrushCount == 0 || map.Data == null || !_preview.HasBrushes) return;
-        var toggle = new ToolStripCheckBox("Player clips") { ToolTipText = "Inspect and change invisible barriers that block players" };
+        var toggle = _playerClips = new ToolStripCheckBox("Player clips") { ToolTipText = "Inspect and change invisible barriers that block players" };
         _toolbar.Items.Add(toggle);
         WaWClipInspector? inspector = null;
         toggle.CheckedChanged += (_, _) =>
@@ -243,8 +325,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 Controls.SetChildIndex(inspector, 1);
                 ThemeManager.ApplyTheme(inspector);
             }
+            if (!toggle.Checked) _preview.SuspendCamera();
             inspector.Visible = toggle.Checked;
-            _preview.Clips = toggle.Checked ? inspector : null;
+            _preview.SetClips(toggle.Checked ? inspector : null);
+            FocusViewport();
             _preview.Invalidate();
         };
     }
@@ -279,10 +363,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private Vector3[]? _backdropVertices;
         private bool _backdropProjectionDirty;
         public bool HasBackdrop => _backdrop is { IsDisposed: false };
+        public bool BackdropFailed => _backdrop?.RendererFailure != null;
         public float CollisionOpacity { get; set; }
 
         public void SetBackdrop(CollisionPreview? scene)
         {
+            if (scene == null) ExitFirstPerson();
             if (_backdrop != scene)
             {
                 _backdropSurface?.Dispose();
@@ -300,6 +386,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private FirstPersonCamera? _firstPerson;
         private bool _showShadows = true, _showFog = true, _animateWater;
         private float _waterTime;
+        public Func<Action, FirstPersonSettings, FirstPersonCamera>? CreateCamera { get; set; }
         public bool InFirstPerson => _firstPerson != null;
         public event Action? FirstPersonChanged;
         public event Action? CameraControlsChanged;
@@ -389,10 +476,22 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _brushes[index] = (state.Minimum, state.Maximum);
             _projectionDirty = true;
         }
-        public WaWClipInspector? Clips { get; set; }
+        public WaWClipInspector? Clips { get; private set; }
+
+        public void SetClips(WaWClipInspector? inspector)
+        {
+            Clips = inspector;
+            if (InFirstPerson) CameraControlsChanged?.Invoke();
+        }
 
         public void FocusClip(WaWClipState state)
         {
+            Focus();
+            if (_firstPerson != null)
+            {
+                _firstPerson.FocusClip(state, ClientSize);
+                return;
+            }
             var center = Project((state.Minimum + state.Maximum) * 0.5f);
             _center = Plane(center);
             _pivotDepth = center.Z;
@@ -526,6 +625,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void SuspendCamera()
         {
             CancelPropDrag();
+            CancelClipDrag();
             if (_firstPerson == null) return;
             ReleaseMouseLook(restorePosition: false);
             _firstPerson.Stop();
@@ -534,9 +634,18 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Capture = false;
         }
 
+        private void CancelClipDrag()
+        {
+            if (Clips?.Dragging != true) return;
+            Clips.FinishDrag(cancel: true);
+            Capture = false;
+            Cursor = Cursors.Default;
+        }
+
         public void EscapeFirstPerson()
         {
-            if (MouseLook) ReleaseMouseLook();
+            if (Clips?.Dragging == true) CancelClipDrag();
+            else if (MouseLook) ReleaseMouseLook();
             else ExitFirstPerson();
         }
 
@@ -783,13 +892,20 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         private bool DrawBackdrop(Graphics graphics, bool moving)
         {
-            if (_backdrop is not { IsDisposed: false } world) return false;
+            if (_backdrop == null) return false;
+            if (_backdrop.IsDisposed)
+            {
+                SetBackdrop(null);
+                return false;
+            }
+            var world = _backdrop;
             if (world.RenderGpu([], Camera(moving)) is { } image)
             {
                 graphics.DrawImageUnscaled(image, Point.Empty);
                 return true;
             }
 
+            ExitFirstPerson();
             // The software renderer caches projected positions. Keep this projection
             // separate so the Rendered Map camera stays exactly where the user left it.
             _backdropSurface ??= new CollisionSurfaceRenderer(world._vertices.Length);
@@ -867,7 +983,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Vector2 origin = new Vector2(Width, Height) / 2 + _pan;
             float scale = ViewScale;
             bool interactive = UseInteractiveResolution;
-            float opacity = DrawBackdrop(e.Graphics, interactive) ? CollisionOpacity : 1;
+            bool backdrop = DrawBackdrop(e.Graphics, interactive);
+            float opacity = !backdrop ? 1 : InFirstPerson ? 0 : CollisionOpacity;
             if (_showBrushes || _surfaceMode == SurfaceMode.Wireframe) UpdateProjectedGeometry();
             Vector2 Screen(Vector2 point) => (point - _center) * scale + origin;
             bool Visible(Vector2 min, Vector2 max) => max.X >= 0 && min.X <= Width && max.Y >= 0 && min.Y <= Height;
@@ -924,8 +1041,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
 
             if (HasSelectedProp && !MouseLook) Gizmo.Draw(e.Graphics, Camera(false), DpiScale, Font);
-            // Overview markers and their editing handles use an orthographic projection.
-            if (InFirstPerson) return;
+            // Only player clips support perspective in the collision overlay.
+            if (InFirstPerson)
+            {
+                Clips?.Draw(e.Graphics, Camera(false), DpiScale);
+                return;
+            }
             if (_showBrushes)
             {
                 using var pen = new Pen(Color.FromArgb(164, 233, 164, 75));
@@ -938,7 +1059,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 }
             }
 
-            Clips?.Draw(e.Graphics, ProjectToScreen);
+            Clips?.Draw(e.Graphics, Camera(false), DpiScale);
             DrawAxes(e.Graphics);
             if (_showSkeleton)
             {
@@ -1047,7 +1168,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (Gizmo.Dragging) return;
+            if (Gizmo.Dragging || Clips?.Dragging == true) return;
             if (MouseLook)
             {
                 ReleaseMouseLook();
@@ -1056,9 +1177,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
-                if (e.Button == MouseButtons.Left && PropScene != null &&
-                    (HasSelectedProp && Gizmo.Begin(e.Location, Camera(false), DpiScale) ||
-                     !Gizmo.Rotate && PickProp(e.Location, PropScene())))
+                if (e.Button == MouseButtons.Left && (Clips?.BeginDrag(e.Location) == true ||
+                    PropScene != null && (HasSelectedProp && Gizmo.Begin(e.Location, Camera(false), DpiScale) ||
+                     !Gizmo.Rotate && PickProp(e.Location, PropScene()))))
                 {
                     _firstPerson?.Stop();
                     Cursor = Cursors.SizeAll;
@@ -1098,6 +1219,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (Clips?.Dragging == true)
+            {
+                Clips.DragTo(e.Location);
+                return;
+            }
             if (Gizmo.Dragging)
             {
                 Gizmo.Move(e.Location);
@@ -1105,6 +1231,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
             if (!Capture || _dragButton == MouseButtons.None)
             {
+                if (Clips != null && !MouseLook)
+                {
+                    Cursor = Clips.Hover(e.Location) ? Cursors.SizeAll : Cursors.Cross;
+                    return;
+                }
                 if (PropScene != null && !MouseLook)
                 {
                     Cursor = HasSelectedProp && Gizmo.Hover(e.Location, Camera(false), DpiScale) ? Cursors.Hand : Cursors.Cross;
@@ -1123,7 +1254,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 return;
             }
             Vector2 delta = new(e.X - _dragPoint.X, e.Y - _dragPoint.Y);
-            if ((PropScene != null || InFirstPerson && _dragButton == MouseButtons.Left) && !_cameraDragging &&
+            if ((PropScene != null || Clips != null || InFirstPerson && _dragButton == MouseButtons.Left) && !_cameraDragging &&
                 Math.Abs(delta.X) < SystemInformation.DragSize.Width / 2 &&
                 Math.Abs(delta.Y) < SystemInformation.DragSize.Height / 2) return;
             _dragPoint = e.Location;
@@ -1145,6 +1276,14 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (Clips?.Dragging == true && e.Button == MouseButtons.Left)
+            {
+                Clips.DragTo(e.Location);
+                Clips.FinishDrag(cancel: false);
+                Capture = false;
+                Cursor = Cursors.Cross;
+                return;
+            }
             if (Gizmo.Dragging && e.Button == MouseButtons.Left)
             {
                 Gizmo.Move(e.Location);
@@ -1172,7 +1311,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     {
                         if (!Gizmo.Rotate || !PickProp(e.Location, PropScene())) ClearProp();
                     }
-                    else if (click && InFirstPerson && (e.Button == MouseButtons.Left || PropScene != null)) StartMouseLook();
+                    else if (click && InFirstPerson && (e.Button == MouseButtons.Left || PropScene != null || Clips != null)) StartMouseLook();
                 }
             }
         }
@@ -1183,6 +1322,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (!Capture)
             {
                 CancelPropDrag();
+                CancelClipDrag();
                 FinishEntityDrag(commit: false);
                 _dragButton = MouseButtons.None;
                 if (_cameraDragging)
@@ -1300,20 +1440,26 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         protected override bool IsInputKey(Keys keyData) =>
             (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home ||
-            ((InFirstPerson || HasSelectedProp || _entityDragStart != null || _navigation?.SelectedIndex != null || _lights?.SelectedIndex != null) &&
+            ((InFirstPerson || Clips?.Dragging == true || HasSelectedProp || _entityDragStart != null || _navigation?.SelectedIndex != null || _lights?.SelectedIndex != null) &&
                 (keyData & Keys.KeyCode) == Keys.Escape) ||
             base.IsInputKey(keyData);
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape && Clips?.Dragging == true)
+            {
+                CancelClipDrag();
+                e.Handled = true;
+                return;
+            }
             if (e.KeyCode == Keys.Escape && HasSelectedProp && !MouseLook)
             {
                 EscapeProp();
                 e.Handled = true;
                 return;
             }
-            if (Gizmo.Dragging) return;
+            if (Gizmo.Dragging || Clips?.Dragging == true) return;
             if (_firstPerson != null)
             {
                 if (e.Control || e.Alt)
@@ -1382,7 +1528,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (Gizmo.Dragging) return;
+            if (Gizmo.Dragging || Clips?.Dragging == true) return;
             if (_firstPerson != null)
             {
                 if (_firstPerson.ScrollSpeed(e.Delta)) CameraControlsChanged?.Invoke();
