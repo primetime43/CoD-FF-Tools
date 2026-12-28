@@ -13,9 +13,10 @@ internal sealed class AssistantChatStore
     public ScriptChat Chat { get; } = new();
     public string? Warning { get; private set; }
 
-    public AssistantChatStore(string fastFile, AssistantProvider provider)
+    public AssistantChatStore(string fastFile, AssistantProvider provider, int? port)
     {
-        _entropy = SHA256.HashData(Encoding.UTF8.GetBytes($"{provider}\n{Path.GetFullPath(fastFile).ToUpperInvariant()}"));
+        string server = provider.IsLocal() ? $"{provider}:{port ?? provider.DefaultPort()}" : provider.ToString();
+        _entropy = SHA256.HashData(Encoding.UTF8.GetBytes($"{server}\n{Path.GetFullPath(fastFile).ToUpperInvariant()}"));
         _path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             ApplicationConstants.ProgramName, "Chats", Convert.ToHexString(_entropy) + ".bin");
         if (!File.Exists(_path)) return;

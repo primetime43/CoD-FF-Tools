@@ -303,6 +303,102 @@ public sealed class AssistantTests
             .RunAsync("model", switched, "Explain", AssistantMode.Ask, default, chat.Turns);
     }
 
+    [Theory]
+    [InlineData(AssistantProvider.Ollama, 11434)]
+    [InlineData(AssistantProvider.LMStudio, 1234)]
+    public async Task LocalProvidersDiscoverModelsAndStreamWithoutCredentials(AssistantProvider provider, int expectedPort)
+    {
+        using var http = new HttpClient(new MockProvider(async request =>
+        {
+            Assert.Equal("127.0.0.1", request.RequestUri!.Host);
+            Assert.Equal(expectedPort, request.RequestUri.Port);
+            Assert.Null(request.Headers.Authorization);
+            Assert.False(request.Headers.Contains("x-api-key"));
+            if (request.Method == HttpMethod.Get)
+            {
+                Assert.Equal("/v1/models", request.RequestUri.AbsolutePath);
+                return Ok(new { data = new[] { new { id = "code:7b" } } });
+            }
+            Assert.Equal("/v1/responses", request.RequestUri.AbsolutePath);
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("code:7b", body.GetProperty("model").GetString());
+            Assert.True(body.GetProperty("stream").GetBoolean());
+            Assert.Empty(body.GetProperty("tools").EnumerateArray());
+            Assert.False(body.TryGetProperty("include", out _));
+            Assert.DoesNotContain("never-forward", body.ToString());
+            return StreamResponse([
+                new { type = "response.output_text.delta", delta = "Answer" },
+                new { type = "response.completed", response = new { status = "completed", output = new[] {
+                    new { type = "message", content = new[] { new { type = "output_text", text = "Answer" } } } } } }
+            ]);
+        }));
+        var client = new AssistantClient(provider, http: http);
+        var model = Assert.Single(await client.ListModelsAsync(default));
+        var deltas = new Deltas();
+        var reply = await new AssistantClient(provider, "never-forward", http).RunAsync(model,
+            new([Active], GameVersion.CoD4, "PC"), "Explain", AssistantMode.Ask, default, progress: deltas);
+        Assert.Equal("Answer", Assert.Single(deltas));
+        Assert.Equal("Answer", reply.Message);
+    }
+
+    [Theory]
+    [InlineData(AssistantProvider.Ollama)]
+    [InlineData(AssistantProvider.LMStudio)]
+    public async Task LocalToolsReadWorkspaceAndProposeCheckedEditsOnCustomPort(AssistantProvider provider)
+    {
+        int calls = 0;
+        using var http = new HttpClient(new MockProvider(async request =>
+        {
+            Assert.Equal("http://127.0.0.1:16412/v1/responses", request.RequestUri!.AbsoluteUri);
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>();
+            Assert.Contains("propose_edits", body.GetProperty("tools").ToString());
+            if (calls++ == 0) return Tool(false, "read_script", new { file = 1, line = 1 });
+            Assert.Contains("function_call_output", body.ToString());
+            Assert.Contains("return 1", body.ToString());
+            return Tool(false, "propose_edits", new { message = "Done", edits = new[] { new { file = 1, before = "1", after = "9" } } });
+        }));
+        var client = new AssistantClient(provider, http: http, localPort: 16412);
+        var reply = await client.RunAsync("local", new([Active, Other], GameVersion.WaW, "PS3"),
+            "Update helper", AssistantMode.Review, default);
+        Assert.Equal(Other.Text.Replace("1", "9"), Assert.Single(reply.Updates).Pending);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task OllamaExcludesCloudTagsAndRejectsManualCloudIdsBeforeSending()
+    {
+        using var http = new HttpClient(new MockProvider(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            return Task.FromResult(Ok(new { data = new[] { new { id = "remote:cloud" }, new { id = "remote:20b-cloud" },
+                new { id = "local:latest" } } }));
+        }));
+        var client = new AssistantClient(AssistantProvider.Ollama, http: http);
+        Assert.Equal("local:latest", Assert.Single(await client.ListModelsAsync(default)));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.RunAsync("remote:CLOUD", new([Active], GameVersion.WaW, "PS3"),
+            "Edit", AssistantMode.Review, default));
+    }
+
+    [Fact]
+    public async Task LocalFailuresDoNotRetryOrFallBackToCloud()
+    {
+        int attempts = 0;
+        using var http = new HttpClient(new MockProvider(request =>
+        {
+            attempts++;
+            Assert.True(request.RequestUri!.IsLoopback);
+            throw new HttpRequestException("server unavailable");
+        }));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            new AssistantClient(AssistantProvider.Ollama, http: http, localPort: 65536).ListModelsAsync(default));
+        foreach (var provider in new[] { AssistantProvider.OpenAI, AssistantProvider.Claude })
+            await Assert.ThrowsAsync<ArgumentException>(() => new AssistantClient(provider, http: http).ListModelsAsync(default));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AssistantClient(AssistantProvider.LMStudio, http: http).ListModelsAsync(default));
+        Assert.Contains("1234", error.Message);
+        Assert.Equal(1, attempts);
+    }
+
     private sealed class CancelOnText(CancellationTokenSource source) : IProgress<string>
     {
         public void Report(string value) => source.Cancel();

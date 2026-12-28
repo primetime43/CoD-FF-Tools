@@ -51,7 +51,17 @@ Run `dotnet run --project FastFileValidatorGUI` from source or use `dotnet run -
 
 ### Optional script assistant
 
-Open **Options → Settings** and enable the assistant. Choose OpenAI or Anthropic (Claude), enter the corresponding API key and select or type a model ID that supports tool calls. **Test key and list models** checks access to the model list only. Windows protects the saved key for the current user. Disabling the feature and saving removes the key and the assistant controls.
+Open **Options → Settings** and check **Enable AI assistant**. Choose a provider and select or enter a model ID. The editor saves one provider configuration at a time. Switching to a local provider and saving removes the saved cloud key.
+
+| Provider | Setup |
+|---|---|
+| [Ollama](https://docs.ollama.com/api/openai-compatibility) | Run Ollama 0.13.3 or later with a downloaded model on this PC. The default port is `11434`. |
+| [LM Studio](https://lmstudio.ai/docs/developer/openai-compat) | Load a downloaded model and start the server under **Developer**. The default port is `1234`. Use a version with Responses API support. |
+| OpenAI or Anthropic (Claude) | Enter your API key and click **Test key and list models**. Windows protects the key for the current user. Disabling the feature and saving removes the key and the assistant controls. |
+
+For Ollama or LM Studio, confirm the port, click **List local models**, select a model and click **Save**. The editor sends no API key to either server. Model discovery only requests `/v1/models`. Streaming and edits use `/v1/responses`. Choose a model with tool calling for editing, workspace search and reading longer files. To try a model without tool support, use **Ask only** with a short selection.
+
+Local requests go to `127.0.0.1` with proxies and redirects disabled. The editor never falls back to a cloud provider. The server controls where the model runs. The editor excludes known Ollama cloud tags, but cannot detect every remote alias. To ensure local inference in Ollama, follow its [local-only mode instructions](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
 
 Open a `.gsc` or `.csc` under **Raw Files** and select **Assistant**. To work on highlighted code, right-click the selection and choose **Assistant → Explain**, **Fix**, **Refactor** or **Modify**. Explain uses Ask only. The other actions prepare a review request. Edit the prompt and press **Send** or **Ctrl+Enter**. Selecting an action alone sends nothing.
 
@@ -59,7 +69,7 @@ Replies stream into the sidebar. Click an underlined script reference to jump to
 
 **Send** shares your prompt, the detected game and platform, in-scope script names, the beginning of the active script or selection and up to six recent exchanges with matching script access (16,000 characters total for chat history). Selecting different text starts a separate follow-up context. The model can search and read more text within that scope over multiple requests. Provider charges may apply.
 
-The editor stores up to 24 completed exchanges per FastFile path and provider under the current Windows account, protected with Windows DPAPI. Chat history includes prompts and replies, which may contain code. It excludes raw tool responses. **New chat** clears that local conversation. Disabling the assistant removes the saved key and leaves protected chats on this PC.
+The editor stores up to 24 completed exchanges per FastFile path and provider under the current Windows account, protected with Windows DPAPI. Local servers also have separate histories by port. Chat history includes prompts and replies, which may contain code. It excludes raw tool responses. **New chat** clears that local conversation. Disabling the assistant removes the saved key and leaves protected chats on this PC.
 
 - **Current script** is the default. **Selection only** restricts access to highlighted text. **Workspace** permits access to all loaded scripts in the current FastFile, including unsaved changes.
 - **Ask only** is available for script text, including read-only files. **Review first** opens a side-by-side diff before changing the active script in CoD4, WaW or MW2. Edits must fit the available space on formats that use fixed allocations.

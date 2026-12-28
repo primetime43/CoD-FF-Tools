@@ -59,17 +59,32 @@ public sealed class ScriptProject
             selection = file.Length.HasValue }).Skip(Math.Max(0, start)).Take(100)
     });
 
-    internal string Read(int file, int line)
+    internal string ReadActive(out bool entireProject)
     {
+        string text = Read(0, 1, out bool complete);
+        entireProject = complete && _files.Length == 1;
+        return text;
+    }
+
+    internal string Read(int file, int line) => Read(file, line, out _);
+
+    private string Read(int file, int line, out bool complete)
+    {
+        complete = false;
         if ((uint)file >= _files.Length || line < 1) return "Unknown file or invalid starting line.";
         using var reader = new StringReader(_visible[file]);
         var lines = new List<string>();
         int size = 0;
+        complete = true;
         for (int i = 1; reader.ReadLine() is { } value; i++)
         {
             if (i < line) continue;
-            if (value.Length > 16000 && lines.Count == 0) return "Line exceeds the 16,000 character limit.";
-            if ((size += value.Length) > 16000 || lines.Count == 200) break;
+            if ((size += value.Length) > 16000 || lines.Count == 200)
+            {
+                complete = false;
+                if (lines.Count == 0) return "Line exceeds the 16,000 character limit.";
+                break;
+            }
             lines.Add(value);
         }
         return JsonSerializer.Serialize(new { file, line, lines });

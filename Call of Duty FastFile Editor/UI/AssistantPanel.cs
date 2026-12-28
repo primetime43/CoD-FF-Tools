@@ -29,7 +29,7 @@ internal sealed class AssistantPanel : UserControl
     {
         var current = _request;
         _answer.Start(script, Prompt, _provider);
-        _status.Text = $"Waiting for {_provider}…";
+        _status.Text = $"Waiting for {_provider.DisplayName()}…";
         return new Progress<string>(part =>
         {
             if (IsDisposed || current == null || current != _request || current.IsCancellationRequested) return;
@@ -79,7 +79,7 @@ internal sealed class AssistantPanel : UserControl
         }
         var header = new Panel { Dock = DockStyle.Fill };
         var reset = new Button { Text = "New chat", Dock = DockStyle.Right, Width = 88 };
-        header.Controls.AddRange([new Label { Text = $"{settings.Provider}  ·  {settings.Model}",
+        header.Controls.AddRange([new Label { Text = $"{settings.Provider.DisplayName()}  ·  {settings.Model}",
             Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft }, reset]);
         Wide(header, 0);
         reset.Click += (_, _) =>
@@ -186,7 +186,8 @@ internal sealed class AssistantPanel : UserControl
                 AssistantScope.Workspace => "all scripts in this FastFile",
                 _ => "this script"
             };
-            note.Text = $"Send shares {scope} and recent chat in this scope with {settings.Provider}. " + (Mode switch
+            string destination = _provider.IsLocal() ? $"127.0.0.1:{settings.LocalPort}" : _provider.DisplayName();
+            note.Text = $"Send shares {scope} and recent chat in this scope with {destination}. " + (Mode switch
             {
                 AssistantMode.Ask => "No edits allowed.",
                 AssistantMode.Automatic => "Edits apply without saving. Warnings require review.",

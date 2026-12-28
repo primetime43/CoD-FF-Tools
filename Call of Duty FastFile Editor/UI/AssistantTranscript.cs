@@ -46,7 +46,7 @@ internal sealed class AssistantTranscript : RichTextBox
     {
         Append("You  ·  " + script + "\n", _bold, ThemeManager.Accent);
         Append(prompt + "\n\n", Font, ThemeManager.Text);
-        Append(provider + "\n", _bold, ThemeManager.Success);
+        Append(provider.DisplayName() + "\n", _bold, ThemeManager.Success);
         ScrollToCaret();
     }
 

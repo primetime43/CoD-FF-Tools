@@ -76,9 +76,8 @@ public partial class MainWindowForm
         var settings = _assistantSettings;
         if (_assistant != null || _assistantScript == null || !settings.Enabled || _assistantButton == null) return;
         _assistant = new AssistantPanel(settings, ScriptAccess, _rawFileNodes.Count(n => WaWScriptDocument.IsScript(n.FileName)),
-            _scriptProviders.Values.Sum(docs => docs.Length), new AssistantChatStore(_openedFastFile.FfFilePath, settings.Provider),
-            FollowAssistantLink, (panel, token) => SendAssistantRequest(panel,
-                new AssistantClient(settings.Provider, settings.GetKey()), token), CloseAssistant);
+            _scriptProviders.Values.Sum(docs => docs.Length), new AssistantChatStore(_openedFastFile.FfFilePath, settings.Provider, settings.LocalPort),
+            FollowAssistantLink, (panel, token) => SendAssistantRequest(panel, settings.CreateClient(), token), CloseAssistant);
         splitContainer1.Panel2.Controls.Add(_assistant);
         splitContainer1.Panel2.Controls.SetChildIndex(_assistant, 1);
         _assistantButton.Checked = true;
