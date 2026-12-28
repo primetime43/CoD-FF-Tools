@@ -49,15 +49,33 @@ public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
 {
     public byte ReflectionProbeIndex { get; init; }
 
-    public bool TryReadTransform(ReadOnlySpan<byte> zone, out Matrix4x4 transform)
+    public bool TryReadTransform(ReadOnlySpan<byte> zone, out Matrix4x4 transform) =>
+        TryReadTransform(zone, out transform, out _);
+
+    public bool TryReadPose(ReadOnlySpan<byte> zone, out Vector3 angles, out float scale)
+    {
+        angles = default;
+        if (!TryReadTransform(zone, out var matrix, out scale)) return false;
+
+        // X forward, Z up. At a vertical pitch, yaw and roll share one axis.
+        float horizontal = new Vector2(matrix.M11, matrix.M12).Length();
+        float pitch = MathF.Atan2(-matrix.M13, horizontal);
+        float yaw = horizontal > 0 ? MathF.Atan2(matrix.M12, matrix.M11) : MathF.Atan2(-matrix.M21, matrix.M22);
+        float roll = horizontal > 0 ? MathF.Atan2(matrix.M23, matrix.M33) : 0;
+        angles = new Vector3(pitch, yaw, roll) * (180 / MathF.PI);
+        return true;
+    }
+
+    private bool TryReadTransform(ReadOnlySpan<byte> zone, out Matrix4x4 transform, out float scale)
     {
         transform = default;
+        scale = 0;
         if (!WaWModel.Contains(zone, InstanceOffset, 1, 0x3C))
             return false;
 
         var record = zone[InstanceOffset..];
         Vector3 origin = WaWGraphicsWorld.ReadVector(record[4..]);
-        float scale = BinaryPrimitives.ReadSingleBigEndian(record[0x1C..]);
+        scale = BinaryPrimitives.ReadSingleBigEndian(record[0x1C..]);
         if (!float.IsFinite(origin.X) || !float.IsFinite(origin.Y) || !float.IsFinite(origin.Z) ||
             !float.IsFinite(scale) || scale <= 0)
             return false;

@@ -17,6 +17,7 @@ internal readonly record struct PreviewCamera(Size Size, Vector2 Center, Vector2
     public bool Fog { get; init; } = true;
     public bool Shadows { get; init; } = true;
     public float WaterTime { get; init; }
+    public PreviewHighlight Highlight { get; init; }
 }
 
 /// <summary>Offscreen Direct3D rendering. WinForms draws the editor overlays on the cached result.</summary>
@@ -25,7 +26,7 @@ internal sealed class GpuPreviewRenderer : IDisposable
     // Matches the Camera registers in Preview.hlsl.
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct CameraConstants(Matrix4x4 Basis, Vector4 Eye, Vector4 SunDirection, Vector4 SunColor,
-        Vector4 Fog, Vector4 FogColor, Matrix4x4 Shadow);
+        Vector4 Fog, Vector4 FogColor, Matrix4x4 Shadow, Vector4 Highlight);
 
     private sealed record Shaders(ReadOnlyMemory<byte> Vertex, ReadOnlyMemory<byte> Shade,
         ReadOnlyMemory<byte> FullScreen, ReadOnlyMemory<byte> Resolve, ReadOnlyMemory<byte> SkyBackground, ReadOnlyMemory<byte> Shadow);
@@ -182,7 +183,8 @@ internal sealed class GpuPreviewRenderer : IDisposable
             new Vector4(sun?.Direction ?? Vector3.Zero, camera.WaterTime),
             new Vector4(sun?.Color ?? Vector3.Zero, factor),
             fog == null ? default : new(fog.Start, fog.HalfDistance, fog.HalfHeight, fog.BaseHeight),
-            new Vector4(fog?.Color ?? Vector3.Zero, 0), shadow?.Projection ?? default);
+            new Vector4(fog?.Color ?? Vector3.Zero, 0), shadow?.Projection ?? default,
+            new Vector4(camera.Highlight.Start, camera.Highlight.End, 0, 0));
         if (shadow is { Ready: false })
         {
             var pass = constants with { Eye = new Vector4(0, 0, 0, -1) };

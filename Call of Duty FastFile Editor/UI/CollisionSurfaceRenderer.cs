@@ -10,6 +10,10 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 internal sealed record ModelTextureMapping(Vector2[] Coordinates, WaWModelTexture?[] Triangles, WaWWorldLayers? Layers = null,
     WaWMapEnvironment? Environment = null, bool SurfaceDetail = true);
 internal sealed record ModelBakedLighting(int FirstTriangle, int[] Colors);
+internal readonly record struct PreviewHighlight(int Start, int End)
+{
+    public bool Contains(int vertex) => vertex >= Start && vertex < End;
+}
 
 internal sealed class CollisionSurfaceRenderer : IDisposable
 {
@@ -24,7 +28,8 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     private int[] _pixels = [];
     private float[] _depth = [];
     private readonly record struct Frame(Vector3[] Vertices, int[] Indices, int[] Colors, Size Size, Vector2 Center,
-        Vector2 Origin, float Scale, ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps, ModelBakedLighting? ModelLighting);
+        Vector2 Origin, float Scale, ModelTextureMapping? Textures, ModelTextureMapping? Lightmaps, ModelBakedLighting? ModelLighting,
+        PreviewHighlight Highlight);
     private Frame _frame;
     private Vector3[]? _snapshot;
     private bool _rendering;
@@ -41,7 +46,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 
     public bool Draw(Graphics graphics, Vector3[] vertices, int[] indices, int[] colors,
         Size size, Vector2 center, Vector2 origin, float scale, ModelTextureMapping? textures, ModelTextureMapping? lightmaps,
-        ModelBakedLighting? modelLighting, bool interactive, Action? redraw = null)
+        ModelBakedLighting? modelLighting, bool interactive, Action? redraw = null, PreviewHighlight highlight = default)
     {
         if (size.Width <= 0 || size.Height <= 0)
             return true;
@@ -56,7 +61,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             origin *= motionScale;
             scale *= motionScale;
         }
-        var frame = new Frame(vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps, modelLighting);
+        var frame = new Frame(vertices, indices, colors, rasterSize, center, origin, scale, textures, lightmaps, modelLighting, highlight);
         if (_image == null || _frame != frame)
         {
             if (redraw != null)
@@ -180,7 +185,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 
     private void RenderRows(Frame frame, bool interactive, int width, int start, int end, int[] pixels, float[] depth)
     {
-        var (vertices, indices, colors, _, _, _, _, textures, lightmaps, modelLighting) = frame;
+        var (vertices, indices, colors, _, _, _, _, textures, lightmaps, modelLighting, highlight) = frame;
         int length = width * (end - start);
         Array.Fill(pixels, Background.ToArgb(), 0, length);
         Array.Fill(depth, float.NegativeInfinity, 0, length);
@@ -215,7 +220,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                     colors.Length == 0 || colors[triangle] == 0 ? Color.Empty : Color.FromArgb(colors[triangle]),
                     textures?.Triangles[triangle], textures?.Coordinates,
                     lightmaps != null && triangle < lightmaps.Triangles.Length ? lightmaps.Triangles[triangle] : null,
-                    lightmaps?.Coordinates, bakedLight, interactive, alpha, 0);
+                    lightmaps?.Coordinates, bakedLight, interactive, alpha, 0, highlight.Contains(a));
         }
     }
 
@@ -240,7 +245,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     private void Rasterize(int first, int second, int third, Vector3[] vertices,
         int width, int start, int end, int[] pixels, float[] depth, Color materialColor,
         WaWModelTexture? texture, Vector2[]? coordinates, WaWModelTexture? lightmap, Vector2[]? lightmapCoordinates, int bakedLight,
-        bool interactive, byte[]? alpha, int waterColor)
+        bool interactive, byte[]? alpha, int waterColor, bool selected = false)
     {
         Vector3 a = _screenVertices[first], b = _screenVertices[second], c = _screenVertices[third];
         float minY = Math.Min(a.Y, Math.Min(b.Y, c.Y)), maxY = Math.Max(a.Y, Math.Max(b.Y, c.Y));
@@ -353,7 +358,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                         shaded = Composite(pixels[pixel], shaded, opacity);
                     }
                     if (alpha == null || waterColor != 0) depth[pixel] = z;
-                    pixels[pixel] = shaded;
+                    pixels[pixel] = selected ? Composite(shaded, 0xFFAD0F, 166) : shaded;
                 }
             }
         }

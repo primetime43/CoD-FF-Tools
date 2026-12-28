@@ -245,7 +245,29 @@ public class WaWGraphicsWorldTests
         var model = new WaWWorldModel(0, null);
         Assert.True(model.TryReadTransform(instance, out var transform));
         Assert.Equal(new Vector3(6, 22, 36), Vector3.Transform(new Vector3(1, 2, 3), transform));
+        Assert.True(model.TryReadPose(instance, out var angles, out float scale));
+        Assert.Equal(new Vector3(0, 90, 0), angles);
+        Assert.Equal(2, scale);
+        Assert.False(model.TryReadPose(instance.AsSpan(0, 0x20), out _, out _));
         Assert.False(model.TryReadTransform(instance.AsSpan(0, 0x20), out _));
+    }
+
+    [Fact]
+    public void PropPickerUsesNearestVisibleInstanceAndKeepsTheOriginalModelIndex()
+    {
+        var scene = new WaWMapScene(
+            [new(0, 0, 2), new(0, 1, 2), new(1, 0, 2),
+             new(0, 0, 4), new(2, 0, 4), new(0, 2, 4),
+             new(0, 0, 3), new(0, 2, 3), new(2, 0, 3)],
+            [0, 1, 2], [0, 1, 2, 3, 4, 5, 6, 7, 8], new Vector2[9], new WaWModelTexture?[3],
+            [], [], [], [new("crate", new(0, 0, 4), 0, 1) { ModelIndex = 5 },
+                     new("crate", new(0, 0, 3), 1, 1) { ModelIndex = 11 }], new Dictionary<WaWModelTexture, string>(), 1);
+        Assert.Null(scene.PickProp(new(.2f, .2f, 0), Vector3.UnitZ, 1)); // behind the wall
+        Assert.Null(scene.PickProp(new(2, 2, 0), Vector3.UnitZ, 1)); // misses both
+        Assert.Equal(11, scene.PickProp(new(.8f, .8f, 0), Vector3.UnitZ, 1)?.ModelIndex);
+        Assert.Equal(5, scene.PickProp(new(.8f, .8f, 2.5f), Vector3.UnitZ, 1)?.ModelIndex); // clipped near face
+        Assert.Equal(5, scene.PickProp(new(.8f, .8f, 0), -Vector3.UnitZ, float.NegativeInfinity)?.ModelIndex);
+        Assert.Null(scene.PickProp(Vector3.Zero, Vector3.UnitX, 1)); // parallel
     }
 
     [Theory]

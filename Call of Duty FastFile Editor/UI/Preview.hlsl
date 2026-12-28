@@ -12,6 +12,7 @@ cbuffer Camera : register(b0)
     float4 fog; // start, half distance, half height, base height
     float4 fogColor;
     float4 shadowX, shadowY, shadowZ, shadowParams;
+    float4 highlight; // selected placement's vertex interval [start, end)
 };
 
 cbuffer Water : register(b1)
@@ -105,6 +106,7 @@ Fragment Vertex(uint id : SV_VertexID)
     output.lightUV = input.lightUV;
     output.alpha = input.alpha;
     output.flags = face.flags;
+    if (!sky && index >= highlight.x && index < highlight.y) output.flags |= 4096;
     output.color = face.color == 0 ? 1 : unpackColor(face.color);
     output.lighting = unpackColor(face.light);
     if (eye.w >= 0 && (face.flags & 26) == 0 && face.light == 0)
@@ -261,6 +263,7 @@ float4 Shade(Fragment input) : SV_Target
         return float4(color.rgb * alpha, alpha);
     }
     alphaTest(input, color.a);
+    if (input.flags & 4096) color.rgb = lerp(color.rgb, float3(1, 0.68, 0.06), 0.65);
     return float4(color.rgb,1);
 }
 

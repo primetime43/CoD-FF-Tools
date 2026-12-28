@@ -201,6 +201,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public bool InFirstPerson => _firstPerson != null;
         public event Action? FirstPersonChanged;
         public event Action? CameraControlsChanged;
+        public Func<WaWMapScene>? PropScene { get; set; }
+        public event Action<WaWPropPlacement?>? PropSelected;
+        private PreviewHighlight _highlight;
+        public bool HasSelectedProp => _highlight.End > _highlight.Start;
         private readonly System.Windows.Forms.Timer _lookTimer = new() { Interval = 15 };
         private Point _returnCursor, _lookCenter;
         public bool MouseLook => _lookTimer.Enabled;
@@ -599,12 +603,49 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Invalidate();
         }
 
-        private Bitmap? RenderGpu(int[] colors, bool moving)
-        {
-            var camera = _firstPerson?.View(ClientSize, moving) ?? new PreviewCamera(ClientSize, _center, new Vector2(Width, Height) / 2 + _pan,
+        private PreviewCamera Camera(bool moving) =>
+            _firstPerson?.View(ClientSize, moving) ?? new PreviewCamera(ClientSize, _center, new Vector2(Width, Height) / 2 + _pan,
                 ViewScale, _right, _down, _depth, moving);
+
+        public void ClearProp()
+        {
+            _highlight = default;
+            PropSelected?.Invoke(null);
+            Invalidate();
+        }
+
+        private void PickProp(Point point, WaWMapScene scene)
+        {
+            var camera = Camera(false);
+            Vector2 plane = (new Vector2(point.X + 0.5f, point.Y + 0.5f) - camera.Origin) / camera.Scale + camera.Center;
+            Vector3 offset = plane.X * camera.Right + plane.Y * camera.Down;
+            // Perspective depth starts at the shader's near plane. In an overview, positive Z faces the viewer.
+            var prop = scene.PickProp(camera.Eye ?? offset, camera.Eye.HasValue ? camera.Depth + offset : -camera.Depth,
+                camera.Eye.HasValue ? 1 : float.NegativeInfinity, _textures != null && _surfaceMode != SurfaceMode.Wireframe,
+                HardwareActive ? _textures?.Environment : null);
+            if (prop is not { } placement)
+            {
+                ClearProp();
+                return;
+            }
+            // Each instance owns contiguous vertices. This survives GPU material batching and LOD changes.
+            int start = scene.WorldIndices.Length + placement.FirstTriangle * 3;
+            int low = int.MaxValue, high = 0;
+            foreach (int vertex in scene.AllIndices.AsSpan(start, placement.TriangleCount * 3))
+            {
+                low = Math.Min(low, vertex);
+                high = Math.Max(high, vertex);
+            }
+            _highlight = new(low, high + 1);
+            PropSelected?.Invoke(placement);
+            Invalidate();
+        }
+
+        private Bitmap? RenderGpu(int[] colors, bool moving, PreviewHighlight highlight = default)
+        {
+            var camera = Camera(moving);
             return _gpu.Render(new PreviewMesh(_vertices, _indices, colors, _textures, _lightmaps, _modelLighting),
-                camera with { Shadows = _showShadows, Fog = _showFog, WaterTime = _waterTime });
+                camera with { Shadows = _showShadows, Fog = _showFog, WaterTime = _waterTime, Highlight = highlight });
         }
 
         // Keep Direct3D on the control thread. Only pass a private copy to the PNG encoder.
@@ -663,7 +704,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
             {
                 int[] colors = _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [];
-                var rendered = RenderGpu(colors, interactive || _animateWater);
+                var rendered = RenderGpu(colors, interactive || _animateWater, _highlight);
                 if (rendered == null && InFirstPerson) ExitFirstPerson();
                 string backend = rendered != null ? "GPU · Direct3D 11" : "CPU · Software";
                 if (_backend != backend)
@@ -677,17 +718,18 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 {
                     UpdateProjectedGeometry();
                     if ((_asyncSoftware && interactive) || !_surface.Draw(e.Graphics, _projected, _indices, colors,
-                        ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, false, _asyncSoftware ? Invalidate : null))
+                        ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, false, _asyncSoftware ? Invalidate : null, _highlight))
                     {
                         _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length);
                         _interactiveSurface.Draw(e.Graphics, _projected, _indices, colors, ClientSize, _center,
-                            origin, scale, _textures, _lightmaps, _modelLighting, true);
+                            origin, scale, _textures, _lightmaps, _modelLighting, true, highlight: _highlight);
                     }
                 }
             }
             else if (_surfaceMode == SurfaceMode.Wireframe)
             {
                 using var path = new GraphicsPath();
+                using var selected = new GraphicsPath();
                 using var pen = new Pen(Color.FromArgb(116, 151, 186));
                 for (int i = 0; i < _indices.Length; i += 3)
                 {
@@ -698,13 +740,16 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     if (!IsFinite(pa) || !IsFinite(pb) || !IsFinite(pc) ||
                         !Visible(Vector2.Min(pa, Vector2.Min(pb, pc)), Vector2.Max(pa, Vector2.Max(pb, pc))))
                         continue;
-                    path.StartFigure();
-                    path.AddLine(pa.X, pa.Y, pb.X, pb.Y);
-                    path.AddLine(pb.X, pb.Y, pc.X, pc.Y);
-                    path.CloseFigure();
+                    var target = _highlight.Contains(a) ? selected : path;
+                    target.StartFigure();
+                    target.AddLine(pa.X, pa.Y, pb.X, pb.Y);
+                    target.AddLine(pb.X, pb.Y, pc.X, pc.Y);
+                    target.CloseFigure();
                 }
                 if (path.PointCount > 0)
                     e.Graphics.DrawPath(pen, path);
+                if (selected.PointCount > 0)
+                    e.Graphics.DrawPath(Pens.Gold, selected);
             }
 
             // Overview markers and their editing handles use an orthographic projection.
@@ -837,7 +882,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
-                if (!InFirstPerson && e.Button == MouseButtons.Left)
+                if (PropScene == null && !InFirstPerson && e.Button == MouseButtons.Left)
                 {
                     bool hit = HitEntityMarker(e.Location);
                     if (hit && e.Clicks == 2 && ActivateEntityMarker != null)
@@ -872,7 +917,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (!Capture || _dragButton == MouseButtons.None)
             {
                 if (InFirstPerson) return;
-                Cursor = HitEntityMarker(e.Location) ? Cursors.SizeAll :
+                Cursor = PropScene != null ? Cursors.Cross : HitEntityMarker(e.Location) ? Cursors.SizeAll :
                     _lights?.HitTest(e.Location, ProjectToScreen) != null ||
                         _navigation?.HitTest(e.Location, ProjectToScreen) != null ? Cursors.Hand :
                     FindEntityLocation(e.Location).HasValue ? Cursors.SizeAll : Cursors.Default;
@@ -884,7 +929,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 return;
             }
             Vector2 delta = new(e.X - _dragPoint.X, e.Y - _dragPoint.Y);
-            if (InFirstPerson && !_cameraDragging && _dragButton == MouseButtons.Left &&
+            if ((PropScene != null || InFirstPerson && _dragButton == MouseButtons.Left) && !_cameraDragging &&
                 Math.Abs(delta.X) < SystemInformation.DragSize.Width / 2 &&
                 Math.Abs(delta.Y) < SystemInformation.DragSize.Height / 2) return;
             _dragPoint = e.Location;
@@ -915,10 +960,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 }
                 else
                 {
-                    bool clickToLook = InFirstPerson && !_cameraDragging && e.Button == MouseButtons.Left;
+                    bool click = !_cameraDragging && ClientRectangle.Contains(e.Location);
                     _dragButton = MouseButtons.None;
                     Capture = false;
-                    if (clickToLook) StartMouseLook();
+                    if (click && PropScene != null && e.Button == MouseButtons.Left) PickProp(e.Location, PropScene());
+                    else if (click && InFirstPerson && (e.Button == MouseButtons.Left || PropScene != null)) StartMouseLook();
                 }
             }
         }
@@ -1045,13 +1091,19 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         protected override bool IsInputKey(Keys keyData) =>
             (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home ||
-            ((InFirstPerson || _entityDragStart != null || _navigation?.SelectedIndex != null || _lights?.SelectedIndex != null) &&
+            ((InFirstPerson || HasSelectedProp || _entityDragStart != null || _navigation?.SelectedIndex != null || _lights?.SelectedIndex != null) &&
                 (keyData & Keys.KeyCode) == Keys.Escape) ||
             base.IsInputKey(keyData);
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape && HasSelectedProp && !MouseLook)
+            {
+                ClearProp();
+                e.Handled = true;
+                return;
+            }
             if (_firstPerson != null)
             {
                 if (e.Control || e.Alt)

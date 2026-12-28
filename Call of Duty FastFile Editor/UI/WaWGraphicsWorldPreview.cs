@@ -10,6 +10,10 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly IReadOnlyList<MapEntity> _entities;
     private readonly Action<MapEntity, Vector3>? _moveEntity;
     private readonly ToolStripCheckBox _entityOverlay = new("Entities");
+    private readonly ToolStripCheckBox _editMode = new("Edit mode")
+    {
+        ToolTipText = "Click a placed XModel to inspect its position, rotation and scale. Properties are read-only."
+    };
     private readonly ToolStripComboBox _entityClass = new()
     {
         AccessibleName = "Entity class",
@@ -35,6 +39,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     public void ShowOverlay(bool navigation, bool lights)
     {
         if (!navigation && !lights) return;
+        _editMode.Checked = false;
         _preview?.ExitFirstPerson();
         if (navigation && _showNavigation.Available) _showNavigation.Checked = true;
         if (lights && _showLights.Available) _showLights.Checked = true;
@@ -49,6 +54,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _entities = entities;
         _moveEntity = moveEntity;
         var host = new Panel { Dock = DockStyle.Fill };
+        var inspector = new WaWPropInspector();
+        host.Controls.Add(inspector);
         var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Viewing angle" };
         views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric", "Free orbit"]);
         views.SelectedIndex = 3;
@@ -125,7 +132,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         saveScene.ToolTipText = "Includes all decoded textures, baked lighting and props, even when hidden.";
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
-        var toolbar = new ToolStrip(views, fit, firstPerson, camera, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, shadows, props, water, animate, fog,
+        var toolbar = new ToolStrip(views, fit, firstPerson, camera, _editMode, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, shadows, props, water, animate, fog,
             overlayDivider, _showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
             _clearMarker, _showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
@@ -193,6 +200,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             };
         _showNavigation.CheckedChanged += (_, _) =>
         {
+            if (_showNavigation.Checked) _editMode.Checked = false;
             _preview?.SetNavigationOverlay(_showNavigation.Checked ? routes : null);
             RefreshNavigationDetails();
         };
@@ -216,6 +224,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         _showLights.CheckedChanged += (_, _) =>
         {
+            if (_showLights.Checked) _editMode.Checked = false;
             _preview?.SetLightOverlay(_showLights.Checked ? lights : null);
             lightPicker.Available = _showLights.Checked;
             RefreshLightDetails();
@@ -239,7 +248,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 _preview?.Invalidate();
             }
         };
-        _entityOverlay.CheckedChanged += (_, _) => RefreshEntities();
+        _entityOverlay.CheckedChanged += (_, _) =>
+        {
+            if (_entityOverlay.Checked) _editMode.Checked = false;
+            RefreshEntities();
+        };
         _entityClass.SelectedIndexChanged += (_, _) =>
         {
             if (_selectedEntity is { } selected && !MatchesEntityClass(selected.Entity))
@@ -261,13 +274,20 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             {
                 counts.Text = _preview.MouseLook ? "Mouse look" : "First person";
                 camera.Text = $"Camera {settings.Speed}×";
-                controls.Text = (_preview.MouseLook ? "Click or Esc to release" : "Click to look around  •  Drag or arrows to turn") +
+                controls.Text = (_preview.MouseLook ? "Click or Esc to release" :
+                    _editMode.Checked ? "Click prop to select  •  Right click to look around" : "Click to look around  •  Drag or arrows to turn") +
                     "  •  WASD move  •  Q / E down / up  •  Wheel speed  •  Shift faster  •  Home reset" +
-                    (_preview.MouseLook ? "" : "  •  Esc exit");
+                    (_preview.MouseLook ? "" : _preview.HasSelectedProp ? "  •  Esc clear" : "  •  Esc exit");
                 controls.ToolTipText = "Space also moves up and C moves down. Use Camera for sensitivity and flight direction.";
                 return;
             }
             controls.ToolTipText = "";
+            if (_editMode.Checked)
+            {
+                counts.Text = "XModel selection";
+                controls.Text = "Click prop to select  •  Esc clear  •  Left drag pan  •  Right drag orbit  •  Wheel zoom";
+                return;
+            }
             counts.Text = _showNavigation.Checked && (routes?.SelectedIndex.HasValue == true || !_showLights.Checked)
                 ? routes?.Status
                 : _showLights.Checked ? $"{lights.Count} primary lights  •  Click a light or choose it from the list" : geometryCounts;
@@ -424,6 +444,25 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             views.SelectedIndex = view;
             _preview = new CollisionPreview(data.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
+            _editMode.Available = data.Props.Count > 0;
+            _editMode.CheckedChanged += (_, _) =>
+            {
+                if (_editMode.Checked)
+                {
+                    props.Checked = true;
+                    _showLights.Checked = _showNavigation.Checked = _entityOverlay.Checked = false;
+                    ClearEntity();
+                }
+                _preview.PropScene = _editMode.Checked ? () => data : null;
+                inspector.Visible = _editMode.Checked;
+                _preview.ClearProp();
+                _preview.Focus();
+            };
+            _preview.PropSelected += selection =>
+            {
+                inspector.Inspect(selection, world, zone);
+                UpdateControls();
+            };
             _refreshBrushes = () =>
             {
                 var current = ReadBrushTransforms();
@@ -551,6 +590,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             RefreshEntities();
             props.CheckedChanged += (_, _) =>
             {
+                if (!props.Checked) _editMode.Checked = false;
                 _preview.SetTriangles(props.Checked ? data.AllIndices : data.WorldIndices, [], refit: false);
                 UpdateCounts();
             };
@@ -681,6 +721,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.Escape && _preview is { HasSelectedProp: true, MouseLook: false })
+        {
+            _preview.ClearProp();
+            _preview.Focus();
+            return true;
+        }
         if (keyData == Keys.Escape && _preview?.InFirstPerson == true)
         {
             _preview.EscapeFirstPerson();
@@ -717,6 +763,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         if (_unavailable || _moveEntity == null || !entity.TryGetOrigin(out var position))
             return false;
 
+        _editMode.Checked = false;
         _selectedEntity = (entity, position);
         if (_preview == null) return true; // Center the marker once the map finishes loading.
         _preview.ShowEntity(position, entity.DisplayName, moved =>

@@ -14,6 +14,55 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
     public IReadOnlyList<WaWMapMaterialRange> MaterialRanges { get; init; } = [];
     public string[] MissingNames => MissingTextures.Select(m => m.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
+    /// <summary>Intersect the visible mesh on click. Orthographic rays can start on either side of the map.</summary>
+    public WaWPropPlacement? PickProp(Vector3 origin, Vector3 direction, float near,
+        bool textured = true, WaWMapEnvironment? environment = null)
+    {
+        int hit = -1;
+        float closest = float.PositiveInfinity;
+        // Double-sided ray/triangle intersection. World triangles occlude props behind them.
+        for (int i = 0; i < AllIndices.Length; i += 3)
+        {
+            int a = AllIndices[i], b = AllIndices[i + 1], c = AllIndices[i + 2];
+            Vector3 p = Positions[a], ab = Positions[b] - p, ac = Positions[c] - p;
+            Vector3 h = Vector3.Cross(direction, ac);
+            float det = Vector3.Dot(ab, h);
+            if (MathF.Abs(det) < 1e-7f) continue;
+            Vector3 s = origin - p;
+            float u = Vector3.Dot(s, h) / det;
+            if (u < 0 || u > 1) continue;
+            Vector3 q = Vector3.Cross(s, ab);
+            float v = Vector3.Dot(direction, q) / det;
+            if (v < 0 || u + v > 1) continue;
+            float distance = Vector3.Dot(ac, q) / det;
+            if (!(distance >= near && distance < closest)) continue;
+
+            int triangle = i / 3;
+            if (textured && Layers != null && Array.BinarySearch(Layers.BlendTriangles, triangle) >= 0) continue;
+            if (textured && Textures[triangle] is { } image)
+            {
+                Vector2 uv = Coordinates[a] * (1 - u - v) + Coordinates[b] * u + Coordinates[c] * v;
+                if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y)) continue;
+                uint alpha = (uint)image.Sample(uv) >> 24;
+                bool visible = environment?.Triangles[triangle]?.AlphaTest switch
+                {
+                    WaWAlphaTest.Disabled => true,
+                    WaWAlphaTest.Below128 => alpha < 128,
+                    WaWAlphaTest.GreaterThanZero => alpha > 0,
+                    _ => alpha >= 128
+                };
+                if (!visible) continue;
+            }
+            closest = distance;
+            hit = i;
+        }
+        if (hit < WorldIndices.Length) return null;
+        int local = (hit - WorldIndices.Length) / 3;
+        foreach (var prop in Props)
+            if (local >= prop.FirstTriangle && local - prop.FirstTriangle < prop.TriangleCount) return prop;
+        return null;
+    }
+
     /// <summary>Resolve named color images against their owning zone without retaining the provider's bytes.</summary>
     public WaWMapScene WithImages(byte[] zone, IReadOnlyList<WaWAssetRange> ranges, CancellationToken token = default)
     {
