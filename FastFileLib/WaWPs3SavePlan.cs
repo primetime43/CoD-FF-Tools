@@ -178,6 +178,9 @@ public sealed class WaWPs3SavePlan
             foreach (var edit in group)
             {
                 edit.Verify(saved, world);
+                if (pairs.Copies(edit.Index) is { Count: > 1 } copies &&
+                    copies.Except(_collisionPairs[group.Key].Copies(edit.Index)).Any())
+                    throw new InvalidDataException($"XModel #{edit.Index} would create a new stack of identical placements. Move it away from the other copy.");
                 if (pairs.Find(edit.Index) != edit.Collision?.Index)
                     throw new InvalidDataException($"The collision link changed for XModel #{edit.Index}.");
                 edit.Collision?.Verify(saved, graphics.Models[edit.Index], ranges);

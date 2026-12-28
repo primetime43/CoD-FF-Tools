@@ -496,6 +496,13 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             };
             int? selectedProp = null;
             WaWPropCollision? pairs = null;
+            inspector.CopyRequested += index =>
+            {
+                if (removedProps.Contains(index)) return;
+                var copy = data.Props.First(p => p.ModelIndex == index);
+                _preview.SelectProp(data, copy);
+                _preview.Focus();
+            };
             _preview.PropSelected += selection =>
             {
                 selectedProp = selection?.ModelIndex;
@@ -508,6 +515,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     {
                         pairs ??= new WaWPropCollision(zone, ranges, world);
                         int? collider = pairs.Find(index);
+                        if (pairs.Copies(index) is { Count: > 1 } copies)
+                            inspector.ShowCopies(index, copies.Where(i => !removedProps.Contains(i) &&
+                                data.Props.Any(p => p.ModelIndex == i)).ToArray());
                         inspector.SetCollision(collider, collider.HasValue
                             ? WaWPropRemoval.BlockReason(zone, ranges, world, index, removedProps, pairs)
                             : "No matching static collider. Only the visible model will change.");

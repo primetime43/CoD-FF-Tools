@@ -17,6 +17,8 @@ internal sealed class WaWPropInspector : Panel
     private readonly Button _remove = new() { Text = "Remove placement and collision", Dock = DockStyle.Top, AutoSize = true };
     private readonly Label _reason = new() { AutoSize = true };
     private readonly TextBox? _collision;
+    private readonly Button _nextCopy = new() { AutoSize = true, Dock = DockStyle.Top, Visible = false };
+    private readonly Label _copyHint = new() { AutoSize = true, Visible = false };
     private readonly ComboBox _removed = new() { AccessibleName = "Pending removals", Dock = DockStyle.Top,
         DropDownStyle = ComboBoxStyle.DropDownList, DropDownWidth = 380 };
     private readonly GroupBox _pending = new() { Text = "Pending removals", Dock = DockStyle.Top, AutoSize = true, Visible = false };
@@ -27,6 +29,7 @@ internal sealed class WaWPropInspector : Panel
     private readonly ComboBox _tool, _axes, _snap;
     private readonly TextBox[] _numbers;
     public event Action<WaWPropPose>? Edited;
+    public event Action<int>? CopyRequested;
     public event Action? ResetRequested;
     public event Action? RemoveRequested;
     public event Action<int>? RestoreRequested;
@@ -60,7 +63,19 @@ internal sealed class WaWPropInspector : Panel
         _fields.SetColumnSpan(_name, 2);
         _index = Field("Instance");
         _offset = Field("Zone offset");
-        if (canSave) _collision = Field("Collision");
+        if (canSave)
+        {
+            _collision = Field("Collision");
+            _copyHint.MaximumSize = new Size(Width - Padding.Horizontal - 10, 0);
+            _fields.Controls.Add(_copyHint, 0, _fields.RowCount++);
+            _fields.SetColumnSpan(_copyHint, 2);
+            _fields.Controls.Add(_nextCopy, 0, _fields.RowCount++);
+            _fields.SetColumnSpan(_nextCopy, 2);
+            _nextCopy.Click += (_, _) =>
+            {
+                if (_nextCopy.Tag is int next) CopyRequested?.Invoke(next);
+            };
+        }
         _tool = Choice("Tool", "Move", "Rotate");
         _axes = Choice("Axes", "World", "Local");
         object[] grid = ["Off", 1, 4, 8, 16, 32, 64];
@@ -129,6 +144,17 @@ internal sealed class WaWPropInspector : Panel
                 : "Preview edits are excluded from saves and exports." };
         _fields.Controls.Add(note, 0, _fields.RowCount++);
         _fields.SetColumnSpan(note, 2);
+    }
+
+    public void ShowCopies(int current, int[] copies)
+    {
+        int position = Array.IndexOf(copies, current);
+        _copyHint.Visible = _nextCopy.Visible = copies.Length > 1 && position >= 0;
+        if (copies.Length <= 1 || position < 0) return;
+        int next = copies[(position + 1) % copies.Length];
+        _copyHint.Text = $"Copy {position + 1} of {copies.Length} loaded at this spot. Edits affect only this copy and its collider.";
+        _nextCopy.Text = $"Select copy #{next}";
+        _nextCopy.Tag = next;
     }
 
     public void SetCollision(int? index, string? reason, bool blocked = false)
@@ -205,6 +231,7 @@ internal sealed class WaWPropInspector : Panel
 
     public void Inspect(WaWPropPlacement? selection, WaWGraphicsWorld world, WaWPropPose? pose)
     {
+        _nextCopy.Visible = _copyHint.Visible = false;
         _fields.Visible = selection.HasValue;
         _hint.Visible = !selection.HasValue;
         if (selection is not { } prop) return;

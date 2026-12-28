@@ -7,6 +7,7 @@ namespace FastFileLib;
 public sealed class WaWPropCollision
 {
     private readonly Dictionary<int, int> _pairs = [];
+    private readonly Dictionary<int, IReadOnlyList<int>> _copies = [];
     private readonly HashSet<int> _ambiguous = [];
     private readonly bool _linked;
     internal WaWAssetRange Clip { get; }
@@ -34,13 +35,20 @@ public sealed class WaWPropCollision
             .ToLookup(pair => (pair.Collider.ModelPointer, pair.Collider.Origin));
         _linked = map.StaticModels.Any(c => c.NextInSector != 0);
         var owners = new Dictionary<int, int>();
+        var repeated = new Dictionary<(uint, Vector3), List<int>>();
         for (int i = 0; i < world.Models.Count; i++)
         {
             var draw = world.Models[i];
             if (!draw.TryReadTransform(zone, out var transform)) continue;
             uint pointer = ReadUInt32BigEndian(zone.AsSpan(draw.InstanceOffset + 0x20));
             if (pointer is < 0x80000001 or > 0xA0000000) continue;
-            var candidates = byOrigin[(pointer, transform.Translation)];
+            var key = (pointer, transform.Translation);
+            var candidates = byOrigin[key];
+            if (candidates.Count() > 1)
+            {
+                if (!repeated.TryGetValue(key, out var draws)) repeated.Add(key, draws = []);
+                draws.Add(i);
+            }
             foreach (var (collider, index) in candidates)
             {
                 if (!Matches(collider, transform)) continue;
@@ -54,9 +62,35 @@ public sealed class WaWPropCollision
             if (!_pairs.ContainsKey(i) && candidates.Any()) _ambiguous.Add(i);
         }
 
+        // Some maps contain stacked copies with identical records on both sides.
+        // In that case any bijection is equivalent. Use serialized order consistently.
+        foreach (var (key, draws) in repeated)
+        {
+            var colliders = byOrigin[key].ToArray();
+            if (draws.Count != colliders.Length || !_pairs.ContainsKey(draws[0])) continue;
+            var first = world.Models[draws[0]];
+            if (first.BoundsOffset < 0 || draws.Any(i =>
+                !Identical(first.InstanceOffset, world.Models[i].InstanceOffset, 0x3C) ||
+                !Identical(first.BoundsOffset, world.Models[i].BoundsOffset, 0x1C)) ||
+                colliders.Any(c => !Identical(colliders[0].Collider.Offset, c.Collider.Offset, 0x50))) continue;
+
+            var copies = draws.AsReadOnly();
+            for (int i = 0; i < draws.Count; i++)
+            {
+                _pairs[draws[i]] = colliders[i].Index;
+                _copies[draws[i]] = copies;
+                _ambiguous.Remove(draws[i]);
+            }
+        }
+
+        bool Identical(int a, int b, int size) => a >= 0 && b >= 0 && a <= zone.Length - size && b <= zone.Length - size &&
+            zone.AsSpan(a, size).SequenceEqual(zone.AsSpan(b, size));
         bool SameMap(WaWAssetRange r) => string.Equals(name, MapName(r), StringComparison.OrdinalIgnoreCase);
         static string? MapName(WaWAssetRange r) => Path.GetFileNameWithoutExtension(r.Name?.Replace('\\', '/'));
     }
+
+    /// <summary>All original draw indices in an interchangeable group, including the selected copy.</summary>
+    public IReadOnlyList<int> Copies(int drawIndex) => _copies.GetValueOrDefault(drawIndex) ?? [];
 
     public int? Find(int drawIndex)
     {

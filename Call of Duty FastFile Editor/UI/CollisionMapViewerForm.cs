@@ -867,6 +867,14 @@ internal sealed class CollisionMapPreviewControl : UserControl
             else ClearProp();
         }
 
+        public void SelectProp(WaWMapScene scene, WaWPropPlacement placement)
+        {
+            CancelPropDrag();
+            _highlight = WaWPropEdits.VertexRange(scene, placement);
+            PropSelected?.Invoke(placement);
+            Invalidate();
+        }
+
         private bool PickProp(Point point, WaWMapScene scene)
         {
             if (!ReferenceEquals(scene.Positions, _vertices)) scene = scene with { Positions = _vertices };
@@ -875,9 +883,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             var environment = HardwareActive ? _textures?.Environment : null;
             var prop = scene.PickProp(camera.Ray(point), out var grab, textured, environment);
             if (prop is not { } placement) return false;
-            _highlight = WaWPropEdits.VertexRange(scene, placement);
-            PropSelected?.Invoke(placement);
-            Invalidate();
+            SelectProp(scene, placement);
             return Gizmo.Rotate || Gizmo.BeginSurface(point, camera, scene, placement, grab, textured, environment);
         }
 

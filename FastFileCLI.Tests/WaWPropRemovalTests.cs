@@ -8,6 +8,75 @@ namespace FastFileCLI.Tests;
 
 public class WaWPropRemovalTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void IdenticalStackedCopiesAreEditableIndividually(int selected)
+    {
+        using var dir = new TempDir();
+        var zone = Map("copies");
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var pairs = new WaWPropCollision(zone, refs.AssetRanges, world.GraphicsWorld!);
+        Assert.Equal(new[] { 0, 1 }, pairs.Copies(selected));
+        Assert.Equal(1, pairs.Find(0));
+        Assert.Equal(2, pairs.Find(1));
+        var untouched = 1 - selected;
+        var draw = world.GraphicsWorld!.Models[untouched];
+        var other = refs.AssetRanges.Single(r => r.CollisionMap.HasValue).CollisionMap!.Value.StaticModels[untouched + 1];
+        var before = zone.ToArray();
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var pose = new WaWPropPose(new(21, 8, 2), new(0, 60, 0), 1);
+        Assert.True(plan.ApplyPlacement(zone, world, selected, pose, refs.AssetRanges));
+        var path = Path.Combine(dir.Path, "result.zone");
+        Assert.Equal(3, WaWPs3VerifiedSave.Save(zone, path, Path.Combine(dir.Path, "result.ff"), plan));
+        var saved = File.ReadAllBytes(path);
+        WaWPs3Validator.VerifyStructure(saved, out var next);
+        var reopened = next!.AssetRanges.Single(r => r.GraphicsWorld != null).GraphicsWorld!;
+        var links = new WaWPropCollision(saved, next.AssetRanges, reopened);
+        Assert.Empty(links.Copies(selected));
+        Assert.Equal(1, links.Find(0));
+        Assert.Equal(2, links.Find(1));
+        Assert.True(reopened.Models[selected].TryReadTransform(saved, out var transform));
+        Assert.Equal(pose.Position, transform.Translation);
+        Assert.True(before.AsSpan(other.Offset, 0x50).SequenceEqual(saved.AsSpan(other.Offset, 0x50)));
+        Assert.True(before.AsSpan(draw.InstanceOffset, 0x3C).SequenceEqual(saved.AsSpan(draw.InstanceOffset, 0x3C)));
+        Assert.True(before.AsSpan(draw.BoundsOffset, 0x1C).SequenceEqual(saved.AsSpan(draw.BoundsOffset, 0x1C)));
+    }
+
+    [Fact]
+    public void RemovingOneStackedCopyLeavesOneMatchingCollider()
+    {
+        using var dir = new TempDir();
+        var zone = Map("copies");
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        var output = plan.RemovePlacements(zone, world.PoolOffset, [0]);
+        Assert.Equal(3, WaWPs3VerifiedSave.Save(output, Path.Combine(dir.Path, "out.zone"), null, plan));
+        WaWPs3Validator.VerifyStructure(output, out var next);
+        var reopened = next!.AssetRanges.Single(r => r.GraphicsWorld != null).GraphicsWorld!;
+        var pairs = new WaWPropCollision(output, next.AssetRanges, reopened);
+        Assert.Empty(pairs.Copies(0));
+        Assert.Equal(1, pairs.Find(0));
+        Assert.Equal(0, pairs.Find(1));
+    }
+
+    [Fact]
+    public void SavingCannotCreateANewStackEvenIfTheRecordsBecomeIdentical()
+    {
+        using var dir = new TempDir();
+        var zone = Map("stack target");
+        var check = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var world = refs!.AssetRanges.Single(r => r.GraphicsWorld != null);
+        var plan = new WaWPs3SavePlan(dir.Write("source.zone", zone), check.Catalog, new Dictionary<int, byte[]>());
+        plan.ApplyPlacement(zone, world, 1, new(new(2, 0, 0), Vector3.Zero, 1));
+        var path = Path.Combine(dir.Path, "out.zone");
+        var error = Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(zone, path, null, plan));
+        Assert.Contains("new stack", error.Message);
+        Assert.False(File.Exists(path));
+    }
+
     [Fact]
     public void TwoPlacementsCanSwapButCannotEndWithAmbiguousCollision()
     {
@@ -107,6 +176,9 @@ public class WaWPropRemovalTests
     [InlineData("shared")]
     [InlineData("rotation")]
     [InlineData("sector")]
+    [InlineData("different draw")]
+    [InlineData("different bounds")]
+    [InlineData("different collider")]
     public void UnsafeCollisionLinksBlockPoseEditsWithoutWriting(string problem)
     {
         using var dir = new TempDir();
@@ -220,6 +292,28 @@ public class WaWPropRemovalTests
             WriteSingleBigEndian(draw.AsSpan(d + 28), 1);
             Word(draw, d + 32, model);
         }
+        var bounds = new byte[84];
+        if (problem == "stack target")
+        {
+            // Draws 0 and 1 already match colliders 1 and 2 in file order.
+            for (int i = 0; i < 2; i++)
+            {
+                WriteSingleBigEndian(draw.AsSpan(i * 60 + 4), 2 - i);
+                foreach (int side in new[] { 0, 12 })
+                {
+                    WriteSingleBigEndian(bounds.AsSpan(i * 28 + side), 2 - i);
+                    WriteSingleBigEndian(collision.AsSpan((i + 1) * 80 + 56 + side), 2 - i);
+                }
+            }
+        }
+        if (problem is "copies" or "different draw" or "different bounds" or "different collider")
+        {
+            draw.AsSpan(0, 60).CopyTo(draw.AsSpan(60));
+            collision.AsSpan(160, 80).CopyTo(collision.AsSpan(80));
+            if (problem == "different draw") draw[0] = 1;
+            if (problem == "different bounds") bounds[24] = 1;
+            if (problem == "different collider") WriteSingleBigEndian(collision.AsSpan(80 + 68), 1);
+        }
         if (problem == "sector") collision[1] = 1;
         if (problem == "rotation") Word(collision, 100, 0);
         if (problem == "missing") Word(collision, 88, 0);
@@ -254,7 +348,7 @@ public class WaWPropRemovalTests
         }
         byte[] zone = [.. header, .. modelData, .. clip, .. "maps/a.d3dbsp\0"u8, .. collision,
             .. world, .. "a\0"u8, .. cell, .. trees, 0, 0, 0, 1, 0, (byte)(problem == "index" ? 3 : 2),
-            .. light, 0, 2, 0, 1, 0, 0, .. new byte[84], .. draw];
+            .. light, 0, 2, 0, 1, 0, 0, .. bounds, .. draw];
         WriteInt32BigEndian(zone, zone.Length - 36);
         WriteInt32BigEndian(zone.AsSpan(0x18), WaWPs3Validator.VerifyStructure(zone).VerifiedBlock4);
         return zone;
