@@ -196,6 +196,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public string? RendererFailure => _gpu.Failure;
         public bool HardwareActive => _backend != null && RendererFailure == null;
         private FirstPersonCamera? _firstPerson;
+        private bool _showShadows = true, _showFog = true, _animateWater;
+        private float _waterTime;
         public bool InFirstPerson => _firstPerson != null;
         public event Action? FirstPersonChanged;
         private readonly System.Windows.Forms.Timer _cameraSettleTimer = new() { Interval = 120 };
@@ -517,11 +519,21 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         private bool UseInteractiveResolution => _cameraDragging || _cameraSettleTimer.Enabled;
 
+        public void SetMapEffects(bool shadows, bool fog, bool animateWater, float waterTime)
+        {
+            _showShadows = shadows;
+            _showFog = fog;
+            _animateWater = animateWater;
+            _waterTime = waterTime;
+            Invalidate();
+        }
+
         private Bitmap? RenderGpu(int[] colors, bool moving)
         {
             var camera = _firstPerson?.View(ClientSize, moving) ?? new PreviewCamera(ClientSize, _center, new Vector2(Width, Height) / 2 + _pan,
                 ViewScale, _right, _down, _depth, moving);
-            return _gpu.Render(new PreviewMesh(_vertices, _indices, colors, _textures, _lightmaps, _modelLighting), camera);
+            return _gpu.Render(new PreviewMesh(_vertices, _indices, colors, _textures, _lightmaps, _modelLighting),
+                camera with { Shadows = _showShadows, Fog = _showFog, WaterTime = _waterTime });
         }
 
         // Keep Direct3D on the control thread. Only pass a private copy to the PNG encoder.
@@ -580,7 +592,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
             {
                 int[] colors = _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [];
-                var rendered = RenderGpu(colors, interactive);
+                var rendered = RenderGpu(colors, interactive || _animateWater);
                 if (rendered == null && InFirstPerson) ExitFirstPerson();
                 string backend = rendered != null ? "GPU · Direct3D 11" : "CPU · Software";
                 if (_backend != backend)

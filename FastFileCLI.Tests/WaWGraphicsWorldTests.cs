@@ -9,6 +9,33 @@ namespace FastFileCLI.Tests;
 public class WaWGraphicsWorldTests
 {
     [Fact]
+    public void MapFogUsesOnlyLiteralGlobalCallsInMain()
+    {
+        var fog = WaWMapFog.FromScript("""
+            other() { setExpFog(100, 100, 0, 0, 0, 0); }
+            main()
+            {
+                // setVolFog(1, 2, 3, 4, 0, 0, 0, 0);
+                setdvar("note", "setExpFog(1, 1, 0, 0, 0, 0)");
+                setVolFog(300, 700, 200, -30, 0.5, 0.6, 0.7, 0);
+            }
+            """);
+        Assert.Equal(new WaWMapFog(300, 700, 200, -30, new(0.5f, 0.6f, 0.7f)), fog);
+        Assert.Equal(new WaWMapFog(0, 50, 0, 0, Vector3.One),
+            WaWMapFog.FromScript("main() { SETEXPFOG(0,50,1,1,1,0); }"));
+    }
+
+    [Theory]
+    [InlineData("level.player setExpFog(0, 10, 0, 0, 0, 0);")]
+    [InlineData("setExpFog(0, 0, 0, 0, 0, 0);")]
+    [InlineData("setVolFog(1, 2, 0, 4, 0, 0, 0, 0);")]
+    [InlineData("setExpFog(0, 1, 5, 0, 0, 0);")]
+    [InlineData("setExpFog(0, 100 * 3, 1, 1, 1, 0);")]
+    [InlineData("setExpFog(0, 1, 0, 0, 0, 0); setExpFog(0, 2, 1, 1, 1, 0);")]
+    public void InvalidOrAmbiguousMapFogIsSkipped(string body) =>
+        Assert.Null(WaWMapFog.FromScript("main() { " + body + " }"));
+
+    [Fact]
     public void DrawSurfacesUseBatchRelativeIndicesAndTheBatchLayerStrideForBothUvSets()
     {
         byte[] prefix = new byte[0x3C];
@@ -253,6 +280,7 @@ public class WaWGraphicsWorldTests
         Assert.Equal(new byte[] { 4, 8 }, range.GraphicsWorld.Models.Select(m => m.ReflectionProbeIndex));
         Assert.Throws<OperationCanceledException>(() => range.GraphicsWorld.ReadPlacedModels(zone, new CancellationToken(true)));
         Assert.Equal(2, props.InstanceCount);
+        Assert.Equal(new[] { 0, 1 }, props.Placements.Select(prop => prop.ModelIndex));
         Assert.Equal(new[] { 0, 2 }, props.Placements.Select(prop => prop.FirstTriangle));
         Assert.All(props.Placements, prop => Assert.Equal(2, prop.TriangleCount));
         Assert.Equal(new[] { 0, 1, 2, 0, 2, 1, 3, 4, 5, 3, 5, 4 }, props.Indices);

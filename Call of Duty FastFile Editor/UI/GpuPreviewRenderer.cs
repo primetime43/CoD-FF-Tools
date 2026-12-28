@@ -12,17 +12,23 @@ using MapFlags = Vortice.Direct3D11.MapFlags;
 namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal readonly record struct PreviewCamera(Size Size, Vector2 Center, Vector2 Origin, float Scale,
-    Vector3 Right, Vector3 Down, Vector3 Depth, bool Moving, Vector3? Eye = null);
+    Vector3 Right, Vector3 Down, Vector3 Depth, bool Moving, Vector3? Eye = null)
+{
+    public bool Fog { get; init; } = true;
+    public bool Shadows { get; init; } = true;
+    public float WaterTime { get; init; }
+}
 
 /// <summary>Offscreen Direct3D rendering. WinForms draws the editor overlays on the cached result.</summary>
 internal sealed class GpuPreviewRenderer : IDisposable
 {
-    // Matches the seven float4 registers in Preview.hlsl.
+    // Matches the Camera registers in Preview.hlsl.
     [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct CameraConstants(Matrix4x4 Basis, Vector4 Eye, Vector4 SunDirection, Vector4 SunColor);
+    private readonly record struct CameraConstants(Matrix4x4 Basis, Vector4 Eye, Vector4 SunDirection, Vector4 SunColor,
+        Vector4 Fog, Vector4 FogColor, Matrix4x4 Shadow);
 
     private sealed record Shaders(ReadOnlyMemory<byte> Vertex, ReadOnlyMemory<byte> Shade,
-        ReadOnlyMemory<byte> FullScreen, ReadOnlyMemory<byte> Resolve, ReadOnlyMemory<byte> SkyBackground);
+        ReadOnlyMemory<byte> FullScreen, ReadOnlyMemory<byte> Resolve, ReadOnlyMemory<byte> SkyBackground, ReadOnlyMemory<byte> Shadow);
 
     private static readonly Lazy<Shaders> Programs = new(() =>
     {
@@ -31,7 +37,8 @@ internal sealed class GpuPreviewRenderer : IDisposable
         string code = reader.ReadToEnd();
         ReadOnlyMemory<byte> Compile(string entry, string profile) => Compiler.Compile(code, entry, "Preview.hlsl", profile);
         return new(Compile("Vertex", "vs_5_0"), Compile("Shade", "ps_5_0"),
-            Compile("FullScreen", "vs_5_0"), Compile("Resolve", "ps_5_0"), Compile("SkyBackground", "ps_5_0"));
+            Compile("FullScreen", "vs_5_0"), Compile("Resolve", "ps_5_0"), Compile("SkyBackground", "ps_5_0"),
+            Compile("Shadow", "ps_5_0"));
     });
 
     private readonly Stack<IDisposable> _resources = new();
@@ -41,6 +48,7 @@ internal sealed class GpuPreviewRenderer : IDisposable
     private ID3D11VertexShader _vertex = null!, _fullScreen = null!;
     private ID3D11PixelShader _shade = null!, _resolve = null!, _skyBackground = null!;
     private ID3D11Buffer _camera = null!;
+    private ID3D11PixelShader _shadow = null!;
     private ID3D11BlendState _blend = null!;
     private ID3D11DepthStencilState _readOnlyDepth = null!;
     private ID3D11RenderTargetView _output = null!, _large = null!;
@@ -98,6 +106,7 @@ internal sealed class GpuPreviewRenderer : IDisposable
         _fullScreen = Own(_device.CreateVertexShader(shaders.FullScreen.Span));
         _resolve = Own(_device.CreatePixelShader(shaders.Resolve.Span));
         _skyBackground = Own(_device.CreatePixelShader(shaders.SkyBackground.Span));
+        _shadow = Own(_device.CreatePixelShader(shaders.Shadow.Span));
         _camera = Own(_device.CreateBuffer((uint)Marshal.SizeOf<CameraConstants>(), BindFlags.ConstantBuffer));
         _blend = Own(_device.CreateBlendState(BlendDescription.AlphaBlend));
         _readOnlyDepth = Own(_device.CreateDepthStencilState(DepthStencilDescription.DepthRead));
@@ -165,12 +174,32 @@ internal sealed class GpuPreviewRenderer : IDisposable
         var shift = origin * clip + new Vector2(-1, 1);
         var basis = new Matrix4x4(right.X, right.Y, right.Z, center.X, down.X, down.Y, down.Z, center.Y,
             depth.X, depth.Y, depth.Z, scene.DepthScale, clip.X * scale, clip.Y * scale, shift.X, shift.Y);
-        var sun = scene.Mesh.Textures?.Environment?.Sun;
+        var environment = scene.Mesh.Textures?.Environment;
+        var sun = environment?.Sun;
+        var fog = camera.Fog && eye.HasValue ? environment?.Fog : null;
+        var shadow = camera.Shadows ? scene.Shadow : null;
         var constants = new CameraConstants(basis, eye.HasValue ? new Vector4(eye.Value, 1) : Vector4.Zero,
-            new Vector4(sun?.Direction ?? Vector3.Zero, 0),
-            new Vector4(sun?.Color ?? Vector3.Zero, 0));
+            new Vector4(sun?.Direction ?? Vector3.Zero, camera.WaterTime),
+            new Vector4(sun?.Color ?? Vector3.Zero, factor),
+            fog == null ? default : new(fog.Start, fog.HalfDistance, fog.HalfHeight, fog.BaseHeight),
+            new Vector4(fog?.Color ?? Vector3.Zero, 0), shadow?.Projection ?? default);
+        if (shadow is { Ready: false })
+        {
+            var pass = constants with { Eye = new Vector4(0, 0, 0, -1) };
+            _context.UpdateSubresource(in pass, _camera);
+            _context.OMSetRenderTargets(0, Array.Empty<ID3D11RenderTargetView>(), shadow.Depth);
+            _context.OMSetDepthStencilState(null);
+            _context.OMSetBlendState(null);
+            _context.RSSetViewport(0, 0, GpuSunShadow.Resolution, GpuSunShadow.Resolution);
+            _context.ClearDepthStencilView(shadow.Depth, DepthStencilClearFlags.Depth, 1, 0);
+            _context.VSSetShader(_vertex);
+            _context.PSSetShader(_shadow);
+            scene.Draw(_context, _blend, _readOnlyDepth, shadows: true);
+            shadow.Ready = true;
+        }
         _context.UpdateSubresource(in constants, _camera);
         _context.OMSetRenderTargets(target, z);
+        if (shadow != null) _context.PSSetShaderResource(9, shadow.View);
         _context.OMSetDepthStencilState(null);
         _context.OMSetBlendState(null);
         _context.RSSetViewport(0, 0, size.Width * factor, size.Height * factor);
@@ -208,7 +237,7 @@ internal sealed class GpuPreviewRenderer : IDisposable
             _context.PSSetShaderResource(3, _samples);
             _context.Draw(3, 0);
         }
-        for (uint slot = 3; slot <= 8; slot++) _context.PSUnsetShaderResource(slot);
+        for (uint slot = 3; slot <= 9; slot++) _context.PSUnsetShaderResource(slot);
         _context.UnsetRenderTargets();
     }
 

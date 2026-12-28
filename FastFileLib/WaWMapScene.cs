@@ -10,6 +10,7 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
 {
     public IReadOnlyList<WaWMissingTexture> MissingTextures { get; init; } = [];
     public WaWWorldLayers? Layers { get; init; }
+    public int[] ShadowIndices { get; init; } = [];
     public IReadOnlyList<WaWMapMaterialRange> MaterialRanges { get; init; } = [];
     public string[] MissingNames => MissingTextures.Select(m => m.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
@@ -81,6 +82,7 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
             mesh.LightmapCoordinates, lightmaps, props.BakedTriangleLighting, props.Placements, names, mesh.SurfaceCount)
         {
             Layers = mesh.Layers,
+            ShadowIndices = mesh.ShadowIndices,
             MaterialRanges = [.. mesh.MaterialRanges, .. props.MaterialRanges.Select(range =>
                 range with { FirstTriangle = range.FirstTriangle + mesh.Indices.Length / 3 })],
             MissingTextures = [.. mesh.MissingTextures, .. props.MissingTextures.Select(m =>

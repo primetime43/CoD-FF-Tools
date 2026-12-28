@@ -24,6 +24,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private CollisionPreview? _preview;
     private bool _unavailable;
     private readonly CancellationTokenSource _loading = new();
+    private readonly System.Windows.Forms.Timer _waterTimer = new() { Interval = 50 };
     private (MapEntity Entity, Vector3 Position)? _selectedEntity;
 
     private readonly ToolStripCheckBox _showLights = new("Lights");
@@ -61,6 +62,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             ToolTipText = "Use available normal maps, specular maps and reflection probes on the GPU."
         };
         var bakedLighting = new ToolStripCheckBox("Baked lighting");
+        var shadows = new ToolStripCheckBox("Sun shadows") { Available = false, Checked = true,
+            ToolTipText = "Preview shadows from the map’s sun, shadow geometry and placed models." };
+        var fog = new ToolStripCheckBox("Fog") { Available = false, Checked = true };
+        var animate = new ToolStripCheckBox("Animate water") { Available = false,
+            ToolTipText = "Play the water material’s scrolling textures. Turn off to pause at full quality." };
+        var elapsed = new System.Diagnostics.Stopwatch();
         var water = new ToolStripCheckBox("Water")
         {
             Available = false, Checked = true,
@@ -114,7 +121,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         saveScene.ToolTipText = "Includes all decoded textures, baked lighting and props, even when hidden.";
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
-        var toolbar = new ToolStrip(views, fit, firstPerson, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, props, water,
+        var toolbar = new ToolStrip(views, fit, firstPerson, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, shadows, props, water, animate, fog,
             overlayDivider, _showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
             _clearMarker, _showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
@@ -152,7 +159,25 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         detail.CheckedChanged += (_, _) => ApplyTextures();
         water.CheckedChanged += (_, _) => ApplyTextures();
         bakedLighting.CheckedChanged += (_, _) => ApplyLighting();
-        foreach (var option in new[] { textures, detail, water, bakedLighting, props })
+        animate.CheckedChanged += (_, _) => UpdateEffects();
+        fog.CheckedChanged += (_, _) => UpdateEffects();
+        shadows.CheckedChanged += (_, _) => UpdateEffects();
+        // WinForms can hide a TabPage without firing VisibleChanged on its children.
+        Control? owner = null;
+        ParentChanged += (_, _) =>
+        {
+            if (owner != null) owner.VisibleChanged -= VisibilityChanged;
+            owner = Parent;
+            if (owner != null) owner.VisibleChanged += VisibilityChanged;
+            UpdateEffects();
+        };
+        Disposed += (_, _) =>
+        {
+            if (owner != null) owner.VisibleChanged -= VisibilityChanged;
+        };
+        void VisibilityChanged(object? sender, EventArgs e) => UpdateEffects();
+        _waterTimer.Tick += (_, _) => ApplyEffects();
+        foreach (var option in new[] { textures, detail, water, bakedLighting, props, shadows, fog, animate })
             option.CheckedChanged += (_, _) =>
             {
                 if (_preview?.InFirstPerson == true) _preview.Focus();
@@ -196,6 +221,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             if (dialog.ShowDialog(this) == DialogResult.OK)
             {
                 lights.Update(index, dialog.EditedLight);
+                if (dialog.EditedLight.Type == 1 && mapping?.Environment is { } current)
+                {
+                    mapping = mapping with { Environment = current.WithSun(dialog.EditedLight) };
+                    ApplyTextures();
+                }
                 RefreshLightDetails();
                 _preview?.Invalidate();
             }
@@ -280,7 +310,24 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             if (!water.Checked && active?.Layers is { } layers)
                 active = active with { Layers = layers with { Water = [] } };
             _preview?.SetTextures(active);
+            UpdateEffects();
         }
+
+        void UpdateEffects()
+        {
+            if (_preview == null || _preview.IsDisposed || _loading.IsCancellationRequested) return;
+            bool enabled = display.Mode == SurfaceMode.Shaded && textures.Checked && _preview.HardwareActive;
+            shadows.Enabled = fog.Enabled = enabled;
+            animate.Enabled = enabled && water.Checked && detail.Checked;
+            bool play = Visible && _preview.InFirstPerson && animate.Available && animate.Enabled && animate.Checked;
+            _waterTimer.Enabled = play;
+            if (play) elapsed.Start();
+            else elapsed.Stop();
+            ApplyEffects();
+        }
+
+        void ApplyEffects() => _preview?.SetMapEffects(shadows.Checked, fog.Checked, _waterTimer.Enabled,
+            _preview.InFirstPerson ? (float)elapsed.Elapsed.TotalSeconds : 0);
 
         void UpdateFirstPersonButton()
         {
@@ -343,6 +390,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         void ShowMap(WaWMapScene data, (Vector3 Min, Vector3 Max)? bounds, WaWMapEnvironment? environment)
         {
             water.Available = data.Layers?.Water.Length > 0;
+            shadows.Available = environment is { Sun: not null } &&
+                (environment.ShadowIndices.Length > 0 || environment.ShadowCasters.Contains(true));
+            if (environment?.Fog is { } settings)
+                fog.ToolTipText = $"Map script fog starts at {settings.Start:N0} units. Half distance {settings.HalfDistance:N0} units.";
+            bool hasFlow = environment?.Water.Any(m => m?.Water is { } flow && m.Normal != null &&
+                (flow.Scroll0 != Vector2.Zero || flow.Scroll1 != Vector2.Zero || flow.Scroll2 != Vector2.Zero)) == true;
             mapping = data.Textures.Any(t => t != null) || water.Available || environment?.Sky != null || environment?.SkyCube != null
                 ? new(data.Coordinates, data.Textures, data.Layers, environment) : null;
             lightmapMapping = data.Lightmaps.Any(t => t != null) ? new(data.LightmapCoordinates, data.Lightmaps) : null;
@@ -357,12 +410,16 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 backend.Text = name;
                 detail.Enabled = display.Mode == SurfaceMode.Shaded && textures.Checked && _preview.HardwareActive;
                 backend.ToolTipText = _preview.RendererFailure ?? "Hardware acceleration is active for shaded surfaces.";
+                UpdateEffects();
                 UpdateFirstPersonButton();
             };
             var overviewTools = new List<ToolStripItem>();
             _preview.FirstPersonChanged += () =>
             {
                 bool exploring = _preview.InFirstPerson;
+                fog.Available = exploring && environment?.Fog != null;
+                animate.Available = exploring && hasFlow;
+                UpdateEffects();
                 firstPerson.Text = exploring ? "Exit first person" : "First person";
                 fit.Text = exploring ? "Reset view" : "Fit";
                 if (exploring)
@@ -415,7 +472,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     if (updated != before)
                     {
                         data = updated;
-                        mapping = new(data.Coordinates, data.Textures, data.Layers, environment);
+                        mapping = new(data.Coordinates, data.Textures, data.Layers, mapping?.Environment ?? environment);
                         ApplyDisplayMode();
                     }
                     if (data.MissingTextures.Count > 0)
@@ -573,6 +630,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         if (disposing && !_loading.IsCancellationRequested)
         {
             _loading.Cancel();
+            _waterTimer.Dispose();
             _loading.Dispose();
         }
         base.Dispose(disposing);

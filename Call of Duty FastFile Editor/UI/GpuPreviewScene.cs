@@ -18,7 +18,7 @@ internal sealed class GpuPreviewScene : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Face(int A, int B, int C, int Color, int Light, int Flags);
 
-    private readonly record struct Material(WaWModelTexture? Diffuse, WaWModelTexture? Light, WaWMapDetail? Detail);
+    private readonly record struct Material(WaWModelTexture? Diffuse, WaWModelTexture? Light, WaWMapDetail? Detail, bool Caster = false);
     private readonly record struct Batch(int First, int Count, Material Material, bool Blend);
 
     private readonly List<Batch> _batches = [];
@@ -29,6 +29,9 @@ internal sealed class GpuPreviewScene : IDisposable
     private readonly GpuMapTextures _detail = new();
     private readonly bool _skyPass;
     public GpuPreviewScene? Sky { get; private set; }
+    public GpuSunShadow? Shadow { get; private set; }
+    private int _shadowOnlyBatch = -1;
+    private ID3D11Buffer? _flow;
     public ID3D11ShaderResourceView? SkyCube { get; private set; }
 
     public PreviewMesh Mesh { get; }
@@ -49,6 +52,7 @@ internal sealed class GpuPreviewScene : IDisposable
         var layers = textures?.Layers;
         var environment = textures?.Environment;
         var detail = textures?.SurfaceDetail == true ? environment : null;
+        Shadow = GpuSunShadow.Create(device, Mesh);
         SkyCube = _detail.UploadCube(device, context, environment?.SkyCube);
         if (environment?.Sky is { } sky)
         {
@@ -95,9 +99,17 @@ internal sealed class GpuPreviewScene : IDisposable
             {
                 var water = layers.Water[i];
                 var maps = detail?.Water[i];
-                AppendBlend(new Material(null, null, maps),
-                    new Face(water.A, water.B, water.C, water.Argb, 0, 8 | DetailFlags(maps)));
+                var foam = maps?.Water?.Foam;
+                AppendBlend(new Material(foam, null, maps),
+                    new Face(water.A, water.B, water.C, water.Argb, 0, 8 | DetailFlags(maps) | (foam != null ? 2048 : 0)));
             }
+        }
+        if (Shadow != null && environment?.ShadowIndices is { Length: > 0 } proxy)
+        {
+            _shadowOnlyBatch = _batches.Count;
+            _batches.Add(new(faces.Count, proxy.Length / 3, new(null, null, null, true), false));
+            for (int i = 0; i < proxy.Length; i += 3)
+                faces.Add(new(proxy[i], proxy[i + 1], proxy[i + 2], 0, 0, 0));
         }
         // SV_VertexID starts at zero on each non-indexed draw. Give each
         // material a view of its own range within the shared triangle buffer.
@@ -110,6 +122,8 @@ internal sealed class GpuPreviewScene : IDisposable
             UploadTexture(batch.Material.Diffuse);
             UploadTexture(batch.Material.Light);
             _detail.Upload(device, context, batch.Material.Detail);
+            if (batch.Material.Detail?.Water != null)
+                _flow ??= device.CreateBuffer(32, BindFlags.ConstantBuffer);
         }
 
         void Append(int triangle, bool blend)
@@ -123,9 +137,11 @@ internal sealed class GpuPreviewScene : IDisposable
             var diffuse = textures?.Triangles[triangle];
             var atlas = lightmaps != null && triangle < lightmaps.Triangles.Length ? lightmaps.Triangles[triangle] : null;
             var maps = detail?.Triangles[triangle];
-            var material = new Material(diffuse, atlas, maps);
+            var material = new Material(diffuse, atlas, maps, !blend && Shadow != null && environment!.ShadowCasters[triangle]);
             int flags = (diffuse != null ? 1 : 0) | (atlas != null ? 2 : 0) | (blend ? 4 : 0);
             flags |= _skyPass ? 16 : DetailFlags(maps);
+            if (diffuse != null && environment?.Triangles[triangle] is { } surface)
+                flags |= (int)surface.AlphaTest << 8;
             var face = new Face(a, b, c, colors.Length > 0 ? colors[triangle] : 0, light, flags);
             if (!blend)
             {
@@ -194,13 +210,14 @@ internal sealed class GpuPreviewScene : IDisposable
         UpdateDepthScale();
     }
 
-    public void Draw(ID3D11DeviceContext context, ID3D11BlendState blend, ID3D11DepthStencilState readOnlyDepth)
+    public void Draw(ID3D11DeviceContext context, ID3D11BlendState blend, ID3D11DepthStencilState readOnlyDepth, bool shadows = false)
     {
         for (int i = 0; i < _streams.Count; i++) context.VSSetShaderResource((uint)i, _streams[i]);
         bool blending = false;
         for (int i = 0; i < _batches.Count; i++)
         {
             var batch = _batches[i];
+            if (shadows ? !batch.Material.Caster : i == _shadowOnlyBatch) continue;
             if (batch.Blend && !blending)
             {
                 context.OMSetBlendState(blend);
@@ -210,6 +227,12 @@ internal sealed class GpuPreviewScene : IDisposable
             if (batch.Material.Diffuse is { } diffuse) context.PSSetShaderResource(3, _images[diffuse]);
             if (batch.Material.Light is { } light) context.PSSetShaderResource(4, _images[light]);
             _detail.Bind(context, batch.Material.Detail);
+            if (batch.Material.Detail?.Water is { } water)
+            {
+                var flow = (water.Scroll0, water.Scroll1, water.Scroll2, Vector2.Zero);
+                context.UpdateSubresource(in flow, _flow!);
+                context.PSSetConstantBuffer(1, _flow!);
+            }
             context.VSSetShaderResource(2, _faceViews[i]);
             context.Draw((uint)batch.Count * 3, 0);
         }
@@ -218,6 +241,8 @@ internal sealed class GpuPreviewScene : IDisposable
     public void Dispose()
     {
         Sky?.Dispose();
+        Shadow?.Dispose();
+        _flow?.Dispose();
         _detail.Dispose();
         foreach (var texture in _images.Values) texture.Dispose();
         foreach (var view in _faceViews) view.Dispose();
