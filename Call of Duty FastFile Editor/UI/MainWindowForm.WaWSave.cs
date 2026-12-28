@@ -11,39 +11,55 @@ public partial class MainWindowForm
     private readonly HashSet<LocalizedEntry> _pendingWaWLocalize = [];
     private readonly Dictionary<RawFileNode, int> _pendingWaWRawSizes = [];
 
-    private readonly Dictionary<int, byte[]> _pendingWaWValues = [];
+    private sealed record EmitterChange(int Pool, WaWEffectElement Before, WaWEffectElement After);
+    private sealed record ValueChange(byte[] Original, byte[] Current, string Type, string Name, string Format,
+        string? OldLink = null, string? NewLink = null, (int Pool, int Field)? Weapon = null, EmitterChange? Emitter = null);
+    private readonly Dictionary<int, ValueChange> _pendingWaWValues = [];
+    private readonly Dictionary<MenuDef, string> _originalMenuText = [];
     private readonly Dictionary<(int Pool, int Field), string> _pendingWaWProviders = [];
     private int _textureRevision;
 
     private void ApplyWaWImageEdit(WaWImageReplacement edit)
     {
-        edit.Apply(_openedFastFile.OpenedFastFileZone.Data);
-        TrackWaWBytes(edit.Offset, edit.Size);
+        var zone = _openedFastFile.OpenedFastFileZone.Data;
+        var before = zone.AsSpan(edit.Offset, edit.Size).ToArray();
+        edit.Apply(zone);
+        TrackWaWBytes(edit.Offset, before, "Image", $"{edit.Name} · face {edit.Face}", "Image");
         _textureRevision++;
         _menuDependencies?.ClearTextures();
         _menuPreview?.Invalidate();
     }
 
-    private void TrackWaWBytes(int offset, int size)
+    private void TrackWaWBytes(int offset, byte[] before, string type, string name, string format,
+        string? oldLink = null, string? newLink = null, (int Pool, int Field)? weapon = null, EmitterChange? emitter = null)
     {
-        // A whole weapon or effect can include an already edited child asset, in either edit order.
-        int end = offset + size;
-        foreach (var (start, bytes) in _pendingWaWValues.ToArray())
+        // Keep the first value across repeated edits, including a change back to the loaded value.
+        var current = _openedFastFile.OpenedFastFileZone.Data.AsSpan(offset, before.Length);
+        if (_pendingWaWValues.TryGetValue(offset, out var prior))
         {
-            if (start >= end || start + bytes.Length <= offset) continue;
-            offset = Math.Min(offset, start);
-            end = Math.Max(end, start + bytes.Length);
-            _pendingWaWValues.Remove(start);
+            before = prior.Original;
+            oldLink = prior.OldLink;
+            if (emitter != null && prior.Emitter != null) emitter = emitter with { Before = prior.Emitter.Before };
         }
-        _pendingWaWValues[offset] = _openedFastFile.OpenedFastFileZone.Data[offset..end];
-        _hasUnsavedChanges = true;
+        if (current.SequenceEqual(before))
+        {
+            _pendingWaWValues.Remove(offset);
+            if (weapon.HasValue) _pendingWaWProviders.Remove(weapon.Value);
+        }
+        else _pendingWaWValues[offset] = new(before, current.ToArray(), type, name, format, oldLink, newLink, weapon, emitter);
         UpdateWaWSaveState();
     }
 
-    private void TrackWaWValueEdit(WaWStringReferences references, int offset, int size, WaWZoneValidation? structure = null)
+    private void TrackWaWValueEdit(WaWStringReferences references, int offset, byte[] before, string type, WaWZoneValidation? structure = null)
     {
-        TrackWaWBytes(offset, size);
         var ranges = references.AssetRanges;
+        var asset = ranges.FirstOrDefault(r => offset >= r.StartOffset && offset < r.EndOffset);
+        TrackWaWBytes(offset, before, type, asset.Name ?? $"Asset at 0x{asset.StartOffset:X}", type);
+        RefreshValueReferences(ranges, structure);
+    }
+
+    private void RefreshValueReferences(IReadOnlyList<WaWAssetRange> ranges, WaWZoneValidation? structure = null)
+    {
         _processResult!.WaWAssetRanges = ranges;
         if (structure != null) _processResult.WaWStructure = structure;
         RefreshWaWMaterialDetails(ranges);
@@ -54,7 +70,11 @@ public partial class MainWindowForm
     }
 
     private void RecordWaWEdit(WaWValueEdit edit) =>
-        TrackWaWValueEdit(edit.References, edit.Offset, edit.Size, edit.Structure);
+        TrackWaWValueEdit(edit.References, edit.Offset, edit.OriginalBytes, edit.Kind switch
+        {
+            WaWValueKind.PhysicsConstraint => "Physics constraint", WaWValueKind.PhysicsPreset => "Physics preset",
+            _ => edit.Kind.ToString()
+        }, edit.Structure);
 
     private WaWAssetRange ApplyWaWSoundEdit(WaWAssetRange asset, int index, WaWSoundAlias alias)
     {
@@ -74,16 +94,28 @@ public partial class MainWindowForm
     private WaWAssetRange ApplyWaWEffectEdit(WaWAssetRange asset, WaWEffectElement edit)
     {
         var zone = _openedFastFile.OpenedFastFileZone.Data;
+        var before = zone.AsSpan(edit.Offset, WaWEffectEditor.EditableSize).ToArray();
         var references = WaWEffectEditor.Apply(zone, asset, edit);
         var updated = references.AssetRanges.First(r => r.PoolOffset == asset.PoolOffset);
-        TrackWaWValueEdit(references, updated.StartOffset, updated.EndOffset - updated.StartOffset);
+        TrackWaWBytes(edit.Offset, before, "Effect", $"{asset.Name} · emitter {edit.Index}", "Effect",
+            emitter: new(asset.PoolOffset, asset.Effect!.Elements[edit.Index], updated.Effect!.Elements[edit.Index]));
+        RefreshValueReferences(references.AssetRanges);
         return updated;
     }
 
-    private void TrackWaWWeaponEdit(WeaponAsset weapon)
+    private void TrackWaWWeaponEdit(WaWAssetRange original, WaWAssetRange current, IEnumerable<int> fields, byte[] before)
     {
-        if (!IsWaWPs3Open) return;
-        TrackWaWBytes(weapon.StartOffset, weapon.EndOffset - weapon.StartOffset);
+        foreach (int index in fields)
+        {
+            var field = WaWWeaponDefinition.Field(index);
+            var oldLink = original.WeaponPreview!.FieldNames.GetValueOrDefault(index);
+            var newLink = current.WeaponPreview!.FieldNames.GetValueOrDefault(index);
+            int? inline = original.WeaponPreview.InlineTextOffset(index);
+            int offset = inline ?? original.StartOffset + index;
+            int size = inline.HasValue ? oldLink!.Length : field.Size;
+            TrackWaWBytes(offset, before.AsSpan(offset - original.StartOffset, size).ToArray(), "Weapon",
+                $"{original.Name} · {field.Name}", "Weapon", oldLink, newLink, (original.PoolOffset, index));
+        }
     }
 
     private bool HasPendingWaWSave => _pendingWaWValues.Count != 0 || HasPendingMapEdits || _pendingWaWLocalize.Count != 0 || _pendingWaWRawSizes.Count != 0 ||
@@ -95,11 +127,14 @@ public partial class MainWindowForm
         if (!IsWaWPs3Open)
             return;
         bool pending = HasPendingWaWSave;
+        _hasUnsavedChanges = pending;
         if (pending && !Text.EndsWith('*'))
             Text += "*";
         else if (!pending && Text.EndsWith('*'))
             Text = Text[..^1];
-        _saveState.Text = "Unsaved changes";
+        _saveState.LinkColor = ThemeManager.Accent;
+        _saveState.IsLink = pending;
+        _saveState.Text = "Review changes…";
         _saveState.Visible = pending;
     }
 
@@ -125,6 +160,8 @@ public partial class MainWindowForm
     }
 
     private int WaWRawAllocation(RawFileNode node) => _pendingWaWRawSizes.GetValueOrDefault(node, node.MaxSize);
+    private int WaWRawSaveSize(RawFileNode node) => _pendingWaWRawSizes.TryGetValue(node, out int size)
+        ? size : Math.Max(node.ContentByteCount, node.MaxSize);
 
     private void StageWaWRawSize(RawFileNode node, int size)
     {
@@ -192,18 +229,28 @@ public partial class MainWindowForm
         foreach (var node in (_rawFileNodes ?? []).Where(node => node.HasUnsavedChanges || _pendingWaWRawSizes.ContainsKey(node)))
         {
             byte[] content = node.GetContentBytes();
-            int size = _pendingWaWRawSizes.GetValueOrDefault(node, Math.Max(content.Length, node.MaxSize));
+            int size = WaWRawSaveSize(node);
             ValidateWaWRawSize(node, size);
             Array.Resize(ref content, size);
             rawFiles.Add(node.StartOfFileHeader, content);
         }
 
         var plan = new WaWPs3SavePlan(file.ZoneFilePath, _assetCatalog, rawFiles);
-        foreach (var (offset, bytes) in _pendingWaWValues)
-            plan.ExpectBytes(offset, bytes);
+        foreach (var (offset, change) in _pendingWaWValues)
+            plan.ExpectBytes(offset, change.Current);
+        var weapons = _pendingWaWValues.Values.Where(v => v.Weapon.HasValue).Select(v => v.Weapon!.Value.Pool).ToHashSet();
+        var effects = _pendingWaWValues.Values.Where(v => v.Emitter != null).Select(v => v.Emitter!.Pool).ToHashSet();
         foreach (var range in _processResult!.WaWAssetRanges)
-            if (_pendingWaWValues.ContainsKey(range.StartOffset) && WaWWeaponDefinition.CanEdit(range))
+        {
+            if (weapons.Contains(range.PoolOffset) && WaWWeaponDefinition.CanEdit(range))
                 plan.ExpectWeaponLinks(range);
+            if (effects.Contains(range.PoolOffset) && range.Effect != null)
+            {
+                byte[] duration = new byte[4];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(duration, range.Effect.LoopingLife);
+                plan.ExpectBytes(range.StartOffset + WaWEffectEditor.LoopingLifeOffset, duration);
+            }
+        }
         foreach (var ((pool, field), path) in _pendingWaWProviders)
             plan.ExpectWeaponProvider(pool, field, path);
 
@@ -309,6 +356,7 @@ public partial class MainWindowForm
             RememberOpenedFile(target!);
             DeleteWorkingZone(file);
         }
+        _saveState.IsLink = false;
         _saveState.Text = $"Saved and verified · {verified:N0} asset ranges" +
             (verifiedEdits.Count == 0 ? "" : $" · {string.Join(", ", verifiedEdits)}");
         _saveState.Visible = true;

@@ -6,6 +6,9 @@ namespace FastFileLib;
 /// <summary>Fixed-width timing, spawn and motion edits to local PS3 FxElemDef records.</summary>
 public static class WaWEffectEditor
 {
+    // Editable fields end at wind influence. Referenced materials and images have their own edits.
+    public const int EditableSize = 0xB4;
+    public const int LoopingLifeOffset = 0x0C;
     public static (byte[] Zone, WaWStringReferences References) ReadCompanion(string path) =>
         WaWPs3Validator.ReadProvider(path);
 
@@ -61,7 +64,7 @@ public static class WaWEffectEditor
             if (original.Group != WaWEffectElementGroup.Looping || edit.LoopInterval is not > 0 || edit.RepeatCount is not > 0)
                 throw new InvalidDataException("Loop interval and count must both be positive.");
             // The effect header tracks the last scheduled loop across all looping emitters.
-            int duration = asset.StartOffset + 0x0C;
+            int duration = asset.StartOffset + LoopingLifeOffset;
             var loops = effect.Elements.Take(effect.LoopingCount).ToArray();
             if (loops.Any(e => e.RepeatCount is not > 0 || e.RepeatCount == int.MaxValue || e.LoopInterval is not > 0) ||
                 BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(duration)) != loops.Max(LastSpawn))

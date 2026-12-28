@@ -5,7 +5,24 @@ public enum FastFileLineChange { Equal, Removed, Added, Changed }
 public readonly record struct FastFileDiffLine(int? OriginalNumber, string? OriginalText,
     int? PatchNumber, string? PatchText, FastFileLineChange Change);
 
-public sealed record FastFileTextDiffResult(IReadOnlyList<FastFileDiffLine> Lines, bool UsedFallback);
+public sealed record FastFileTextDiffResult(IReadOnlyList<FastFileDiffLine> Lines, bool UsedFallback)
+{
+    // Navigation uses aligned row indexes. A replacement counts on both sides of the diff.
+    public (int[] Starts, int Added, int Removed) Summarize()
+    {
+        List<int> starts = [];
+        int added = 0, removed = 0;
+        for (int i = 0; i < Lines.Count; i++)
+        {
+            var line = Lines[i];
+            if (line.Change == FastFileLineChange.Equal) continue;
+            if (i == 0 || Lines[i - 1].Change == FastFileLineChange.Equal) starts.Add(i);
+            if (line.OriginalNumber.HasValue) removed++;
+            if (line.PatchNumber.HasValue) added++;
+        }
+        return (starts.ToArray(), added, removed);
+    }
+}
 
 public static class FastFileTextDiff
 {
@@ -77,10 +94,30 @@ public static class FastFileTextDiff
         {
             bool hasA = left < endA;
             bool hasB = right < endB;
+            // A new statement just before an edited one shouldn't displace the matching assignment.
+            // Look only within surplus lines so both sides retain their order and replacement count.
+            int surplus = (endB - right) - (endA - left);
+            if (hasA && hasB && surplus != 0 && alignmentKey == null)
+            {
+                if (surplus > 0) hasA = !BetterMatchAhead(a[left], b, right, surplus);
+                else hasB = !BetterMatchAhead(b[right], a, left, -surplus);
+            }
             lines.Add(new FastFileDiffLine(hasA ? left + 1 : null, hasA ? a[left++] : null,
                 hasB ? right + 1 : null, hasB ? b[right++] : null,
                 hasA && hasB ? FastFileLineChange.Changed : hasA ? FastFileLineChange.Removed : FastFileLineChange.Added));
         }
+    }
+
+    private static bool BetterMatchAhead(string text, string[] candidates, int index, int surplus)
+    {
+        var line = text.AsSpan().TrimStart();
+        int current = line.CommonPrefixLength(candidates[index].AsSpan().TrimStart());
+        for (int i = 1; i <= Math.Min(surplus, 12); i++)
+        {
+            int match = line.CommonPrefixLength(candidates[index + i].AsSpan().TrimStart());
+            if (match >= 4 && match > current) return true;
+        }
+        return false;
     }
 
     private static string[] Split(string? text) => string.IsNullOrEmpty(text) ? [] : text.ReplaceLineEndings("\n").Split('\n');

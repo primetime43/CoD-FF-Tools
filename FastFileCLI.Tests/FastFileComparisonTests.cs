@@ -61,6 +61,40 @@ public class FastFileComparisonTests
     }
 
     [Fact]
+    public void FullTextReviewKeepsContextAndCountsBothSidesOfReplacements()
+    {
+        var original = Enumerable.Range(1, 80).Select(n => $"line {n}").ToArray();
+        var pending = original.Take(16).Concat(original.Skip(28)).ToList();
+        pending[23] = "changed";
+        pending.Insert(24, "added");
+        var diff = FastFileTextDiff.Compare(string.Join('\n', original), string.Join('\n', pending));
+
+        Assert.Equal(original, diff.Lines.Where(l => l.OriginalNumber.HasValue).Select(l => l.OriginalText));
+        Assert.Equal(pending, diff.Lines.Where(l => l.PatchNumber.HasValue).Select(l => l.PatchText));
+        var (starts, added, removed) = diff.Summarize();
+        Assert.Equal(new[] { 16, 35 }, starts);
+        Assert.Equal(2, added);
+        Assert.Equal(13, removed);
+        Assert.Equal(17, diff.Lines[28].PatchNumber);
+        Assert.Empty(FastFileTextDiff.Compare("same\r\n", "same\n").Summarize().Starts);
+    }
+
+    [Fact]
+    public void AlignsEditedAssignmentNextToInsertedOrRemovedStatement()
+    {
+        const string before = "level.range = 400;";
+        const string after = "level.range = 600;";
+        const string added = "level.repairs = 5;";
+        var expanded = added + "\n" + after;
+        var diff = FastFileTextDiff.Compare(before, expanded);
+        Assert.Equal(new FastFileDiffLine(null, null, 1, added, FastFileLineChange.Added), diff.Lines[0]);
+        Assert.Equal(new FastFileDiffLine(1, before, 2, after, FastFileLineChange.Changed), diff.Lines[1]);
+        var reverse = FastFileTextDiff.Compare(expanded, before);
+        Assert.Equal(new FastFileDiffLine(1, added, null, null, FastFileLineChange.Removed), reverse.Lines[0]);
+        Assert.Equal(new FastFileDiffLine(2, after, 1, before, FastFileLineChange.Changed), reverse.Lines[1]);
+    }
+
+    [Fact]
     public void LargeUnrelatedReplacementsStillShowBothSides()
     {
         var diff = FastFileTextDiff.Compare(string.Join('\n', Enumerable.Repeat("before", 600)),

@@ -15,6 +15,8 @@ public sealed record WaWWeaponPreview(IReadOnlyList<string> Animations, string? 
     /// <summary>Non-null string slots that resolve to the empty string, including shared strings.</summary>
     public IReadOnlySet<int> EmptyStringOffsets { get; init; } = new HashSet<int>();
     internal IReadOnlyDictionary<int, WaWWeaponAddress> Addresses { get; init; } = new Dictionary<int, WaWWeaponAddress>();
+    public int? InlineTextOffset(int field) =>
+        Addresses.TryGetValue(field, out var address) && address.InlineText >= 0 ? address.InlineText : null;
     public IReadOnlyList<WaWWeaponAccuracyCurve> Accuracy { get; init; } = [];
     public IReadOnlyList<WaWFlameTable> FlameTables { get; init; } = [];
     public IReadOnlyDictionary<int, string> BounceSounds { get; init; } = new Dictionary<int, string>();

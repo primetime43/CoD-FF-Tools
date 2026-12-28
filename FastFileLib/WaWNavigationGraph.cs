@@ -50,7 +50,7 @@ public readonly record struct WaWNavigationLink(int TargetIndex, float Distance,
     public byte DisconnectCount { get; init; }
     public uint BadPlaceCounts { get; init; }
     public bool IsRemoved { get; init; }
-    internal int Offset { get; init; }
+    public int Offset { get; internal init; }
 }
 
 public readonly record struct WaWPathNodeState(uint Owner, int FreeTime, int ValidTime0, int ValidTime1,

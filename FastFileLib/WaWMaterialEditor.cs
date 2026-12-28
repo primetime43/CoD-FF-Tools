@@ -4,7 +4,14 @@ using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
-public sealed record WaWMaterialEdit(WaWZoneValidation Structure, WaWStringReferences References, int Offset, int Size);
+public sealed record WaWMaterialEdit(WaWZoneValidation Structure, WaWStringReferences References, int Offset, int Size)
+{
+    public byte[] OriginalBytes { get; init; } = [];
+    public string? MaterialName { get; init; }
+    public string? ConstantName { get; init; }
+    public string? OriginalTarget { get; init; }
+    public string? NewTarget { get; init; }
+}
 
 /// <summary>Fixed-size changes to verified PS3 material settings, links, samplers and constants.</summary>
 public sealed class WaWMaterialEditor
@@ -54,7 +61,7 @@ public sealed class WaWMaterialEditor
         if (!after.References.AssetRanges.SelectMany(a => a.MaterialDetails ?? [])
             .Any(m => m.Offset == material.Offset && m.Textures.Entries.Any(t => Matches(t, sampler.Value))))
             throw new InvalidDataException("The staged sampler could not be verified.");
-        return Commit(zone, staged, after, texture.SamplerOffset, 1);
+        return Commit(zone, staged, after, texture.SamplerOffset, 1) with { MaterialName = material.Name };
 
         bool Matches(WaWMaterialTexture t, byte value) => t.SamplerOffset == texture.SamplerOffset &&
             t.NameHash == texture.NameHash && t.ResourcePointer == texture.ResourcePointer &&
@@ -126,7 +133,10 @@ public sealed class WaWMaterialEditor
         expected[index] = selected with { MaterialOffset = target.Offset, Pointer = replacement.Pointer };
         if (!after.Structure.MaterialLinks.SequenceEqual(expected))
             throw new InvalidDataException("The replacement did not resolve independently of other material links.");
-        return Commit(zone, staged, after, selected.FieldOffset, sizeof(uint));
+        return Commit(zone, staged, after, selected.FieldOffset, sizeof(uint)) with
+        {
+            OriginalTarget = editor._materials[selected.MaterialOffset].Name, NewTarget = target.Name
+        };
     }
 
     public static bool CanEditSettings(WaWMaterialDetails material) =>
@@ -159,7 +169,7 @@ public sealed class WaWMaterialEditor
         var after = Verify(staged);
         if (Read(after.References) != requested)
             throw new InvalidDataException("Could not verify the updated material settings.");
-        return Commit(zone, staged, after, offset, 3);
+        return Commit(zone, staged, after, offset, 3) with { MaterialName = material.Name };
     }
 
     public static WaWMaterialEdit SetConstant(byte[] zone, WaWMaterialDetails material,
@@ -180,7 +190,7 @@ public sealed class WaWMaterialEditor
         if (!after.References.AssetRanges.SelectMany(a => a.MaterialDetails ?? [])
             .Any(m => m.Offset == material.Offset && m.Constants.Entries.Contains(constant with { Value = value })))
             throw new InvalidDataException("The staged shader constant could not be verified.");
-        return Commit(zone, staged, after, constant.ValueOffset, 16);
+        return Commit(zone, staged, after, constant.ValueOffset, 16) with { MaterialName = material.Name, ConstantName = constant.Name };
     }
 
     private static (WaWZoneValidation Structure, WaWStringReferences References) Verify(byte[] zone)
@@ -194,7 +204,9 @@ public sealed class WaWMaterialEditor
     private static WaWMaterialEdit Commit(byte[] zone, byte[] staged,
         (WaWZoneValidation Structure, WaWStringReferences References) verified, int offset, int size)
     {
+        var result = new WaWMaterialEdit(verified.Structure, verified.References, offset, size)
+            { OriginalBytes = zone.AsSpan(offset, size).ToArray() };
         staged.AsSpan(offset, size).CopyTo(zone.AsSpan(offset));
-        return new(verified.Structure, verified.References, offset, size);
+        return result;
     }
 }

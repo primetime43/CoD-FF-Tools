@@ -293,6 +293,7 @@ public class WaWMaterialTests
         Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSettings(zone, material, 256, 2, 1));
         Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSettings(zone, material, 1, 0, 1));
         Assert.Equal(expected, zone);
+        var original = zone.ToArray();
         expected[material.Offset + 5] = 12;
         expected[material.Offset + 6] = 4;
         expected[material.Offset + 7] = 8;
@@ -300,6 +301,8 @@ public class WaWMaterialTests
         Assert.Equal((material.Offset + 5, 3), (edit.Offset, edit.Size));
         Assert.Throws<InvalidDataException>(() => WaWMaterialEditor.SetSettings(zone, material, 1, 1, 1));
         Assert.Equal(expected, zone);
+        edit.OriginalBytes.CopyTo(zone, edit.Offset);
+        Assert.Equal(original, zone);
     }
 
     private static byte[] BuildZone(bool withImage = false, bool shareTextures = true)

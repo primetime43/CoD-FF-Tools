@@ -286,6 +286,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     /// </summary>
     public class MapEntity
     {
+        public string? OriginalOrigin { get; internal set; }
         /// <summary>
         /// The file offset where this entity's '{' was found
         /// </summary>
@@ -396,7 +397,10 @@ namespace Call_of_Duty_FastFile_Editor.Models
                 else if (c == '}')
                 {
                     if (current != null && current.Properties.Count > 0)
+                    {
+                        current.OriginalOrigin = current.Properties.GetValueOrDefault("origin");
                         entities.Add(current);
+                    }
                     current = null;
                 }
                 else if (c == '\r' || c == '\n')

@@ -7,6 +7,7 @@ public sealed class WaWImageReplacement
     private readonly byte[] _encoded;
     private readonly WaWModelImage _image;
     public int Face { get; }
+    public string? Name => _image.Name;
     public int Offset => _image.GetMipOffset(0, Face);
     public int Size => _encoded.Length;
     public WaWModelTexture Preview { get; }

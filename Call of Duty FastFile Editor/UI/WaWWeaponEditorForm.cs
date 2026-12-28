@@ -17,6 +17,7 @@ internal sealed class WaWWeaponEditorForm : Form
     private readonly byte[] _zone;
     private readonly WaWAssetRange _range;
     private readonly Dictionary<int, string> _changes = [];
+    public IEnumerable<int> ChangedFields => _changes.Keys;
     private readonly HashSet<int> _linkedOffsets;
     private sealed record LinkOption(string Name, string Label);
     private readonly Dictionary<int, string[]> _linkChoices;

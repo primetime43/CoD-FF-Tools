@@ -1,0 +1,192 @@
+using System.Text;
+using Call_of_Duty_FastFile_Editor.Models;
+using Call_of_Duty_FastFile_Editor.UI;
+using FastFileLib;
+
+namespace Call_of_Duty_FastFile_Editor;
+
+public partial class MainWindowForm
+{
+    private void InitializeChangesInspector()
+    {
+        var review = new ToolStripMenuItem("Review changes…") { Enabled = false };
+        fileToolStripMenuItem.DropDownItems.Insert(fileToolStripMenuItem.DropDownItems.IndexOf(saveFastFileToolStripMenuItem), review);
+        fileToolStripMenuItem.DropDownOpening += (_, _) =>
+            review.Enabled = IsWaWPs3Open && mainTabControl.Visible && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true);
+        review.Click += (_, _) => ReviewChanges();
+        _saveState.Click += (_, _) => { if (_saveState.IsLink) ReviewChanges(); };
+    }
+
+    private void ReviewChanges()
+    {
+        if (!IsWaWPs3Open || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave) return;
+        try
+        {
+            var changes = PendingChanges().OrderBy(c => c.Type).ThenBy(c => c.Name).ThenBy(c => c.Offset).ToArray();
+            using var dialog = new ChangesInspectorForm(changes);
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            UseWaitCursor = true;
+            RevertChanges(dialog.SelectedChanges);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Review changes", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { UseWaitCursor = false; }
+    }
+
+    private IEnumerable<PendingChange> PendingChanges()
+    {
+        foreach (var file in _rawFileNodes)
+        {
+            string Original() => Encoding.UTF8.GetString(file.RawFileBytes);
+            if (file.HasUnsavedChanges)
+                yield return new(ChangeArea.RawFile, "Raw file", file.FileName, file.StartOfFileHeader,
+                    () => ChangeComparison.RawFile(Original(), file, WaWRawSaveSize(file)), () =>
+                    {
+                        file.RawFileContent = Original();
+                        file.HasUnsavedChanges = false;
+                    });
+            if (_pendingWaWRawSizes.TryGetValue(file, out var size))
+                yield return new(ChangeArea.Allocation, "Allocation", file.FileName, file.StartOfFileHeader,
+                    () => [new("Reserved bytes", $"{file.MaxSize:N0}", $"{size:N0}")],
+                    () => _pendingWaWRawSizes.Remove(file));
+        }
+        foreach (var entry in _pendingWaWLocalize)
+        {
+            string original = OriginalLocalizedText(entry);
+            yield return new(ChangeArea.Localize, "Localized text", entry.Key, entry.StartOfFileHeader,
+                () => ChangeComparison.Text(original, entry.LocalizedText), () =>
+                {
+                    entry.LocalizedText = original;
+                    _pendingWaWLocalize.Remove(entry);
+                });
+        }
+        foreach (var menu in _menuLists.SelectMany(m => m.Menus).Where(m => m.HasUnsavedChanges))
+        {
+            string original = _originalMenuText[menu];
+            yield return new(ChangeArea.Menu, "Menu text", menu.Name, menu.StartOffset,
+                () => new FileComparison(original, menu.StringContent), () =>
+                {
+                    menu.StringContent = original;
+                    menu.HasUnsavedChanges = false;
+                    _originalMenuText.Remove(menu);
+                });
+        }
+        foreach (var (offset, value) in _pendingWaWValues)
+            yield return new(ChangeArea.Value, value.Type, value.Name, offset,
+                () => value.Emitter is { } e ? ChangeComparison.Emitter(e.Before, e.After) :
+                    ChangeComparison.Values(offset, value.Original, value.Current, value.Format,
+                    value.Weapon?.Field, value.OldLink, value.NewLink), () =>
+                {
+                    _pendingWaWValues.Remove(offset);
+                    if (value.Weapon.HasValue) _pendingWaWProviders.Remove(value.Weapon.Value);
+                });
+        foreach (var change in PendingMapChanges()) yield return change;
+    }
+
+    private string OriginalLocalizedText(LocalizedEntry entry) => Encoding.Latin1.GetString(
+        _openedFastFile.OpenedFastFileZone.Data, entry.StartOfFileHeader + 8, entry.KeyStartOffset - entry.StartOfFileHeader - 9);
+
+    private void TrackLocalizedText(LocalizedEntry entry, string text)
+    {
+        if (text == OriginalLocalizedText(entry)) _pendingWaWLocalize.Remove(entry);
+        else _pendingWaWLocalize.Add(entry);
+    }
+
+    private void RevertChanges(IReadOnlyCollection<PendingChange> changes)
+    {
+        var values = changes.Where(c => c.Area == ChangeArea.Value).ToArray();
+        var tab = mainTabControl.SelectedTab;
+        var section = _mapSections.SelectedTab;
+        var raw = filesTreeView.SelectedNode?.Tag as RawFileNode;
+        // A smaller explicit allocation may depend on a shorter, edited script.
+        foreach (var (file, size) in _pendingWaWRawSizes)
+            if (changes.Any(c => c.Area == ChangeArea.RawFile && c.Offset == file.StartOfFileHeader) &&
+                !changes.Any(c => c.Area == ChangeArea.Allocation && c.Offset == file.StartOfFileHeader) &&
+                file.RawFileBytes.AsSpan(Math.Min(size, file.RawFileBytes.Length)).IndexOfAnyExcept((byte)0) >= 0)
+                throw new InvalidDataException($"Also check the allocation for {file.FileName}. The original text would no longer fit.");
+
+        var parsed = values.Length == 0 ? null : RestoreValues(values);
+        foreach (var change in changes) change.Revert();
+        if (parsed != null)
+        {
+            // Rebind the edited zone without losing other staged edits or companion scripts.
+            parsed.RawFileNodes = _rawFileNodes;
+            parsed.LocalizedEntries = _localizedEntries;
+            var menus = parsed.MenuLists.SelectMany(m => m.Menus).ToLookup(m => m.StartOffset);
+            foreach (var (old, original) in _originalMenuText.ToArray())
+            {
+                _originalMenuText.Remove(old);
+                if (!old.HasUnsavedChanges || menus[old.StartOffset].FirstOrDefault() is not { } menu) continue;
+                menu.StringContent = old.StringContent;
+                menu.HasUnsavedChanges = true;
+                _originalMenuText[menu] = original;
+            }
+            var scripts = _scriptProviders.ToArray();
+            BindAssetRecords(parsed);
+            _textureRevision++;
+            _previousSelectedNode = null;
+            LoadZoneDataToUI();
+            foreach (var (path, source) in scripts) _scriptProviders[path] = source;
+            if (scripts.Length != 0) ScriptSourcesChanged();
+            if (raw != null) filesTreeView.SelectedNode = FindTreeNodeByTag(filesTreeView.Nodes, raw);
+        }
+        else
+        {
+            if (changes.Any(c => c.Area == ChangeArea.Map)) PrepareMapTabs();
+            if (changes.Any(c => c.Area == ChangeArea.Localize)) PopulateLocalizeAssets();
+            if (changes.Any(c => c.Area == ChangeArea.Menu)) PopulateMenuFiles();
+            if (changes.Any(c => c.Area == ChangeArea.RawFile))
+            {
+                ShowRawFile(raw);
+                ScriptSourcesChanged();
+            }
+        }
+        if (tab != null && mainTabControl.TabPages.Contains(tab)) mainTabControl.SelectedTab = tab;
+        if (section != null && _mapSections.TabPages.Contains(section)) _mapSections.SelectedTab = section;
+        UpdateWaWSaveState();
+        RefreshSelectionStatus();
+    }
+
+    private AssetRecordCollection RestoreValues(PendingChange[] selected)
+    {
+        var file = _openedFastFile;
+        var zone = file.OpenedFastFileZone.Data;
+        foreach (var change in selected)
+        {
+            var expected = _pendingWaWValues[change.Offset].Current;
+            if (!zone.AsSpan(change.Offset, expected.Length).SequenceEqual(expected))
+                throw new InvalidDataException($"The bytes for {change.Name} changed since the edit. No changes were reverted.");
+        }
+        var durations = new Dictionary<int, byte[]>();
+        try
+        {
+            foreach (var change in selected)
+            {
+                var value = _pendingWaWValues[change.Offset];
+                if (value.Emitter is not { } emitter)
+                {
+                    value.Original.CopyTo(zone, change.Offset);
+                    continue;
+                }
+                // Recompute the shared lifetime from the emitters that will remain.
+                var asset = _processResult.WaWAssetRanges.First(r => r.PoolOffset == emitter.Pool);
+                int header = asset.StartOffset + WaWEffectEditor.LoopingLifeOffset;
+                durations.TryAdd(header, zone.AsSpan(header, 4).ToArray());
+                WaWEffectEditor.Apply(zone, asset, emitter.Before);
+            }
+            var parsed = ParseAssetRecords(file);
+            if (!parsed.WaWAssetRanges.Select(ZoneRangeBounds).SequenceEqual(_processResult.WaWAssetRanges.Select(ZoneRangeBounds)) ||
+                parsed.WaWStructure?.Issues.Any(i => i.Severity == WaWValidationSeverity.Error) == true)
+                throw new InvalidDataException("Restoring these values would invalidate the zone. No changes were reverted.");
+            return parsed;
+        }
+        catch
+        {
+            foreach (var (offset, bytes) in durations) bytes.CopyTo(zone, offset);
+            foreach (var change in selected) _pendingWaWValues[change.Offset].Current.CopyTo(zone, change.Offset);
+            throw;
+        }
+    }
+}

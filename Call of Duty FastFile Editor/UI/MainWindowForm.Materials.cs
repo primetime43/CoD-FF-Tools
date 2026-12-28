@@ -84,7 +84,12 @@ public partial class MainWindowForm
 
     private void ApplyMaterialEdit(WaWMaterialEdit edit)
     {
-        TrackWaWValueEdit(edit.References, edit.Offset, edit.Size, edit.Structure);
+        string? name = edit.MaterialName ?? edit.References.AssetRanges.FirstOrDefault(r =>
+            edit.Offset >= r.StartOffset && edit.Offset < r.EndOffset).Name;
+        if (edit.ConstantName != null) name += $" · {edit.ConstantName}";
+        TrackWaWBytes(edit.Offset, edit.OriginalBytes, "Material", name ?? $"0x{edit.Offset:X}", "Material",
+            edit.OriginalTarget, edit.NewTarget);
+        RefreshValueReferences(edit.References.AssetRanges, edit.Structure);
         if (edit.Size != sizeof(uint)) return;
         var ranges = edit.References.AssetRanges;
         var selected = _materialsListView?.SelectedItems.Cast<ListViewItem>().FirstOrDefault()?.Tag;

@@ -29,6 +29,27 @@ public class WaWValueEditorTests
     }
 
     [Fact]
+    public void RevertingAnAliasPreservesOtherPendingValues()
+    {
+        var zone = Zone();
+        var original = zone.ToArray();
+        WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var sound = refs!.AssetRanges[0];
+        var alias = sound.Sound!.Aliases[1];
+        var first = WaWValueEditor.SetSound(zone, sound, 1, alias with { Probability = .75f });
+        var preset = Assert.IsType<WaWPhysicsPreset>(first.References.AssetRanges[1].TopLevelPhysics);
+        var second = WaWValueEditor.SetPreset(zone, preset, preset with { Mass = 3f });
+        Assert.Equal(WaWValueKind.Sound, first.Kind);
+        Assert.Equal(WaWValueKind.PhysicsPreset, second.Kind);
+        first.OriginalBytes.CopyTo(zone, first.Offset);
+        WaWPs3Validator.VerifyStructure(zone, out var reverted);
+        Assert.Equal(alias, reverted!.AssetRanges[0].Sound!.Aliases[1]);
+        Assert.Equal(preset with { Mass = 3f }, reverted.AssetRanges[1].TopLevelPhysics);
+        second.OriginalBytes.CopyTo(zone, second.Offset);
+        Assert.Equal(original, zone);
+    }
+
+    [Fact]
     public void SelectedAliasAndPresetSurviveVerifiedSaveTogether()
     {
         using var dir = new TempDir();

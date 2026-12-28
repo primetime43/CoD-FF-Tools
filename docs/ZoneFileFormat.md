@@ -427,6 +427,14 @@ The editor keeps changes in memory until **Save** or **Save As**. This includes 
 
 **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
 
+Open **File → Review changes** or click **Review changes** in the status bar. Filter by name, type or zone offset and select a row to compare the loaded and pending values.
+
+Raw files and menu text open side by side with the full original and pending text. Each side has its own line numbers. Red minus signs mark removals and green plus signs mark additions. A replacement counts once on each side. **Previous change** and **Next change** jump between groups of consecutive edits and wrap at the ends. Scroll to see unchanged lines. The summary reports changes in trailing zero padding separately from script lines.
+
+Check the rows to discard and choose **Revert checked**. Reverting a script restores the whole file. An explicit allocation change has its own row. Checked rows stay checked when filtered out. Closing the inspector cancels the selection. Reverting updates memory only.
+
+The inspector groups values that must be restored together, such as an animation's frame rate and frequency, a single emitter's settings or one placement's transform and associated collision. Weapon fields, navigation links, raw text and explicit allocations can be reverted independently. When restoring a longer script, also revert its allocation if the original text no longer fits. A placement hidden by a pending removal keeps its pose edit until reverted or saved. Operations that immediately rebuild the zone already require pending changes to be saved first.
+
 **Save** preserves a raw file's existing allocation when the edited text fits. Larger text requests a verified resize automatically. Use **Resize Raw File** to set a specific allocation or reclaim trailing padding. The CLI's `patch` command resizes to the supplied length by default. Use `--keep-allocation` to pad a shorter replacement.
 
 WaW PS3 reads inline raw file bodies in asset table order. Appending a payload at the end would put the next read at the wrong position. The editor and CLI keep every record in place in the table and resize the payload where the loader expects it. They apply all pending size changes in one pass over the source bytes.

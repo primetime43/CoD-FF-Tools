@@ -194,6 +194,7 @@ namespace Call_of_Duty_FastFile_Editor
             InitializeTechSetViewer();
             InitializeXAnimTiming();
             statusStripBottom.Items.Add(_saveState);
+            InitializeChangesInspector();
             statusStripBottom.ShowItemToolTips = true;
             foreach (var label in new[] { selectedItemStatusLabel, selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel })
                 label.Margin = new Padding(18, 3, 0, 2);
@@ -641,6 +642,16 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void ApplyAssetRecords(AssetRecordCollection records)
         {
+            BindAssetRecords(records);
+            _hasUnsavedChanges = false;
+            _pendingWaWValues.Clear();
+            _pendingWaWProviders.Clear();
+            _directZoneValueEdits = 0;
+            _localizeNeedsRebuild = false;
+        }
+
+        private void BindAssetRecords(AssetRecordCollection records)
+        {
             var zone = _openedFastFile.OpenedFastFileZone;
             _assetPoolStartOffset = zone.AssetPoolStartOffset;
             _assetPoolEndOffset = zone.AssetPoolEndOffset;
@@ -670,11 +681,6 @@ namespace Call_of_Duty_FastFile_Editor
                 _assetCatalog.Entries.Count(e => e.TypeName == "rawfile" && !e.IsZoneFooter) == _rawFileNodes.Count &&
                 _assetCatalog.Entries.Count(e => e.TypeName == "localize") == _localizedEntries.Count;
             _originalLocalizeCount = _localizedEntries?.Count ?? 0;
-            _hasUnsavedChanges = false; // Reset - no changes made yet
-            _pendingWaWValues.Clear();
-            _pendingWaWProviders.Clear();
-            _directZoneValueEdits = 0;  // Reset - no in-place value edits yet
-            _localizeNeedsRebuild = false; // Reset - no rebuild needed yet
         }
 
         /// <summary>
@@ -1308,7 +1314,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     verified = WaWStringReferences.Create(data, false, [], collectAssetRanges: true).AssetRanges;
                     var prior = _processResult.WaWAssetRanges;
-                    if (!prior.Select(Bounds).SequenceEqual(verified.Select(Bounds)))
+                    if (!prior.Select(ZoneRangeBounds).SequenceEqual(verified.Select(ZoneRangeBounds)))
                         throw new InvalidDataException("The edited map did not preserve the verified zone ranges.");
                 }
                 WaWPs3VerifiedSave.Save(data, file.ZoneFilePath, writeFastFile ? destination : null);
@@ -1318,10 +1324,10 @@ namespace Call_of_Duty_FastFile_Editor
                 ClearPendingMapEdits();
                 PrepareMapTabs();
             }
-
-            static (int, uint, int, int, int, int) Bounds(WaWAssetRange range) =>
-                (range.PoolOffset, range.TypeId, range.StartOffset, range.EndOffset, range.BlockStartOffset, range.BlockEndOffset);
         }
+
+        private static (int, uint, int, int, int, int) ZoneRangeBounds(WaWAssetRange range) =>
+            (range.PoolOffset, range.TypeId, range.StartOffset, range.EndOffset, range.BlockStartOffset, range.BlockEndOffset);
 
         /// <summary>
         /// Applies all pending changes (raw files, menus, localize) to the zone data.
@@ -2396,14 +2402,14 @@ namespace Call_of_Duty_FastFile_Editor
             if (mv.ParseValue(text) && _openedFastFile?.OpenedFastFileZone?.Data != null)
             {
                 mv.IsModified = true;
+                var original = IsWaWPs3Open ? _openedFastFile.OpenedFastFileZone.Data.AsSpan(mv.Offset, mv.Size).ToArray() : null;
                 ZoneParsers.MenuDecompiler.ApplyMenuValueChanges(
                     _openedFastFile.OpenedFastFileZone.Data, new List<MenuValue> { mv }, !_openedFastFile.IsPC);
                 _hasUnsavedChanges = true;
-                _directZoneValueEdits++;
-                if (IsWaWPs3Open)
-                    TrackWaWBytes(mv.Offset, mv.Size);
+                if (original != null)
+                    TrackWaWBytes(mv.Offset, original, "Menu", $"{_selectedMenuDef?.Name} · {mv.Name}", mv.Type.ToString());
                 else
-                    UpdateWaWSaveState();
+                    _directZoneValueEdits++;
 
                 // Re-display canonical formatting + refresh the color swatch.
                 row.Cells[1].Value = mv.GetDisplayValue();
@@ -2480,8 +2486,15 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
 
             // Mark as having unsaved changes
+            if (IsWaWPs3Open) _originalMenuText.TryAdd(_selectedMenuDef, _selectedMenuDef.StringContent);
             _selectedMenuDef.HasUnsavedChanges = true;
             _selectedMenuDef.StringContent = menuFilesTextEditor.Text;
+            if (IsWaWPs3Open)
+            {
+                _selectedMenuDef.HasUnsavedChanges = _originalMenuText[_selectedMenuDef] != _selectedMenuDef.StringContent;
+                UpdateWaWSaveState();
+                return;
+            }
 
             // Update the title to show unsaved changes
             if (!this.Text.EndsWith("*"))
@@ -3285,6 +3298,8 @@ namespace Call_of_Duty_FastFile_Editor
                 new WaWWeaponBrowser(range, AnimationSource(zone), _animationModelSources.ToArray(),
                     _recentFiles.Paths.ToArray(), _waWDependencyFolders, RememberAnimationModelSource, OpenWaWMaterialInspector),
                 _processResult.WaWAssetRanges);
+            var previous = zone[range.StartOffset..range.EndOffset];
+            var originalRange = range;
             if (editor.ShowDialog(this) != DialogResult.OK) return;
 
             if (editor.UpdatedReferences is { } references)
@@ -3301,9 +3316,8 @@ namespace Call_of_Duty_FastFile_Editor
                 PopulateDependencyGraph();
             }
             AssetRecordProcessor.ReadWaWWeapon(zone, range, weapon);
-            TrackWaWWeaponEdit(weapon);
+            TrackWaWWeaponEdit(originalRange, range, editor.ChangedFields, previous);
             UpdateWeaponListViewItem(item, weapon);
-            _hasUnsavedChanges = true;
         }
 
         /// <summary>
@@ -3632,7 +3646,14 @@ namespace Call_of_Duty_FastFile_Editor
             entity.Properties["origin"] = position;
             if (!_pendingEntityMoves.TryGetValue(source.DataStartOffset, out var pending))
                 _pendingEntityMoves.Add(source.DataStartOffset, pending = (source, new()));
-            pending.Positions[entity.SourceOffset - source.DataStartOffset] = position;
+            int key = entity.SourceOffset - source.DataStartOffset;
+            if (WaWMapEntities.TryReadVector(entity.OriginalOrigin, out var original) && original == movedPosition)
+            {
+                entity.Properties["origin"] = entity.OriginalOrigin!;
+                pending.Positions.Remove(key);
+                if (pending.Positions.Count == 0) _pendingEntityMoves.Remove(source.DataStartOffset);
+            }
+            else pending.Positions[key] = position;
             UpdateWaWSaveState();
             if (_collisionSearchTextBox != null)
                 PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
@@ -4909,7 +4930,7 @@ namespace Call_of_Duty_FastFile_Editor
                             skipped++;
                             continue;
                         }
-                        _pendingWaWLocalize.Add(existing);
+                        TrackLocalizedText(existing, text);
                     }
                     existing.LocalizedText = text;
                     updated++;
@@ -4987,7 +5008,7 @@ namespace Call_of_Duty_FastFile_Editor
                     MessageBox.Show(this, error, "Localize Edit", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
-                _pendingWaWLocalize.Add(entry);
+                TrackLocalizedText(entry, newText);
             }
 
             entry.LocalizedText = newText;
@@ -5446,6 +5467,7 @@ namespace Call_of_Duty_FastFile_Editor
             _pendingWaWValues.Clear();
             _pendingWaWProviders.Clear();
             _pendingWaWLocalize.Clear();
+            _originalMenuText.Clear();
             _pendingWaWRawSizes.Clear();
             ClearPendingMapEdits();
             _saveState.Visible = false;
@@ -5610,6 +5632,7 @@ namespace Call_of_Duty_FastFile_Editor
                 mainTabControl.SelectedTab = tab;
             this.SetProgramTitle(_openedFastFile.IsFromZoneFile
                 ? $"{_openedFastFile.ZoneFilePath} (Zone File)" : _openedFastFile.FfFilePath);
+            _saveState.IsLink = false;
             _saveState.Text = $"Saved and verified · {verified:N0} asset ranges";
             _saveState.Visible = true;
         }

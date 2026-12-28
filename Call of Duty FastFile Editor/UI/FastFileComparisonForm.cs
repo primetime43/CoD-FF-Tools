@@ -15,11 +15,9 @@ internal sealed class FastFileComparisonForm : Form
     private readonly Button previousChange = new() { Text = "Previous change", AutoSize = true, Enabled = false };
     private readonly Button nextChange = new() { Text = "Next change", AutoSize = true, Enabled = false };
     private readonly DataGridView assetGrid = CreateGrid();
-    private readonly DataGridView diffGrid = CreateGrid();
+    private readonly TextDiffGrid diffGrid = new("Patch");
     private IReadOnlyList<FastFileComparisonEntry> entries = [];
     private IReadOnlyList<FastFileComparisonEntry> filtered = [];
-    private IReadOnlyList<FastFileDiffLine> lines = [];
-    private int[] changeStarts = [];
     private bool loading;
     private int diffRequest;
 
@@ -75,14 +73,8 @@ internal sealed class FastFileComparisonForm : Form
 
         assetGrid.Columns.AddRange(Column("Type", 105), Column("Name", fill: true), Column("Status", 155),
             Column("Original bytes", 108), Column("Patch bytes", 100));
-        diffGrid.Columns.AddRange(Column("Line", 55), Column("Original", fill: true),
-            Column("Line", 55), Column("Patch", fill: true));
-        diffGrid.DefaultCellStyle.Font = new Font("Consolas", 10);
-        diffGrid.RowTemplate.Height = 20;
         assetGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         assetGrid.CellValueNeeded += ReadAssetCell;
-        diffGrid.CellValueNeeded += ReadDiffCell;
-        diffGrid.CellFormatting += FormatDiffCell;
         diffGrid.CellDoubleClick += OpenMenuDiff;
         assetGrid.CurrentCellChanged += (_, _) =>
         {
@@ -96,8 +88,8 @@ internal sealed class FastFileComparisonForm : Form
         search.TextChanged += (_, _) => UpdateFilter();
         filter.SelectedIndexChanged += (_, _) => UpdateFilter();
         compare.Click += async (_, _) => await LoadComparison();
-        previousChange.Click += (_, _) => JumpToChange(forward: false);
-        nextChange.Click += (_, _) => JumpToChange(forward: true);
+        previousChange.Click += (_, _) => diffGrid.JumpToChange(forward: false);
+        nextChange.Click += (_, _) => diffGrid.JumpToChange(forward: true);
         originalPath.TextChanged += (_, _) => UpdateCompareButton();
         patchPath.TextChanged += (_, _) => UpdateCompareButton();
         AcceptButton = compare;
@@ -196,7 +188,7 @@ internal sealed class FastFileComparisonForm : Form
         if (filtered.Count == 0)
         {
             diffRequest++;
-            SetLines([]);
+            SetDiff(null);
             detail.Text = "No assets match the current filter.";
         }
         else if (assetGrid.CurrentCell == null)
@@ -206,7 +198,7 @@ internal sealed class FastFileComparisonForm : Form
     private async Task ShowCurrentDiff(int request)
     {
         int index = assetGrid.CurrentCell?.RowIndex ?? -1;
-        SetLines([]);
+        SetDiff(null);
         if (index < 0 || index >= filtered.Count)
             return;
 
@@ -258,9 +250,7 @@ internal sealed class FastFileComparisonForm : Form
         {
             if (request != diffRequest)
                 return;
-            SetLines(result.Diff?.Lines ?? []);
-            if (changeStarts.Length > 0)
-                SelectDiffLine(changeStarts[0]);
+            SetDiff(result.Diff);
             if (result.Note != null)
                 detail.Text = $"{heading}  ·  {result.Note}";
         });
@@ -276,9 +266,9 @@ internal sealed class FastFileComparisonForm : Form
     {
         int selected = assetGrid.CurrentCell?.RowIndex ?? -1;
         if (selected < 0 || selected >= filtered.Count || filtered[selected].Type != "menufile" ||
-            e.RowIndex < 0 || e.RowIndex >= lines.Count || e.ColumnIndex < 0)
+            e.RowIndex < 0 || e.RowIndex >= diffGrid.Lines.Count || e.ColumnIndex < 0)
             return;
-        var line = lines[e.RowIndex];
+        var line = diffGrid.Lines[e.RowIndex];
         string? text = e.ColumnIndex < 2 ? line.OriginalText : line.PatchText;
         if (text == null)
             return;
@@ -296,31 +286,10 @@ internal sealed class FastFileComparisonForm : Form
         assetGrid.CurrentCell = assetGrid.Rows[row].Cells[1];
     }
 
-    private void SetLines(IReadOnlyList<FastFileDiffLine> rows)
+    private void SetDiff(FastFileTextDiffResult? result)
     {
-        lines = rows;
-        changeStarts = Enumerable.Range(0, rows.Count).Where(index => rows[index].Change != FastFileLineChange.Equal &&
-            (index == 0 || rows[index - 1].Change == FastFileLineChange.Equal)).ToArray();
-        previousChange.Enabled = nextChange.Enabled = changeStarts.Length > 0;
-        diffGrid.RowCount = rows.Count;
-        diffGrid.Invalidate();
-    }
-
-    private void JumpToChange(bool forward)
-    {
-        if (changeStarts.Length == 0)
-            return;
-        int current = diffGrid.CurrentCell?.RowIndex ?? -1;
-        int row = forward
-            ? changeStarts.FirstOrDefault(index => index > current, changeStarts[0])
-            : changeStarts.LastOrDefault(index => index < current, changeStarts[^1]);
-        SelectDiffLine(row);
-    }
-
-    private void SelectDiffLine(int row)
-    {
-        diffGrid.CurrentCell = diffGrid.Rows[row].Cells[1];
-        diffGrid.FirstDisplayedScrollingRowIndex = Math.Max(0, row - 2);
+        diffGrid.SetDiff(result);
+        previousChange.Enabled = nextChange.Enabled = diffGrid.ChangeCount > 0;
     }
 
     private void ReadAssetCell(object? sender, DataGridViewCellValueEventArgs e)
@@ -340,35 +309,6 @@ internal sealed class FastFileComparisonForm : Form
 
         static string Size(FastFileComparisonAsset? asset) =>
             asset is { HasContents: true } ? asset.Bytes.Length.ToString("N0") : "—";
-    }
-
-    private void ReadDiffCell(object? sender, DataGridViewCellValueEventArgs e)
-    {
-        if (e.RowIndex >= lines.Count)
-            return;
-        var line = lines[e.RowIndex];
-        e.Value = e.ColumnIndex switch
-        {
-            0 => FormatNumber(line.OriginalNumber, '-'),
-            1 => line.OriginalText,
-            2 => FormatNumber(line.PatchNumber, '+'),
-            3 => line.PatchText,
-            _ => null
-        };
-
-        string? FormatNumber(int? number, char marker) => number is not int value ? null
-            : line.Change == FastFileLineChange.Equal ? value.ToString() : $"{marker}{value}";
-    }
-
-    private void FormatDiffCell(object? sender, DataGridViewCellFormattingEventArgs e)
-    {
-        if (e.RowIndex < 0 || e.RowIndex >= lines.Count || e.CellStyle == null)
-            return;
-        var line = lines[e.RowIndex];
-        if (line.Change != FastFileLineChange.Equal)
-            e.CellStyle.BackColor = e.ColumnIndex < 2
-                ? line.OriginalNumber.HasValue ? ThemeManager.ErrorBackground : ThemeManager.Surface
-                : line.PatchNumber.HasValue ? ThemeManager.SuccessBackground : ThemeManager.Surface;
     }
 
     private static string StatusText(FastFileComparisonStatus status) => status switch

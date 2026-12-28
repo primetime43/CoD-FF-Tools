@@ -4,7 +4,13 @@ using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
-public sealed record WaWValueEdit(WaWZoneValidation Structure, WaWStringReferences References, int Offset, int Size);
+public enum WaWValueKind { Asset, Sound, PhysicsPreset, Animation, PhysicsConstraint, Shader }
+
+public sealed record WaWValueEdit(WaWZoneValidation Structure, WaWStringReferences References, int Offset, int Size)
+{
+    public WaWValueKind Kind { get; init; }
+    public byte[] OriginalBytes { get; init; } = [];
+}
 
 /// <summary>Fixed-size numeric changes to locally stored WaW PS3 definitions.</summary>
 public static class WaWValueEditor
@@ -51,7 +57,7 @@ public static class WaWValueEditor
             return alias with { File = null };
         }
 
-        return Apply(zone, original.Offset, original with { File = null }, expected with { File = null }, Find,
+        return Apply(WaWValueKind.Sound, zone, original.Offset, original with { File = null }, expected with { File = null }, Find,
             (0x1C, edit.VolumeMin), (0x20, edit.VolumeMax), (0x24, edit.PitchMin), (0x28, edit.PitchMax),
             (0x2C, edit.DistanceMin), (0x30, edit.DistanceMax), (0x3C, edit.Probability), (0x64, edit.ReverbSend));
     }
@@ -72,7 +78,7 @@ public static class WaWValueEditor
             .SelectMany(a => a.PhysicsAssets ?? []).OfType<WaWPhysicsPreset>()
             .FirstOrDefault(p => p.Offset == original.Offset && CanEdit(p))
             ?? throw new InvalidDataException("The physics preset is no longer available in this zone.");
-        return Apply(zone, original.Offset, original, edit, Find, (8, edit.Mass), (12, edit.Bounce),
+        return Apply(WaWValueKind.PhysicsPreset, zone, original.Offset, original, edit, Find, (8, edit.Mass), (12, edit.Bounce),
             (16, edit.Friction), (20, edit.BulletForceScale), (24, edit.ExplosiveForceScale),
             (32, edit.PiecesSpreadFraction), (36, edit.PiecesUpwardVelocity), (44, edit.GravityScale));
     }
@@ -101,7 +107,7 @@ public static class WaWValueEditor
             return (current.Animation.FrameRate, current.Animation.Frequency);
         }
 
-        return Apply(zone, asset.StartOffset, (original.FrameRate, original.Frequency), (rate, frequency), Find,
+        return Apply(WaWValueKind.Animation, zone, asset.StartOffset, (original.FrameRate, original.Frequency), (rate, frequency), Find,
             (0x2C, rate), (0x30, frequency));
     }
 
@@ -135,7 +141,7 @@ public static class WaWValueEditor
                 throw new InvalidDataException("The selected constraint has changed. Reopen the definition.");
             return Snapshot(current.Slots[index]);
         }
-        return Apply(zone, original.Offset, original, expected, Find,
+        return Apply(WaWValueKind.PhysicsConstraint, zone, original.Offset, original, expected, Find,
             (0x68, distance), (0x6C, damping), (0x70, power), (0x80, spinScale), (0x84, minAngle), (0x88, maxAngle));
     }
 
@@ -153,7 +159,7 @@ public static class WaWValueEditor
                 throw new InvalidDataException("The selected shader literal or one of its bindings has changed.");
             return vector;
         }
-        return Apply(zone, offset, original, value, Find, (0, value.X), (4, value.Y), (8, value.Z), (12, value.W));
+        return Apply(WaWValueKind.Shader, zone, offset, original, value, Find, (0, value.X), (4, value.Y), (8, value.Z), (12, value.W));
     }
 
     private static void Fraction(string label, float before, float value)
@@ -170,7 +176,7 @@ public static class WaWValueEditor
                 (positive ? "above zero." : limit == 1 ? "between 0 and 1." : "at or above zero."));
     }
 
-    private static WaWValueEdit Apply<T>(byte[] zone, int start, T original, T edit, Func<WaWStringReferences, T> find,
+    private static WaWValueEdit Apply<T>(WaWValueKind kind, byte[] zone, int start, T original, T edit, Func<WaWStringReferences, T> find,
         params (int Field, float Value)[] fields) where T : IEquatable<T>
     {
         if (fields.Any(f => !float.IsFinite(f.Value))) throw new InvalidDataException("Enter finite numbers.");
@@ -187,7 +193,8 @@ public static class WaWValueEditor
             throw new InvalidDataException("Could not verify the updated settings. No changes were applied.");
         int offset = start + fields[0].Field;
         int size = fields[^1].Field - fields[0].Field + sizeof(float);
+        var result = new WaWValueEdit(after, updated, offset, size) { Kind = kind, OriginalBytes = zone.AsSpan(offset, size).ToArray() };
         staged.AsSpan(offset, size).CopyTo(zone.AsSpan(offset));
-        return new(after, updated, offset, size);
+        return result;
     }
 }
