@@ -51,7 +51,42 @@ internal sealed class FirstPersonSettings
     }
 }
 
-/// <summary>A free camera in WaW's Z-up coordinate system. Never writes to map entities.</summary>
+internal sealed class FirstPersonMode : ToolStripComboBox
+{
+    private readonly Func<CollisionMapPreviewControl.CollisionPreview?> _viewport;
+    private bool _syncing;
+
+    public FirstPersonMode(Func<CollisionMapPreviewControl.CollisionPreview?> viewport)
+    {
+        _viewport = viewport;
+        AccessibleName = "Movement mode";
+        ToolTipText = "Walk on collision surfaces and test barriers, or fly freely through the scene.";
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        AutoSize = false;
+        Width = 74;
+        Available = false;
+        Items.AddRange(["Fly", "Walk"]);
+        SelectedIndex = 0;
+        SelectedIndexChanged += (_, _) =>
+        {
+            if (_syncing || viewport() is not { FirstPerson: { } camera } view) return;
+            camera.SetWalking(SelectedIndex == 1);
+            view.Focus();
+        };
+    }
+
+    public void Sync()
+    {
+        var camera = _viewport()?.FirstPerson;
+        Available = camera != null;
+        Enabled = camera?.CanWalk == true;
+        _syncing = true;
+        SelectedIndex = camera?.Walking == true ? 1 : 0;
+        _syncing = false;
+    }
+}
+
+/// <summary>First-person preview in WaW's Z-up coordinate system. Never writes to map entities.</summary>
 internal sealed class FirstPersonCamera : IDisposable
 {
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
@@ -64,10 +99,37 @@ internal sealed class FirstPersonCamera : IDisposable
     private float _yaw, _pitch;
     private int _wheelDelta;
     public FirstPersonSettings Settings { get; }
+    private readonly Func<WaWWalkWorld>? _walkWorld;
+    public bool CanWalk => _walkWorld != null;
+    public bool Walking { get; private set; }
+    public event Action? ModeChanged;
+
+    public void SetWalking(bool enabled)
+    {
+        Stop();
+        var landed = _eye;
+        string reason = "No clear standing position here. Fly closer to open ground and select Walk again.";
+        try
+        {
+            Walking = enabled && _walkWorld != null && _walkWorld().TryLand(_eye, out landed);
+        }
+        catch (InvalidDataException error)
+        {
+            Walking = false;
+            reason = error.Message;
+        }
+        if (Walking) _eye = landed;
+        ModeChanged?.Invoke();
+        _redraw();
+        if (enabled && !Walking)
+            MessageBox.Show(reason, "Stayed in Fly mode", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
 
     public FirstPersonCamera(MapEntity? selected, IReadOnlyList<MapEntity> entities,
-        WaWMapScene scene, (Vector3 Min, Vector3 Max) bounds, Action redraw, FirstPersonSettings settings)
+        WaWMapScene scene, (Vector3 Min, Vector3 Max) bounds, Action redraw, FirstPersonSettings settings,
+        Func<WaWWalkWorld>? walkWorld = null)
     {
+        _walkWorld = walkWorld;
         Settings = settings;
         _redraw = redraw;
         _timer.Tick += (_, _) => Move();
@@ -101,7 +163,7 @@ internal sealed class FirstPersonCamera : IDisposable
     // the start once, then let the user fly freely without collision constraints.
     private static Vector3 EyeAboveFloor(WaWMapScene scene, Vector3 origin)
     {
-        const float eyeHeight = 60;
+        const float eyeHeight = WaWWalkWorld.EyeHeight;
         float? floor = null;
         var indices = scene.WorldIndices;
         for (int i = 0; i < indices.Length; i += 3)
@@ -132,7 +194,8 @@ internal sealed class FirstPersonCamera : IDisposable
         float shortest = Math.Max(1, Math.Min(viewport.Width, viewport.Height));
         float distance = Math.Max(4, extent.Length() * (0.5f + 1.4f * view.Scale / shortest));
         _eye = (box.Minimum + box.Maximum) * 0.5f - view.Depth * distance;
-        _redraw();
+        if (Walking) SetWalking(false);
+        else _redraw();
     }
 
     public void Reset()
@@ -141,7 +204,8 @@ internal sealed class FirstPersonCamera : IDisposable
         _eye = _start;
         _yaw = _startYaw;
         _pitch = _startPitch;
-        _redraw();
+        if (Walking) SetWalking(true);
+        else _redraw();
     }
 
     public bool ScrollSpeed(int delta)
@@ -221,15 +285,16 @@ internal sealed class FirstPersonCamera : IDisposable
         var turn = new Vector2(Axis(Keys.Right, Keys.Left), Axis(Keys.Down, Keys.Up));
         if (turn != Vector2.Zero) Turn(turn * (1.8f * seconds));
         var (sin, cos) = MathF.SinCos(_yaw);
-        var forward = Settings.FlyAlongView ? Forward(sin, cos) : new Vector3(cos, sin, 0);
+        var forward = !Walking && Settings.FlyAlongView ? Forward(sin, cos) : new Vector3(cos, sin, 0);
         int vertical = (_held.Contains(Keys.E) || _held.Contains(Keys.Space) ? 1 : 0) -
             (_held.Contains(Keys.Q) || _held.Contains(Keys.C) ? 1 : 0);
         var direction = forward * Axis(Keys.W, Keys.S) +
-            new Vector3(sin, -cos, 0) * Axis(Keys.D, Keys.A) + Vector3.UnitZ * vertical;
+            new Vector3(sin, -cos, 0) * Axis(Keys.D, Keys.A) + Vector3.UnitZ * (Walking ? 0 : vertical);
         if (direction != Vector3.Zero)
         {
             float speed = (Control.ModifierKeys & Keys.Shift) != 0 ? 720 : 220;
-            _eye += Vector3.Normalize(direction) * (speed * Settings.Speed * seconds);
+            var delta = Vector3.Normalize(direction) * (speed * Settings.Speed * seconds);
+            _eye = Walking ? _walkWorld!().Move(_eye, delta) : _eye + delta;
         }
         if (direction != Vector3.Zero || turn != Vector2.Zero) _redraw();
 

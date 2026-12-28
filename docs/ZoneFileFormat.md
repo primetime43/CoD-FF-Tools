@@ -683,7 +683,8 @@ In first person with **Textures** enabled, the editor draws the graphics world's
 | Left click inside the map | Start continuous mouse look. Click again or press Esc to release the pointer. |
 | Drag with either mouse button or use the arrow keys | Look around without locking the pointer |
 | W / S, A / D | Move forward and backward, strafe left and right |
-| Q / E or C / Space | Descend and ascend |
+| **Fly** / **Walk** | Switch between unrestricted flight and grounded collision testing |
+| Q / E or C / Space | Descend and ascend in Fly |
 | Mouse wheel | Adjust movement speed from 0.25× to 8× |
 | Hold Shift | Temporarily move faster |
 | Home or **Reset view** | Return to the starting position and direction |
@@ -691,7 +692,13 @@ In first person with **Textures** enabled, the editor draws the graphics world's
 
 **Camera** shows the current speed. Its menu also lets you adjust mouse sensitivity and enable **Fly in view direction** so W and S follow the camera's pitch. Movement stays level by default. Settings last until the map preview is closed. Changing tabs or leaving the window releases the pointer and stops movement.
 
-The camera can pass through geometry. Editing overlays are hidden while exploring. The PNG export captures the current perspective. Moving the camera does not change the zone or the GLB scene.
+Both **Rendered Map** and **Collision Map** start first person in **Fly**. Choose **Walk** above open ground to test the current collision. The preview looks for room to stand up to 1,024 units below the camera's feet or one step above them. If there is no room, the camera stays in Fly. **Focus** on a player clip switches back to Fly to frame the whole brush.
+
+Walk approximates a standing player with a 30 × 30 unit footprint, height 70 and eye height 60. It checks the path every four units or less, follows slopes with an upward normal component of at least 0.65, and stops at drops or steps over 18 units. Use Fly to cross gaps. This preview omits movement physics such as jumping, crouching and falling, movable brush submodels and runtime scripts. The PNG export captures the current perspective. Moving the camera does not change the zone or the GLB scene.
+
+The editor tests collision triangles with assigned materials, static world brushes and matched static XModel collision surfaces with solid or player clip contents (`0x00010001` mask). Packed brush side and plane pointers resolve relative to the block 4 addresses of the side and plane arrays. Walk uses the current player clip state regardless of display filters. Applying a placement change, removing a placement or restoring one invalidates the shared collision index for both views.
+
+In **Rendered Map → Edit mode**, select a placed XModel and enable **Show collision** to see its collision wireframe through the rendered surfaces. Cyan surfaces block the walking camera. Violet surfaces have other contents. The wireframe follows pending transforms. It uses the static collision record's inverse basis and the XModel's collision LOD, pairing each LOD surface with the corresponding collision surface's contents. If the match is ambiguous, the LOD or mesh is missing, or the counts disagree, the preview omits that placement's collision. Separate world brushes can still block passage.
 
 **Load textures** appears when a color map has a named external image reference and usable UVs. Hover to see the names. Choose one or more WaW PS3 FastFiles or zones. The preview resolves the names against decoded image definitions in those files. Loaded textures apply to this preview and its exports. They leave the source zone unchanged.
 

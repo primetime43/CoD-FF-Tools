@@ -39,8 +39,13 @@ public sealed class WaWPlayerClip
     {
         if (map.Data is not { } data || map.LeafBrushPointer == 0 || map.BrushOffset < 0 ||
             map.BrushCount <= 0 || map.BrushCount > (zone.Length - map.BrushOffset) / Stride) return [];
-        var materials = map.ReadMaterials(zone);
-        var clips = new List<WaWPlayerClip>();
+        var world = WorldBrushes(zone, map, Player);
+        return ReadClips(zone, map, data, world);
+    }
+
+    internal static bool[] WorldBrushes(byte[] zone, WaWCollisionMap map, uint mask)
+    {
+        if (map.Data is not { } data) return [];
         var world = new bool[map.BrushCount];
         var local = new bool[map.BrushCount];
         int inline = data.BrushNodes.Offset + data.BrushNodes.Count * data.BrushNodes.Stride;
@@ -60,7 +65,7 @@ public sealed class WaWPlayerClip
                 }
                 continue;
             }
-            if ((node.Contents & Player) == 0) continue;
+            if ((node.Contents & mask) == 0) continue;
             int start = TableIndex(node.Brushes, map.LeafBrushPointer, data.LeafBrushes, node.BrushCount);
             if (start < 0) continue;
             for (int j = 0; j < node.BrushCount; j++)
@@ -70,6 +75,14 @@ public sealed class WaWPlayerClip
             }
         }
 
+        for (int i = 0; i < world.Length; i++) world[i] &= !local[i];
+        return world;
+    }
+
+    private static IReadOnlyList<WaWPlayerClip> ReadClips(byte[] zone, WaWCollisionMap map, WaWCollisionData data, bool[] world)
+    {
+        var materials = map.ReadMaterials(zone);
+        var clips = new List<WaWPlayerClip>();
         uint Word(int field) => ReadUInt32BigEndian(zone.AsSpan(field));
         var uses = new byte[data.BrushVertices.Count];
         for (int i = 0; i < map.BrushCount; i++)
@@ -84,7 +97,7 @@ public sealed class WaWPlayerClip
 
         for (int index = 0; index < world.Length; index++)
         {
-            if (!world[index] || local[index]) continue;
+            if (!world[index]) continue;
             int offset = map.BrushOffset + index * Stride;
             uint current = Word(offset + 12);
             uint contents = current | Player;
@@ -132,7 +145,7 @@ public sealed class WaWPlayerClip
         return clips;
     }
 
-    private static int TableIndex<T>(uint pointer, uint address, WaWMapTable<T> table, int count)
+    internal static int TableIndex<T>(uint pointer, uint address, WaWMapTable<T> table, int count)
     {
         if (address == 0 || pointer < address || count <= 0 || count > table.Count) return -1;
         long delta = pointer - address;

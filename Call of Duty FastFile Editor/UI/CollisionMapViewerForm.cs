@@ -204,11 +204,13 @@ internal sealed class CollisionMapPreviewControl : UserControl
         _toolbar.Items.Add(blend);
         var first = new ToolStripButton("First person")
         {
-            ToolTipText = "Fly through the rendered map and edit player clips. Requires Direct3D 11."
+            ToolTipText = "Walk or fly through the rendered map and edit player clips. Requires Direct3D 11."
         };
         var camera = new ToolStripDropDownButton("Camera") { Available = false };
         _toolbar.Items.Insert(2, first);
-        _toolbar.Items.Insert(3, camera);
+        var movement = new FirstPersonMode(() => _preview);
+        _toolbar.Items.Insert(3, movement);
+        _toolbar.Items.Insert(4, camera);
         var settings = new FirstPersonSettings();
         var overview = new List<ToolStripItem>();
         string? overviewHint = null;
@@ -252,10 +254,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
         void UpdateControls()
         {
             camera.Text = $"Camera {settings.Speed}×";
+            movement.Sync();
             string action = _preview.Clips == null ? "Click to look around" : "Click a wall  •  Drag handles  •  Right click to look";
             _controlsHint.Text = !_preview.InFirstPerson ? overviewHint :
                 (_preview.MouseLook ? "Click or Esc to release" : action + "  •  Esc exit") +
-                "  •  WASD move  •  Q / E down / up  •  Wheel speed  •  Shift faster  •  Home reset";
+                _preview.MovementHint;
         }
 
         show.CheckedChanged += (_, _) => RefreshRenderedMap();
@@ -388,12 +391,17 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private float _waterTime;
         public Func<Action, FirstPersonSettings, FirstPersonCamera>? CreateCamera { get; set; }
         public bool InFirstPerson => _firstPerson != null;
+        public FirstPersonCamera? FirstPerson => _firstPerson;
+        public string MovementHint => (_firstPerson?.Walking == true
+            ? "  •  WASD walk  •  Player collision on" : "  •  WASD fly  •  Q / E down / up") +
+            "  •  Wheel speed  •  Shift faster  •  Home reset";
         public event Action? FirstPersonChanged;
         public event Action? CameraControlsChanged;
         public Func<WaWMapScene>? PropScene { get; set; }
         public event Action<WaWPropPlacement?>? PropSelected;
         public WaWPropGizmo Gizmo { get; } = new();
         public PreviewHighlight SelectedRange => _highlight;
+        public WaWCollisionTriangle[] PropCollision { get; set; } = [];
         private float DpiScale => DeviceDpi / 96f;
         private bool _positionsChanged;
         private PreviewHighlight _highlight;
@@ -564,6 +572,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             ReleaseMouseLook();
             _firstPerson?.Dispose();
             _firstPerson = camera;
+            camera.ModeChanged += () => CameraControlsChanged?.Invoke();
             Cursor = Cursors.Hand;
             FirstPersonChanged?.Invoke();
             Focus();
@@ -998,7 +1007,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0 && opacity > 0)
             {
                 int[] colors = _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [];
-                var rendered = RenderGpu(colors, Camera(interactive || _animateWater), _highlight);
+                var highlight = PropCollision.Length == 0 ? _highlight : default;
+                var rendered = RenderGpu(colors, Camera(interactive || _animateWater), highlight);
                 if (rendered == null && InFirstPerson) ExitFirstPerson();
                 string backend = rendered != null ? "GPU · Direct3D 11" : "CPU · Software";
                 if (_backend != backend)
@@ -1012,11 +1022,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 {
                     UpdateProjectedGeometry();
                     if ((_asyncSoftware && interactive) || !_surface.Draw(e.Graphics, _projected, _indices, colors,
-                        ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, false, _asyncSoftware ? Invalidate : null, _highlight, opacity))
+                        ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, false, _asyncSoftware ? Invalidate : null, highlight, opacity))
                     {
                         _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length);
                         _interactiveSurface.Draw(e.Graphics, _projected, _indices, colors, ClientSize, _center,
-                            origin, scale, _textures, _lightmaps, _modelLighting, true, highlight: _highlight, opacity: opacity);
+                            origin, scale, _textures, _lightmaps, _modelLighting, true, highlight: highlight, opacity: opacity);
                     }
                 }
             }
@@ -1046,6 +1056,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     e.Graphics.DrawPath(Pens.Gold, selected);
             }
 
+            if (HasSelectedProp && PropCollision.Length > 0)
+                PropCollisionOverlay.Draw(e.Graphics, Camera(false), PropCollision, DpiScale);
             if (HasSelectedProp && !MouseLook) Gizmo.Draw(e.Graphics, Camera(false), DpiScale, Font);
             // Only player clips support perspective in the collision overlay.
             if (InFirstPerson)

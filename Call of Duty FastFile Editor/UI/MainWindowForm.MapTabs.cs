@@ -209,7 +209,7 @@ public partial class MainWindowForm
                     ? (entity, position) => StageCollisionEntityMove(source, entity, position)
                     : null, StagePrimaryLight, pair.Game.Navigation is { CanEditLinks: true } graph
                     ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null,
-                placements, removedProps, UpdateWaWSaveState) { Dock = DockStyle.Fill };
+                placements, removedProps, ClipState, UpdateWaWSaveState) { Dock = DockStyle.Fill };
             if (showEntities && source != null)
                 next.EntityActivated += entity => SelectMapEntity(sourceIndex, entity);
             selected = index;

@@ -7,11 +7,17 @@ internal ref partial struct WaWPs3AssetReader
     private bool CollisionMap()
     {
         if (!Take(0x14C, out int map) || !XString(ReferenceWord(map)) ||
-            !ModelArray(map + 0x0C, Word(map + 8), 0x14, 4, WaWModelBufferKind.WorldPlanes, out int planes) ||
-            !CollisionStaticModels(map, out var instances) ||
+            !ModelArray(map + 0x0C, Word(map + 8), 0x14, 4, WaWModelBufferKind.WorldPlanes, out int planes))
+            return false;
+        uint planePointer = Word(map + 0x0C);
+        if (planes >= 0 && planePointer == uint.MaxValue)
+            planePointer = WaWModelReadContext.Block4Pointer(_block - (_file - planes));
+        if (!CollisionStaticModels(map, out var instances) ||
             !CollisionArray(map + 0x1C, Word(map + 0x18), 0x48, out int materials) ||
-            !CollisionPlaneRecords(map + 0x24, Word(map + 0x20), 0x0C, out int sides) ||
-            !WorldArray(map + 0x2C, Word(map + 0x28), 1, out int edges, 1) ||
+            !CollisionPlaneRecords(map + 0x24, Word(map + 0x20), 0x0C, out int sides))
+            return false;
+        uint sidePointer = sides < 0 ? 0 : WaWModelReadContext.Block4Pointer(_block - (_file - sides));
+        if (!WorldArray(map + 0x2C, Word(map + 0x28), 1, out int edges, 1) ||
             !CollisionPlaneRecords(map + 0x34, Word(map + 0x30), 8, out int nodes) ||
             !WorldArray(map + 0x3C, Word(map + 0x38), 0x2C, out int leaves) ||
             !WorldArray(map + 0x4C, Word(map + 0x48), 2, out int leafBrushes, 2))
@@ -53,6 +59,8 @@ internal ref partial struct WaWPs3AssetReader
                 leafBrushes, leafSurfaces, brushVertices, indices, walkable, borders, submodels, visibility, constraints),
             BrushVertexPointer = brushVertexPointer,
             LeafBrushPointer = leafBrushPointer,
+            PlanePointer = planePointer,
+            SidePointer = sidePointer,
             MaterialOffset = materials,
             StaticModels = System.Array.AsReadOnly(instances), Checksum = Word(map + 0x148),
             DynamicEntities0 = System.Array.AsReadOnly(first), DynamicEntities1 = System.Array.AsReadOnly(second),

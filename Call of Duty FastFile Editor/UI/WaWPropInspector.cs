@@ -17,6 +17,10 @@ internal sealed class WaWPropInspector : Panel
     private readonly Button _remove = new() { Text = "Remove placement and collision", Dock = DockStyle.Top, AutoSize = true };
     private readonly Label _reason = new() { AutoSize = true };
     private readonly TextBox? _collision;
+    public CheckBox ShowCollision { get; } = new()
+    {
+        Text = "Show collision", Checked = true, Enabled = false, AutoSize = true
+    };
     private readonly Button _nextCopy = new() { AutoSize = true, Dock = DockStyle.Top, Visible = false };
     private readonly Label _copyHint = new() { AutoSize = true, Visible = false };
     private readonly ComboBox _removed = new() { AccessibleName = "Pending removals", Dock = DockStyle.Top,
@@ -76,6 +80,16 @@ internal sealed class WaWPropInspector : Panel
                 if (_nextCopy.Tag is int next) CopyRequested?.Invoke(next);
             };
         }
+        _fields.Controls.Add(ShowCollision, 0, _fields.RowCount++);
+        _fields.SetColumnSpan(ShowCollision, 2);
+        var legend = new Label { Text = "Cyan blocks players\nViolet lets players through", AutoSize = true,
+            MaximumSize = new Size(Width - Padding.Horizontal - 10, 0) };
+        _fields.Controls.Add(legend, 0, _fields.RowCount++);
+        _fields.SetColumnSpan(legend, 2);
+        void UpdateLegend() => legend.Visible = ShowCollision.Enabled && ShowCollision.Checked;
+        ShowCollision.EnabledChanged += (_, _) => UpdateLegend();
+        ShowCollision.CheckedChanged += (_, _) => UpdateLegend();
+        UpdateLegend();
         _tool = Choice("Tool", "Move", "Rotate");
         _axes = Choice("Axes", "World", "Local");
         object[] grid = ["Off", 1, 4, 8, 16, 32, 64];

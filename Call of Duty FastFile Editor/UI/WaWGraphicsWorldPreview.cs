@@ -51,7 +51,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity,
         Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
         Func<int, int, bool, WaWNavigationGraph>? editLink,
-        Dictionary<int, WaWPropPose>? placements, HashSet<int> removedProps, Action updateSaveState)
+        Dictionary<int, WaWPropPose>? placements, HashSet<int> removedProps, Func<WaWPlayerClip, WaWClipState> clipState,
+        Action updateSaveState)
     {
         _entities = entities;
         _moveEntity = moveEntity;
@@ -134,7 +135,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         saveScene.ToolTipText = "Includes all decoded textures, baked lighting and props, even when hidden.";
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
-        var toolbar = new ToolStrip(views, fit, firstPerson, camera, _editMode, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, shadows, props, water, animate, fog,
+        var movement = new FirstPersonMode(() => _preview);
+        var toolbar = new ToolStrip(views, fit, firstPerson, movement, camera, _editMode, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, shadows, props, water, animate, fog,
             overlayDivider, _showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
             _clearMarker, _showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
@@ -272,6 +274,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
         void UpdateControls()
         {
+            movement.Sync();
             string propHint = inspector.Rotate ? "Click to select  •  Drag a ring to rotate" : "Drag prop on surfaces  •  Drag arrow along axis";
             if (_preview?.InFirstPerson == true)
             {
@@ -279,9 +282,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 camera.Text = $"Camera {settings.Speed}×";
                 controls.Text = (_preview.MouseLook ? "Click or Esc to release" :
                     _editMode.Checked ? propHint + "  •  Right click to look around" : "Click to look around  •  Drag or arrows to turn") +
-                    "  •  WASD move  •  Q / E down / up  •  Wheel speed  •  Shift faster  •  Home reset" +
+                    _preview.MovementHint +
                     (_preview.MouseLook ? "" : _preview.HasSelectedProp ? "  •  Esc clear" : "  •  Esc exit");
-                controls.ToolTipText = "Space also moves up and C moves down. Use Camera for sensitivity and flight direction.";
+                controls.ToolTipText = _preview.FirstPerson?.Walking == true
+                    ? "Walk tests static collision and player clips. Switch to Fly to cross gaps or change height."
+                    : "Space also moves up and C moves down. Use Camera for sensitivity and flight direction.";
                 return;
             }
             controls.ToolTipText = "";
@@ -371,7 +376,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             firstPerson.Enabled = display.Mode == SurfaceMode.Shaded && _preview?.HardwareActive == true;
             firstPerson.ToolTipText = firstPerson.Enabled
                 ? _preview?.InFirstPerson == true ? "Return to the previous overview (Esc)"
-                    : "Explore from the selected entity or a player spawn. Fly freely through walls."
+                    : "Explore from the selected entity or a player spawn. Choose Walk to test collision or Fly to pass through walls."
                 : "First person requires Shaded mode and Direct3D 11.";
         }
 
@@ -445,13 +450,32 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
             int view = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             views.SelectedIndex = view;
-            var edits = new WaWPropEdits(data.Positions, placements ?? [], removedProps);
+            var changes = placements ?? [];
+            var edits = new WaWPropEdits(data.Positions, changes, removedProps);
+            int? selectedProp = null;
+            WaWPropCollision? pairs = null;
+            WaWWalkWorld? walkWorld = null;
+            WaWWalkWorld WalkWorld()
+            {
+                if (walkWorld != null) return walkWorld;
+                pairs ??= new WaWPropCollision(zone, ranges, world);
+                return walkWorld = WaWWalkWorld.Read(zone, collision!.Value, pairs, changes, removedProps, clipState);
+            }
             edits.Restore(data, world, zone);
             inspector.ShowRemoved(removedProps, world);
             _preview = new CollisionPreview(edits.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
             _editMode.Available = data.Props.Count > 0;
             var gizmo = _preview.Gizmo;
+            void UpdateCollision()
+            {
+                var mesh = selectedProp is int index && !removedProps.Contains(index) && pairs != null
+                    ? pairs.ReadMesh(zone, index, edits.Current) : [];
+                inspector.ShowCollision.Enabled = mesh.Length > 0;
+                _preview.PropCollision = inspector.ShowCollision.Checked ? mesh : [];
+                _preview.Invalidate();
+            }
+            inspector.ShowCollision.CheckedChanged += (_, _) => UpdateCollision();
             inspector.SettingsChanged += () =>
             {
                 gizmo.Rotate = inspector.Rotate;
@@ -465,11 +489,13 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 edits.Preview(pose);
                 gizmo.Pose = edits.Current;
                 inspector.ShowPose(pose);
+                UpdateCollision();
                 _preview.SetPositions(edits.Positions);
             }
             void CommitPose()
             {
                 edits.Commit();
+                walkWorld = null;
                 if (placements != null) updateSaveState();
             }
             void ApplyPose(WaWPropPose pose)
@@ -494,8 +520,6 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 _preview.ClearProp();
                 _preview.Focus();
             };
-            int? selectedProp = null;
-            WaWPropCollision? pairs = null;
             inspector.CopyRequested += index =>
             {
                 if (removedProps.Contains(index)) return;
@@ -509,25 +533,32 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 edits.Select(selection, _preview.SelectedRange, world, zone);
                 gizmo.Pose = edits.Current;
                 inspector.Inspect(selection, world, edits.Current);
-                if (placements != null && selectedProp is int index)
+                if (selectedProp is int index)
                 {
                     try
                     {
                         pairs ??= new WaWPropCollision(zone, ranges, world);
-                        int? collider = pairs.Find(index);
-                        if (pairs.Copies(index) is { Count: > 1 } copies)
-                            inspector.ShowCopies(index, copies.Where(i => !removedProps.Contains(i) &&
-                                data.Props.Any(p => p.ModelIndex == i)).ToArray());
-                        inspector.SetCollision(collider, collider.HasValue
-                            ? WaWPropRemoval.BlockReason(zone, ranges, world, index, removedProps, pairs)
-                            : "No matching static collider. Only the visible model will change.");
+                        if (placements != null)
+                        {
+                            int? collider = pairs.Find(index);
+                            if (pairs.Copies(index) is { Count: > 1 } copies)
+                                inspector.ShowCopies(index, copies.Where(i => !removedProps.Contains(i) &&
+                                    data.Props.Any(p => p.ModelIndex == i)).ToArray());
+                            inspector.SetCollision(collider, collider.HasValue
+                                ? WaWPropRemoval.BlockReason(zone, ranges, world, index, removedProps, pairs)
+                                : "No matching static collider. Only the visible model will change.");
+                        }
                     }
                     catch (InvalidDataException error)
                     {
-                        gizmo.Pose = null;
-                        inspector.SetCollision(null, error.Message, blocked: true);
+                        if (placements != null)
+                        {
+                            gizmo.Pose = null;
+                            inspector.SetCollision(null, error.Message, blocked: true);
+                        }
                     }
                 }
+                UpdateCollision();
                 UpdateControls();
             };
             inspector.RemoveRequested += () =>
@@ -546,6 +577,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             };
             void RefreshRemovals()
             {
+                walkWorld = null;
                 _preview.ClearProp();
                 _preview.SetPositions(edits.Positions);
                 inspector.ShowRemoved(removedProps, world);
@@ -595,7 +627,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             };
             // Both views use the same map, spawn data and terrain bounds with independent camera positions.
             _preview.CreateCamera = (redraw, options) => new FirstPersonCamera(_selectedEntity?.Entity, _entities,
-                data, bounds ?? TerrainBounds(data), redraw, options);
+                data, bounds ?? TerrainBounds(data), redraw, options, collision?.Data != null ? WalkWorld : null);
             firstPerson.Click += (_, _) =>
             {
                 if (_preview.InFirstPerson)

@@ -3,6 +3,12 @@ using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace FastFileLib;
 
+public readonly record struct WaWCollisionTriangle(Vector3 A, Vector3 B, Vector3 C, uint Contents)
+{
+    internal const uint PlayerMask = 0x10001; // solid or player clip
+    public bool BlocksPlayer => (Contents & PlayerMask) != 0;
+}
+
 /// <summary>Pairs original draw indices with static collision records before any poses change.</summary>
 public sealed class WaWPropCollision
 {
@@ -10,10 +16,12 @@ public sealed class WaWPropCollision
     private readonly Dictionary<int, IReadOnlyList<int>> _copies = [];
     private readonly HashSet<int> _ambiguous = [];
     private readonly bool _linked;
+    private readonly WaWGraphicsWorld _world;
     internal WaWAssetRange Clip { get; }
 
     public WaWPropCollision(byte[] zone, IReadOnlyList<WaWAssetRange> ranges, WaWGraphicsWorld world)
     {
+        _world = world;
         var asset = ranges.FirstOrDefault(r => r.GraphicsWorld == world);
         if (asset.GraphicsWorld == null)
             throw new InvalidDataException("Missing graphics world in the parsed asset ranges.");
@@ -100,6 +108,43 @@ public sealed class WaWPropCollision
         if (_linked) throw new InvalidDataException("Linked collision sectors prevent safe placement edits.");
         return index;
     }
+
+    /// <summary>Collision LOD in world space. Never substitute the current display LOD.</summary>
+    public WaWCollisionTriangle[] ReadMesh(byte[] zone, int drawIndex, WaWPropPose? pose = null)
+    {
+        if (_ambiguous.Contains(drawIndex) || !_pairs.TryGetValue(drawIndex, out int index)) return [];
+        var draw = _world.Models[drawIndex];
+        if (draw.Model is not { } model) return [];
+        var lod = model.Lods.FirstOrDefault(l => l.Index == model.CollisionLod);
+        if (lod.SurfaceCount == 0 || lod.SurfaceCount != model.CollisionSurfaces.Count ||
+            lod.FirstSurface < 0 || lod.FirstSurface > model.Surfaces.Count - lod.SurfaceCount) return [];
+
+        var c = Clip.CollisionMap!.Value.StaticModels[index];
+        var x = c.InverseAxisX;
+        var y = c.InverseAxisY;
+        var z = c.InverseAxisZ;
+        if (!Matrix4x4.Invert(new Matrix4x4(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0,
+            z.X, z.Y, z.Z, 0, 0, 0, 0, 1), out var transform)) return [];
+        if (pose is { } edit)
+        {
+            if (!draw.TryReadPose(zone, out var angles, out float scale) || !(scale > 0)) return [];
+            transform = edit.Angles == angles ? transform * (edit.Scale / scale) : edit.Rotation * edit.Scale;
+        }
+        transform.Translation = pose?.Position ?? c.Origin;
+        var result = new List<WaWCollisionTriangle>();
+        for (int i = 0; i < lod.SurfaceCount; i++)
+        {
+            var surface = model.Surfaces[lod.FirstSurface + i];
+            if (!surface.TryReadMesh(zone, out var points, out var indices)) return [];
+            for (int j = 0; j < points.Length; j++) points[j] = Vector3.Transform(points[j], transform);
+            for (int j = 0; j < indices.Length; j += 3)
+                result.Add(new(points[indices[j]], points[indices[j + 1]], points[indices[j + 2]],
+                    model.CollisionSurfaces[i].Contents));
+        }
+        return result.ToArray();
+    }
+
+    internal IEnumerable<int> DrawIndices => _pairs.Keys;
 
     internal static bool Matches(WaWCollisionInstance c, Matrix4x4 transform)
     {
