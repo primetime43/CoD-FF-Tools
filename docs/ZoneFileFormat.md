@@ -684,6 +684,7 @@ In first person with **Textures** enabled, the editor draws the graphics world's
 | Drag with either mouse button or use the arrow keys | Look around without locking the pointer |
 | W / S, A / D | Move forward and backward, strafe left and right |
 | **Fly** / **Walk** | Switch between unrestricted flight and grounded collision testing |
+| **I** or **Inspect** | Inspect the obstruction that stopped or deflected the last walking step |
 | Q / E or C / Space | Descend and ascend in Fly |
 | Mouse wheel | Adjust movement speed from 0.25× to 8× |
 | Hold Shift | Temporarily move faster |
@@ -693,6 +694,12 @@ In first person with **Textures** enabled, the editor draws the graphics world's
 **Camera** shows the current speed. Its menu also lets you adjust mouse sensitivity and enable **Fly in view direction** so W and S follow the camera's pitch. Movement stays level by default. Settings last until the map preview is closed. Changing tabs or leaving the window releases the pointer and stops movement.
 
 Both **Rendered Map** and **Collision Map** start first person in **Fly**. Choose **Walk** above open ground to test the current collision. The preview looks for room to stand up to 1,024 units below the camera's feet or one step above them. If there is no room, the camera stays in Fly. **Focus** on a player clip switches back to Fly to frame the whole brush.
+
+**Inspecting obstructions.** Walk into an obstacle and release the movement key. The toolbar shows the original zone index of the blocking object. The orange-red outline marks the blocking triangle or the brush's bounding box. Angled brushes can occupy only part of that box. Open the arrow beside **Inspect** for the zone offset, bounds or triangle coordinates, and the material or model name when available.
+
+- Press **I** with the viewport focused to select a player clip in **Collision Map** or a placed XModel in **Rendered Map**. The destination keeps the current camera position and direction. If a filter hides the clip, the editor clears the search and shows all player clips. Selection alone leaves the FastFile unchanged.
+- For solid world brushes and terrain triangles, **I** opens read-only details. **No ground** indicates a drop or missing floor within step range. Walk away or switch to Fly to clear the report.
+- The inspector reports one constraint from the editor's walking test, including a wall that deflects a diagonal step. Overlapping collision can still block the route after an edit. Walk into it again to check the next obstruction.
 
 Walk approximates a standing player with a 30 × 30 unit footprint, height 70 and eye height 60. It checks the path every four units or less, follows slopes with an upward normal component of at least 0.65, and stops at drops or steps over 18 units. Use Fly to cross gaps. This preview omits movement physics such as jumping, crouching and falling, movable brush submodels and runtime scripts. The PNG export captures the current perspective. Moving the camera does not change the zone or the GLB scene.
 

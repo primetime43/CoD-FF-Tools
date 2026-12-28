@@ -103,10 +103,35 @@ internal sealed class FirstPersonCamera : IDisposable
     public bool CanWalk => _walkWorld != null;
     public bool Walking { get; private set; }
     public event Action? ModeChanged;
+    public WaWWalkHit? Hit { get; private set; }
+    private Vector3 _blockedDirection;
+    public event Action? HitChanged;
+
+    public void ClearHit() => SetHit(null);
+
+    private void SetHit(WaWWalkHit? hit)
+    {
+        if (Hit == hit) return;
+        Hit = hit;
+        HitChanged?.Invoke();
+    }
+
+    // Explicit inspection across tabs keeps the view of the obstruction. Each
+    // camera still owns its settings, spawn, input state and redraw callback.
+    public void CopyViewFrom(FirstPersonCamera source)
+    {
+        Stop();
+        ClearHit();
+        (_eye, _yaw, _pitch) = (source._eye, source._yaw, source._pitch);
+        Walking = source.Walking && CanWalk;
+        ModeChanged?.Invoke();
+        _redraw();
+    }
 
     public void SetWalking(bool enabled)
     {
         Stop();
+        ClearHit();
         var landed = _eye;
         string reason = "No clear standing position here. Fly closer to open ground and select Walk again.";
         try
@@ -265,7 +290,7 @@ internal sealed class FirstPersonCamera : IDisposable
     public void Release(Keys key)
     {
         if (!_held.Contains(key)) return;
-        Move();
+        Move(releasing: true);
         _held.Remove(key);
         if (_held.Count == 0) Stop();
     }
@@ -278,7 +303,7 @@ internal sealed class FirstPersonCamera : IDisposable
         _elapsed.Reset();
     }
 
-    private void Move()
+    private void Move(bool releasing = false)
     {
         float seconds = Math.Min((float)_elapsed.Elapsed.TotalSeconds, 0.08f);
         _elapsed.Restart();
@@ -294,7 +319,15 @@ internal sealed class FirstPersonCamera : IDisposable
         {
             float speed = (Control.ModifierKeys & Keys.Shift) != 0 ? 720 : 220;
             var delta = Vector3.Normalize(direction) * (speed * Settings.Speed * seconds);
-            _eye = Walking ? _walkWorld!().Move(_eye, delta) : _eye + delta;
+            if (Walking)
+            {
+                var next = _walkWorld!().Move(_eye, delta, out var hit);
+                // Key release can produce a final fraction of a step shorter than the gap to the wall.
+                if (hit.HasValue) _blockedDirection = delta;
+                if (hit.HasValue || !releasing || Vector3.Dot(delta, _blockedDirection) <= 0) SetHit(hit);
+                _eye = next;
+            }
+            else _eye += delta;
         }
         if (direction != Vector3.Zero || turn != Vector2.Zero) _redraw();
 

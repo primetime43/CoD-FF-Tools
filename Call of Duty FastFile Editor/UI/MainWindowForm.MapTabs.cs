@@ -121,7 +121,8 @@ public partial class MainWindowForm
                 activeGeometry = control;
                 int match = Array.FindIndex(maps, m => m.Collision.HasValue && m.ClipPool == asset.PoolOffset);
                 if (match >= 0 && maps.Count(m => m.Collision.HasValue && m.ClipPool == asset.PoolOffset) == 1)
-                    control.EnableRenderedMap(() => ShowWorld(match).GetBackdropAsync());
+                    control.EnableRenderedMap(() => ShowWorld(match).GetBackdropAsync(),
+                        (index, camera) => OpenWorld(match).SelectWalkModel?.Invoke(index, camera) == true);
             }, out selectGeometry));
             if (_clipMapAsset.Materials.Count > 0)
             {
@@ -210,6 +211,14 @@ public partial class MainWindowForm
                     : null, StagePrimaryLight, pair.Game.Navigation is { CanEditLinks: true } graph
                     ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null,
                 placements, removedProps, ClipState, UpdateWaWSaveState) { Dock = DockStyle.Fill };
+            int clipIndex = Array.FindIndex(geometry, r => pair.Collision.HasValue && r.PoolOffset == pair.ClipPool);
+            if (clipIndex >= 0 && IsWaWPs3Open)
+                next.SelectWalkClip = (brush, camera) =>
+                {
+                    mainTabControl.SelectedTab = collision_Map_AssetTabPage;
+                    if (collision_Map_AssetTabPage.Controls[0] is TabControl sections) sections.SelectedIndex = 0;
+                    return selectGeometry?.Invoke(clipIndex).SelectWalkClip?.Invoke(brush, camera) == true;
+                };
             if (showEntities && source != null)
                 next.EntityActivated += entity => SelectMapEntity(sourceIndex, entity);
             selected = index;

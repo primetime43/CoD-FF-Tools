@@ -183,7 +183,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    public void EnableRenderedMap(Func<Task<CollisionPreview>> load)
+    public Func<int, FirstPersonCamera, bool>? SelectWalkClip { get; private set; }
+
+    public void EnableRenderedMap(Func<Task<CollisionPreview>> load, Func<int, FirstPersonCamera, bool> selectModel)
     {
         var show = new ToolStripCheckBox("Rendered map")
         {
@@ -211,12 +213,31 @@ internal sealed class CollisionMapPreviewControl : UserControl
         var movement = new FirstPersonMode(() => _preview);
         _toolbar.Items.Insert(3, movement);
         _toolbar.Items.Insert(4, camera);
+        _toolbar.Items.Insert(5, new WalkInspector(_preview, (source, from) => source.Kind == WaWWalkKind.XModel
+            ? selectModel(source.Index, from) : SelectWalkClip?.Invoke(source.Index, from) == true));
         var settings = new FirstPersonSettings();
         var overview = new List<ToolStripItem>();
         string? overviewHint = null;
         const string requiresGpu = "First person requires Direct3D 11. Use the overview to edit player clips.";
         FirstPersonSettings.ConfigureCamera(camera, settings, UpdateControls, FocusViewport);
         bool entering = false;
+        FirstPersonCamera? inspectFrom = null;
+        SelectWalkClip = (index, from) =>
+        {
+            if (_playerClips == null) return false;
+            _playerClips.Checked = true;
+            if (_preview.Clips?.SelectBrush(index) != true) return false;
+            if (_preview.FirstPerson is { } active)
+            {
+                if (active != from) active.CopyViewFrom(from);
+            }
+            else
+            {
+                inspectFrom = from;
+                first.PerformClick();
+            }
+            return true;
+        };
         int request = 0;
         first.Click += (_, _) =>
         {
@@ -249,7 +270,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (!exploring && _preview.BackdropFailed) _controlsHint.Text = requiresGpu;
         };
         _preview.CameraControlsChanged += UpdateControls;
-        VisibleChanged += (_, _) => { if (!Visible) _preview.SuspendCamera(); };
+        VisibleChanged += (_, _) =>
+        {
+            if (Visible) return;
+            _preview.SuspendCamera();
+            _preview.FirstPerson?.ClearHit();
+        };
 
         void UpdateControls()
         {
@@ -273,6 +299,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             int id = ++request;
             if (!show.Checked)
             {
+                inspectFrom = null;
                 entering = false;
                 first.Enabled = true;
                 blend.Available = false;
@@ -290,6 +317,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 _preview.CollisionOpacity = amounts[blend.SelectedIndex] / 100f;
                 _preview.SetBackdrop(scene);
                 if (!entering) return;
+                var from = inspectFrom;
+                inspectFrom = null;
                 entering = false;
                 first.Enabled = true;
                 if (!Visible) return;
@@ -300,7 +329,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 }
                 if (_playerClips != null) _playerClips.Checked = true;
                 _preview.EnterFirstPerson(scene.CreateCamera(_preview.RefreshCamera, settings));
-                if (_preview.Clips?.SelectedState is { } selected) _preview.FocusClip(selected);
+                if (from != null) _preview.FirstPerson!.CopyViewFrom(from);
+                else if (_preview.Clips?.SelectedState is { } selected) _preview.FocusClip(selected);
             }
             catch (Exception ex)
             {
@@ -397,6 +427,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             "  •  Wheel speed  •  Shift faster  •  Home reset";
         public event Action? FirstPersonChanged;
         public event Action? CameraControlsChanged;
+        public event Action? WalkHitChanged;
         public Func<WaWMapScene>? PropScene { get; set; }
         public event Action<WaWPropPlacement?>? PropSelected;
         public WaWPropGizmo Gizmo { get; } = new();
@@ -573,6 +604,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _firstPerson?.Dispose();
             _firstPerson = camera;
             camera.ModeChanged += () => CameraControlsChanged?.Invoke();
+            camera.HitChanged += () => WalkHitChanged?.Invoke();
             Cursor = Cursors.Hand;
             FirstPersonChanged?.Invoke();
             Focus();
@@ -1063,6 +1095,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (InFirstPerson)
             {
                 Clips?.Draw(e.Graphics, Camera(false), DpiScale);
+                if (_firstPerson?.Hit is { Source: not null } hit)
+                    PropCollisionOverlay.Draw(e.Graphics, Camera(false), hit.Triangle is { } t ? [t] : [], DpiScale, hit);
                 return;
             }
             if (_showBrushes)
@@ -1465,6 +1499,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (e.Handled) return;
             if (e.KeyCode == Keys.Escape && Clips?.Dragging == true)
             {
                 CancelClipDrag();

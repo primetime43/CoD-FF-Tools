@@ -16,6 +16,66 @@ public class WaWWalkWorldTests
     }
 
     [Fact]
+    public void ReportsTheActiveClipUsingOriginalZoneIndexAndPendingBounds()
+    {
+        var world = Flat();
+        var source = new WaWWalkSource(WaWWalkKind.PlayerClip, 9269, 0x1350, "clip_player");
+        var original = new WaWClipState(true, new(128, -100, -1), new(148, 100, 90));
+        var pending = original with { Minimum = new(140, -100, -1) };
+        world.AddBrush(original, [], () => pending, source);
+        world.AddBrush(new(true, new(170, -100, -1), new(172, 100, 100)), []);
+        var step = new Vector3(340, 0, 0);
+        world.Move(Start, step, out var hit);
+        Assert.Equal(source, hit?.Source);
+        Assert.Equal(pending, hit?.Bounds);
+        pending = pending with { BlocksPlayers = false };
+        world.Move(Start, step, out hit);
+        Assert.Equal(WaWWalkKind.Brush, hit?.Source?.Kind);
+        Assert.Equal(170, hit?.Bounds?.Minimum.X);
+    }
+
+    [Theory]
+    [InlineData(WaWWalkKind.XModel)]
+    [InlineData(WaWWalkKind.Terrain)]
+    public void SlidingPreservesTheTriangleThatDeflectedMovement(WaWWalkKind kind)
+    {
+        var world = Flat();
+        var source = new WaWWalkSource(kind, 180, 0x314, "wood");
+        var t = new WaWCollisionTriangle(new(50, -300, -1), new(50, 300, -1), new(50, 0, 160), 1);
+        world.AddTriangle(t with { Contents = 0x2000 }, source with { Index = 1 });
+        world.AddTriangle(t, source);
+        var end = world.Move(Start, new(160, 80, 0), out var hit);
+        Assert.Equal(WaWWalkStop.Obstacle, hit?.Reason);
+        Assert.Equal(source, hit?.Source);
+        Assert.Equal(t, hit?.Triangle);
+        world.Move(end, new(-20, 0, 0), out hit);
+        Assert.Null(hit);
+    }
+
+    [Fact]
+    public void DropDoesNotBlameTheFloorOrAnOverheadObject()
+    {
+        var world = Flat();
+        world.AddBrush(new(true, new(610, -100, 120), new(700, 100, 150)), []);
+        world.Move(Start with { X = 580 }, new(80, 0, 0), out var hit);
+        Assert.Equal(WaWWalkStop.Drop, hit?.Reason);
+        Assert.Null(hit?.Source);
+    }
+
+    [Fact]
+    public void ReportsSteepTriangleAndDoesNotChangeWalkingResult()
+    {
+        var world = Flat();
+        var t = new WaWCollisionTriangle(new(50, -100, 0), new(50, 100, 0), new(55, 0, 15), 1);
+        world.AddTriangle(t);
+        var step = new Vector3(80, 0, 0);
+        var next = world.Move(Start, step, out var hit);
+        Assert.Equal(32, next.X);
+        Assert.Equal(WaWWalkStop.SteepSlope, hit?.Reason);
+        Assert.Equal(t, hit?.Triangle);
+    }
+
+    [Fact]
     public void FastMovementStopsAtThinClipAndTracksPendingChanges()
     {
         var world = Flat();

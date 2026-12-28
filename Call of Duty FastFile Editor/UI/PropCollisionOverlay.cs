@@ -4,10 +4,11 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-/// <summary>X-ray wireframe of one placement. Drawn after the scene and before editing handles.</summary>
+/// <summary>Wireframes for selected placements and the last obstruction in Walk mode.</summary>
 internal static class PropCollisionOverlay
 {
-    public static void Draw(Graphics graphics, PreviewCamera camera, WaWCollisionTriangle[] triangles, float dpi)
+    public static void Draw(Graphics graphics, PreviewCamera camera, ReadOnlySpan<WaWCollisionTriangle> triangles,
+        float dpi, WaWWalkHit? obstruction = null)
     {
         using var blocking = new GraphicsPath();
         using var other = new GraphicsPath();
@@ -19,9 +20,26 @@ internal static class PropCollisionOverlay
             Edge(path, t.B - eye, t.C - eye);
             Edge(path, t.C - eye, t.A - eye);
         }
+        if (obstruction?.Bounds is { } box)
+        {
+            var extent = box.Maximum - box.Minimum;
+            for (int corner = 0; corner < 8; corner++)
+            {
+                var a = box.Minimum - eye;
+                for (int axis = 0; axis < 3; axis++)
+                    if ((corner & (1 << axis)) != 0) a[axis] += extent[axis];
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    if ((corner & (1 << axis)) != 0) continue;
+                    var b = a;
+                    b[axis] += extent[axis];
+                    Edge(blocking, a, b);
+                }
+            }
+        }
         using var border = new Pen(Color.FromArgb(128, 12, 17, 24), 2.5f * dpi);
         using var violet = new Pen(Color.FromArgb(205, 142, 255), dpi);
-        using var cyan = new Pen(Color.FromArgb(42, 245, 255), dpi);
+        using var solid = obstruction.HasValue ? new Pen(Color.OrangeRed, 2 * dpi) : new Pen(Color.FromArgb(42, 245, 255), dpi);
         if (other.PointCount > 0)
         {
             graphics.DrawPath(border, other);
@@ -30,7 +48,7 @@ internal static class PropCollisionOverlay
         if (blocking.PointCount > 0)
         {
             graphics.DrawPath(border, blocking);
-            graphics.DrawPath(cyan, blocking);
+            graphics.DrawPath(solid, blocking);
         }
 
         void Edge(GraphicsPath path, Vector3 a, Vector3 b)

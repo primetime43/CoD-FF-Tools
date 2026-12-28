@@ -129,6 +129,7 @@ internal sealed class WaWClipInspector : Panel
             try
             {
                 stage(item.Brush, state);
+                preview.FirstPerson?.ClearHit();
                 RefreshList();
             }
             catch (InvalidDataException ex) { _message.Text = ex.Message; }
@@ -166,6 +167,20 @@ internal sealed class WaWClipInspector : Panel
             _status.Text = $"{_items.Count:N0} shown   ·   {edits:N0} pending   ·   * unsaved";
             SelectBrush();
         }
+    }
+
+    public bool SelectBrush(int index)
+    {
+        if (!_items.Any(item => item.Brush.Index == index))
+        {
+            _search.Clear();
+            _filter.SelectedIndex = 1;
+        }
+        int row = _items.FindIndex(item => item.Brush.Index == index);
+        if (row < 0) return false;
+        _list.SelectedIndex = row;
+        _preview.Focus();
+        return true;
     }
 
     private void SelectBrush()

@@ -36,6 +36,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripCheckBox _showLights = new("Lights");
     private readonly ToolStripCheckBox _showNavigation = new("Navigation") { ToolTipText = "Show AI path nodes and links" };
     public event Action<MapEntity>? EntityActivated;
+    public Func<int, FirstPersonCamera, bool>? SelectWalkClip { get; set; }
+    public Func<int, FirstPersonCamera, bool>? SelectWalkModel { get; private set; }
 
     public void ShowOverlay(bool navigation, bool lights)
     {
@@ -193,7 +195,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         void VisibilityChanged(object? sender, EventArgs e)
         {
-            if (!Visible) _preview?.SuspendCamera();
+            if (!Visible)
+            {
+                _preview?.SuspendCamera();
+                _preview?.FirstPerson?.ClearHit();
+            }
             UpdateEffects();
         }
         _waterTimer.Tick += (_, _) => ApplyEffects();
@@ -467,6 +473,26 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             { Dock = DockStyle.Fill };
             _editMode.Available = data.Props.Count > 0;
             var gizmo = _preview.Gizmo;
+            toolbar.Items.Insert(toolbar.Items.IndexOf(camera) + 1, new WalkInspector(_preview, (source, from) =>
+                (source.Kind == WaWWalkKind.XModel ? SelectWalkModel : SelectWalkClip)?.Invoke(source.Index, from) == true));
+            SelectWalkModel = (index, from) =>
+            {
+                if (removedProps.Contains(index)) return false;
+                foreach (var prop in data.Props)
+                {
+                    if (prop.ModelIndex != index) continue;
+                    display.SelectedIndex = 0;
+                    _editMode.Checked = true;
+                    inspector.ShowCollision.Checked = true;
+                    if (_preview.FirstPerson == null)
+                        _preview.EnterFirstPerson(_preview.CreateCamera!(_preview.RefreshCamera, settings));
+                    if (_preview.FirstPerson != from) _preview.FirstPerson!.CopyViewFrom(from);
+                    _preview.SelectProp(data, prop);
+                    _preview.Focus();
+                    return true;
+                }
+                return false;
+            };
             void UpdateCollision()
             {
                 var mesh = selectedProp is int index && !removedProps.Contains(index) && pairs != null
@@ -496,6 +522,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             {
                 edits.Commit();
                 walkWorld = null;
+                _preview.FirstPerson?.ClearHit();
                 if (placements != null) updateSaveState();
             }
             void ApplyPose(WaWPropPose pose)
@@ -578,6 +605,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             void RefreshRemovals()
             {
                 walkWorld = null;
+                _preview.FirstPerson?.ClearHit();
                 _preview.ClearProp();
                 _preview.SetPositions(edits.Positions);
                 inspector.ShowRemoved(removedProps, world);

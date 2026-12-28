@@ -145,6 +145,7 @@ public sealed class WaWPropCollision
     }
 
     internal IEnumerable<int> DrawIndices => _pairs.Keys;
+    internal WaWWorldModel Draw(int index) => _world.Models[index];
 
     internal static bool Matches(WaWCollisionInstance c, Matrix4x4 transform)
     {
