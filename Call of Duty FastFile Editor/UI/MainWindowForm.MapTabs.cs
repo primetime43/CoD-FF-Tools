@@ -13,6 +13,9 @@ public partial class MainWindowForm
     private readonly TabPage _entitiesPage = new("Entities") { Name = "entities" };
     private ToolStripComboBox? _entitySourcePicker;
     private Action<TabPage>? _activateMapTab;
+    private Action? _refreshMapEdits;
+
+    private void RefreshMapEdits() => _refreshMapEdits?.Invoke();
     private Func<WaWAssetRange, bool>? _openMapAsset;
 
     private void OpenMapPage(TabPage page)
@@ -100,6 +103,31 @@ public partial class MainWindowForm
         ComboBox? picker = null;
         int selected = 0, revision = _textureRevision;
 
+        WaWNavigationGraph? CurrentNavigation(WaWAssetRange game) =>
+            game.Navigation is { } graph && _pendingNavigationEdits.TryGetValue(graph.HeaderOffset, out var pending)
+                ? WaWNavigationLinkEditor.WithEdits(graph, pending.Links) : game.Navigation;
+
+        WaWPrimaryLight[] CurrentLights(WaWAssetRange common) =>
+            common.PrimaryLights?.Select(light => _pendingLightEdits.TryGetValue(light.RecordOffset, out var bytes)
+                ? WaWPrimaryLightEditor.ReadPatch(bytes, light) : light).ToArray() ?? [];
+
+        _refreshMapEdits = () =>
+        {
+            if (sources.IsValueCreated)
+                foreach (var (_, source) in sources.Value)
+                {
+                    _pendingEntityMoves.TryGetValue(source.DataStartOffset, out var pending);
+                    foreach (var entity in source.Entities)
+                        if (entity.OriginalOrigin != null)
+                            entity.Properties["origin"] = pending.Positions?.GetValueOrDefault(entity.SourceOffset - source.DataStartOffset)
+                                ?? entity.OriginalOrigin;
+                }
+            if (_collisionSearchTextBox != null) PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
+            if (preview != null && !preview.IsDisposed)
+                preview.RefreshEdits(CurrentNavigation(maps[selected].Game), CurrentLights(maps[selected].Common));
+            _refreshCollisionEdits?.Invoke();
+        };
+
         _activateMapTab = page =>
         {
             try
@@ -162,7 +190,7 @@ public partial class MainWindowForm
             if (geometry.Length > 0 || maps.Length > 0)
                 _getCollisionEntityMapAction = (entity, preferRendered) =>
                 {
-                    if (_mapEntsData is not { } source || !entity.TryGetOrigin(out var origin)) return null;
+                    if (_mapEntsData is not { } source || !entity.TryGetOrigin(out _)) return null;
                     int world = preferRendered ? Array.FindIndex(maps, m => m.Offset == source.DataStartOffset) : -1;
                     int clip = Array.FindIndex(geometry, r => r.CollisionMap?.MapEntities?.TextOffset == source.DataStartOffset);
                     if (world < 0 && clip < 0) return null;
@@ -172,7 +200,7 @@ public partial class MainWindowForm
                         if (clip < 0) return;
                         OpenMapPage(collision_Map_AssetTabPage);
                         if (collision_Map_AssetTabPage.Controls[0] is TabControl sections) sections.SelectedIndex = 0;
-                        selectGeometry?.Invoke(clip).ShowEntity(origin, entity.DisplayName,
+                        selectGeometry?.Invoke(clip).ShowEntity(entity,
                             position => StageCollisionEntityMove(source, entity, position));
                     };
                 };
@@ -208,11 +236,8 @@ public partial class MainWindowForm
             var lightDefinitions = ranges.Where(r => r.LightDefinition.HasValue && r.Name != null)
                 .GroupBy(r => r.Name!, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().LightDefinition!.Value, StringComparer.OrdinalIgnoreCase);
-            var navigation = pair.Game.Navigation;
-            if (navigation != null && _pendingNavigationEdits.TryGetValue(navigation.HeaderOffset, out var pending))
-                navigation = WaWNavigationLinkEditor.WithEdits(navigation, pending.Links);
-            var lights = pair.Common.PrimaryLights?.Select(light => _pendingLightEdits.TryGetValue(light.RecordOffset, out var bytes)
-                ? WaWPrimaryLightEditor.ReadPatch(bytes, light) : light).ToArray() ?? [];
+            var navigation = CurrentNavigation(pair.Game);
+            var lights = CurrentLights(pair.Common);
             Dictionary<int, WaWPropPose>? placements = null;
             if (IsWaWPs3Open && !_pendingPlacements.TryGetValue(pair.World.PoolOffset, out placements))
                 _pendingPlacements[pair.World.PoolOffset] = placements = [];

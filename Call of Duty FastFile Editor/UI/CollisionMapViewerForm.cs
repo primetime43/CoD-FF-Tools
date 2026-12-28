@@ -1,3 +1,4 @@
+using Call_of_Duty_FastFile_Editor.Models;
 using FastFileLib;
 using System.Drawing.Drawing2D;
 using System.Numerics;
@@ -32,6 +33,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
     ];
 
     private readonly CollisionPreview _preview;
+    private Action? _refreshMarker;
     private readonly ToolStrip _toolbar;
     private readonly ToolStripButton _clearEntityMarker = new("Clear marker") { Visible = false };
     private readonly ToolStripStatusLabel _controlsHint = new()
@@ -155,6 +157,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         _clearEntityMarker.Click += (_, _) =>
         {
             preview.ClearEntityMarker();
+            _refreshMarker = null;
             _clearEntityMarker.Visible = false;
             _controlsHint.Text = CameraControls;
             FocusViewport();
@@ -203,9 +206,21 @@ internal sealed class CollisionMapPreviewControl : UserControl
         };
     }
 
-    public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity)
+    public void RefreshEdits()
     {
-        _preview.ShowEntity(position, name, moveEntity);
+        _preview.RefreshClips();
+        _refreshMarker?.Invoke();
+    }
+
+    public void ShowEntity(MapEntity entity, Action<Vector3> moveEntity)
+    {
+        if (!entity.TryGetOrigin(out var position)) return;
+        _preview.ShowEntity(position, entity.DisplayName, moveEntity);
+        _refreshMarker = () =>
+        {
+            if (entity.TryGetOrigin(out var current))
+                _preview.ShowEntity(current, entity.DisplayName, moveEntity, center: false);
+        };
         _clearEntityMarker.Visible = true;
         _controlsHint.Text = "Drag marker to move  •  File → Save to keep changes  •  Right drag: orbit  •  Wheel: zoom";
         FocusViewport();
@@ -336,6 +351,13 @@ internal sealed class CollisionMapPreviewControl : UserControl
             VisibleChanged += (_, _) => { if (Visible && _showBrushes) _refreshBounds(); };
             if (_showBrushes) _refreshBounds();
             return clips;
+        }
+
+        public void RefreshClips()
+        {
+            if (Clips != null) Clips.ReloadClips();
+            else if (_showBrushes) _refreshBounds?.Invoke();
+            Invalidate();
         }
 
         public void ShowBrushes(bool value)

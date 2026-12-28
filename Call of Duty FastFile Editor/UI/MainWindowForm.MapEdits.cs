@@ -109,6 +109,8 @@ public partial class MainWindowForm
         var originalBytes = zone.AsSpan(light.RecordOffset, 0x48);
         var original = WaWPrimaryLightEditor.ReadPatch(originalBytes, light);
         byte[] patch = WaWPrimaryLightEditor.CreatePatch(zone, original, updated);
+        if (_pendingLightEdits.TryGetValue(light.RecordOffset, out var prior) && prior.AsSpan().SequenceEqual(patch))
+            return WaWPrimaryLightEditor.ReadPatch(prior, light);
         if (originalBytes.SequenceEqual(patch))
             _pendingLightEdits.Remove(light.RecordOffset);
         else

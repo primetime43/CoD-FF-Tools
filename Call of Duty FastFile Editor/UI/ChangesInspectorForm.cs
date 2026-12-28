@@ -9,6 +9,7 @@ internal sealed record PendingChange(ChangeArea Area, string Type, string Name, 
     Func<IEnumerable<ChangeDetail>> Compare, Action Revert)
 {
     public Func<FileComparison>? ReadFile { get; }
+    public Action<string>? ReplaceText { get; init; }
 
     public PendingChange(ChangeArea area, string type, string name, int offset, Func<FileComparison> readFile, Action revert)
         : this(area, type, name, offset, () => Array.Empty<ChangeDetail>(), revert) => ReadFile = readFile;
@@ -20,20 +21,23 @@ internal sealed class ChangesInspectorForm : Form
     private readonly DataGridView _details = Grid("Original and pending values");
     private readonly TextDiffGrid _diff = new("Pending")
     {
+        SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         DefaultCellStyle = { WrapMode = DataGridViewTriState.True },
         AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCellsExceptHeaders
     };
     private readonly Label _summary = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Button _previous = new() { Text = "Previous change", AutoSize = true };
     private readonly Button _next = new() { Text = "Next change", AutoSize = true };
+    private readonly Button _restoreLines = new() { Text = "Revert selected lines", AutoSize = true, Enabled = false };
     private readonly TextBox _search = new() { PlaceholderText = "Filter by name, type or offset", Dock = DockStyle.Fill };
     private readonly Label _count = new() { AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Button _revert = new() { Text = "Revert checked", AutoSize = true, Enabled = false };
     private readonly HashSet<PendingChange> _checked = [];
     public IReadOnlyCollection<PendingChange> SelectedChanges => _checked;
 
-    public ChangesInspectorForm(IReadOnlyList<PendingChange> changes)
+    public ChangesInspectorForm(IReadOnlyList<PendingChange> pending)
     {
+        var changes = pending.ToList();
         Text = "Changes inspector";
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(1200, 740);
@@ -58,20 +62,22 @@ internal sealed class ChangesInspectorForm : Form
         split.Panel1.Controls.Add(_changes);
         split.Panel2.Controls.Add(_details);
         var fileView = new Panel { Dock = DockStyle.Fill, Visible = false };
-        var toolbar = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1 };
+        var toolbar = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, RowCount = 1 };
         toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         toolbar.Controls.Add(_summary, 0, 0);
         toolbar.Controls.Add(_previous, 1, 0);
         toolbar.Controls.Add(_next, 2, 0);
+        toolbar.Controls.Add(_restoreLines, 3, 0);
         _previous.Click += (_, _) => _diff.JumpToChange(false);
         _next.Click += (_, _) => _diff.JumpToChange(true);
         fileView.Controls.Add(_diff);
         fileView.Controls.Add(toolbar);
         split.Panel2.Controls.Add(fileView);
         layout.Controls.Add(new Label { AutoSize = true, Text =
-            "Select a row to compare. Check changes to discard them. All other edits stay pending until you save." }, 0, 2);
+            "Select changed lines to revert just those lines. Check a row above to revert the entire edit. Ctrl+Z in the editor undoes a revert." }, 0, 2);
         var footer = new TableLayoutPanel { AutoSize = true, ColumnCount = 3, Dock = DockStyle.Fill, Margin = Padding.Empty };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -128,6 +134,7 @@ internal sealed class ChangesInspectorForm : Form
             _details.Visible = change?.ReadFile == null;
             if (change?.ReadFile != null)
             {
+                _restoreLines.Visible = change.ReplaceText != null;
                 ShowFile(change.ReadFile());
                 return;
             }
@@ -143,10 +150,48 @@ internal sealed class ChangesInspectorForm : Form
             _details.Invalidate();
         }
         _changes.SelectionChanged += (_, _) => ShowSelection();
+        HashSet<int> SelectedLines() => _diff.SelectedRows.Cast<DataGridViewRow>()
+            .Select(row => row.Index).Where(i => (uint)i < _diff.Lines.Count &&
+                _diff.Lines[i].Change != FastFileLineChange.Equal).ToHashSet();
+        _diff.SelectionChanged += (_, _) =>
+        {
+            int count = displayed?.ReplaceText == null ? 0 : SelectedLines().Count;
+            _restoreLines.Enabled = count > 0;
+            _restoreLines.Text = count == 0 ? "Revert selected lines" : $"Revert {count:N0} selected {(count == 1 ? "line" : "lines")}";
+        };
+        _restoreLines.Click += (_, _) =>
+        {
+            var change = displayed;
+            if (change?.ReplaceText == null || change.ReadFile == null) return;
+            var rows = SelectedLines();
+            if (rows.Count == 0) return;
+            var file = change.ReadFile();
+            try
+            {
+                string text = FastFileTextDiff.RevertLines(file.Original, file.Pending, rows);
+                change.ReplaceText(text);
+                _checked.Remove(change);
+                if (text == file.Original)
+                {
+                    changes.Remove(change);
+                    Filter();
+                }
+                else
+                {
+                    _changes.CurrentRow!.Cells[0].Value = false;
+                    ShowFile(change.ReadFile());
+                    if (_diff.RowCount > 0) _diff.GoToRow(Math.Min(rows.Min(), _diff.RowCount - 1));
+                }
+            }
+            catch (InvalidDataException ex)
+            {
+                MessageBox.Show(this, ex.Message, "Revert selected lines", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
         _revert.Click += (_, _) =>
         {
             if (_checked.Count > 0 && MessageBox.Show(this,
-                $"Discard {_checked.Count:N0} checked {(_checked.Count == 1 ? "change" : "changes")}, including any hidden by the filter? This cannot be undone.",
+                $"Revert {_checked.Count:N0} checked {(_checked.Count == 1 ? "edit" : "edits")}, including any hidden by the filter? This restores the entire checked items.",
                 "Revert changes", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 DialogResult = DialogResult.OK;
         };

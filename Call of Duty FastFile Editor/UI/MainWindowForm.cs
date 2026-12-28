@@ -642,6 +642,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void ApplyAssetRecords(AssetRecordCollection records)
         {
+            ResetEditHistory();
             BindAssetRecords(records);
             _hasUnsavedChanges = false;
             _pendingWaWValues.Clear();
@@ -1109,7 +1110,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     selectedNode.HasUnsavedChanges = !string.Equals(selectedNode.RawFileContent,
                         Encoding.UTF8.GetString(selectedNode.RawFileBytes), StringComparison.Ordinal);
-                    UpdateWaWSaveState();
+                    UpdateWaWSaveState(selectedNode);
                 }
                 else
                 {
@@ -2492,7 +2493,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (IsWaWPs3Open)
             {
                 _selectedMenuDef.HasUnsavedChanges = _originalMenuText[_selectedMenuDef] != _selectedMenuDef.StringContent;
-                UpdateWaWSaveState();
+                UpdateWaWSaveState(_selectedMenuDef);
                 return;
             }
 
@@ -3660,6 +3661,8 @@ namespace Call_of_Duty_FastFile_Editor
         }
 
 
+        private Action? _refreshCollisionEdits;
+
         private TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone,
             out Func<int, CollisionMapPreviewControl> selectMap)
         {
@@ -3667,6 +3670,7 @@ namespace Call_of_Duty_FastFile_Editor
             var host = new Panel { Dock = DockStyle.Fill };
             tab.Controls.Add(host);
             var preview = CreatePreview(0);
+            _refreshCollisionEdits = () => preview.RefreshEdits();
             selectMap = _ => preview;
             if (geometry.Length == 1)
                 return tab;
@@ -3709,6 +3713,8 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void ClearMapViews()
         {
+            _refreshMapEdits = null;
+            _refreshCollisionEdits = null;
             _activateMapTab = null;
             _openMapAsset = null;
             _mapSections.TabPages.Clear();
@@ -5469,6 +5475,7 @@ namespace Call_of_Duty_FastFile_Editor
             _pendingWaWLocalize.Clear();
             _originalMenuText.Clear();
             _pendingWaWRawSizes.Clear();
+            ResetEditHistory();
             ClearPendingMapEdits();
             _saveState.Visible = false;
             _menuLists?.Clear();

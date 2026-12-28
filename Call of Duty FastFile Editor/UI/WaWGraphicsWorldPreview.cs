@@ -31,6 +31,14 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly List<MapEntity> _visibleEntities = new();
     private CollisionPreview? _preview;
     private Action? _refreshBrushes;
+    private Action<WaWNavigationGraph?, WaWPrimaryLight[]>? _refreshEdits;
+    private (WaWNavigationGraph? Graph, WaWPrimaryLight[] Lights)? _editsWhileLoading;
+
+    public void RefreshEdits(WaWNavigationGraph? navigation, WaWPrimaryLight[] lights)
+    {
+        if (_refreshEdits == null) _editsWhileLoading = (navigation, lights);
+        else _refreshEdits(navigation, lights);
+    }
     private bool _unavailable;
     private readonly CancellationTokenSource _loading = new();
     private readonly System.Windows.Forms.Timer _waterTimer = new() { Interval = 50 };
@@ -697,6 +705,41 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 UpdateCounts();
                 updateSaveState();
             }
+            _refreshEdits = (graph, updatedLights) =>
+            {
+                navigation = graph;
+                if (routes != null && graph != null)
+                {
+                    routes = new WaWNavigationOverlay(graph) { SelectedIndex = routes.SelectedIndex };
+                    if (_showNavigation.Checked) _preview.SetNavigationOverlay(routes);
+                    RefreshNavigationDetails(Math.Max(0, linkPicker.SelectedIndex));
+                }
+                int lightIndex = 0;
+                foreach (var light in updatedLights.Where(l => l.Type != 0))
+                {
+                    if (light.Type == 1 && light != lights[lightIndex] && mapping?.Environment is { } current)
+                    {
+                        mapping = mapping with { Environment = current.WithSun(light) };
+                        ApplyTextures();
+                    }
+                    lights.Update(lightIndex++, light);
+                }
+                RefreshLightDetails();
+                walkWorld = null;
+                _preview.FirstPerson?.ClearHit();
+                _preview.RefreshClips();
+                RefreshEntities();
+                edits = new WaWPropEdits(data.Positions, changes, removedProps);
+                edits.Restore(data, world, zone);
+                _preview.SetPositions(edits.Positions);
+                inspector.ShowRemoved(removedProps, world);
+                if (selectedProp is int index)
+                {
+                    if (removedProps.Contains(index)) _preview.ClearProp();
+                    else _preview.SelectProp(data, data.Props.First(p => p.ModelIndex == index));
+                }
+                UpdateCounts();
+            };
             _refreshBrushes = () =>
             {
                 var current = ReadBrushTransforms();
@@ -828,7 +871,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview.BringToFront();
             if (_selectedEntity is { } selected)
                 ShowEntity(selected.Entity);
-            RefreshEntities();
+            if (_editsWhileLoading is { } pending)
+            {
+                _editsWhileLoading = null;
+                _refreshEdits(pending.Graph, pending.Lights);
+            }
+            else RefreshEntities();
             props.CheckedChanged += (_, _) =>
             {
                 if (!props.Checked) _editMode.Checked = false;

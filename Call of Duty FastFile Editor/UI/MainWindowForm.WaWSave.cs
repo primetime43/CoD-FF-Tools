@@ -37,6 +37,7 @@ public partial class MainWindowForm
         var current = _openedFastFile.OpenedFastFileZone.Data.AsSpan(offset, before.Length);
         if (_pendingWaWValues.TryGetValue(offset, out var prior))
         {
+            if (current.SequenceEqual(prior.Current)) return;
             before = prior.Original;
             oldLink = prior.OldLink;
             if (emitter != null && prior.Emitter != null) emitter = emitter with { Before = prior.Emitter.Before };
@@ -47,7 +48,7 @@ public partial class MainWindowForm
             if (weapon.HasValue) _pendingWaWProviders.Remove(weapon.Value);
         }
         else _pendingWaWValues[offset] = new(before, current.ToArray(), type, name, format, oldLink, newLink, weapon, emitter);
-        UpdateWaWSaveState();
+        if (!weapon.HasValue) UpdateWaWSaveState();
     }
 
     private void TrackWaWValueEdit(WaWStringReferences references, int offset, byte[] before, string type, WaWZoneValidation? structure = null)
@@ -116,16 +117,20 @@ public partial class MainWindowForm
             TrackWaWBytes(offset, before.AsSpan(offset - original.StartOffset, size).ToArray(), "Weapon",
                 $"{original.Name} · {field.Name}", "Weapon", oldLink, newLink, (original.PoolOffset, index));
         }
+        UpdateWaWSaveState();
     }
 
     private bool HasPendingWaWSave => _pendingWaWValues.Count != 0 || HasPendingMapEdits || _pendingWaWLocalize.Count != 0 || _pendingWaWRawSizes.Count != 0 ||
         _directZoneValueEdits != 0 || _rawFileNodes?.Any(file => file.HasUnsavedChanges) == true ||
         _menuLists?.Any(list => list.Menus.Any(menu => menu.HasUnsavedChanges)) == true;
 
-    private void UpdateWaWSaveState()
+    private void UpdateWaWSaveState() => UpdateWaWSaveState(null);
+
+    private void UpdateWaWSaveState(object? typing)
     {
         if (!IsWaWPs3Open)
             return;
+        RecordPendingEdit(typing);
         bool pending = HasPendingWaWSave;
         _hasUnsavedChanges = pending;
         if (pending && !Text.EndsWith('*'))

@@ -65,7 +65,7 @@ internal sealed class TextDiffGrid : DataGridView
         GoToRow(row);
     }
 
-    private void GoToRow(int row)
+    public void GoToRow(int row)
     {
         CurrentCell = Rows[row].Cells[Lines[row].OriginalNumber.HasValue ? 1 : 3];
         ClearSelection();

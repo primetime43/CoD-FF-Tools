@@ -26,6 +26,48 @@ public sealed record FastFileTextDiffResult(IReadOnlyList<FastFileDiffLine> Line
 
 public static class FastFileTextDiff
 {
+    /// <summary>Restore selected aligned rows, retaining the pending file's other lines and padding.</summary>
+    public static string RevertLines(string original, string pending, IReadOnlySet<int> rows)
+    {
+        string before = original.TrimEnd('\0'), after = pending.TrimEnd('\0');
+        var lines = Compare(before, after).Lines;
+        if (rows.Any(i => (uint)i >= lines.Count)) throw new ArgumentOutOfRangeException(nameof(rows));
+        if (!rows.Any(i => lines[i].Change != FastFileLineChange.Equal)) return pending;
+
+        // Diff rows omit separators. Keep the separator of each retained line, using the
+        // original boundary when restoring lines after a previously unterminated last line.
+        var result = new System.Text.StringBuilder();
+        int left = 0, right = 0;
+        string? separator = null;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            string oldEnding = Ending(before, ref left, line.OriginalText);
+            string newEnding = Ending(after, ref right, line.PatchText);
+            bool restore = rows.Contains(i) && line.Change != FastFileLineChange.Equal;
+            string? text = restore ? line.OriginalText : line.PatchText;
+            if (text == null) continue;
+            if (separator != null) result.Append(separator.Length == 0 ? "\n" : separator);
+            result.Append(text);
+            separator = restore || newEnding.Length == 0 ? oldEnding : newEnding;
+        }
+        return result.Append(pending.AsSpan(after.Length)).ToString();
+
+        static string Ending(string source, ref int position, string? text)
+        {
+            if (text == null) return "";
+            position += text.Length;
+            if (position == source.Length) return "";
+            char c = source[position++];
+            if (c == '\r' && position < source.Length && source[position] == '\n')
+            {
+                position++;
+                return "\r\n";
+            }
+            return c == '\n' ? "\n" : c.ToString();
+        }
+    }
+
     /// <summary>Aligns a line diff. A null input represents a file absent from that side.</summary>
     public static FastFileTextDiffResult Compare(string? original, string? patch, Func<string, string>? alignmentKey = null)
     {

@@ -80,6 +80,28 @@ public class FastFileComparisonTests
     }
 
     [Fact]
+    public void RevertingSelectedRowsKeepsOtherChangesLineEndingsAndPadding()
+    {
+        const string original = "a\r\nold\r\nb\r\ndeleted\r\nc\r\nd\r\n";
+        const string pending = "a\r\nnew\r\nb\r\nc\nadded\nd\r\n\0\0";
+        Assert.Equal("a\r\nnew\r\nb\r\ndeleted\r\nc\nd\r\n\0\0",
+            FastFileTextDiff.RevertLines(original, pending, new HashSet<int> { 0, 3, 5 }));
+        Assert.Equal(pending.Replace("new", "old"), FastFileTextDiff.RevertLines(original, pending, new HashSet<int> { 1 }));
+        Assert.Equal(pending, FastFileTextDiff.RevertLines(original, pending, new HashSet<int> { 0 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => FastFileTextDiff.RevertLines(original, pending, new HashSet<int> { 50 }));
+    }
+
+    [Theory]
+    [InlineData("first", "first\r\nsecond", 1)]
+    [InlineData("first\r\nsecond", "first", 1)]
+    [InlineData("first\r\n", "first", 1)]
+    [InlineData("first", "first\n", 1)]
+    [InlineData("", "added", 0)]
+    [InlineData("deleted", "", 0)]
+    public void RevertingAtEndOfFilePreservesFinalNewline(string original, string pending, int row) =>
+        Assert.Equal(original, FastFileTextDiff.RevertLines(original, pending, new HashSet<int> { row }));
+
+    [Fact]
     public void AlignsEditedAssignmentNextToInsertedOrRemovedStatement()
     {
         const string before = "level.range = 400;";
