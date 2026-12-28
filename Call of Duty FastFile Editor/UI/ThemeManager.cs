@@ -47,6 +47,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         internal static Color Text => IsDark ? DarkText : SystemColors.WindowText;
         internal static Color Muted => IsDark ? DarkTextDim : SystemColors.GrayText;
         internal static Color Surface => IsDark ? DarkSurface : SystemColors.Control;
+        internal static Color Border => IsDark ? Color.FromArgb(66, 80, 98) : SystemColors.ControlDark;
+        internal static Color Canvas => IsDark ? DarkControl : SystemColors.Window;
         internal static Color Accent => IsDark ? Color.FromArgb(115, 191, 255) : SystemColors.HotTrack;
         internal static Color Selection => IsDark ? DarkSelection : SystemColors.Highlight;
         internal static Color Success => IsDark ? Color.FromArgb(109, 216, 166) : Color.DarkGreen;
@@ -174,16 +176,19 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
                 case DataGridView grid:
                     ThemeDataGridView(grid, dark, state);
+                    foreach (var bar in grid.Controls.OfType<ScrollBar>()) ApplyTheme(bar);
                     return;
 
                 case Button button:
-                    button.FlatStyle = dark ? FlatStyle.Flat : state.FlatStyle;
-                    button.FlatAppearance.BorderColor = dark ? Color.FromArgb(76, 93, 114) : SystemColors.ControlDark;
-                    button.FlatAppearance.MouseOverBackColor = dark ? DarkHover : Color.Empty;
-                    button.FlatAppearance.MouseDownBackColor = dark ? DarkSelection : Color.Empty;
-                    button.BackColor = Surface;
-                    button.UseVisualStyleBackColor = !dark;
-                    button.ForeColor = dark ? DarkText : SystemColors.ControlText;
+                    bool primary = !_highContrast && button.FindForm()?.AcceptButton == button &&
+                        button.DialogResult != DialogResult.Cancel;
+                    button.FlatStyle = dark || primary ? FlatStyle.Flat : state.FlatStyle;
+                    button.FlatAppearance.BorderColor = primary ? Color.FromArgb(21, 100, 179) : Border;
+                    button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(23, 117, 206) : dark ? DarkHover : Color.Empty;
+                    button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(16, 80, 146) : dark ? DarkSelection : Color.Empty;
+                    button.BackColor = primary ? Color.FromArgb(17, 101, 184) : Surface;
+                    button.UseVisualStyleBackColor = !dark && !primary;
+                    button.ForeColor = primary ? Color.White : dark ? DarkText : SystemColors.ControlText;
                     break;
 
                 case LinkLabel link: // must precede Label (LinkLabel : Label)
@@ -224,7 +229,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     combo.ForeColor = Text;
                     break;
 
-                case TextBoxBase:
+                case TextBoxBase input:
+                    input.BorderStyle = dark && state.Border == BorderStyle.Fixed3D ? BorderStyle.FixedSingle : state.Border;
+                    input.BackColor = Canvas;
+                    input.ForeColor = Text;
+                    break;
                 case NumericUpDown:
                 case ListBox:
                     control.BackColor = dark ? DarkControl : SystemColors.Window;
@@ -268,7 +277,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 {
                     if (e.Control != null) ApplyTheme(e.Control);
                 };
-            if (control is Form or ListView or TreeView or TextBoxBase or ComboBox or ListBox or DataGridView)
+            if (HasNativeTheme(control))
                 control.HandleCreated += (_, _) => ApplyNativeTheme(control);
             switch (control)
             {
@@ -297,6 +306,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 case TreeView tree:
                     state.Border = tree.BorderStyle;
                     break;
+                case TextBoxBase input:
+                    state.Border = input.BorderStyle;
+                    break;
                 case TabControl tab:
                     tab.DrawItem += TabControl_DrawItem;
                     _ = new TabFrame(tab);
@@ -323,6 +335,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private static void ThemeItem(ToolStripItem item)
         {
+            EditorStyle.RefreshGlyph(item);
             if (item is ToolStripControlHost host)
                 ApplyTheme(host.Control);
             if (item is ToolStripDropDownItem { HasDropDownItems: true } menu)
@@ -343,13 +356,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private static void PaintDisabledButton(object? sender, PaintEventArgs e)
         {
             // The flat WinForms button draws disabled text in a fixed shadow color.
-            if (!IsDark || sender is not Button { Enabled: false, Image: null, BackgroundImage: null,
+            if (_highContrast || sender is not Button { Enabled: false, Image: null, BackgroundImage: null,
                 TextAlign: ContentAlignment.MiddleCenter } button || button.Text.Length == 0) return;
+            if (!IsDark && button.FindForm()?.AcceptButton != button) return;
             int border = button.FlatAppearance.BorderSize;
             var bounds = Rectangle.Inflate(button.ClientRectangle, -border, -border);
-            using var fill = new SolidBrush(DarkControl);
+            using var fill = new SolidBrush(IsDark ? DarkControl : SystemColors.Control);
             e.Graphics.FillRectangle(fill, bounds);
-            TextRenderer.DrawText(e.Graphics, button.Text, button.Font, bounds, DarkTextDim,
+            TextRenderer.DrawText(e.Graphics, button.Text, button.Font, bounds, Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak |
                 (button.UseMnemonic ? TextFormatFlags.HidePrefix : TextFormatFlags.NoPrefix));
         }
@@ -527,6 +541,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private static void ThemeTextEditor(TextEditorControlEx editor, bool dark, ControlState state)
         {
             editor.BackColor = dark ? DarkControl : SystemColors.Window;
+            // The text area owns its syntax colors. Its separate native scrollbars still need the window theme.
+            if (editor.ActiveTextAreaControl is { } area)
+            {
+                ApplyTheme(area.VScrollBar);
+                ApplyTheme(area.HScrollBar);
+            }
 
             // Capture the editor's normal (light) highlighter the first time we see it.
             state.Highlighting ??= string.IsNullOrEmpty(editor.SyntaxHighlighting) ? "C#" : editor.SyntaxHighlighting;
@@ -660,6 +680,26 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private sealed class ThemedToolStripRenderer(ProfessionalColorTable table, bool dark) : ToolStripProfessionalRenderer(table)
         {
+            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+            {
+                if (e.ToolStrip is ToolStripDropDown || SystemInformation.HighContrast)
+                {
+                    base.OnRenderToolStripBorder(e);
+                    return;
+                }
+                using var edge = new Pen(dark ? DarkBorder : Color.FromArgb(210, 216, 223));
+                int y = e.ToolStrip.Dock == DockStyle.Bottom ? 0 : e.ToolStrip.Height - 1;
+                e.Graphics.DrawLine(edge, 0, y, e.ToolStrip.Width, y);
+            }
+
+            protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+            {
+                if (!e.Vertical || SystemInformation.HighContrast) { base.OnRenderSeparator(e); return; }
+                using var pen = new Pen(Border);
+                int x = e.Item.Width / 2, gap = e.Item.Height / 5;
+                e.Graphics.DrawLine(pen, x, gap, x, e.Item.Height - gap);
+            }
+
             private static readonly Color CheckedFill = Color.FromArgb(20, 90, 148);
             private static readonly Color CheckedHover = Color.FromArgb(26, 103, 165);
             private static readonly Color CheckedPressed = Color.FromArgb(15, 68, 113);
@@ -668,7 +708,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 if (e.Item is not ToolStripButton { CheckState: not CheckState.Unchecked } button)
                 {
-                    base.OnRenderButtonBackground(e);
+                    if (SystemInformation.HighContrast) base.OnRenderButtonBackground(e);
+                    else if (e.Item.Enabled && (e.Item.Selected || e.Item.Pressed))
+                    {
+                        using var hover = new SolidBrush(dark ? (e.Item.Pressed ? DarkSelection : DarkHover) :
+                            e.Item.Pressed ? Color.FromArgb(195, 218, 242) : Color.FromArgb(218, 232, 247));
+                        e.Graphics.FillRectangle(hover, new Rectangle(Point.Empty, e.Item.Size));
+                    }
                     return;
                 }
 
@@ -759,12 +805,16 @@ namespace Call_of_Duty_FastFile_Editor.UI
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
 
+        private static bool HasNativeTheme(Control control) =>
+            control is Form or ListView or TreeView or TextBoxBase or ListBox or ComboBox or DataGridView or ScrollBar
+                or ScrollableControl { AutoScroll: true };
+
         private static void ApplyNativeTheme(Control control)
         {
             if (!control.IsHandleCreated || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763)) return;
             if (control is Form form)
                 UseImmersiveDarkTitleBar(form, IsDark);
-            else if (control is ListView or TreeView or TextBoxBase or ListBox or ComboBox or DataGridView)
+            else if (HasNativeTheme(control))
             {
                 // Native scrollbars, combo buttons and the empty end of a report header
                 // are outside the regions painted by WinForms.

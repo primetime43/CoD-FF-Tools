@@ -14,26 +14,8 @@ public partial class AssetSelectionDialog : Form
     {
         InitializeComponent();
 
-        Text = "Choose Asset Tabs";
-        titleLabel.Text = "Asset tabs";
-        infoLabel.Text = "Choose which tabs to show. The Asset Pool lists all assets.";
-        okButton.Text = "Open";
-        supportedColumn.Text = "View";
-        typeColumn.Width = 244;
-        countColumn.Width = 76;
-        supportedColumn.Width = 129;
-        assetListView.ShowItemToolTips = true;
-        assetListView.GridLines = false;
-        assetListView.AccessibleName = "Asset tabs";
-        FormBorderStyle = FormBorderStyle.Sizable;
-        MinimumSize = Size;
-
         var definition = GameDefinitionFactory.GetDefinition(fastFile);
-        gameLabel.Text = $"Game: {(fastFile.IsCod5File ? "WaW" : definition.ShortName)}";
-        platformLabel.Text = $"Platform: {fastFile.Platform}";
-        signedLabel.Text = $"Signed: {(fastFile.FastFileMagic == FastFileLib.FastFileInfo.SignedMagic ? "Yes" : "No")}";
-        sizeLabel.Text = $"Size: {FastFileLib.FastFileInfo.FormatFileSize(fastFile.FileLength)}";
-
+        ConfigureLayout(fastFile, fastFile.IsCod5File ? "World at War" : definition.ShortName);
         var groups = (records ?? []).GroupBy(record => FastFileLib.ZoneAssetCatalog.TypeName(
             (uint)Services.AssetRecordProcessor.GetAssetTypeValue(fastFile, record), fastFile.GameVersionEnum,
             fastFile.IsXbox360, fastFile.IsPC, fastFile.IsWii), StringComparer.OrdinalIgnoreCase).ToArray();
@@ -80,6 +62,73 @@ public partial class AssetSelectionDialog : Form
             item.Checked = true;
         }
         UpdateSummary();
+    }
+
+    private void ConfigureLayout(FastFile file, string game)
+    {
+        SuspendLayout();
+        Text = "Choose asset views";
+        FormBorderStyle = FormBorderStyle.Sizable;
+        ShowInTaskbar = false;
+        Padding = new Padding(18);
+        MinimumSize = LogicalToDeviceUnits(new Size(535, 430));
+        ClientSize = LogicalToDeviceUnits(new Size(590, 545));
+
+        string signature = file.FastFileMagic == FastFileLib.FastFileInfo.SignedMagic ? "Signed" : "Unsigned";
+        titleLabel.Text = Path.GetFileName(file.IsFromZoneFile ? file.ZoneFilePath : file.FfFilePath);
+        titleLabel.UseMnemonic = false;
+        titleLabel.AutoEllipsis = true;
+        titleLabel.AutoSize = false;
+        titleLabel.Dock = DockStyle.Top;
+        titleLabel.Height = titleLabel.Font.Height + 4;
+        fileInfoGroupBox.Dispose();
+        infoLabel.Text = $"{game}    ·    {file.Platform}    ·    {(file.IsFromZoneFile ? "Zone" : signature)}    ·    {FastFileLib.FastFileInfo.FormatFileSize(file.FileLength)}";
+        infoLabel.ForeColor = SystemColors.GrayText;
+        infoLabel.Dock = DockStyle.Top;
+        infoLabel.AutoSize = false;
+        infoLabel.Height = Font.Height + 14;
+        var hint = new Label
+        {
+            Text = "Choose what appears in Asset Explorer. The Asset Pool still lists every asset.",
+            Dock = DockStyle.Top, Height = Font.Height * 2, UseMnemonic = false
+        };
+
+        typeColumn.Text = "Asset group";
+        supportedColumn.Text = "View";
+        countColumn.Width = LogicalToDeviceUnits(96);
+        supportedColumn.Width = LogicalToDeviceUnits(118);
+        assetListView.Dock = DockStyle.Fill;
+        assetListView.ShowItemToolTips = true;
+        assetListView.GridLines = false;
+        assetListView.HideSelection = false;
+        assetListView.AccessibleName = "Asset groups";
+        assetListView.Resize += (_, _) => typeColumn.Width = Math.Max(LogicalToDeviceUnits(155),
+            assetListView.ClientSize.Width - countColumn.Width - supportedColumn.Width - SystemInformation.VerticalScrollBarWidth - 2);
+
+        selectAllButton.Text = "Select all";
+        selectNoneButton.Text = "Select none";
+        foreach (var button in new[] { selectAllButton, selectNoneButton })
+        {
+            button.AutoSize = true;
+            button.MinimumSize = LogicalToDeviceUnits(new Size(86, 29));
+            button.Anchor = AnchorStyles.None;
+            button.Margin = new Padding(0, 0, 8, 0);
+        }
+        summaryLabel.Anchor = AnchorStyles.Left;
+        summaryLabel.ForeColor = SystemColors.GrayText;
+        var selection = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 10) };
+        selection.Controls.AddRange([selectAllButton, selectNoneButton, summaryLabel]);
+        okButton.Text = "Open";
+        var actions = EditorStyle.Actions(okButton, cancelButton);
+        Controls.AddRange([selection, hint, actions]);
+        AcceptButton = okButton;
+        CancelButton = cancelButton;
+        assetListView.BringToFront();
+        selection.SendToBack();
+        hint.SendToBack();
+        infoLabel.SendToBack();
+        titleLabel.SendToBack();
+        ResumeLayout(true);
     }
 
     private void okButton_Click(object sender, EventArgs e)

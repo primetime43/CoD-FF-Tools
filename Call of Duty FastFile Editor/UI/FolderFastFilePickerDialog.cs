@@ -13,13 +13,18 @@ namespace Call_of_Duty_FastFile_Editor.UI
     /// </summary>
     public class FolderFastFilePickerDialog : Form
     {
-        private ListView _fileListView;
-        private Button _openButton;
-        private Button _cancelButton;
-        private Button _browseButton;
-        private TextBox _folderPathTextBox;
-        private CheckBox _includeSubfoldersCheckBox;
-        private Label _statusLabel;
+        private readonly ListView _fileListView = new()
+        {
+            Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false,
+            HideSelection = false, AccessibleName = "FastFiles"
+        };
+        private readonly Button _openButton = new() { Text = "Open", Enabled = false };
+        private readonly TextBox _folderPathTextBox = new()
+        {
+            Dock = DockStyle.Fill, AccessibleName = "Folder path", PlaceholderText = "Enter a folder path or drop a folder here"
+        };
+        private readonly CheckBox _includeSubfoldersCheckBox = new() { Text = "Include subfolders", AutoSize = true };
+        private readonly Label _statusLabel = new() { AutoSize = true, ForeColor = SystemColors.GrayText };
 
         /// <summary>
         /// Gets the selected file path.
@@ -45,153 +50,69 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private void InitializeComponents()
         {
-            this.Text = "Open FastFile from Folder";
-            this.Size = new Size(750, 500);
-            this.MinimumSize = new Size(550, 350);
-            this.StartPosition = FormStartPosition.CenterParent;
-            this.FormBorderStyle = FormBorderStyle.Sizable;
-            this.MaximizeBox = true;
-            this.MinimizeBox = false;
-            this.ShowInTaskbar = false;
+            Text = "Open FastFile from folder";
+            ClientSize = LogicalToDeviceUnits(new Size(810, 510));
+            MinimumSize = LogicalToDeviceUnits(new Size(595, 365));
+            Padding = new Padding(18);
+            StartPosition = FormStartPosition.CenterParent;
+            MinimizeBox = ShowInTaskbar = false;
+            AllowDrop = true;
+            DragEnter += Form_DragEnter;
+            DragDrop += Form_DragDrop;
 
-            // Enable drag-drop for the form
-            this.AllowDrop = true;
-            this.DragEnter += Form_DragEnter;
-            this.DragDrop += Form_DragDrop;
-
-            // Top panel with folder selection using TableLayoutPanel for reliable layout
-            var topPanel = new TableLayoutPanel
+            var top = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 2, RowCount = 2, AutoSize = true };
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _folderPathTextBox.Margin = new Padding(0, 5, 10, 0);
+            _folderPathTextBox.KeyDown += (_, e) =>
             {
-                Dock = DockStyle.Top,
-                Height = 70,
-                ColumnCount = 3,
-                RowCount = 2,
-                Padding = new Padding(5)
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                if (Directory.Exists(_folderPathTextBox.Text))
+                    ScanFolder(_folderPathTextBox.Text, _includeSubfoldersCheckBox.Checked);
+                else _statusLabel.Text = "Enter an existing folder path.";
             };
-            topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Label
-            topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); // TextBox
-            topPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Button
-            topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            topPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-            var folderLabel = new Label
+            var browse = new Button
             {
-                Text = "Folder:",
-                AutoSize = true,
-                Anchor = AnchorStyles.Left,
-                Margin = new Padding(3, 8, 3, 3)
+                Text = "Browse…", AutoSize = true, MinimumSize = LogicalToDeviceUnits(new Size(94, 30)), Margin = Padding.Empty
             };
-
-            _folderPathTextBox = new TextBox
-            {
-                Dock = DockStyle.Fill,
-                Margin = new Padding(3, 5, 3, 3)
-            };
-            _folderPathTextBox.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    if (Directory.Exists(_folderPathTextBox.Text))
-                        ScanFolder(_folderPathTextBox.Text, _includeSubfoldersCheckBox.Checked);
-                }
-            };
-
-            _browseButton = new Button
-            {
-                Text = "Browse...",
-                Width = 85,
-                Height = 27,
-                Margin = new Padding(3, 3, 3, 3)
-            };
-            _browseButton.Click += BrowseButton_Click;
-
-            _includeSubfoldersCheckBox = new CheckBox
-            {
-                Text = "Include subfolders",
-                AutoSize = true,
-                Margin = new Padding(3, 3, 3, 3)
-            };
-            _includeSubfoldersCheckBox.CheckedChanged += (s, e) =>
+            browse.Click += BrowseButton_Click;
+            _includeSubfoldersCheckBox.CheckedChanged += (_, _) =>
             {
                 if (Directory.Exists(_folderPathTextBox.Text))
                     ScanFolder(_folderPathTextBox.Text, _includeSubfoldersCheckBox.Checked);
             };
+            var options = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 7, 0, 10) };
+            _statusLabel.Text = "Select a folder or drop one here.";
+            _statusLabel.Anchor = AnchorStyles.Left;
+            _statusLabel.Margin = new Padding(16, 0, 0, 0);
+            options.Controls.AddRange([_includeSubfoldersCheckBox, _statusLabel]);
+            top.Controls.Add(_folderPathTextBox, 0, 0);
+            top.Controls.Add(browse, 1, 0);
+            top.Controls.Add(options, 0, 1);
+            top.SetColumnSpan(options, 2);
 
-            var dragDropLabel = new Label
+            _fileListView.Columns.Add("File name", 220);
+            _fileListView.Columns.Add("Size", LogicalToDeviceUnits(98));
+            _fileListView.Columns.Add("Game", LogicalToDeviceUnits(103));
+            _fileListView.Columns.Add("Platform", LogicalToDeviceUnits(96));
+            _fileListView.Columns.Add("Relative folder", 200);
+            _fileListView.Resize += (_, _) =>
             {
-                Text = "(You can also drag and drop a folder here)",
-                AutoSize = true,
-                ForeColor = SystemColors.GrayText,
-                Font = new Font(this.Font, FontStyle.Italic),
-                Margin = new Padding(20, 5, 3, 3)
+                var columns = _fileListView.Columns;
+                int available = _fileListView.ClientSize.Width - columns[1].Width - columns[2].Width - columns[3].Width
+                    - SystemInformation.VerticalScrollBarWidth - 2;
+                columns[0].Width = Math.Max(LogicalToDeviceUnits(175), available * 54 / 100);
+                columns[4].Width = Math.Max(LogicalToDeviceUnits(110), available - columns[0].Width);
             };
-
-            topPanel.Controls.Add(folderLabel, 0, 0);
-            topPanel.Controls.Add(_folderPathTextBox, 1, 0);
-            topPanel.Controls.Add(_browseButton, 2, 0);
-            topPanel.Controls.Add(_includeSubfoldersCheckBox, 1, 1);
-            topPanel.Controls.Add(dragDropLabel, 2, 1);
-
-            // File list view
-            _fileListView = new ListView
-            {
-                Dock = DockStyle.Fill,
-                View = View.Details,
-                FullRowSelect = true,
-                GridLines = true,
-                MultiSelect = false
-            };
-            _fileListView.Columns.Add("File Name", 220);
-            _fileListView.Columns.Add("Size", 80);
-            _fileListView.Columns.Add("Game", 55);
-            _fileListView.Columns.Add("Platform", 65);
-            _fileListView.Columns.Add("Path", 200);
             _fileListView.DoubleClick += FileListView_DoubleClick;
             _fileListView.SelectedIndexChanged += FileListView_SelectedIndexChanged;
-
-            // Bottom panel with buttons
-            var bottomPanel = new Panel
-            {
-                Dock = DockStyle.Bottom,
-                Height = 45
-            };
-
-            _statusLabel = new Label
-            {
-                Location = new Point(10, 14),
-                AutoSize = true,
-                Text = "Select a folder to scan for FastFiles"
-            };
-
-            _openButton = new Button
-            {
-                Text = "Open",
-                DialogResult = DialogResult.OK,
-                Location = new Point(this.ClientSize.Width - 180, 10),
-                Width = 80,
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
-                Enabled = false
-            };
             _openButton.Click += OpenButton_Click;
-
-            _cancelButton = new Button
-            {
-                Text = "Cancel",
-                DialogResult = DialogResult.Cancel,
-                Location = new Point(this.ClientSize.Width - 90, 10),
-                Width = 80,
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Right
-            };
-
-            bottomPanel.Controls.AddRange(new Control[] { _statusLabel, _openButton, _cancelButton });
-
-            this.Controls.Add(_fileListView);
-            this.Controls.Add(bottomPanel);
-            this.Controls.Add(topPanel);
-
-            this.AcceptButton = _openButton;
-            this.CancelButton = _cancelButton;
+            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+            Controls.AddRange([_fileListView, EditorStyle.Actions(_openButton, cancel), top]);
+            AcceptButton = _openButton;
+            CancelButton = cancel;
+            ActiveControl = _folderPathTextBox;
         }
 
         private void Form_DragEnter(object? sender, DragEventArgs e)
@@ -285,7 +206,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     _fileListView.Items.Add(item);
                 }
 
-                _statusLabel.Text = $"Found {files.Length} FastFile(s)";
+                _statusLabel.Text = files.Length == 1 ? "1 FastFile" : $"{files.Length:N0} FastFiles";
                 LastFolderPath = folderPath;
             }
             catch (Exception ex)

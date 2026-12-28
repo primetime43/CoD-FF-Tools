@@ -29,10 +29,12 @@ internal sealed class WorkspacePane : Panel
         _splitter.SplitterMoved += (_, _) => _width = Width;
         _content = new Panel { Dock = DockStyle.Fill };
         var heading = new ToolStripLabel(title) { Font = new Font(owner.Font, FontStyle.Bold), Margin = new Padding(7, 0, 0, 0) };
-        var hide = new ToolStripButton(side == DockStyle.Left ? "«" : "»", null, (_, _) => Collapse())
+        var hide = new ToolStripButton(null, null, (_, _) => Collapse())
             { Alignment = ToolStripItemAlignment.Right, ToolTipText = $"Collapse {title}", AccessibleName = $"Collapse {title}" };
-        _pin = new ToolStripButton("↗", null, (_, _) => ToggleFloat())
+        hide.SetGlyph(side == DockStyle.Left ? "\uE76B" : "\uE76C");
+        _pin = new ToolStripButton(null, null, (_, _) => ToggleFloat())
             { Alignment = ToolStripItemAlignment.Right, AccessibleName = $"Undock {title}", ToolTipText = $"Undock {title}" };
+        _pin.SetGlyph("\uE8A7");
         var header = new ToolStrip(heading, hide, _pin)
         {
             GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, Padding = new Padding(2, 6, 3, 6),
@@ -97,7 +99,7 @@ internal sealed class WorkspacePane : Panel
             MinimumSize = new Size(_splitter.MinSize, LogicalToDeviceUnits(240))
         };
         _window = window;
-        _pin.Text = "↙";
+        _pin.SetGlyph("\uE718");
         _pin.ToolTipText = _pin.AccessibleName = $"Dock {AccessibleName}";
         window.Controls.Add(_content);
         _splitter.Visible = Visible = false;
@@ -119,7 +121,7 @@ internal sealed class WorkspacePane : Panel
     private void ReturnContent()
     {
         _window = null;
-        _pin.Text = "↗";
+        _pin.SetGlyph("\uE8A7");
         _pin.ToolTipText = _pin.AccessibleName = $"Undock {AccessibleName}";
         Controls.Add(_content);
         Visible = true;

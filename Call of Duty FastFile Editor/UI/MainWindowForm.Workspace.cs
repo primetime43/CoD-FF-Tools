@@ -19,6 +19,7 @@ public partial class MainWindowForm
     private void InitializeWorkspace(ToolStripMenuItem validate)
     {
         SuspendLayout();
+        ConfigureRawFileFilter();
         MinimumSize = new Size(LogicalToDeviceUnits(940), LogicalToDeviceUnits(560));
         var center = new Panel { Dock = DockStyle.Fill };
         _workspace.Controls.Add(center);
@@ -61,19 +62,19 @@ public partial class MainWindowForm
         _quickReview.Click += (_, _) => ReviewChanges();
         menuStripTopToolbar.Items.Add(new ToolStripSeparator());
         menuStripTopToolbar.ShowItemToolTips = true;
-        foreach (var (button, icon, hint) in new[] { (open, "\uE8E5", "Open FastFile (Ctrl+O)"),
+        foreach (var (button, icon, hint) in new[] { (open, "\uE838", "Open FastFile (Ctrl+O)"),
             (_quickSave, "\uE74E", "Save (Ctrl+S)"), (_quickUndo, "\uE7A7", "Undo (Ctrl+Z)"),
-            (_quickRedo, "\uE7A6", "Redo (Ctrl+Y)"), (_quickReview, "\uE8F4", "Review staged changes") })
+            (_quickRedo, "\uE7A6", "Redo (Ctrl+Y)"), (_quickReview, "\uE8FD", "Review staged changes") })
         {
-            button.Tag = icon;
+            button.SetGlyph(icon);
             button.ToolTipText = hint;
-            button.Padding = new Padding(6, 2, 6, 2);
+            button.Padding = new Padding(7, 4, 7, 4);
             menuStripTopToolbar.Items.Add(button);
         }
         saveFastFileToolStripMenuItem.EnabledChanged += (_, _) => _quickSave.Enabled = saveFastFileToolStripMenuItem.Enabled;
-        ThemeManager.ThemeChanged += StyleWorkspace;
-        Disposed += (_, _) => ThemeManager.ThemeChanged -= StyleWorkspace;
-        StyleWorkspace();
+        ThemeManager.ThemeChanged += QueueWorkspace;
+        Disposed += (_, _) => ThemeManager.ThemeChanged -= QueueWorkspace;
+        QueueWorkspace();
         ResumeLayout(true);
     }
 
@@ -99,24 +100,28 @@ public partial class MainWindowForm
         return viewport;
     }
 
-    private void StyleWorkspace()
+    private void ConfigureRawFileFilter()
     {
-        using var font = new Font("Segoe MDL2 Assets", 13, GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(ThemeManager.Text);
-        using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        foreach (var item in menuStripTopToolbar.Items.OfType<ToolStripButton>())
-        {
-            if (item.Tag is not string glyph) continue;
-            var icon = new Bitmap(16, 16);
-            using (var g = Graphics.FromImage(icon))
-            {
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                g.DrawString(glyph, font, brush, new RectangleF(0, 0, 16, 16), format);
-            }
-            item.Image?.Dispose();
-            item.Image = icon;
-        }
-        QueueWorkspace();
+        var field = EditorStyle.SearchField(rawFilesSearchTextBox);
+        rawFilesSearchTextBox.PlaceholderText = "Filter files…";
+        rawFilesSearchTextBox.AccessibleName = "Filter raw files";
+        rawFilesSearchClearButton.Text = "×";
+        rawFilesSearchClearButton.AccessibleName = "Clear file filter";
+        rawFilesSearchClearButton.FlatAppearance.BorderSize = 0;
+        rawFilesSearchClearButton.Dock = DockStyle.Right;
+        rawFilesSearchClearButton.Visible = false;
+        rawFilesSearchTextBox.TextChanged += (_, _) =>
+            rawFilesSearchClearButton.Visible = rawFilesSearchTextBox.TextLength > 0;
+        rawFilesSearchPanel.Padding = new Padding(0, 0, 4, 6);
+        rawFilesSearchPanel.Height = field.Height + LogicalToDeviceUnits(6);
+        rawFilesSearchCountLabel.Dock = DockStyle.Right;
+        rawFilesSearchCountLabel.Padding = new Padding(5, 8, 0, 0);
+        field.Dock = DockStyle.Fill;
+        rawFilesSearchPanel.Controls.Add(field);
+        field.BringToFront();
+        filesTreeView.ShowLines = false;
+        filesTreeView.ItemHeight = filesTreeView.Font.Height + LogicalToDeviceUnits(7);
+        filesTreeView.Indent = LogicalToDeviceUnits(15);
     }
 
     private void QueueWorkspace()

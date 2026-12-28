@@ -48,8 +48,7 @@ internal sealed class AssistantSettingsForm : Form
         fields.SetColumnSpan(note, 2);
         var save = new Button { Text = "Save", AutoSize = true };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 35, FlowDirection = FlowDirection.RightToLeft };
-        footer.Controls.AddRange([cancel, save]);
+        var footer = EditorStyle.Actions(save, cancel);
         _enabled.Dock = DockStyle.Top;
         Controls.AddRange([fields, _enabled, footer]);
         AcceptButton = save;
@@ -146,7 +145,7 @@ internal sealed class AssistantSettingsForm : Form
         {
             if (!_enabled.Checked) _testing?.Cancel();
             fields.Visible = _enabled.Checked;
-            ClientSize = new Size(510, _enabled.Checked ? 406 : 108);
+            ClientSize = LogicalToDeviceUnits(new Size(540, _enabled.Checked ? 428 : 116));
         }
     }
 

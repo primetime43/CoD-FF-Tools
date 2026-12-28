@@ -48,14 +48,16 @@ public partial class MainWindowForm
         actions.Items.Add("View zone header", null, (_, _) => OpenWorkspacePage(zoneFileTabPage));
         actions.Items.Add("Validate FastFile…", null, (_, _) => validate.PerformClick());
         checks.Controls.Add(actions);
-        var collapse = new ToolStripButton("⌃") { Alignment = ToolStripItemAlignment.Right, ToolTipText = "Expand panel" };
+        var collapse = new ToolStripButton { Alignment = ToolStripItemAlignment.Right, ToolTipText = "Expand panel", AccessibleName = "Toggle panel" };
+        collapse.SetGlyph("\uE70E");
         ToolStripButton? current = null, last = null;
         foreach (var (button, panel) in new (ToolStripButton, Control)[] {
             (_changesTool, changes), (new("Validation"), checks), (new("Logs"), logsTabContent) })
         {
             panel.Visible = false;
             _toolHost.Controls.Add(panel);
-            button.Padding = new Padding(8, 2, 8, 2);
+            button.Padding = new Padding(9, 4, 9, 4);
+            button.SetGlyph(panel == changes ? "\uE8FD" : panel == checks ? "\uE930" : "\uE9F9");
             tools.Items.Add(button);
             button.Click += (_, _) =>
             {
@@ -64,7 +66,7 @@ public partial class MainWindowForm
                 last = button;
                 foreach (Control child in _toolHost.Controls) child.Visible = current != null && child == panel;
                 splitter.Visible = _toolHost.Visible = button.Checked = current != null;
-                collapse.Text = current == null ? "⌃" : "⌄";
+                collapse.SetGlyph(current == null ? "\uE70E" : "\uE70D");
                 collapse.ToolTipText = current == null ? "Expand panel" : "Collapse panel";
                 UpdateWorkspaceTools();
             };

@@ -38,8 +38,11 @@ internal sealed class WorkspaceDocuments : ToolStrip
         {
             base.OnPaint(e);
             var close = new Rectangle(Width - Padding.Right, 0, Padding.Right, Height);
-            TextRenderer.DrawText(e.Graphics, "×", Font, close, Checked ? SystemColors.HighlightText : ThemeManager.Muted,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+            int r = Math.Max(3, close.Width / 7);
+            int x = close.Left + close.Width / 2, y = close.Height / 2;
+            using var pen = new Pen(Checked ? SystemColors.HighlightText : ThemeManager.Muted, Math.Max(1, r / 3f));
+            e.Graphics.DrawLine(pen, x - r, y - r, x + r, y + r);
+            e.Graphics.DrawLine(pen, x - r, y + r, x + r, y - r);
             if (!Checked) return;
             using var line = new SolidBrush(ThemeManager.Accent);
             e.Graphics.FillRectangle(line, 0, Height - 3, Width, 3);
@@ -52,7 +55,7 @@ internal sealed class WorkspaceDocuments : ToolStrip
         GripStyle = ToolStripGripStyle.Hidden;
         AccessibleName = "Open documents";
         AutoSize = false;
-        Height = LogicalToDeviceUnits(34);
+        Height = LogicalToDeviceUnits(38);
     }
 
     public event Action<Document?>? Navigate;
@@ -68,9 +71,10 @@ internal sealed class WorkspaceDocuments : ToolStrip
             var button = new DocumentButton(document)
             {
                 ToolTipText = document.PathLabel, AccessibleName = document.PathLabel,
-                Padding = new Padding(9, 5, LogicalToDeviceUnits(25), 5), Margin = new Padding(1, 1, 0, 0),
-                DisplayStyle = ToolStripItemDisplayStyle.Text, AutoToolTip = false
+                Padding = new Padding(8, 6, LogicalToDeviceUnits(26), 6), Margin = new Padding(1, 2, 1, 1),
+                DisplayStyle = ToolStripItemDisplayStyle.ImageAndText, AutoToolTip = false
             };
+            button.SetGlyph(document.Raw != null ? "\uE7C3" : AssetExplorer.Glyph(document.Title));
             button.Click += (_, _) => Navigate?.Invoke(document);
             button.Close += () => Close(button);
             Items.Add(button);

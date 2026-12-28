@@ -162,6 +162,10 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 if (_preview?.InFirstPerson == true) _preview.Focus();
             };
         }
+        fit.SetGlyph("\uE740");
+        firstPerson.SetGlyph("\uE7B3");
+        layers.SetGlyph("\uE81E");
+        export.SetGlyph("\uEDE1");
         var toolbar = new ToolStrip(views, fit, firstPerson, movement, camera, new ToolStripSeparator(), display,
             layers, new ToolStripSeparator(), export, loadTextures)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
@@ -184,6 +188,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             AccessibleName = "Map tools", Enabled = false, GripStyle = ToolStripGripStyle.Hidden,
             LayoutStyle = ToolStripLayoutStyle.Flow
         };
+        toolbar.Padding = tools.Padding = new Padding(5, 4, 5, 4);
         _entityClass.Available = false;
         var status = new StatusStrip { SizingGrip = false, ShowItemToolTips = true };
         var backend = new ToolStripStatusLabel { BorderSides = ToolStripStatusLabelBorderSides.Right };

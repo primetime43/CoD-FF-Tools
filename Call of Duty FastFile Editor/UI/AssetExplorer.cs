@@ -31,7 +31,7 @@ internal sealed class AssetExplorer : Panel
         _rows.ItemHeight = Font.Height + LogicalToDeviceUnits(12);
         Controls.Add(_rows);
         Controls.Add(new Panel { Dock = DockStyle.Top, Height = LogicalToDeviceUnits(8) });
-        Controls.Add(_search);
+        Controls.Add(EditorStyle.SearchField(_search));
         _rows.DrawItem += DrawRow;
         _rows.MouseClick += (_, e) => Activate(_rows.IndexFromPoint(e.Location));
         _rows.KeyDown += (_, e) =>
@@ -114,6 +114,16 @@ internal sealed class AssetExplorer : Panel
         Color foreground = active ? SystemColors.HighlightText : heading ? ThemeManager.Muted : ThemeManager.Text;
         using var brush = new SolidBrush(active ? ThemeManager.Selection : _rows.BackColor);
         e.Graphics.FillRectangle(brush, e.Bounds);
+        if (heading && e.Index > 0)
+        {
+            using var line = new Pen(ThemeManager.Border);
+            e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Top, e.Bounds.Right, e.Bounds.Top);
+        }
+        if (active)
+        {
+            using var accent = new SolidBrush(ThemeManager.IsDark ? ThemeManager.Accent : SystemColors.HighlightText);
+            e.Graphics.FillRectangle(accent, e.Bounds.Left, e.Bounds.Top, LogicalToDeviceUnits(3), e.Bounds.Height);
+        }
         int iconX = LogicalToDeviceUnits(heading ? 4 : 19);
         int labelX = iconX + LogicalToDeviceUnits(heading ? 19 : 27);
         if (heading || entry != null)
@@ -140,9 +150,9 @@ internal sealed class AssetExplorer : Panel
         _ => ThemeManager.Text
     };
 
-    private static string Glyph(string name) => name switch
+    internal static string Glyph(string name) => name switch
     {
-        "Map Editor" => "\uE707", "Collision Data" or "XModels" => "\uE809",
+        "Map Editor" => "\uE707", "Collision Data" => "\uE809", "XModels" => "\uF158",
         "Entities" or "XAnims" => "\uE805", "Sounds" => "\uE767", "Effects" => "\uE945",
         "Images" => "\uE91B", "Materials" => "\uE81E", "TechSets" => "\uE713",
         "Localize" => "\uE775", "Weapons" => "\uE1D2", "Graph" => "\uE8D4",

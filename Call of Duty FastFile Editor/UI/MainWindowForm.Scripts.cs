@@ -51,6 +51,10 @@ public partial class MainWindowForm
                 GoToScript(target);
         };
         _scriptBar.Items.AddRange(new ToolStripItem[] { _scriptBack, _functions, new ToolStripSeparator() });
+        _scriptBar.Padding = new Padding(4, 4, 4, 4);
+        _scriptBack.SetGlyph("\uE72B");
+        _scriptBack.DisplayStyle = ToolStripItemDisplayStyle.Image;
+        _scriptBack.AccessibleName = "Previous location";
         _scriptBack.Click += (_, _) => ScriptBack();
         _functions.ComboBox.SelectionChangeCommitted += (_, _) =>
         {
@@ -61,10 +65,18 @@ public partial class MainWindowForm
                 GoToScript(new(doc, f.Offset, f.Name.Length));
             }
         };
-        AddButton("Definition", "Go to definition (F12)", ScriptCommand.Definition);
-        AddButton("References", "Find references (Shift+F12)", ScriptCommand.References);
-        AddButton("Complete", "Suggest names here (Ctrl+Space)", ScriptCommand.Complete);
-        AddButton("Check", "Check this script (F7)", ScriptCommand.Check);
+        var commands = new List<ToolStripButton>();
+        AddButton("Definition", "Go to definition (F12)", ScriptCommand.Definition, "\uE8A7");
+        AddButton("References", "Find references (Shift+F12)", ScriptCommand.References, "\uE71B");
+        AddButton("Complete", "Suggest names here (Ctrl+Space)", ScriptCommand.Complete, "\uE943");
+        AddButton("Check", "Check this script (F7)", ScriptCommand.Check, "\uE930");
+        _scriptBar.SizeChanged += (_, _) =>
+        {
+            bool compact = _scriptBar.Width < LogicalToDeviceUnits(835);
+            foreach (var command in commands)
+                command.DisplayStyle = compact ? ToolStripItemDisplayStyle.Image : ToolStripItemDisplayStyle.ImageAndText;
+            _functions.Width = Math.Clamp(_scriptBar.Width / 3, LogicalToDeviceUnits(110), LogicalToDeviceUnits(235));
+        };
         _scriptBar.Items.Add(_sources);
         _sources.DropDownOpening += (_, _) => BuildScriptSourcesMenu();
         _scriptBar.Items.Add(new ToolStripSeparator());
@@ -101,9 +113,11 @@ public partial class MainWindowForm
         };
         Disposed += (_, _) => _scriptDelay.Dispose();
 
-        void AddButton(string text, string hint, ScriptCommand command)
+        void AddButton(string text, string hint, ScriptCommand command, string glyph)
         {
-            var button = new ToolStripButton(text) { ToolTipText = hint };
+            var button = new ToolStripButton(text) { ToolTipText = hint, AccessibleName = text, Padding = new Padding(3, 1, 3, 1) };
+            button.SetGlyph(glyph);
+            commands.Add(button);
             button.Click += (_, _) => RunScriptCommand(command);
             _scriptBar.Items.Add(button);
         }
