@@ -67,7 +67,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
         Func<int, int, bool, WaWNavigationGraph>? editLink,
         Dictionary<int, WaWPropPose>? placements, HashSet<int> removedProps, Func<WaWPlayerClip, WaWClipState> clipState,
-        Action<WaWPlayerClip, WaWClipState>? stageClip, Action updateSaveState)
+        Action<WaWPlayerClip, WaWClipState>? stageClip, Action updateSaveState,
+        (byte[] Zone, IReadOnlyList<WaWAssetRange> Ranges)[] providers)
     {
         _entities = entities;
         _moveEntity = moveEntity;
@@ -463,6 +464,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 var (data, bounds, environment) = await Task.Run(() =>
                 {
                     var scene = WaWMapScene.Read(world, zone, token, transforms)?.WithImages(zone, ranges, token);
+                    foreach (var provider in providers)
+                    {
+                        if (scene == null || scene.MissingTextures.Count == 0) break;
+                        scene = scene.WithImages(provider.Zone, provider.Ranges, token);
+                    }
                     var extra = scene == null ? null : WaWMapEnvironment.Read(world, scene, zone, ranges, primaryLights, token);
                     return (scene, collision?.ReadDryMeshBounds(zone), extra);
                 }, token);

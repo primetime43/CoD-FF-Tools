@@ -217,10 +217,15 @@ public partial class MainWindowForm
         {
             MessageBox.Show(this, ex.Message, direction < 0 ? "Undo" : "Redo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { _restoring = false; UseWaitCursor = false; }
+        finally
+        {
+            _restoring = false;
+            UseWaitCursor = false;
+            if (_member != null) UpdateProjectBar();
+        }
     }
 
-    private AssetRecordCollection? RestoreState(EditState current, EditState target, HashSet<ChangeArea> areas)
+    private AssetRecordCollection? RestoreState(EditState current, EditState target, HashSet<ChangeArea> areas, bool valuesInZone = false)
     {
         // Validate changed byte ranges and reparse before altering any staged data.
         AssetRecordCollection? parsed = null;
@@ -229,7 +234,7 @@ public partial class MainWindowForm
             var patches = current.Values.Keys.Union(target.Values.Keys)
                 .Where(offset => !ReferenceEquals(current.Values.GetValueOrDefault(offset), target.Values.GetValueOrDefault(offset)))
                 .ToDictionary(offset => offset, offset => target.Values.GetValueOrDefault(offset));
-            if (patches.Count > 0) parsed = RestoreValues(patches);
+            if (!valuesInZone && patches.Count > 0) parsed = RestoreValues(patches);
             Replace(_pendingWaWValues, target.Values);
             Replace(_pendingWaWProviders, target.Providers);
         }

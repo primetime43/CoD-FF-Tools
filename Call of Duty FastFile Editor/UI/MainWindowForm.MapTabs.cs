@@ -250,7 +250,8 @@ public partial class MainWindowForm
                     : null, StagePrimaryLight, pair.Game.Navigation is { CanEditLinks: true } graph
                     ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null,
                 placements, removedProps, ClipState, hasGeometry && IsWaWPs3Open ? StagePlayerClip : null,
-                UpdateWaWSaveState) { Dock = DockStyle.Fill };
+                UpdateWaWSaveState, ProjectPeers().Select(p => (p.File.OpenedFastFileZone.Data, p.Records.WaWAssetRanges)).ToArray())
+                { Dock = DockStyle.Fill };
             if (showEntities && source != null)
                 next.EntityActivated += entity => SelectMapEntity(sourceIndex, entity);
             selected = index;

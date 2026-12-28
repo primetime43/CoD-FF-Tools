@@ -113,6 +113,18 @@ public partial class MainWindowForm
     {
         if (location.Document.Provider is { } provider)
         {
+            if (ProjectPeers().FirstOrDefault(m => SamePath(m.File.FfFilePath, provider)) is { } peer &&
+                peer.Records.RawFileNodes.FirstOrDefault(n => string.Equals(n.FileName.Replace('\\', '/'),
+                    location.Document.Name, StringComparison.OrdinalIgnoreCase)) is { } destination)
+            {
+                SwitchMember(peer);
+                if (_member == peer)
+                {
+                    OpenWorkspacePage(rawFilesPage);
+                    SelectScript(destination, location.Offset, location.Length);
+                }
+                return;
+            }
             using var viewer = new Form { Text = $"{location.Document.Name}  ·  {Path.GetFileName(provider)}  (read-only)",
                 StartPosition = FormStartPosition.CenterParent, Size = new Size(960, 640) };
             var editor = new TextEditorControlEx { Dock = DockStyle.Fill, SyntaxHighlighting = "C#" };
@@ -171,11 +183,18 @@ public partial class MainWindowForm
         _sources.DropDownItems.Clear();
         _sources.DropDownItems.Add($"Open FastFile · {_scripts.Count} scripts").Enabled = false;
         foreach (var (file, scripts) in _scriptProviders)
+        {
+            if (ProjectPeers().Any(p => SamePath(p.File.FfFilePath, file)))
+            {
+                _sources.DropDownItems.Add($"Project · {Path.GetFileName(file)} ({scripts.Length})").Enabled = false;
+                continue;
+            }
             _sources.DropDownItems.Add($"Remove {Path.GetFileName(file)} ({scripts.Length})", null, (_, _) =>
             {
                 _scriptProviders.Remove(file);
                 ScriptSourcesChanged();
             }).ToolTipText = file;
+        }
         _sources.DropDownItems.Add(new ToolStripSeparator());
         _sources.DropDownItems.Add("Add reference FastFiles…", null, async (_, _) =>
         {
@@ -188,6 +207,7 @@ public partial class MainWindowForm
             {
                 foreach (string path in dialog.FileNames)
                 {
+                    if (_members.Any(p => SamePath(p.File.FfFilePath, path))) continue;
                     try
                     {
                         var scripts = await Task.Run(() => WaWScriptDocument.ReadProvider(path));

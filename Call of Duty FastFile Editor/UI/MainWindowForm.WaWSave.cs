@@ -134,6 +134,11 @@ public partial class MainWindowForm
         QueueWorkspace();
         bool pending = HasPendingWaWSave;
         _hasUnsavedChanges = pending;
+        if (_member != null)
+        {
+            if (!_restoring) UpdateProjectBar();
+            return;
+        }
         if (pending && !Text.EndsWith('*'))
             Text += "*";
         else if (!pending && Text.EndsWith('*'))
@@ -163,7 +168,8 @@ public partial class MainWindowForm
     }
 
     private int WaWRawAllocation(RawFileNode node) => _pendingWaWRawSizes.GetValueOrDefault(node, node.MaxSize);
-    private int WaWRawSaveSize(RawFileNode node) => _pendingWaWRawSizes.TryGetValue(node, out int size)
+    private int WaWRawSaveSize(RawFileNode node) => WaWRawSaveSize(node, _pendingWaWRawSizes);
+    private static int WaWRawSaveSize(RawFileNode node, Dictionary<RawFileNode, int> sizes) => sizes.TryGetValue(node, out int size)
         ? size : Math.Max(node.ContentByteCount, node.MaxSize);
 
     private void StageWaWRawSize(RawFileNode node, int size)
@@ -211,6 +217,18 @@ public partial class MainWindowForm
     private void SaveWaWEdits(string? saveAs)
     {
         var file = _openedFastFile;
+        if (_member != null)
+        {
+            RememberActiveMember();
+            if (saveAs == null || !saveAs.EndsWith(".ff", StringComparison.OrdinalIgnoreCase) ||
+                _members.Any(m => SamePath(saveAs, m.File.FfFilePath) ||
+                    m.Current.Providers.Values.Any(path => SamePath(saveAs, path))))
+                throw new InvalidOperationException("Choose a separate .ff output. Project originals and providers are protected.");
+            int count = BuildMember(_member, saveAs);
+            _saveState.Text = $"Built {Path.GetFileName(saveAs)} · {count:N0} verified asset ranges";
+            _saveState.Visible = true;
+            return;
+        }
         string? target = saveAs ?? (file.IsFromZoneFile ? null : file.FfFilePath);
         bool changeFile = saveAs != null && (file.IsFromZoneFile || !SamePath(saveAs, file.FfFilePath));
         if (target != null && SamePath(target, file.ZoneFilePath))
@@ -227,108 +245,7 @@ public partial class MainWindowForm
         var selectedTab = mainTabControl.SelectedTab;
         string? selectedRawFile = (filesTreeView.SelectedNode?.Tag as RawFileNode)?.FileName;
         int? scriptOffset = _activeScript != null ? ScriptArea.Caret.Offset : null;
-        byte[] data = (byte[])file.OpenedFastFileZone.Data.Clone();
-        var rawFiles = new Dictionary<int, byte[]>();
-        foreach (var node in (_rawFileNodes ?? []).Where(node => node.HasUnsavedChanges || _pendingWaWRawSizes.ContainsKey(node)))
-        {
-            byte[] content = node.GetContentBytes();
-            int size = WaWRawSaveSize(node);
-            ValidateWaWRawSize(node, size);
-            Array.Resize(ref content, size);
-            rawFiles.Add(node.StartOfFileHeader, content);
-        }
-
-        var plan = new WaWPs3SavePlan(file.ZoneFilePath, _assetCatalog, rawFiles);
-        foreach (var (offset, change) in _pendingWaWValues)
-            plan.ExpectBytes(offset, change.Current);
-        var weapons = _pendingWaWValues.Values.Where(v => v.Weapon.HasValue).Select(v => v.Weapon!.Value.Pool).ToHashSet();
-        var effects = _pendingWaWValues.Values.Where(v => v.Emitter != null).Select(v => v.Emitter!.Pool).ToHashSet();
-        foreach (var range in _processResult!.WaWAssetRanges)
-        {
-            if (weapons.Contains(range.PoolOffset) && WaWWeaponDefinition.CanEdit(range))
-                plan.ExpectWeaponLinks(range);
-            if (effects.Contains(range.PoolOffset) && range.Effect != null)
-            {
-                byte[] duration = new byte[4];
-                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(duration, range.Effect.LoopingLife);
-                plan.ExpectBytes(range.StartOffset + WaWEffectEditor.LoopingLifeOffset, duration);
-            }
-        }
-        foreach (var ((pool, field), path) in _pendingWaWProviders)
-            plan.ExpectWeaponProvider(pool, field, path);
-
-        void ApplyPatch(int offset, byte[] bytes)
-        {
-            plan.ExpectBytes(offset, bytes);
-            bytes.CopyTo(data, offset);
-        }
-
-        foreach (var entry in _pendingWaWLocalize)
-        {
-            int start = entry.StartOfFileHeader + 8;
-            int size = entry.KeyStartOffset - start - 1;
-            if (entry.StartOfFileHeader <= 0 || size < 0 || entry.TextBytes.Length > size ||
-                entry.TextBytes.AsSpan().Contains((byte)0))
-                throw new InvalidDataException($"Localize entry '{entry.Key}' must fit within its original text allocation.");
-            byte[] text = new byte[size];
-            Array.Fill(text, (byte)' ');
-            entry.TextBytes.CopyTo(text, 0);
-            ApplyPatch(start, text);
-        }
-        foreach (var (offset, pending) in _pendingEntityMoves)
-        {
-            var original = data.AsSpan(offset, pending.Source.DataSize);
-            if (!string.Equals(Encoding.Latin1.GetString(original).TrimEnd('\0'), pending.Source.RawText,
-                    StringComparison.Ordinal))
-                throw new InvalidDataException("The entity text changed after the map was opened. Export the moved entities before reloading.");
-            ApplyPatch(offset, WaWMapEntityOriginEditor.Replace(original, pending.Positions));
-        }
-        foreach (var (offset, patch) in _pendingLightEdits)
-            ApplyPatch(offset, patch);
-        foreach (var (brush, state) in _pendingClips.Values)
-            foreach (var (offset, bytes) in brush.Patches(data, state))
-                ApplyPatch(offset, bytes);
-        int moved = 0, synchronized = 0;
-        foreach (var (pool, placements) in _pendingPlacements)
-        {
-            if (placements.Count == 0) continue;
-            var world = _processResult.WaWAssetRanges.FirstOrDefault(asset => asset.PoolOffset == pool);
-            foreach (var (index, pose) in placements)
-            {
-                if (_removedPlacements.GetValueOrDefault(pool)?.Contains(index) == true) continue;
-                if (plan.ApplyPlacement(data, world, index, pose, _processResult.WaWAssetRanges)) synchronized++;
-                moved++;
-            }
-        }
-        foreach (var (offset, pending) in _pendingNavigationEdits)
-            ApplyPatch(offset, WaWNavigationLinkEditor.CreatePatch(data, pending.Graph, pending.Links));
-
-        int menus = _menuLists?.Sum(list => list.Menus.Count(menu => menu.HasUnsavedChanges)) ?? 0;
-        if (menus != 0)
-            ApplyMenuFileChangesToZone(data, plan);
-        bool repairBlock4 = _processResult?.WaWStructure?.UsesWholeZoneBlock4 == true;
-        if (rawFiles.Count != 0)
-            data = WaWPs3RawFileEditor.Replace(data, rawFiles);
-        else if (repairBlock4)
-            plan.RepairWholeZoneBlock4(data);
-        foreach (var (pool, indices) in _removedPlacements)
-            if (indices.Count != 0)
-                data = plan.RemovePlacements(data, pool, indices);
-
-        var verifiedEdits = new List<string>();
-        if (repairBlock4)
-            verifiedEdits.Add("Block 4 size corrected");
-        Add(rawFiles.Count, "raw files");
-        Add(_pendingWaWLocalize.Count, "localized strings");
-        Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");
-        Add(_pendingLightEdits.Count, "lights");
-        Add(_pendingClips.Count, "player collision brushes");
-        Add(synchronized, "XModel placements with static collision");
-        Add(moved - synchronized, "visual-only XModel placements");
-        Add(_removedPlacements.Values.Sum(indices => indices.Count), "removed XModels with static collision");
-        Add(_pendingNavigationEdits.Values.Sum(edit => edit.Links.Count), "navigation links");
-        Add(menus + _pendingWaWValues.Count, "asset value edits");
-
+        var (data, plan, verifiedEdits) = PrepareWaWSave(file, _processResult, CaptureEdits(null));
         int verified = WaWPs3VerifiedSave.Save(data, zonePath, target, plan);
 
         if (changeFile)
@@ -362,6 +279,124 @@ public partial class MainWindowForm
         _saveState.Text = $"Saved and verified · {verified:N0} asset ranges" +
             (verifiedEdits.Count == 0 ? "" : $" · {string.Join(", ", verifiedEdits)}");
         _saveState.Visible = true;
+    }
+
+    private static int BuildMember(ProjectMember member, string target)
+    {
+        var (data, plan, _) = PrepareWaWSave(member.File, member.Records, member.Current);
+        string temp = Path.Combine(Path.GetTempPath(), $"ffbuild-{Guid.NewGuid():N}.zone");
+        try { return WaWPs3VerifiedSave.Save(data, temp, target, plan); }
+        finally { File.Delete(temp); }
+    }
+
+    private static (byte[] Data, WaWPs3SavePlan Plan, List<string> Edits) PrepareWaWSave(
+        FastFile file, AssetRecordCollection records, EditState edits)
+    {
+        byte[] data = (byte[])file.OpenedFastFileZone.Data.Clone();
+        var rawFiles = new Dictionary<int, byte[]>();
+        foreach (var node in edits.Raw.Keys.Union(edits.Sizes.Keys))
+        {
+            byte[] content = node.GetContentBytes();
+            int size = WaWRawSaveSize(node, edits.Sizes);
+            ValidateWaWRawSize(node, size);
+            Array.Resize(ref content, size);
+            rawFiles.Add(node.StartOfFileHeader, content);
+        }
+
+        var plan = new WaWPs3SavePlan(file.ZoneFilePath, records.Catalog, rawFiles);
+        foreach (var (offset, change) in edits.Values)
+            plan.ExpectBytes(offset, change.Current);
+        var weapons = edits.Values.Values.Where(v => v.Weapon.HasValue).Select(v => v.Weapon!.Value.Pool).ToHashSet();
+        var effects = edits.Values.Values.Where(v => v.Emitter != null).Select(v => v.Emitter!.Pool).ToHashSet();
+        foreach (var range in records.WaWAssetRanges)
+        {
+            if (weapons.Contains(range.PoolOffset) && WaWWeaponDefinition.CanEdit(range))
+                plan.ExpectWeaponLinks(range);
+            if (effects.Contains(range.PoolOffset) && range.Effect != null)
+            {
+                byte[] duration = new byte[4];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(duration, range.Effect.LoopingLife);
+                plan.ExpectBytes(range.StartOffset + WaWEffectEditor.LoopingLifeOffset, duration);
+            }
+        }
+        foreach (var ((pool, field), path) in edits.Providers)
+            plan.ExpectWeaponProvider(pool, field, path);
+
+        void ApplyPatch(int offset, byte[] bytes)
+        {
+            plan.ExpectBytes(offset, bytes);
+            bytes.CopyTo(data, offset);
+        }
+
+        foreach (var entry in edits.Localized.Keys)
+        {
+            int start = entry.StartOfFileHeader + 8;
+            int size = entry.KeyStartOffset - start - 1;
+            if (entry.StartOfFileHeader <= 0 || size < 0 || entry.TextBytes.Length > size ||
+                entry.TextBytes.AsSpan().Contains((byte)0))
+                throw new InvalidDataException($"Localize entry '{entry.Key}' must fit within its original text allocation.");
+            byte[] text = new byte[size];
+            Array.Fill(text, (byte)' ');
+            entry.TextBytes.CopyTo(text, 0);
+            ApplyPatch(start, text);
+        }
+        foreach (var group in edits.Entities.GroupBy(e => e.Key.Offset))
+        {
+            int offset = group.Key;
+            var source = group.First().Value.Source;
+            var original = data.AsSpan(offset, source.DataSize);
+            if (!string.Equals(Encoding.Latin1.GetString(original).TrimEnd('\0'), source.RawText,
+                    StringComparison.Ordinal))
+                throw new InvalidDataException("The entity text changed after the map was opened. Export the moved entities before reloading.");
+            ApplyPatch(offset, WaWMapEntityOriginEditor.Replace(original, group.ToDictionary(e => e.Key.Key, e => e.Value.Position)));
+        }
+        foreach (var (offset, patch) in edits.Lights)
+            ApplyPatch(offset, patch);
+        foreach (var (brush, state) in edits.Clips.Values)
+            foreach (var (offset, bytes) in brush.Patches(data, state))
+                ApplyPatch(offset, bytes);
+        int moved = 0, synchronized = 0;
+        foreach (var placements in edits.Poses.GroupBy(e => e.Key.Pool))
+        {
+            int pool = placements.Key;
+            var world = records.WaWAssetRanges.FirstOrDefault(asset => asset.PoolOffset == pool);
+            foreach (var ((_, index), pose) in placements)
+            {
+                if (edits.Removed.Contains((pool, index))) continue;
+                if (plan.ApplyPlacement(data, world, index, pose, records.WaWAssetRanges)) synchronized++;
+                moved++;
+            }
+        }
+        foreach (var group in edits.Links.GroupBy(e => e.Key.Offset))
+            ApplyPatch(group.Key, WaWNavigationLinkEditor.CreatePatch(data, group.First().Value.Graph,
+                group.ToDictionary(e => (e.Key.Node, e.Key.Link), e => e.Value.Removed)));
+
+        int menus = edits.Menus.Count;
+        if (menus != 0)
+            ApplyMenuFileChangesToZone(file, records.MenuLists, data, plan);
+        bool repairBlock4 = records.WaWStructure?.UsesWholeZoneBlock4 == true;
+        if (rawFiles.Count != 0)
+            data = WaWPs3RawFileEditor.Replace(data, rawFiles);
+        else if (repairBlock4)
+            plan.RepairWholeZoneBlock4(data);
+        foreach (var group in edits.Removed.GroupBy(r => r.Pool))
+            data = plan.RemovePlacements(data, group.Key, group.Select(r => r.Index).ToArray());
+
+        var verifiedEdits = new List<string>();
+        if (repairBlock4)
+            verifiedEdits.Add("Block 4 size corrected");
+        Add(rawFiles.Count, "raw files");
+        Add(edits.Localized.Count, "localized strings");
+        Add(edits.Entities.Count, "entity positions");
+        Add(edits.Lights.Count, "lights");
+        Add(edits.Clips.Count, "player collision brushes");
+        Add(synchronized, "XModel placements with static collision");
+        Add(moved - synchronized, "visual-only XModel placements");
+        Add(edits.Removed.Count, "removed XModels with static collision");
+        Add(edits.Links.Count, "navigation links");
+        Add(menus + edits.Values.Count, "asset value edits");
+
+        return (data, plan, verifiedEdits);
 
         void Add(int count, string label)
         {

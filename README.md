@@ -6,6 +6,24 @@ Tools for extracting, editing, and building Call of Duty FastFile (.ff) archives
 
 The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing support varies by game, platform and asset type. See [Supported Formats](docs/SupportedFormats.md) for the current matrix and the [WaW zone map](docs/ZoneFileFormat.md#waw-ps3-and-xbox-360-asset-scan) for console asset scanning and script-string indexes.
 
+## Mod projects for World at War PS3
+
+Select multiple FastFiles in **File → Open** or use **Project → Start project with current FastFile** to keep a single file's staged edits in a project. Use the file picker above the workspace to switch files. Each FastFile keeps its own pending changes and undo history during the session.
+
+| Command | Result |
+|---|---|
+| **Project → Add FastFiles** | Adds editable files and checks them for references. Each file needs a distinct name. |
+| **Ctrl+S** in a project | Saves all members' edits together in a portable `.ffmod` file. The original FastFiles stay unchanged. |
+| **Project → Open mod project** | Locates the originals and checks each decompressed zone's SHA-256 fingerprint before restoring edits. |
+| **Project → Build active FastFile** | Writes a verified copy of the selected FastFile. |
+| **Project → Build changed FastFiles** | Builds only modified files and publishes a new output folder once all files pass verification. |
+
+For example, open `patch_ui_mp.ff`, `ui_mp.ff` and `code_post_gfx_mp.ff` together. **Graph** shows which project files define the patch's named dependencies. Menu previews, script navigation, map texture lookup, weapon browsing and animation previews can use other members automatically. The graph covers references the parser can identify. Runtime script lookups and assets outside the project can still require additional files.
+
+The project stores filenames, fingerprints and staged edits, including changed script and menu text, raw file allocations, localized text, asset values and map edits. Changed text files are stored in full. Review project contents before sharing. The recipient supplies matching originals, and any additional weapon providers, beside the project or through the file picker. The editor also checks recent files. Undo history is session-only. Reopened edits can be reviewed in **Changes** and reverted.
+
+Each open member uses memory for its decompressed zone and parsed assets. Commands that immediately rebuild the asset layout, such as renaming or adding a raw file, require opening a separate copy outside the project. Build verification checks the serialized output. Test runtime behavior in the game.
+
 ## Asset support and saving
 
 Check **Asset Pool → Coverage** or run `ffcli report file.ff` to see what the reader decoded for a particular file. The [coverage definitions](docs/ZoneFileFormat.md#pool-identity-and-coverage) apply per pool entry.

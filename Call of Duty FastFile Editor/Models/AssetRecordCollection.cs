@@ -21,7 +21,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public List<ImageAsset> Images { get; set; } = new List<ImageAsset>();
         public List<ZoneAssetRecord> UpdatedRecords { get; set; } = new List<ZoneAssetRecord>();
         public IReadOnlyList<FastFileLib.WaWAssetRange> WaWAssetRanges { get; set; } = [];
-        public IReadOnlyList<FastFileLib.WaWAssetDependency> WaWExternalReferences { get; set; } = [];
+        public FastFileLib.WaWAssetDependencies? WaWDependencies { get; set; }
         public FastFileLib.WaWZoneValidation? WaWStructure { get; set; }
         public int WaWVerifiedEndOffset { get; set; }
         public int WaWVerifiedEndBlockOffset { get; set; }

@@ -28,7 +28,8 @@ internal sealed class WaWDependencyGraph : UserControl
     private sealed record Group(string Key, string Label, string Tooltip, GraphRow[] Rows);
 
     public WaWDependencyGraph(string activePath, IReadOnlyList<WaWAssetDependency> references, int verifiedAssets,
-        uint declaredAssets, Action<int> showSource)
+        uint declaredAssets, Action<int> showSource,
+        IEnumerable<(string Path, WaWAssetDependencies Assets, bool Partial)> workspace)
     {
         Dock = DockStyle.Fill;
         AccessibleName = "FastFile dependency graph";
@@ -49,6 +50,14 @@ internal sealed class WaWDependencyGraph : UserControl
         _details.Columns.Add("Type", 80);
         _details.Columns.Add("Referenced by", 175);
         _details.Columns.Add("Provider", 140);
+        _details.Resize += (_, _) =>
+        {
+            int width = Math.Max(424, _details.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2);
+            _details.Columns[0].Width = width * 34 / 100;
+            _details.Columns[1].Width = width * 14 / 100;
+            _details.Columns[2].Width = width * 28 / 100;
+            _details.Columns[3].Width = width * 24 / 100;
+        };
         _cancelScan.Click += (_, _) => _scan?.Cancel();
         _details.ItemActivate += (_, _) =>
         {
@@ -79,6 +88,9 @@ internal sealed class WaWDependencyGraph : UserControl
                 await ScanAsync(token => WaWDependencyFiles.Find(_activePath, [], [dialog.SelectedPath], token, includeNearby: false));
         };
 
+        var targets = references.Select(r => r.Target).Distinct().ToArray();
+        foreach (var (path, assets, partial) in workspace)
+            _providers[path] = new(path, targets.Where(assets.Defines).ToHashSet(), partial);
         RefreshGraph();
     }
 
@@ -245,7 +257,7 @@ internal sealed class WaWDependencyGraph : UserControl
                 var item = new ListViewItem([reference.Target.Name, reference.Target.Type.ToString(), reference.SourceName, provider])
                 {
                     Tag = reference,
-                    ToolTipText = $"Source #{reference.SourceAssetIndex + 1} at 0x{reference.SourceOffset:X}" +
+                    ToolTipText = $"{reference.Target.Name}\n{reference.SourceName} (#{reference.SourceAssetIndex + 1}) at 0x{reference.SourceOffset:X}" +
                         (row.Matches.Length == 0 ? "" : "\n" + string.Join("\n", row.Matches.Select(match => match.Path)))
                 };
                 _details.Items.Add(item);
@@ -287,15 +299,17 @@ internal sealed class WaWDependencyGraph : UserControl
         {
             const int margin = 20;
             const int step = 64;
-            int destinationX = Math.Max(260, ClientSize.Width - 236);
+            int width = Math.Clamp((ClientSize.Width - 80) / 2, 140, 210);
+            int destinationX = Math.Max(width + 60, ClientSize.Width - width - margin);
             for (int i = 0; i < Controls.Count; i++)
             {
+                Controls[i].Width = i == 0 ? Math.Min(185, width) : width;
                 var position = i == 0
                     ? new Point(margin, Math.Max(margin, (Math.Min(ClientSize.Height, Math.Max(120, (Controls.Count - 1) * step)) - 47) / 2))
                     : new Point(destinationX, margin + (i - 1) * step);
                 Controls[i].Location = position + (Size)AutoScrollPosition;
             }
-            AutoScrollMinSize = new Size(Controls.Count > 1 ? destinationX + 215 : 210,
+            AutoScrollMinSize = new Size(Controls.Count > 1 ? destinationX + width + 5 : 210,
                 margin + Math.Max(1, Controls.Count - 1) * step);
             Invalidate();
         }

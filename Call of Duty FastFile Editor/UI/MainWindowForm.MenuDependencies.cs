@@ -221,6 +221,16 @@ public partial class MainWindowForm
             if (dependencies.ActiveSource == null)
                 dependencies.Add(await Task.Run(() => new WaWMenuDependencies.Source(active, zone, edits), search.Token));
 
+            foreach (var peer in ProjectPeers().ToArray())
+            {
+                string path = peer.File.FfFilePath;
+                if (dependencies.LoadedPaths.Contains(path)) continue;
+                var source = await Task.Run(() => ReadSource(path,
+                    peer.File.OpenedFastFileZone.Data, peer.Records.LocalizedEntries), search.Token);
+                search.Token.ThrowIfCancellationRequested();
+                if (source != null) dependencies.Add(source);
+            }
+
             var paths = await Task.Run(() => WaWDependencyFiles.Find(active, recent, folders, search.Token,
                 includeNearby: folder == null), search.Token);
             foreach (string path in paths.OrderByDescending(path => IsMatchingUiFile(active, path))
@@ -232,17 +242,21 @@ public partial class MainWindowForm
                 var source = await Task.Run(() =>
                 {
                     var (bytes, _) = WaWDependencyFiles.TryReadPs3Zone(path);
-                    try
-                    {
-                        return bytes == null ? null : new WaWMenuDependencies.Source(path, bytes);
-                    }
-                    catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
-                    {
-                        return null;
-                    }
+                    return bytes == null ? null : ReadSource(path, bytes, null);
                 }, search.Token);
+                search.Token.ThrowIfCancellationRequested();
                 if (source != null)
                     dependencies.Add(source);
+            }
+
+            static WaWMenuDependencies.Source? ReadSource(string path, byte[] data, IReadOnlyList<LocalizedEntry>? localized)
+            {
+                try { return new WaWMenuDependencies.Source(path, data, localized); }
+                catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+                {
+                    FastFileLib.Logging.LogService.Error("Menus", $"{Path.GetFileName(path)} — {ex.Message}");
+                    return null;
+                }
             }
         }
         catch (OperationCanceledException) when (search.IsCancellationRequested)

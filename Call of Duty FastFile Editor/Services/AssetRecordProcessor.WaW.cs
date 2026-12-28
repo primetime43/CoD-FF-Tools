@@ -19,7 +19,7 @@ public static partial class AssetRecordProcessor
             WaWStructure = structure,
             Catalog = structure.Catalog,
             WaWAssetRanges = references.AssetRanges,
-            WaWExternalReferences = WaWAssetDependencies.Read(references).ExternalReferences,
+            WaWDependencies = WaWAssetDependencies.Read(references),
             WaWVerifiedEndOffset = references.VerifiedEndOffset,
             WaWVerifiedEndBlockOffset = references.VerifiedEndBlockOffset
         };

@@ -12,8 +12,10 @@ public partial class MainWindowForm
         if (!IsWaWPs3Open || _processResult is not { } result || _openedFastFile == null)
             return;
 
-        var graph = new WaWDependencyGraph(_openedFastFile.FfFilePath, result.WaWExternalReferences, result.WaWAssetRanges.Count,
-            _openedFastFile.OpenedFastFileZone.AssetCount, ShowGraphSourceAsset);
+        var graph = new WaWDependencyGraph(_openedFastFile.FfFilePath, result.WaWDependencies?.ExternalReferences ?? [], result.WaWAssetRanges.Count,
+            _openedFastFile.OpenedFastFileZone.AssetCount, ShowGraphSourceAsset,
+            ProjectPeers().Where(p => p.Records.WaWDependencies != null).Select(p =>
+                (p.File.FfFilePath, p.Records.WaWDependencies!, p.Records.WaWAssetRanges.Count != p.File.OpenedFastFileZone.AssetCount)));
         _dependencyGraphTab = new TabPage("Graph");
         _dependencyGraphTab.Controls.Add(graph);
         mainTabControl.TabPages.Insert(mainTabControl.TabPages.IndexOf(assetPoolTabPage), _dependencyGraphTab);

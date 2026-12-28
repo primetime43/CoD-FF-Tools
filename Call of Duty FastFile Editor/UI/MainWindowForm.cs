@@ -258,6 +258,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Create loading panel
             InitializeWorkspace(validateFastFile);
+            InitializeModProjects();
             CreateLoadingPanel();
             ThemeManager.ApplyTheme(this);
         }
@@ -365,10 +366,16 @@ namespace Call_of_Duty_FastFile_Editor
             if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
             {
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files is { Length: > 1 } && files.All(f => f.EndsWith(".ff", StringComparison.OrdinalIgnoreCase)))
+                {
+                    e.Effect = DragDropEffects.Copy;
+                    return;
+                }
                 if (files?.Length == 1)
                 {
                     string file = files[0];
-                    if (file.EndsWith(".ff", StringComparison.OrdinalIgnoreCase) ||
+                    if (file.EndsWith(".ffmod", StringComparison.OrdinalIgnoreCase) ||
+                        file.EndsWith(".ff", StringComparison.OrdinalIgnoreCase) ||
                         file.EndsWith(".ffm", StringComparison.OrdinalIgnoreCase) ||
                         file.EndsWith(".zone", StringComparison.OrdinalIgnoreCase))
                     {
@@ -390,6 +397,8 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
 
             string filePath = files[0];
+            if (files.Length > 1) { await AddMembers(files); return; }
+            if (filePath.EndsWith(".ffmod", StringComparison.OrdinalIgnoreCase)) { await OpenProject(filePath); return; }
 
             if (filePath.EndsWith(".ff", StringComparison.OrdinalIgnoreCase) ||
                 filePath.EndsWith(".ffm", StringComparison.OrdinalIgnoreCase))
@@ -512,6 +521,11 @@ namespace Call_of_Duty_FastFile_Editor
         {
             if (_isLoading)
                 return;
+            if (_member != null && filePath.EndsWith(".ff", StringComparison.OrdinalIgnoreCase))
+            {
+                await AddMembers([filePath]);
+                return;
+            }
 
             if (_openedFastFile != null)
             {
@@ -1140,6 +1154,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void saveFastFileToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            if (_member != null) { SaveProject(); return; }
             if (_openedFastFile == null)
             {
                 MessageBox.Show("No Fast File is currently opened.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1221,7 +1236,7 @@ namespace Call_of_Duty_FastFile_Editor
             using (var saveFileDialog = new SaveFileDialog())
             {
                 saveFileDialog.Filter = "Fast Files (*.ff;*.ffm)|*.ff;*.ffm|All Files (*.*)|*.*";
-                saveFileDialog.Title = "Save Fast File As";
+                saveFileDialog.Title = _member == null ? "Save Fast File As" : "Build active FastFile to a separate copy";
                 saveFileDialog.FileName = Path.GetFileName(_openedFastFile.FfFilePath);
 
                 if (saveFileDialog.ShowDialog() == DialogResult.OK)
@@ -1492,7 +1507,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                 if (result.MenuChangeCount > 0)
                 {
-                    ApplyMenuFileChangesToZone();
+                    ApplyMenuFileChangesToZone(_openedFastFile, _menuLists);
 
                     // Reset menu dirty flags
                     foreach (var menuList in _menuLists)
@@ -2520,20 +2535,21 @@ namespace Call_of_Duty_FastFile_Editor
         /// Modified strings are written back to their original offsets.
         /// Parses the formatted text to match strings regardless of formatting.
         /// </summary>
-        private void ApplyMenuFileChangesToZone(byte[]? stagedData = null, WaWPs3SavePlan? plan = null)
+        private static void ApplyMenuFileChangesToZone(FastFile? file, IEnumerable<MenuList> menus,
+            byte[]? stagedData = null, WaWPs3SavePlan? plan = null)
         {
-            if (_menuLists == null || _openedFastFile?.OpenedFastFileZone?.Data == null)
+            if (menus == null || file?.OpenedFastFileZone?.Data == null)
                 return;
 
-            byte[] zoneData = stagedData ?? _openedFastFile.OpenedFastFileZone.Data;
+            byte[] zoneData = stagedData ?? file.OpenedFastFileZone.Data;
             // PC zones store multi-byte values little-endian; console (PS3 / Xbox 360)
             // and Wii are big-endian. The parser reads with the right endianness via
             // FastFile.IsPC, so writes must match — otherwise edited colors/rects/floats
             // get stored byte-swapped and the engine sees garbage values.
-            bool isBigEndian = !_openedFastFile.IsPC;
+            bool isBigEndian = !file.IsPC;
 
             // Iterate over all menus in all menu lists
-            foreach (var menuList in _menuLists)
+            foreach (var menuList in menus)
             {
                 foreach (var menu in menuList.Menus)
                 {
@@ -3307,7 +3323,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
             var zone = _openedFastFile.OpenedFastFileZone.Data;
             using var editor = new WaWWeaponEditorForm(zone, range, advanced, () =>
-                new WaWWeaponBrowser(range, AnimationSource(zone), _animationModelSources.ToArray(),
+                new WaWWeaponBrowser(range, AnimationSource(zone), CompanionModels(),
                     _recentFiles.Paths.ToArray(), _waWDependencyFolders, RememberAnimationModelSource, OpenWaWMaterialInspector),
                 _processResult.WaWAssetRanges);
             var previous = zone[range.StartOffset..range.EndOffset];
@@ -3324,7 +3340,7 @@ namespace Call_of_Duty_FastFile_Editor
                 }
                 _processResult.WaWAssetRanges = references.AssetRanges;
                 range = references.AssetRanges.First(r => r.PoolOffset == range.PoolOffset);
-                _processResult.WaWExternalReferences = WaWAssetDependencies.Read(references).ExternalReferences;
+                _processResult.WaWDependencies = WaWAssetDependencies.Read(references);
                 PopulateDependencyGraph();
             }
             AssetRecordProcessor.ReadWaWWeapon(zone, range, weapon);
@@ -4502,6 +4518,15 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void SaveCloseFastFileAndCleanUp(bool deleteZoneFile = false)
         {
+            if (_member != null)
+            {
+                if (!ConfirmProjectClose()) return;
+                ReleaseProject();
+                UpdateProjectBar();
+                _openedFastFile = null;
+                ResetAllViews();
+                return;
+            }
             if (IsWaWPs3Open)
             {
                 if (!ConfirmWaWSave())
@@ -5298,7 +5323,7 @@ namespace Call_of_Duty_FastFile_Editor
                 range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone,
                     IsWaWPs3Open ? ApplyWaWPresetEdit : null, IsWaWPs3Open ? RecordWaWEdit : null) :
                 range.Animation != null ? new WaWXAnimViewerForm(range, AnimationSource(zone),
-                    _animationModelSources.ToArray(), _recentFiles.Paths.ToArray(),
+                    CompanionModels(), _recentFiles.Paths.ToArray(),
                     RememberAnimationModelSource, _waWDependencyFolders) : null;
             if (viewer == null)
                 return false;
@@ -5312,6 +5337,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void RememberAnimationModelSource(WaWXAnimModelSource source)
         {
+            if (_members.Any(m => SamePath(m.File.FfFilePath, source.Path))) return;
             _animationModelSources.RemoveAll(existing => string.Equals(existing.Path, source.Path, StringComparison.OrdinalIgnoreCase));
             _animationModelSources.Insert(0, source);
             // Keep enough zones for separate player, weapon, and viewmodel sources.
@@ -5449,8 +5475,9 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>
         /// Clears out the relevant UI elements, so they can be repopulated cleanly.
         /// </summary>
-        private void ResetAllViews()
+        private void ResetAllViews(bool keepRecords = false)
         {
+            _previousSelectedNode = null;
             // Hide the tab control when no file is loaded
             mainTabControl.Visible = false;
             _documents.RemoveWhere(_ => true);
@@ -5489,10 +5516,9 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Clear menu files UI
             menuFilesTreeView.Nodes.Clear();
-            menuFilesTextEditor.ResetText();
             _selectedMenuList = null;
             _selectedMenuDef = null;
-            _previousSelectedNode = null;
+            menuFilesTextEditor.ResetText();
             _pendingWaWValues.Clear();
             _pendingWaWProviders.Clear();
             _pendingWaWLocalize.Clear();
@@ -5501,7 +5527,6 @@ namespace Call_of_Duty_FastFile_Editor
             ResetEditHistory();
             ClearPendingMapEdits();
             _saveState.Visible = false;
-            _menuLists?.Clear();
             ResetMenuDependencies();
 
             // Clear data collections
@@ -5509,14 +5534,18 @@ namespace Call_of_Duty_FastFile_Editor
             _processResult = null!;
             _zoneAssetRecords = null!;
             _materialsListView?.Items.Clear();
-            _materials.Clear();
-            _structuredDataDefs.Clear();
-            _rawFileNodes?.Clear();
-            _localizedEntries?.Clear();
-            _techSets?.Clear();
-            _weapons?.Clear();
-            _images?.Clear();
-            _stringTables?.Clear();
+            if (!keepRecords)
+            {
+                _menuLists?.Clear();
+                _materials.Clear();
+                _structuredDataDefs.Clear();
+                _rawFileNodes?.Clear();
+                _localizedEntries?.Clear();
+                _techSets?.Clear();
+                _weapons?.Clear();
+                _images?.Clear();
+                _stringTables?.Clear();
+            }
             _tags = null;
 
             ClearZoneHeader();
@@ -5536,6 +5565,12 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void MainWindowForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (_isLoading) { e.Cancel = true; return; }
+            if (_member != null)
+            {
+                e.Cancel = !ConfirmProjectClose();
+                return;
+            }
             if (e.CloseReason == CloseReason.UserClosing && IsWaWPs3Open)
             {
                 e.Cancel = !ConfirmWaWSave();
@@ -5635,6 +5670,12 @@ namespace Call_of_Duty_FastFile_Editor
 
         private bool CanChangeWaWLayout()
         {
+            if (_member != null)
+            {
+                MessageBox.Show(this, "This command immediately rebuilds the asset layout. Build a copy and open it outside the project to use this command.",
+                    "Project originals are protected", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
             if (_menuPropsGrid?.EndEdit() == false)
                 return false;
             if (!HasPendingWaWSave)
@@ -6053,13 +6094,20 @@ namespace Call_of_Duty_FastFile_Editor
 
             using var openFileDialog = new OpenFileDialog
             {
-                Title = "Select a FastFile (CoD4, WaW, or MW2)",
-                Filter = "Fast Files (*.ff;*.ffm)|*.ff;*.ffm|All Files (*.*)|*.*"
+                Title = "Open a FastFile or select multiple WaW PS3 FastFiles for a project",
+                Multiselect = true,
+                Filter = "FastFiles and mod projects|*.ff;*.ffm;*.ffmod|All Files (*.*)|*.*"
             };
 
             if (openFileDialog.ShowDialog() != DialogResult.OK)
                 return;
 
+            if (openFileDialog.FileNames.Length > 1) { await AddMembers(openFileDialog.FileNames); return; }
+            if (openFileDialog.FileName.EndsWith(".ffmod", StringComparison.OrdinalIgnoreCase))
+            {
+                await OpenProject(openFileDialog.FileName);
+                return;
+            }
             FastFileLib.Logging.LogService.Info("FileOpen", $"Opening FastFile: {openFileDialog.FileName}");
             await OpenFastFileAutoDetectAsync(openFileDialog.FileName);
         }
