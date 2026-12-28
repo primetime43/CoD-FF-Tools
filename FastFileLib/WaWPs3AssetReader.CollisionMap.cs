@@ -14,10 +14,12 @@ internal ref partial struct WaWPs3AssetReader
             !WorldArray(map + 0x2C, Word(map + 0x28), 1, out int edges, 1) ||
             !CollisionPlaneRecords(map + 0x34, Word(map + 0x30), 8, out int nodes) ||
             !WorldArray(map + 0x3C, Word(map + 0x38), 0x2C, out int leaves) ||
-            !WorldArray(map + 0x4C, Word(map + 0x48), 2, out int leafBrushes, 2) ||
-            !CollisionLeafBrushNodes(map, out int brushNodes) ||
+            !WorldArray(map + 0x4C, Word(map + 0x48), 2, out int leafBrushes, 2))
+            return false;
+        uint leafBrushPointer = leafBrushes < 0 ? 0 : WaWModelReadContext.Block4Pointer(_block - (_file - leafBrushes));
+        if (!CollisionLeafBrushNodes(map, out int brushNodes) ||
             !WorldArray(map + 0x54, Word(map + 0x50), 4, out int leafSurfaces) ||
-            !CollisionMeshArrays(map, out int vertices, out int triangles, out int normals, out int indices, out int walkable) ||
+            !CollisionMeshArrays(map, out int vertices, out int triangles, out int brushVertices, out uint brushVertexPointer, out int indices, out int walkable) ||
             !WorldArray(map + 0x80, Word(map + 0x7C), 0x1C, out int borders) ||
             !CollisionPartitions(map, out int partitions) ||
             !CollisionArray(map + 0x90, Word(map + 0x8C), 0x20, out int trees, 16) ||
@@ -48,7 +50,9 @@ internal ref partial struct WaWPs3AssetReader
             brushes, brushes < 0 ? 0 : HalfWord(map + 0x9C), Word(map + 0x10))
         {
             Data = _models == null ? null : CollisionData(map, planes, sides, edges, nodes, leaves, brushNodes,
-                leafBrushes, leafSurfaces, normals, indices, walkable, borders, submodels, visibility, constraints),
+                leafBrushes, leafSurfaces, brushVertices, indices, walkable, borders, submodels, visibility, constraints),
+            BrushVertexPointer = brushVertexPointer,
+            LeafBrushPointer = leafBrushPointer,
             MaterialOffset = materials,
             StaticModels = System.Array.AsReadOnly(instances), Checksum = Word(map + 0x148),
             DynamicEntities0 = System.Array.AsReadOnly(first), DynamicEntities1 = System.Array.AsReadOnly(second),
@@ -126,14 +130,18 @@ internal ref partial struct WaWPs3AssetReader
 
     private static uint WalkableBytes(uint triangles) => (uint)(((3UL * triangles + 31) / 32) * 4);
 
-    private bool CollisionMeshArrays(int map, out int vertices, out int triangles, out int normals, out int indices, out int walkable)
+    private bool CollisionMeshArrays(int map, out int vertices, out int triangles, out int brushVertices,
+        out uint brushVertexPointer, out int indices, out int walkable)
     {
-        triangles = normals = indices = walkable = -1;
+        triangles = brushVertices = indices = walkable = -1;
+        brushVertexPointer = 0;
         uint triangleCount = Word(map + 0x70);
         uint walkableBytes = WalkableBytes(triangleCount);
-        return CollisionArray(map + 0x5C, Word(map + 0x58), 0x0C, out vertices) &&
-            WorldArray(map + 0x64, Word(map + 0x60), 0x0C, out normals) &&
-            WorldArray(map + 0x6C, Word(map + 0x68), 2, out indices, 2) &&
+        if (!CollisionArray(map + 0x5C, Word(map + 0x58), 0x0C, out vertices) ||
+            !WorldArray(map + 0x64, Word(map + 0x60), 0x0C, out brushVertices))
+            return false;
+        if (brushVertices >= 0) brushVertexPointer = WaWModelReadContext.Block4Pointer(_block - (_file - brushVertices));
+        return WorldArray(map + 0x6C, Word(map + 0x68), 2, out indices, 2) &&
             CollisionArray(map + 0x74, triangleCount, 6, out triangles, 2) &&
             WorldArray(map + 0x78, walkableBytes, 1, out walkable, 1);
     }

@@ -69,10 +69,12 @@ public partial class MainWindowForm
                     ? CoD5AssetTypePS3.game_map_mp : CoD5AssetTypePS3.game_map_sp))), name);
             var common = MatchMapAsset(ranges.Where(r => r.PrimaryLights != null), name);
             var body = collision.CollisionMap?.MapEntities ?? MatchMapAsset(ranges.Where(r => r.MapEntities.HasValue), name).MapEntities;
-            return (World: world, Collision: collision.CollisionMap, Game: game, Common: common, Offset: body?.TextOffset);
+            return (World: world, Collision: collision.CollisionMap, ClipPool: collision.PoolOffset,
+                Game: game, Common: common, Offset: body?.TextOffset);
         }).ToArray();
 
         Func<int, CollisionMapPreviewControl>? selectGeometry = null;
+        CollisionMapPreviewControl? activeGeometry = null;
         WaWGraphicsWorldPreview? preview = null;
         ComboBox? picker = null;
         int selected = 0, revision = _textureRevision;
@@ -82,6 +84,8 @@ public partial class MainWindowForm
             try
             {
                 if (page == _renderedMapPage) ShowWorld(selected).RefreshEntities();
+                else if (page == collision_Map_AssetTabPage && page.Controls.Count != 0)
+                    activeGeometry?.RefreshRenderedMap();
                 else if (page.Controls.Count == 0)
                 {
                     if (page == collision_Map_AssetTabPage) LoadCollision();
@@ -112,7 +116,13 @@ public partial class MainWindowForm
             var first = sources.Value.FirstOrDefault().Data;
             _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, materials, _mapEntsData ?? first);
             var sections = new TabControl { Dock = DockStyle.Fill, Padding = new Point(6, 3) };
-            sections.TabPages.Add(BuildCollisionGeometryTab(geometry, zone.Data, out selectGeometry));
+            sections.TabPages.Add(BuildCollisionGeometryTab(geometry, zone.Data, (asset, control) =>
+            {
+                activeGeometry = control;
+                int match = Array.FindIndex(maps, m => m.Collision.HasValue && m.ClipPool == asset.PoolOffset);
+                if (match >= 0 && maps.Count(m => m.Collision.HasValue && m.ClipPool == asset.PoolOffset) == 1)
+                    control.EnableRenderedMap(() => ShowWorld(match).GetBackdropAsync());
+            }, out selectGeometry));
             if (_clipMapAsset.Materials.Count > 0)
             {
                 var materialsTab = new TabPage("Materials");

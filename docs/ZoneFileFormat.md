@@ -562,6 +562,28 @@ Both collision-map types share the PS3 loader. The fixed header is in block 0. P
 
 The PS3 **Materials** tab lists the collision map’s `0x48`-byte material records. The geometry filter and color view follow each collision tree leaf’s material index and partition reference. The preview uses diagnostic colors for those assignments. In the preview, left-drag pans, right-drag orbits, the wheel zooms, and the arrow keys move along the map’s X/Y axes.
 
+#### PS3 player collision brushes
+
+In **Collision Map → Geometry**, turn on **Rendered map** to see the textured world and props behind the collision geometry. This option requires a matching graphics world in the loaded assets. It shares the scene and display settings with the **Rendered Map** tab while keeping a separate camera. The collision mesh starts at 15% opacity. Choose **Map only** to hide the mesh while retaining player clips, brush bounds and entity markers. Clip outlines remain visible through walls, so orbit the view to check depth before editing.
+
+A brush is a convex volume defined by six axial bounds and optional additional planes. It can stop players even where no visible surface exists. A **player clip** is a brush with the player collision flag. Some clips also affect AI, projectiles or other traces.
+
+Open **Collision Map → Geometry → Player clips**. **Player only** shows dedicated barriers. **All player clips** includes brushes with other collision flags. Orange outlines block players, dashed blue outlines are passable and gold marks the selection. Click again to cycle through overlapping brushes or double-click a list row to focus. The overlay projects the stored vertices and uses a labeled bounding box when they are unavailable.
+
+**Let players pass** clears only the player bit. **Restore player collision** sets it again, including after reopening the saved file. **Reset brush** discards the pending changes to that brush. **File → Save As** writes and verifies a separate copy. Other brushes, terrain, props or game scripts may still block the same location.
+
+| PS3 field | Meaning |
+| --- | --- |
+| Collision map +0x48 / +0x4C | Leaf brush index count and array. The editor requires a packed world node reference and excludes inline submodel lists. |
+| Collision map +0x60 / +0x64 | Brush vertex count and array of 12-byte XYZ vectors. Previously labeled normals. |
+| Brush +0x00 / +0x10 | Minimum and maximum XYZ coordinates. |
+| Brush +0x0C | Contents mask. Player clipping uses 0x00010000. All six axial material masks must agree with the enabled mask. Solid brushes are excluded. |
+| Brush +0x1C / +0x20 | Additional side count and side pointer. |
+| Brush +0x24 | Six big-endian 16-bit axial material indices. |
+| Brush +0x48 / +0x4C | Vertex count and packed pointer into the brush vertex table. |
+
+**Resizable boxes** lists player-only brushes with no extra planes and eight distinct, unshared corners matching the bounds. **Apply bounds** updates both the bounds and the ordered corners. The new box must fit inside the loaded box so existing spatial partitions still cover it. Saving makes those smaller bounds the new limit. Keep the original FastFile to recover a larger box. The editor leaves leaf membership, adjacency data, material definitions and all array sizes intact.
+
 #### PS3 map entities (`map_ents`, `0x12`)
 
 The collision map’s pointer at `+0xB4` selects the `map_ents` body. `0xFFFFFFFF` loads a body inline. `0xFFFFFFFE` also reserves a four-byte-aligned alias slot in block 4. A packed pointer can reuse a body through a known slot. A null pointer has no entity body. A standalone `map_ents` asset uses the same body layout.

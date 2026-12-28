@@ -7,11 +7,12 @@ public partial class MainWindowForm
     private readonly Dictionary<int, byte[]> _pendingLightEdits = new();
     private readonly Dictionary<int, Dictionary<int, WaWPropPose>> _pendingPlacements = [];
     private readonly Dictionary<int, HashSet<int>> _removedPlacements = [];
+    private readonly Dictionary<int, (WaWPlayerClip Brush, WaWClipState State)> _pendingClips = [];
     private readonly Dictionary<int, (WaWNavigationGraph Graph, Dictionary<(int Node, int Link), bool> Links)> _pendingNavigationEdits = new();
 
     private bool HasPendingMapEdits => _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 ||
         _pendingNavigationEdits.Count > 0 || _pendingPlacements.Values.Any(edits => edits.Count != 0) ||
-        _removedPlacements.Values.Any(indices => indices.Count != 0);
+        _removedPlacements.Values.Any(indices => indices.Count != 0) || _pendingClips.Count != 0;
 
     private void ClearPendingMapEdits()
     {
@@ -19,7 +20,19 @@ public partial class MainWindowForm
         _pendingLightEdits.Clear();
         _pendingPlacements.Clear();
         _removedPlacements.Clear();
+        _pendingClips.Clear();
         _pendingNavigationEdits.Clear();
+    }
+
+    private WaWClipState ClipState(WaWPlayerClip brush) =>
+        _pendingClips.TryGetValue(brush.Offset, out var edit) ? edit.State : brush.Original;
+
+    private void StagePlayerClip(WaWPlayerClip brush, WaWClipState state)
+    {
+        brush.Validate(state);
+        if (state == brush.Original) _pendingClips.Remove(brush.Offset);
+        else _pendingClips[brush.Offset] = (brush, state);
+        UpdateWaWSaveState();
     }
 
     private WaWPrimaryLight StagePrimaryLight(WaWPrimaryLight light, WaWPrimaryLight updated)

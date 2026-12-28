@@ -45,7 +45,11 @@ public sealed record WaWCollisionData(WaWMapTable<WaWPlane> Planes, WaWMapTable<
     WaWMapTable<WaWLeafBrushNode> BrushNodes, WaWMapTable<ushort> LeafBrushes, WaWMapTable<uint> LeafSurfaces,
     WaWMapTable<Vector3> Normals, WaWMapTable<ushort> Indices, WaWMapTable<byte> Walkable,
     WaWMapTable<WaWCollisionBorder> Borders, WaWMapTable<WaWCollisionSubmodel> Submodels,
-    uint ClusterCount, uint ClusterBytes, WaWMapTable<byte> Visibility, IReadOnlyList<WaWPhysicsConstraint> Constraints);
+    uint ClusterCount, uint ClusterBytes, WaWMapTable<byte> Visibility, IReadOnlyList<WaWPhysicsConstraint> Constraints)
+{
+    // Keep the old positional property for callers compiled against the original table name.
+    public WaWMapTable<Vector3> BrushVertices => Normals;
+}
 
 public readonly record struct WaWWorldBrush(Vector3 Min, Vector3 Max, Vector3 BoundsMin, Vector3 BoundsMax,
     uint SurfaceCount, uint FirstSurface);
@@ -80,7 +84,7 @@ internal ref partial struct WaWPs3AssetReader
         ReadInt32BigEndian(r[36..]), ReadInt16BigEndian(r[40..]));
 
     private WaWCollisionData CollisionData(int map, int planes, int sides, int edges, int nodes, int leaves,
-        int brushNodes, int leafBrushes, int leafSurfaces, int normals, int indices, int walkable, int borders,
+        int brushNodes, int leafBrushes, int leafSurfaces, int brushVertices, int indices, int walkable, int borders,
         int models, int visibility, WaWPhysicsConstraint[] constraints) => new(
         Planes(planes, Word(map + 8)),
         new(sides, Word(map + 0x20), 12, static r => new(ReadUInt32BigEndian(r), ReadUInt32BigEndian(r[4..]),
@@ -96,7 +100,7 @@ internal ref partial struct WaWPs3AssetReader
                     ReadUInt16BigEndian(r[16..]), ReadUInt16BigEndian(r[18..]));
         }),
         Shorts(leafBrushes, Word(map + 0x48)), Words(leafSurfaces, Word(map + 0x50)),
-        Vectors(normals, Word(map + 0x60)), Shorts(indices, Word(map + 0x68)),
+        Vectors(brushVertices, Word(map + 0x60)), Shorts(indices, Word(map + 0x68)),
         Bytes(walkable, WalkableBytes(Word(map + 0x70))),
         new(borders, Word(map + 0x7C), 28, static r => new(ReadVector(r), ReadSingleBigEndian(r[12..]),
             ReadSingleBigEndian(r[16..]), ReadSingleBigEndian(r[20..]), ReadSingleBigEndian(r[24..]))),

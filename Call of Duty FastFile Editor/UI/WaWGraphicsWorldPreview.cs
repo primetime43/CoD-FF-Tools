@@ -26,6 +26,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripButton _clearMarker = new("Clear marker") { Visible = false };
     private readonly List<MapEntity> _visibleEntities = new();
     private CollisionPreview? _preview;
+    private readonly Task _geometryReady;
     private Action? _refreshBrushes;
     private bool _unavailable;
     private readonly CancellationTokenSource _loading = new();
@@ -733,7 +734,18 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _entityOverlay.CheckedChanged += (_, _) => UpdateControls();
         _clearMarker.VisibleChanged += (_, _) => UpdateControls();
         UpdateControls();
-        _ = LoadGeometryAsync(_loading.Token);
+        _geometryReady = LoadGeometryAsync(_loading.Token);
+    }
+
+    // The collision tab borrows only this scene, never its camera, selection or overlays.
+    internal async Task<CollisionPreview> GetBackdropAsync()
+    {
+        await _geometryReady;
+        if (IsDisposed) throw new OperationCanceledException();
+        if (_unavailable || _preview == null)
+            throw new InvalidDataException("The graphics world could not be loaded. See the Rendered Map tab for details.");
+        _refreshBrushes?.Invoke();
+        return _preview;
     }
 
     private static WaWMapScene LoadTextures(WaWMapScene scene, string[] paths, CancellationToken token)

@@ -32,6 +32,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
     ];
 
     private readonly CollisionPreview _preview;
+    private readonly ToolStrip _toolbar;
+    private Action? _refreshRenderedMap;
     private readonly ToolStripButton _clearEntityMarker = new("Clear marker") { Visible = false };
     private readonly ToolStripStatusLabel _controlsHint = new()
     {
@@ -81,7 +83,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         bounds.CheckedChanged += (_, _) => preview.ShowBrushes(bounds.Checked);
         preview.ShowBrushes(bounds.Checked);
         preview.Fit();
-        var toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), surface, bounds)
+        var toolbar = _toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), surface, bounds)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel(hasGeometry
@@ -125,7 +127,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 bool hideWater = hasWater && !water.Checked;
                 if (material < 0 && !hideWater)
                 {
-                    preview.SetTriangles(indices, triangleColors);
+                    preview.SetTriangles(indices, triangleColors, refit: !preview.HasBackdrop);
                     counts.Text = totals;
                     return;
                 }
@@ -145,7 +147,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 }
                 if (CurrentSurfaceMode() == SurfaceMode.Hidden)
                     surface.SelectedIndex = 0;
-                preview.SetTriangles(selected, selectedColors);
+                preview.SetTriangles(selected, selectedColors, refit: !preview.HasBackdrop);
                 string filter = material >= 0 ? materials[material].Name : "Water hidden";
                 counts.Text = $"{selected.Length / 3:N0} of {map.TriangleCount:N0} triangles  •  {filter}";
             }
@@ -165,6 +167,87 @@ internal sealed class CollisionMapPreviewControl : UserControl
     }
 
     public void FocusViewport() => _preview.Focus();
+
+    public void RefreshRenderedMap() => _refreshRenderedMap?.Invoke();
+
+    public void EnableRenderedMap(Func<Task<CollisionPreview>> load)
+    {
+        var show = new ToolStripCheckBox("Rendered map")
+        {
+            ToolTipText = "Show the matching map with its Rendered Map texture, lighting and prop settings"
+        };
+        var blend = new ToolStripComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Collision opacity",
+            ToolTipText = "Adjust the collision mesh. Player clips and markers stay visible.",
+            AutoSize = false, Width = 126, Available = false
+        };
+        int[] amounts = [0, 15, 35, 60, 85];
+        foreach (int percent in amounts)
+            blend.Items.Add(percent == 0 ? "Map only" : $"{percent}% collision");
+        blend.SelectedIndex = 1;
+        _toolbar.Items.Add(new ToolStripSeparator());
+        _toolbar.Items.Add(show);
+        _toolbar.Items.Add(blend);
+        int request = 0;
+        show.CheckedChanged += (_, _) => RefreshRenderedMap();
+        blend.SelectedIndexChanged += (_, _) =>
+        {
+            _preview.CollisionOpacity = amounts[blend.SelectedIndex] / 100f;
+            _preview.Invalidate();
+        };
+        _refreshRenderedMap = async () =>
+        {
+            if (IsDisposed) return;
+            int id = ++request;
+            if (!show.Checked)
+            {
+                blend.Available = false;
+                show.Text = "Rendered map";
+                _preview.SetBackdrop(null);
+                return;
+            }
+            show.Text = "Loading map…";
+            try
+            {
+                var scene = await load();
+                if (IsDisposed || id != request) return;
+                show.Text = "Rendered map";
+                blend.Available = true;
+                _preview.CollisionOpacity = amounts[blend.SelectedIndex] / 100f;
+                _preview.SetBackdrop(scene);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || id != request) return;
+                show.Checked = false;
+                if (ex is not OperationCanceledException)
+                    MessageBox.Show(this, ex.Message, "Rendered map unavailable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+    }
+
+    public void EnablePlayerClips(WaWCollisionMap map, byte[] zone, Func<WaWPlayerClip, WaWClipState> read,
+        Action<WaWPlayerClip, WaWClipState> stage)
+    {
+        if (map.BrushCount == 0 || map.Data == null || !_preview.HasBrushes) return;
+        var toggle = new ToolStripCheckBox("Player clips") { ToolTipText = "Inspect and change invisible barriers that block players" };
+        _toolbar.Items.Add(toggle);
+        WaWClipInspector? inspector = null;
+        toggle.CheckedChanged += (_, _) =>
+        {
+            if (inspector == null)
+            {
+                inspector = new WaWClipInspector(WaWPlayerClip.Read(zone, map), read, stage, _preview);
+                Controls.Add(inspector);
+                Controls.SetChildIndex(inspector, 1);
+                ThemeManager.ApplyTheme(inspector);
+            }
+            inspector.Visible = toggle.Checked;
+            _preview.Clips = toggle.Checked ? inspector : null;
+            _preview.Invalidate();
+        };
+    }
 
     public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity)
     {
@@ -191,6 +274,25 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private readonly (Vector3 Minimum, Vector3 Maximum)[] _brushes;
         private readonly CollisionSurfaceRenderer _surface;
         private readonly GpuPreviewRenderer _gpu = new();
+        private CollisionPreview? _backdrop;
+        private CollisionSurfaceRenderer? _backdropSurface;
+        private Vector3[]? _backdropVertices;
+        private bool _backdropProjectionDirty;
+        public bool HasBackdrop => _backdrop is { IsDisposed: false };
+        public float CollisionOpacity { get; set; }
+
+        public void SetBackdrop(CollisionPreview? scene)
+        {
+            if (_backdrop != scene)
+            {
+                _backdropSurface?.Dispose();
+                _backdropSurface = null;
+                _backdropVertices = null;
+                _backdrop = scene;
+            }
+            _backdropProjectionDirty = true;
+            Invalidate();
+        }
         private string? _backend;
         public event Action<string>? RendererChanged;
         public string? RendererFailure => _gpu.Failure;
@@ -280,6 +382,25 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void SetSurfaceMode(SurfaceMode mode) { _surfaceMode = mode; Invalidate(); }
         public void ShowBrushes(bool value) { _showBrushes = value; Invalidate(); }
+        public bool HasBrushes => _brushes.Length != 0;
+        public void UpdateBrushBounds(int index, WaWClipState state)
+        {
+            if (_brushes[index] == (state.Minimum, state.Maximum)) return;
+            _brushes[index] = (state.Minimum, state.Maximum);
+            _projectionDirty = true;
+        }
+        public WaWClipInspector? Clips { get; set; }
+
+        public void FocusClip(WaWClipState state)
+        {
+            var center = Project((state.Minimum + state.Maximum) * 0.5f);
+            _center = Plane(center);
+            _pivotDepth = center.Z;
+            _pan = Vector2.Zero;
+            float size = Math.Max(1, Vector3.Distance(state.Minimum, state.Maximum));
+            _zoom = Math.Clamp(0.5f * Math.Min(Width, Height) * _zoom / (ViewScale * size), 0.1f, 32f);
+            Invalidate();
+        }
         public void ShowSkeleton(bool value) { _showSkeleton = value; Invalidate(); }
         public void SetTextures(ModelTextureMapping? textures) { _textures = textures; Invalidate(); }
         public void SetBakedLighting(ModelTextureMapping? lightmaps, ModelBakedLighting? modelLighting)
@@ -434,7 +555,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
             Vector2 min = new(float.PositiveInfinity);
             Vector2 max = new(float.NegativeInfinity);
-            bool hasMesh = _surfaceMode != SurfaceMode.Hidden && _indices.Length > 0;
+            bool hasMesh = (_surfaceMode != SurfaceMode.Hidden || HasBackdrop) && _indices.Length > 0;
             UpdateProjectedGeometry();
             if (hasMesh)
             {
@@ -509,6 +630,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _down = new Vector3(cosYaw * sinPitch, sinYaw * sinPitch, -cosPitch);
             _depth = new Vector3(cosYaw * cosPitch, sinYaw * cosPitch, sinPitch);
             _projectionDirty = true;
+            _backdropProjectionDirty = true;
             _surface.InvalidateProjection();
             _interactiveSurface?.InvalidateProjection();
         }
@@ -650,14 +772,38 @@ internal sealed class CollisionMapPreviewControl : UserControl
             return Gizmo.Rotate || Gizmo.BeginSurface(point, camera, scene, placement, grab, textured, environment);
         }
 
-        private Bitmap? RenderGpu(int[] colors, bool moving, PreviewHighlight highlight = default)
+        private Bitmap? RenderGpu(int[] colors, PreviewCamera camera, PreviewHighlight highlight = default)
         {
-            var camera = Camera(moving);
             var image = _gpu.Render(new PreviewMesh(_vertices, _indices, colors, _textures, _lightmaps, _modelLighting),
                 camera with { Shadows = _showShadows, Fog = _showFog, WaterTime = _waterTime, Highlight = highlight },
                 animated: _positionsChanged);
             _positionsChanged = false;
             return image;
+        }
+
+        private bool DrawBackdrop(Graphics graphics, bool moving)
+        {
+            if (_backdrop is not { IsDisposed: false } world) return false;
+            if (world.RenderGpu([], Camera(moving)) is { } image)
+            {
+                graphics.DrawImageUnscaled(image, Point.Empty);
+                return true;
+            }
+
+            // The software renderer caches projected positions. Keep this projection
+            // separate so the Rendered Map camera stays exactly where the user left it.
+            _backdropSurface ??= new CollisionSurfaceRenderer(world._vertices.Length);
+            _backdropVertices ??= new Vector3[world._vertices.Length];
+            if (_backdropProjectionDirty)
+            {
+                for (int i = 0; i < _backdropVertices.Length; i++)
+                    _backdropVertices[i] = Project(world._vertices[i]);
+                _backdropSurface.InvalidateProjection();
+                _backdropProjectionDirty = false;
+            }
+            var camera = Camera(moving);
+            return _backdropSurface.Draw(graphics, _backdropVertices, world._indices, [], camera.Size,
+                camera.Center, camera.Origin, camera.Scale, world._textures, world._lightmaps, world._modelLighting, moving);
         }
 
         public Action<Stream> CaptureOriginalView(Vector3[] positions)
@@ -675,7 +821,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         // Keep Direct3D on the control thread. Only pass a private copy to the PNG encoder.
         public Action<Stream> CaptureShadedView()
         {
-            if (RenderGpu([], false) is { } rendered)
+            if (RenderGpu([], Camera(false)) is { } rendered)
             {
                 var copy = (Bitmap)rendered.Clone();
                 return stream =>
@@ -711,7 +857,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            if (_indices.Length == 0 && _brushes.Length == 0 && _entityMarker == null && !_showSkeleton)
+            if (_indices.Length == 0 && _brushes.Length == 0 && _entityMarker == null && !_showSkeleton && _backdrop == null)
             {
                 TextRenderer.DrawText(e.Graphics, "No geometry to display", Font, ClientRectangle, Color.Gainsboro,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -721,14 +867,15 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Vector2 origin = new Vector2(Width, Height) / 2 + _pan;
             float scale = ViewScale;
             bool interactive = UseInteractiveResolution;
+            float opacity = DrawBackdrop(e.Graphics, interactive) ? CollisionOpacity : 1;
             if (_showBrushes || _surfaceMode == SurfaceMode.Wireframe) UpdateProjectedGeometry();
             Vector2 Screen(Vector2 point) => (point - _center) * scale + origin;
             bool Visible(Vector2 min, Vector2 max) => max.X >= 0 && min.X <= Width && max.Y >= 0 && min.Y <= Height;
 
-            if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0)
+            if (_surfaceMode is SurfaceMode.MaterialColors or SurfaceMode.Shaded && _indices.Length > 0 && opacity > 0)
             {
                 int[] colors = _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [];
-                var rendered = RenderGpu(colors, interactive || _animateWater, _highlight);
+                var rendered = RenderGpu(colors, Camera(interactive || _animateWater), _highlight);
                 if (rendered == null && InFirstPerson) ExitFirstPerson();
                 string backend = rendered != null ? "GPU · Direct3D 11" : "CPU · Software";
                 if (_backend != backend)
@@ -737,24 +884,24 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     RendererChanged?.Invoke(backend);
                 }
                 if (rendered != null)
-                    e.Graphics.DrawImageUnscaled(rendered, Point.Empty);
+                    CollisionSurfaceRenderer.DrawImage(e.Graphics, rendered, ClientSize, opacity);
                 else
                 {
                     UpdateProjectedGeometry();
                     if ((_asyncSoftware && interactive) || !_surface.Draw(e.Graphics, _projected, _indices, colors,
-                        ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, false, _asyncSoftware ? Invalidate : null, _highlight))
+                        ClientSize, _center, origin, scale, _textures, _lightmaps, _modelLighting, false, _asyncSoftware ? Invalidate : null, _highlight, opacity))
                     {
                         _interactiveSurface ??= new CollisionSurfaceRenderer(_vertices.Length);
                         _interactiveSurface.Draw(e.Graphics, _projected, _indices, colors, ClientSize, _center,
-                            origin, scale, _textures, _lightmaps, _modelLighting, true, highlight: _highlight);
+                            origin, scale, _textures, _lightmaps, _modelLighting, true, highlight: _highlight, opacity: opacity);
                     }
                 }
             }
-            else if (_surfaceMode == SurfaceMode.Wireframe)
+            else if (_surfaceMode == SurfaceMode.Wireframe && opacity > 0)
             {
                 using var path = new GraphicsPath();
                 using var selected = new GraphicsPath();
-                using var pen = new Pen(Color.FromArgb(116, 151, 186));
+                using var pen = new Pen(Color.FromArgb((int)(255 * opacity), 116, 151, 186));
                 for (int i = 0; i < _indices.Length; i += 3)
                 {
                     int a = _indices[i], b = _indices[i + 1], c = _indices[i + 2];
@@ -791,6 +938,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 }
             }
 
+            Clips?.Draw(e.Graphics, ProjectToScreen);
             DrawAxes(e.Graphics);
             if (_showSkeleton)
             {
@@ -1018,7 +1166,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     bool click = !_cameraDragging && ClientRectangle.Contains(e.Location);
                     _dragButton = MouseButtons.None;
                     Capture = false;
-                    if (click && PropScene != null && e.Button == MouseButtons.Left)
+                    if (click && Clips != null && e.Button == MouseButtons.Left)
+                        Clips.Pick(e.Location);
+                    else if (click && PropScene != null && e.Button == MouseButtons.Left)
                     {
                         if (!Gizmo.Rotate || !PickProp(e.Location, PropScene())) ClearProp();
                     }
@@ -1265,6 +1415,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 _lookTimer.Dispose();
                 _firstPerson?.Dispose();
                 _gpu.Dispose();
+                _backdropSurface?.Dispose();
+                _backdrop = null;
                 _surface.Dispose();
                 _interactiveSurface?.Dispose();
                 _cameraSettleTimer.Dispose();

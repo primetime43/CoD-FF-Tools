@@ -3638,7 +3638,8 @@ namespace Call_of_Duty_FastFile_Editor
         }
 
 
-        private static TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone,
+        private TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone,
+            Action<WaWAssetRange, CollisionMapPreviewControl> configure,
             out Func<int, CollisionMapPreviewControl> selectMap)
         {
             var tab = new TabPage("Geometry");
@@ -3677,6 +3678,9 @@ namespace Call_of_Duty_FastFile_Editor
             CollisionMapPreviewControl CreatePreview(int index)
             {
                 var control = new CollisionMapPreviewControl(geometry[index], zone) { Dock = DockStyle.Fill };
+                if (IsWaWPs3Open)
+                    control.EnablePlayerClips(geometry[index].CollisionMap!.Value, zone, ClipState, StagePlayerClip);
+                configure(geometry[index], control);
                 host.Controls.Add(control);
                 ThemeManager.ApplyTheme(control);
                 return control;

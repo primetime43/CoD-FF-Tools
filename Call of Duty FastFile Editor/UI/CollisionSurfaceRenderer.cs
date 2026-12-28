@@ -46,7 +46,8 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
 
     public bool Draw(Graphics graphics, Vector3[] vertices, int[] indices, int[] colors,
         Size size, Vector2 center, Vector2 origin, float scale, ModelTextureMapping? textures, ModelTextureMapping? lightmaps,
-        ModelBakedLighting? modelLighting, bool interactive, Action? redraw = null, PreviewHighlight highlight = default)
+        ModelBakedLighting? modelLighting, bool interactive, Action? redraw = null, PreviewHighlight highlight = default,
+        float opacity = 1)
     {
         if (size.Width <= 0 || size.Height <= 0)
             return true;
@@ -78,12 +79,27 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
         {
             var previous = graphics.InterpolationMode;
             graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-            graphics.DrawImage(_image, new Rectangle(Point.Empty, size));
+            DrawImage(graphics, _image, size, opacity);
             graphics.InterpolationMode = previous;
         }
         else
-            graphics.DrawImageUnscaled(_image, Point.Empty);
+            DrawImage(graphics, _image, size, opacity);
         return true;
+    }
+
+    public static void DrawImage(Graphics graphics, Bitmap image, Size size, float opacity)
+    {
+        if (opacity == 1)
+        {
+            if (image.Size == size) graphics.DrawImageUnscaled(image, Point.Empty);
+            else graphics.DrawImage(image, new Rectangle(Point.Empty, size));
+            return;
+        }
+        using var attributes = new ImageAttributes();
+        attributes.SetColorKey(Background, Background);
+        attributes.SetColorMatrix(new ColorMatrix { Matrix33 = opacity });
+        graphics.DrawImage(image, new Rectangle(Point.Empty, size), 0, 0, image.Width, image.Height,
+            GraphicsUnit.Pixel, attributes);
     }
 
     // Keep only one full-size frame in flight. The next paint requests the latest camera

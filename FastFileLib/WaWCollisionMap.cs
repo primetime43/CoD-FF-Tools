@@ -75,6 +75,8 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
     int TriangleCount, int BrushOffset, int BrushCount, uint StaticModelCount)
 {
     internal int MaterialOffset { get; init; }
+    internal uint BrushVertexPointer { get; init; }
+    internal uint LeafBrushPointer { get; init; }
     internal int MaterialCount { get; init; }
     internal int PartitionOffset { get; init; }
     internal int PartitionCount { get; init; }
