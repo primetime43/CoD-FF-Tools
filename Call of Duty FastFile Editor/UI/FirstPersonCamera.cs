@@ -6,6 +6,16 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
+/// <summary>Shared by first-person sessions in the same rendered map.</summary>
+internal sealed class FirstPersonSettings
+{
+    public static ReadOnlySpan<float> Speeds => [0.25f, 0.5f, 1, 2, 4, 8];
+    public int SpeedIndex { get; set; } = 2;
+    public float Speed => Speeds[SpeedIndex];
+    public float Sensitivity { get; set; } = 0.003f;
+    public bool FlyAlongView { get; set; }
+}
+
 /// <summary>A free camera in WaW's Z-up coordinate system. Never writes to map entities.</summary>
 internal sealed class FirstPersonCamera : IDisposable
 {
@@ -17,10 +27,13 @@ internal sealed class FirstPersonCamera : IDisposable
     private readonly Action _redraw;
     private Vector3 _eye;
     private float _yaw, _pitch;
+    private int _wheelDelta;
+    public FirstPersonSettings Settings { get; }
 
     public FirstPersonCamera(MapEntity? selected, IReadOnlyList<MapEntity> entities,
-        WaWMapScene scene, (Vector3 Min, Vector3 Max) bounds, Action redraw)
+        WaWMapScene scene, (Vector3 Min, Vector3 Max) bounds, Action redraw, FirstPersonSettings settings)
     {
+        Settings = settings;
         _redraw = redraw;
         _timer.Tick += (_, _) => Move();
         var center = bounds.Min / 2 + bounds.Max / 2;
@@ -83,18 +96,39 @@ internal sealed class FirstPersonCamera : IDisposable
         _redraw();
     }
 
+    public bool ScrollSpeed(int delta)
+    {
+        _wheelDelta += delta;
+        int steps = _wheelDelta / SystemInformation.MouseWheelScrollDelta;
+        _wheelDelta %= SystemInformation.MouseWheelScrollDelta;
+        int next = Math.Clamp(Settings.SpeedIndex + steps, 0, FirstPersonSettings.Speeds.Length - 1);
+        if (Settings.SpeedIndex == next) return false;
+        Settings.SpeedIndex = next;
+        return true;
+    }
+
     public void Look(Vector2 delta)
     {
-        _yaw = MathF.IEEERemainder(_yaw - delta.X * 0.005f, MathF.Tau);
-        _pitch = Math.Clamp(_pitch - delta.Y * 0.005f, -1.55f, 1.55f);
+        Turn(delta * Settings.Sensitivity);
         _redraw();
+    }
+
+    private void Turn(Vector2 radians)
+    {
+        _yaw = MathF.IEEERemainder(_yaw - radians.X, MathF.Tau);
+        _pitch = Math.Clamp(_pitch - radians.Y, -1.55f, 1.55f);
+    }
+
+    private Vector3 Forward(float sin, float cos)
+    {
+        var (tilt, level) = MathF.SinCos(_pitch);
+        return new Vector3(cos * level, sin * level, tilt);
     }
 
     public PreviewCamera View(Size size, bool moving)
     {
         var (sin, cos) = MathF.SinCos(_yaw);
-        var (tilt, level) = MathF.SinCos(_pitch);
-        var forward = new Vector3(cos * level, sin * level, tilt);
+        var forward = Forward(sin, cos);
         var right = new Vector3(sin, -cos, 0);
         var down = Vector3.Cross(forward, right);
         const float verticalFov = 70 * MathF.PI / 180;
@@ -105,7 +139,8 @@ internal sealed class FirstPersonCamera : IDisposable
 
     public bool Press(Keys key)
     {
-        if (key is not (Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E))
+        if (key is not (Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E or Keys.Space or Keys.C
+            or Keys.Left or Keys.Right or Keys.Up or Keys.Down))
             return false;
         if (_held.Add(key) && !_timer.Enabled)
         {
@@ -126,6 +161,7 @@ internal sealed class FirstPersonCamera : IDisposable
     public void Stop()
     {
         _held.Clear();
+        _wheelDelta = 0;
         _timer.Stop();
         _elapsed.Reset();
     }
@@ -134,13 +170,20 @@ internal sealed class FirstPersonCamera : IDisposable
     {
         float seconds = Math.Min((float)_elapsed.Elapsed.TotalSeconds, 0.08f);
         _elapsed.Restart();
+        var turn = new Vector2(Axis(Keys.Right, Keys.Left), Axis(Keys.Down, Keys.Up));
+        if (turn != Vector2.Zero) Turn(turn * (1.8f * seconds));
         var (sin, cos) = MathF.SinCos(_yaw);
-        var direction = new Vector3(cos, sin, 0) * Axis(Keys.W, Keys.S) +
-            new Vector3(sin, -cos, 0) * Axis(Keys.D, Keys.A) + Vector3.UnitZ * Axis(Keys.E, Keys.Q);
-        if (direction == Vector3.Zero) return;
-        float speed = (Control.ModifierKeys & Keys.Shift) != 0 ? 720 : 220;
-        _eye += Vector3.Normalize(direction) * (speed * seconds);
-        _redraw();
+        var forward = Settings.FlyAlongView ? Forward(sin, cos) : new Vector3(cos, sin, 0);
+        int vertical = (_held.Contains(Keys.E) || _held.Contains(Keys.Space) ? 1 : 0) -
+            (_held.Contains(Keys.Q) || _held.Contains(Keys.C) ? 1 : 0);
+        var direction = forward * Axis(Keys.W, Keys.S) +
+            new Vector3(sin, -cos, 0) * Axis(Keys.D, Keys.A) + Vector3.UnitZ * vertical;
+        if (direction != Vector3.Zero)
+        {
+            float speed = (Control.ModifierKeys & Keys.Shift) != 0 ? 720 : 220;
+            _eye += Vector3.Normalize(direction) * (speed * Settings.Speed * seconds);
+        }
+        if (direction != Vector3.Zero || turn != Vector2.Zero) _redraw();
 
         int Axis(Keys positive, Keys negative) => (_held.Contains(positive) ? 1 : 0) - (_held.Contains(negative) ? 1 : 0);
     }

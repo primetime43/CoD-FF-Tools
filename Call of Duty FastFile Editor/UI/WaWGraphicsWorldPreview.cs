@@ -54,6 +54,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         views.SelectedIndex = 3;
         var fit = new ToolStripButton("Fit");
         var firstPerson = new ToolStripButton("First person") { Enabled = false };
+        var settings = new FirstPersonSettings();
+        var camera = new ToolStripDropDownButton("Camera") { Available = false,
+            ToolTipText = "Change movement speed, mouse sensitivity and flight direction." };
         var overlayDivider = new ToolStripSeparator();
         var display = new PreviewSurfacePicker();
         var textures = new ToolStripCheckBox("Textures") { Checked = true };
@@ -122,7 +125,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         saveScene.ToolTipText = "Includes all decoded textures, baked lighting and props, even when hidden.";
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
-        var toolbar = new ToolStrip(views, fit, firstPerson, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, shadows, props, water, animate, fog,
+        var toolbar = new ToolStrip(views, fit, firstPerson, camera, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, shadows, props, water, animate, fog,
             overlayDivider, _showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
             _clearMarker, _showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
@@ -141,6 +144,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         ModelTextureMapping? lightmapMapping = null;
         ModelBakedLighting? modelLighting = null;
         string geometryCounts = "";
+        ConfigureCamera(camera, settings, UpdateControls);
         var loading = new Label
         {
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
@@ -176,7 +180,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         {
             if (owner != null) owner.VisibleChanged -= VisibilityChanged;
         };
-        void VisibilityChanged(object? sender, EventArgs e) => UpdateEffects();
+        void VisibilityChanged(object? sender, EventArgs e)
+        {
+            if (!Visible) _preview?.SuspendCamera();
+            UpdateEffects();
+        }
         _waterTimer.Tick += (_, _) => ApplyEffects();
         foreach (var option in new[] { textures, detail, water, bakedLighting, props, shadows, fog, animate })
             option.CheckedChanged += (_, _) =>
@@ -251,10 +259,15 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         {
             if (_preview?.InFirstPerson == true)
             {
-                counts.Text = "First person";
-                controls.Text = "WASD move   •   Drag to look   •   Q / E down / up   •   Shift faster   •   Home reset   •   Esc exit";
+                counts.Text = _preview.MouseLook ? "Mouse look" : "First person";
+                camera.Text = $"Camera {settings.Speed}×";
+                controls.Text = (_preview.MouseLook ? "Click or Esc to release" : "Click to look around  •  Drag or arrows to turn") +
+                    "  •  WASD move  •  Q / E down / up  •  Wheel speed  •  Shift faster  •  Home reset" +
+                    (_preview.MouseLook ? "" : "  •  Esc exit");
+                controls.ToolTipText = "Space also moves up and C moves down. Use Camera for sensitivity and flight direction.";
                 return;
             }
+            controls.ToolTipText = "";
             counts.Text = _showNavigation.Checked && (routes?.SelectedIndex.HasValue == true || !_showLights.Checked)
                 ? routes?.Status
                 : _showLights.Checked ? $"{lights.Count} primary lights  •  Click a light or choose it from the list" : geometryCounts;
@@ -398,8 +411,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             water.Available = data.Layers?.Water.Length > 0;
             shadows.Available = environment is { Sun: not null } &&
                 (environment.ShadowIndices.Length > 0 || environment.ShadowCasters.Contains(true));
-            if (environment?.Fog is { } settings)
-                fog.ToolTipText = $"Map script fog starts at {settings.Start:N0} units. Half distance {settings.HalfDistance:N0} units.";
+            if (environment?.Fog is { } fogSettings)
+                fog.ToolTipText = $"Map script fog starts at {fogSettings.Start:N0} units. Half distance {fogSettings.HalfDistance:N0} units.";
             bool hasFlow = environment?.Water.Any(m => m?.Water is { } flow && m.Normal != null &&
                 (flow.Scroll0 != Vector2.Zero || flow.Scroll1 != Vector2.Zero || flow.Scroll2 != Vector2.Zero)) == true;
             mapping = data.Textures.Any(t => t != null) || water.Available || environment?.Sky != null || environment?.SkyCube != null
@@ -429,9 +442,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 UpdateFirstPersonButton();
             };
             var overviewTools = new List<ToolStripItem>();
+            _preview.CameraControlsChanged += UpdateControls;
             _preview.FirstPersonChanged += () =>
             {
                 bool exploring = _preview.InFirstPerson;
+                camera.Available = exploring;
                 fog.Available = exploring && environment?.Fog != null;
                 animate.Available = exploring && hasFlow;
                 UpdateEffects();
@@ -457,7 +472,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 {
                     // Unused vertices can include the far ocean or sky. Frame the rendered terrain.
                     var area = bounds ?? TerrainBounds(data);
-                    _preview.EnterFirstPerson(new FirstPersonCamera(_selectedEntity?.Entity, _entities, data, area, _preview.RefreshCamera));
+                    _preview.EnterFirstPerson(new FirstPersonCamera(_selectedEntity?.Entity, _entities, data, area, _preview.RefreshCamera, settings));
                 }
                 _preview.Focus();
             };
@@ -629,11 +644,46 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         return scene;
     }
 
+    private void ConfigureCamera(ToolStripDropDownButton camera, FirstPersonSettings settings, Action updateControls)
+    {
+        var speedMenu = new ToolStripMenuItem("Movement speed");
+        var sensitivityMenu = new ToolStripMenuItem("Mouse sensitivity");
+        var fly = new ToolStripMenuItem("Fly in view direction") { CheckOnClick = true,
+            ToolTipText = "Turn on to climb or dive with W and S. Turn off to keep movement level." };
+        camera.DropDownItems.AddRange(new ToolStripItem[] { speedMenu, sensitivityMenu, fly });
+        for (int i = 0; i < FirstPersonSettings.Speeds.Length; i++)
+        {
+            int index = i;
+            var item = new ToolStripMenuItem($"{FirstPersonSettings.Speeds[i]}×");
+            item.Click += (_, _) =>
+            {
+                settings.SpeedIndex = index;
+                updateControls();
+                _preview?.Focus();
+            };
+            speedMenu.DropDownItems.Add(item);
+        }
+        foreach (var (label, sensitivity) in new[] { ("Low", 0.0015f), ("Medium", 0.003f), ("High", 0.005f) })
+        {
+            var item = new ToolStripMenuItem(label) { Tag = sensitivity };
+            item.Click += (_, _) => { settings.Sensitivity = sensitivity; _preview?.Focus(); };
+            sensitivityMenu.DropDownItems.Add(item);
+        }
+        fly.CheckedChanged += (_, _) => { settings.FlyAlongView = fly.Checked; _preview?.Focus(); };
+        camera.DropDownOpening += (_, _) =>
+        {
+            for (int i = 0; i < speedMenu.DropDownItems.Count; i++)
+                ((ToolStripMenuItem)speedMenu.DropDownItems[i]).Checked = i == settings.SpeedIndex;
+            foreach (ToolStripMenuItem item in sensitivityMenu.DropDownItems)
+                item.Checked = item.Tag is float value && value == settings.Sensitivity;
+        };
+    }
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == Keys.Escape && _preview?.InFirstPerson == true)
         {
-            _preview.ExitFirstPerson();
+            _preview.EscapeFirstPerson();
             _preview.Focus();
             return true;
         }

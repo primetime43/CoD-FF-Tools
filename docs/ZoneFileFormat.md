@@ -624,12 +624,16 @@ In first person with **Textures** enabled, the editor draws the graphics world's
 
 | Control | First-person action |
 | --- | --- |
+| Left click inside the map | Start continuous mouse look. Click again or press Esc to release the pointer. |
+| Drag with either mouse button or use the arrow keys | Look around without locking the pointer |
 | W / S, A / D | Move forward and backward, strafe left and right |
-| Drag with either mouse button | Look around |
-| Q / E | Descend and ascend |
-| Hold Shift | Move faster |
+| Q / E or C / Space | Descend and ascend |
+| Mouse wheel | Adjust movement speed from 0.25× to 8× |
+| Hold Shift | Temporarily move faster |
 | Home or **Reset view** | Return to the starting position and direction |
-| Esc or **Exit first person** | Restore the previous overview |
+| Esc with the pointer free or **Exit first person** | Restore the previous overview |
+
+**Camera** shows the current speed. Its menu also lets you adjust mouse sensitivity and enable **Fly in view direction** so W and S follow the camera's pitch. Movement stays level by default. Settings last until the map preview is closed. Changing tabs or leaving the window releases the pointer and stops movement.
 
 The camera can pass through geometry. Editing overlays are hidden while exploring. The PNG export captures the current perspective. Moving the camera does not change the zone or the GLB scene.
 

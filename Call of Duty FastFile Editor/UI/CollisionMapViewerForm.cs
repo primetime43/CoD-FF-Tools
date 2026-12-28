@@ -200,6 +200,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private float _waterTime;
         public bool InFirstPerson => _firstPerson != null;
         public event Action? FirstPersonChanged;
+        public event Action? CameraControlsChanged;
+        private readonly System.Windows.Forms.Timer _lookTimer = new() { Interval = 15 };
+        private Point _returnCursor, _lookCenter;
+        public bool MouseLook => _lookTimer.Enabled;
         private readonly System.Windows.Forms.Timer _cameraSettleTimer = new() { Interval = 120 };
         private readonly bool _asyncSoftware;
         private CollisionSurfaceRenderer? _interactiveSurface;
@@ -254,6 +258,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _projected = new Vector3[vertices.Length];
             _projectedBrushes = new (Vector2, Vector2)[brushes.Length];
             _asyncSoftware = interactiveRendering;
+            _lookTimer.Tick += (_, _) => PollMouseLook();
             _cameraSettleTimer.Tick += (_, _) =>
             {
                 _cameraSettleTimer.Stop();
@@ -327,6 +332,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void EnterFirstPerson(FirstPersonCamera camera)
         {
             FinishEntityDrag(commit: false);
+            ReleaseMouseLook();
             _firstPerson?.Dispose();
             _firstPerson = camera;
             Cursor = Cursors.Hand;
@@ -338,6 +344,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void ExitFirstPerson()
         {
             if (_firstPerson == null) return;
+            ReleaseMouseLook();
             _firstPerson.Dispose();
             _firstPerson = null;
             _dragButton = MouseButtons.None;
@@ -346,6 +353,60 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Cursor = Cursors.Default;
             FirstPersonChanged?.Invoke();
             Invalidate();
+        }
+
+        private void StartMouseLook()
+        {
+            if (!Focused || !Visible || !InFirstPerson || MouseLook || FindForm() != Form.ActiveForm) return;
+            var bounds = RectangleToScreen(ClientRectangle);
+            bounds.Intersect(Screen.FromControl(this).Bounds);
+            if (bounds.Width < 2 || bounds.Height < 2) return;
+            _returnCursor = Cursor.Position;
+            _lookCenter = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+            Cursor.Position = _lookCenter;
+            Cursor.Hide();
+            _lookTimer.Start();
+            CameraControlsChanged?.Invoke();
+        }
+
+        // Sample once per tick so queued mouse moves from re-centering never turn the camera.
+        private void PollMouseLook()
+        {
+            if (!Focused || !Visible || FindForm() != Form.ActiveForm || !ClientRectangle.Contains(PointToClient(_lookCenter)))
+            {
+                SuspendCamera();
+                return;
+            }
+            var point = Cursor.Position;
+            if (point == _lookCenter) return;
+            Cursor.Position = _lookCenter;
+            _firstPerson?.Look(new Vector2(point.X - _lookCenter.X, point.Y - _lookCenter.Y));
+        }
+
+        private void ReleaseMouseLook(bool restorePosition = true)
+        {
+            if (!MouseLook) return;
+            _lookTimer.Stop();
+            Cursor.Show();
+            if (restorePosition && Focused && Visible && FindForm() == Form.ActiveForm)
+                Cursor.Position = _returnCursor;
+            if (!Disposing) CameraControlsChanged?.Invoke();
+        }
+
+        public void SuspendCamera()
+        {
+            if (_firstPerson == null) return;
+            ReleaseMouseLook(restorePosition: false);
+            _firstPerson.Stop();
+            _dragButton = MouseButtons.None;
+            _cameraDragging = false;
+            Capture = false;
+        }
+
+        public void EscapeFirstPerson()
+        {
+            if (MouseLook) ReleaseMouseLook();
+            else ExitFirstPerson();
         }
 
         public void RefreshCamera()
@@ -768,6 +829,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (MouseLook)
+            {
+                ReleaseMouseLook();
+                return;
+            }
             if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
@@ -818,6 +884,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 return;
             }
             Vector2 delta = new(e.X - _dragPoint.X, e.Y - _dragPoint.Y);
+            if (InFirstPerson && !_cameraDragging && _dragButton == MouseButtons.Left &&
+                Math.Abs(delta.X) < SystemInformation.DragSize.Width / 2 &&
+                Math.Abs(delta.Y) < SystemInformation.DragSize.Height / 2) return;
             _dragPoint = e.Location;
             if (delta == Vector2.Zero)
                 return;
@@ -846,8 +915,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 }
                 else
                 {
+                    bool clickToLook = InFirstPerson && !_cameraDragging && e.Button == MouseButtons.Left;
                     _dragButton = MouseButtons.None;
                     Capture = false;
+                    if (clickToLook) StartMouseLook();
                 }
             }
         }
@@ -983,8 +1054,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
             base.OnKeyDown(e);
             if (_firstPerson != null)
             {
-                if (e.Control || e.Alt) return;
-                if (e.KeyCode == Keys.Escape) ExitFirstPerson();
+                if (e.Control || e.Alt)
+                {
+                    ReleaseMouseLook();
+                    return;
+                }
+                if (e.KeyCode == Keys.Escape) EscapeFirstPerson();
                 else if (e.KeyCode == Keys.Home) _firstPerson.Reset();
                 else if (!_firstPerson.Press(e.KeyCode)) return;
                 e.Handled = true;
@@ -1038,14 +1113,20 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         protected override void OnLostFocus(EventArgs e)
         {
-            _firstPerson?.Stop();
+            SuspendCamera();
             base.OnLostFocus(e);
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (InFirstPerson || _entityDragStart != null)
+            if (_firstPerson != null)
+            {
+                if (_firstPerson.ScrollSpeed(e.Delta)) CameraControlsChanged?.Invoke();
+                if (e is HandledMouseEventArgs handled) handled.Handled = true;
+                return;
+            }
+            if (_entityDragStart != null)
                 return;
             float zoom = Math.Clamp(_zoom * MathF.Pow(1.2f, e.Delta / 120f), 0.1f, 32f);
             if (zoom == _zoom)
@@ -1067,6 +1148,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             if (disposing)
             {
+                ReleaseMouseLook(restorePosition: false);
+                _lookTimer.Dispose();
                 _firstPerson?.Dispose();
                 _gpu.Dispose();
                 _surface.Dispose();
