@@ -189,6 +189,136 @@ public sealed class AssistantTests
         }
     }
 
+    [Theory]
+    [InlineData(AssistantProvider.OpenAI)]
+    [InlineData(AssistantProvider.Claude)]
+    public async Task StreamsTextAndKeepsFollowUpsWithinScope(AssistantProvider provider)
+    {
+        bool claude = provider == AssistantProvider.Claude;
+        var chat = new ScriptChat();
+        var project = new ScriptProject([Active], GameVersion.WaW, "PS3");
+        var selection = new ScriptProject([Active with { Start = Script.IndexOf("level", StringComparison.Ordinal), Length = 16 }],
+            GameVersion.WaW, "PS3");
+        var turn = ScriptChat.Resolve("question", "Found [[0:1]] and invalid [[2:8]]", selection, 1);
+        Assert.Equal("Found maps/test.gsc:3 and invalid [[2:8]]", turn.Answer);
+        Assert.Equal(3, Assert.Single(turn.Links).Line);
+        chat.Add(turn);
+        chat.Add(ScriptChat.Resolve("hidden prompt", "hidden answer", project, 1));
+        var progress = new Deltas();
+        using var http = new HttpClient(new MockProvider(async request =>
+        {
+            var json = await request.Content!.ReadFromJsonAsync<JsonElement>();
+            Assert.True(json.GetProperty("stream").GetBoolean());
+            Assert.DoesNotContain("hidden", json.ToString());
+            var messages = json.GetProperty(claude ? "messages" : "input");
+            Assert.EndsWith("question", messages[0].GetProperty("content").GetString());
+            Assert.Equal(turn.Answer, messages[1].GetProperty("content").GetString());
+            Assert.Equal(3, messages.GetArrayLength());
+            object[] events = claude ?
+            [
+                new { type = "content_block_start", index = 0, content_block = new { type = "text", text = "" } },
+                new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text = "One" } },
+                new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text = " two" } },
+                new { type = "content_block_stop", index = 0 },
+                new { type = "message_delta", delta = new { stop_reason = "end_turn" } },
+                new { type = "message_stop" }
+            ] :
+            [
+                new { type = "response.output_text.delta", delta = "One" },
+                new { type = "response.output_text.delta", delta = " two" },
+                new { type = "response.completed", response = new { status = "completed", output = new[] {
+                    new { type = "message", content = new[] { new { type = "output_text", text = "One two" } } } } } }
+            ];
+            return StreamResponse(events);
+        }));
+        var response = await new AssistantClient(provider, "test", http)
+            .RunAsync("model", selection, "What next?", AssistantMode.Ask, default, chat.Turns, progress);
+        Assert.Equal(["One", " two"], progress);
+        Assert.Equal("One two", response.Message);
+        chat.Clear();
+        Assert.Empty(chat.Turns);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClaudeRequiresCompleteStreamBeforeEditing(bool complete)
+    {
+        string arguments = JsonSerializer.Serialize(new { message = "Done", edits = new[] { new { file = 0, before = "1", after = "3" } } });
+        List<object> events =
+        [
+            new { type = "content_block_start", index = 0, content_block = new { type = "tool_use", id = "id", name = "propose_edits", input = new { } } },
+            new { type = "content_block_delta", index = 0, delta = new { type = "input_json_delta", partial_json = arguments[..18] } },
+            new { type = "content_block_delta", index = 0, delta = new { type = "input_json_delta", partial_json = arguments[18..] } },
+            new { type = "content_block_stop", index = 0 },
+            new { type = "message_delta", delta = new { stop_reason = "tool_use" } }
+        ];
+        if (complete) events.Add(new { type = "message_stop" });
+        using var http = new HttpClient(new MockProvider(_ => Task.FromResult(StreamResponse(events))));
+        var progress = new Deltas();
+        var task = new AssistantClient(AssistantProvider.Claude, "test", http).RunAsync("model",
+            new([Active], GameVersion.WaW, "PS3"), "Change score", AssistantMode.Automatic, default, progress: progress);
+        if (complete) Assert.Equal(Script.Replace("1", "3"), Assert.Single((await task).Updates).Pending);
+        else await Assert.ThrowsAsync<InvalidDataException>(() => task);
+        Assert.Empty(progress);
+    }
+
+    [Fact]
+    public async Task StopDuringStreamingDoesNotDispatchFinalToolCall()
+    {
+        using var stop = new CancellationTokenSource();
+        using var http = new HttpClient(new MockProvider(_ => Task.FromResult(StreamResponse([
+            new { type = "response.output_text.delta", delta = "Working" },
+            new { type = "response.completed", response = new { status = "completed", output = new[]
+            {
+                new { type = "function_call", name = "propose_edits", call_id = "id",
+                    arguments = JsonSerializer.Serialize(new { message = "Done", edits = new[] { new { file = 0, before = "1", after = "2" } } }) }
+            } } }
+        ]))));
+        var client = new AssistantClient(AssistantProvider.OpenAI, "test", http);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.RunAsync("model",
+            new([Active], GameVersion.WaW, "PS3"), "Edit", AssistantMode.Automatic, stop.Token, progress: new CancelOnText(stop)));
+    }
+
+    [Fact]
+    public async Task ConversationSurvivesActiveScriptChangeButExcludesCompanionHistory()
+    {
+        var chat = new ScriptChat();
+        var original = new ScriptProject([Active, Other], GameVersion.WaW, "PS3");
+        var switched = new ScriptProject([Other, Active], GameVersion.WaW, "PS3");
+        var companions = new ScriptProject([Active, Other with { ReadOnly = true }], GameVersion.WaW, "PS3");
+        for (int i = 0; i < 30; i++) chat.Add(ScriptChat.Resolve($"prompt {i}", "Look at [[1:1]].", original, 2));
+        chat.Add(ScriptChat.Resolve("private", "Read only [[1:1]]", companions, 1));
+        Assert.Equal(24, chat.Turns.Count);
+        Assert.True(chat.Turns.Last().Links.Single().Companion);
+        using var http = new HttpClient(new MockProvider(async request =>
+        {
+            var messages = (await request.Content!.ReadFromJsonAsync<JsonElement>()).GetProperty("messages");
+            Assert.Equal(13, messages.GetArrayLength());
+            Assert.Contains("prompt 24", messages[0].GetProperty("content").GetString());
+            Assert.DoesNotContain("private", messages.ToString());
+            return Ok(new { stop_reason = "end_turn", content = new[] { new { type = "text", text = "Answer" } } });
+        }));
+        await new AssistantClient(AssistantProvider.Claude, "test", http)
+            .RunAsync("model", switched, "Explain", AssistantMode.Ask, default, chat.Turns);
+    }
+
+    private sealed class CancelOnText(CancellationTokenSource source) : IProgress<string>
+    {
+        public void Report(string value) => source.Cancel();
+    }
+
+    private sealed class Deltas : List<string>, IProgress<string>
+    {
+        public void Report(string value) => Add(value);
+    }
+
+    private static HttpResponseMessage StreamResponse(IEnumerable<object> events) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(string.Concat(events.Select(e => $"data: {JsonSerializer.Serialize(e)}\n\n")),
+            System.Text.Encoding.UTF8, "text/event-stream")
+    };
+
     private static HttpResponseMessage Tool(bool claude, string name, object input) => claude
         ? Ok(new { stop_reason = "tool_use", content = new[] { new { type = "tool_use", id = name, name, input } } })
         : Ok(new { status = "completed", output = new[] { new { type = "function_call", call_id = name, name, arguments = JsonSerializer.Serialize(input) } } });

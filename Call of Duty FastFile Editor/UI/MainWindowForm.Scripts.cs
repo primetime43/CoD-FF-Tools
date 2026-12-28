@@ -119,9 +119,9 @@ public partial class MainWindowForm
         _scriptBack.Enabled = false;
     }
 
-    private void HideScriptTools()
+    private void HideScriptTools(bool keepAssistant = false)
     {
-        CloseAssistant();
+        if (!keepAssistant) CloseAssistant();
         _assistantScript = null;
         _scriptVersion++;
         _scriptDelay.Stop();

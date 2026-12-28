@@ -141,14 +141,14 @@ public partial class MainWindowForm
 
     private void SelectScript(Models.RawFileNode node, int offset, int length)
     {
-        if (node != _activeScript)
+        if (node != filesTreeView.SelectedNode?.Tag)
         {
             if (FindTreeNodeByTag(filesTreeView.Nodes, node) == null) rawFilesSearchTextBox.Clear();
             if (FindTreeNodeByTag(filesTreeView.Nodes, node) is not { } target) return;
             target.EnsureVisible();
             filesTreeView.SelectedNode = target;
         }
-        if (_activeScript == node) Jump(textEditorControlEx1, offset, length);
+        if (filesTreeView.SelectedNode?.Tag == node) Jump(textEditorControlEx1, offset, length);
     }
 
     private static void Jump(TextEditorControlEx editor, int offset, int length)

@@ -53,12 +53,18 @@ Run `dotnet run --project FastFileValidatorGUI` from source or use `dotnet run -
 
 Open **Options → Settings** and enable the assistant. Choose OpenAI or Anthropic (Claude), enter the corresponding API key and select or type a model ID that supports tool calls. **Test key and list models** checks access to the model list only. Windows protects the saved key for the current user. Disabling the feature and saving removes the key and the assistant controls.
 
-Open a `.gsc` or `.csc` under **Raw Files** and select **Assistant**. Each request starts fresh. **Send** shares your prompt, the detected game and platform, in-scope script names and the beginning of the active script or selection. The model can search and read more text within that scope over multiple requests. Provider charges may apply.
+Open a `.gsc` or `.csc` under **Raw Files** and select **Assistant**. To work on highlighted code, right-click the selection and choose **Assistant → Explain**, **Fix**, **Refactor** or **Modify**. Explain uses Ask only. The other actions prepare a review request. Edit the prompt and press **Send** or **Ctrl+Enter**. Selecting an action alone sends nothing.
+
+Replies stream into the sidebar. Click an underlined script reference to jump to its line in the current copy. Line numbers can move after edits. The editor resolves links only against loaded scripts and reference sources.
+
+**Send** shares your prompt, the detected game and platform, in-scope script names, the beginning of the active script or selection and up to six recent exchanges with matching script access (16,000 characters total for chat history). Selecting different text starts a separate follow-up context. The model can search and read more text within that scope over multiple requests. Provider charges may apply.
+
+The editor stores up to 24 completed exchanges per FastFile path and provider under the current Windows account, protected with Windows DPAPI. Chat history includes prompts and replies, which may contain code. It excludes raw tool responses. **New chat** clears that local conversation. Disabling the assistant removes the saved key and leaves protected chats on this PC.
 
 - **Current script** is the default. **Selection only** restricts access to highlighted text. **Workspace** permits access to all loaded scripts in the current FastFile, including unsaved changes.
 - **Ask only** is available for script text, including read-only files. **Review first** opens a side-by-side diff before changing the active script in CoD4, WaW or MW2. Edits must fit the available space on formats that use fixed allocations.
 - WaW PS3 also supports multi-file edits, one-step batch undo, the Changes inspector and optional read-only scripts from **Sources**. Its **Automatic** mode stages checked edits immediately and asks for review if the changed files have diagnostics.
-- **Stop** cancels further work. Switching scripts or closing the panel also cancels the request. Data already sent stays subject to the provider's policies.
+- **Stop** cancels further work. Switching scripts or closing the panel also cancels a running request. Partial streamed replies cannot apply edits. Data already sent stays subject to the provider's policies.
 
 The separate `FastFileLib.AI` project handles provider calls, script search and proposed edits. It checks exact matches, scope and explicit size limits. WaW scripts also get syntax and reference checks. These offline checks cannot guarantee in-game behavior. Applied changes remain pending until you save.
 

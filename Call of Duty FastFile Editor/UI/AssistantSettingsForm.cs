@@ -35,8 +35,8 @@ internal sealed class AssistantSettingsForm : Form
         fields.Controls.Add(_status, 0, ++row);
         fields.SetColumnSpan(_status, 2);
         var note = new Label { Dock = DockStyle.Fill, Text =
-            "Send shares your prompt and the script scope you choose with the provider. API charges may apply. " +
-            "Testing only requests the model list.\r\n\r\nThe key is protected for your Windows account. Turning this off and saving removes the saved key." };
+            "Send shares your prompt, selected scope and recent matching chat. API charges may apply. Testing only requests models.\r\n\r\n" +
+            "Windows protects your key and chats. Disabling removes the key. Use New chat to clear a saved conversation." };
         fields.Controls.Add(note, 0, ++row);
         fields.SetColumnSpan(note, 2);
         var save = new Button { Text = "Save", AutoSize = true };

@@ -1032,8 +1032,9 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void ShowRawFile(RawFileNode? node)
         {
-            HideScriptTools();
-            bool script = IsWaWPs3Open && node != null && WaWScriptDocument.IsScript(node.FileName);
+            bool isScript = WaWScriptDocument.IsScript(node?.FileName);
+            HideScriptTools(keepAssistant: isScript && _assistant is { Busy: false });
+            bool script = IsWaWPs3Open && isScript;
             ThemeManager.SetScriptMode(textEditorControlEx1, script);
             _rawImagePreview?.Dispose();
             _rawImagePreview = null;

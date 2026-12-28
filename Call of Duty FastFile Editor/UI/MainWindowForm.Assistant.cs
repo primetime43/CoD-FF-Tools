@@ -10,6 +10,7 @@ public partial class MainWindowForm
 {
     private AssistantSettings _assistantSettings = new();
     private ToolStripButton? _assistantButton;
+    private ToolStripMenuItem? _assistantMenu;
     private AssistantPanel? _assistant;
     private RawFileNode? _assistantScript;
 
@@ -28,6 +29,7 @@ public partial class MainWindowForm
         foreach (ToolStripItem item in _scriptBar.Items)
             item.Available = item == _assistantButton || _activeScript != null;
         _scriptBar.Visible = _activeScript != null || (_assistantButton != null && _assistantScript != null);
+        if (_assistantMenu != null) _assistantMenu.Available = _assistantScript != null;
     }
 
     private void InitializeAssistant()
@@ -45,6 +47,8 @@ public partial class MainWindowForm
     {
         CloseAssistant();
         _assistantSettings = settings;
+        _assistantMenu?.Dispose();
+        _assistantMenu = null;
         if (_assistantButton != null)
         {
             _scriptBar.Items.Remove(_assistantButton);
@@ -57,20 +61,102 @@ public partial class MainWindowForm
             return;
         }
         _assistantButton = new ToolStripButton("Assistant") { ToolTipText = "Ask about or edit scripts" };
+        InstallSelectionActions();
         _scriptBar.Items.Insert(_scriptBar.Items.IndexOf(_sources) + 1, _assistantButton);
         UpdateAssistantToolbar(_assistantScript);
         _assistantButton.Click += (_, _) =>
         {
             if (_assistant != null) { CloseAssistant(); return; }
-            if (_assistantScript == null || !_assistantSettings.Enabled) return;
-            _assistant = new AssistantPanel(settings, ScriptAccess, _rawFileNodes.Count(n => WaWScriptDocument.IsScript(n.FileName)),
-                _scriptProviders.Values.Sum(docs => docs.Length),
-                (panel, token) => SendAssistantRequest(panel, new AssistantClient(settings.Provider, settings.GetKey()), token),
-                CloseAssistant);
-            splitContainer1.Panel2.Controls.Add(_assistant);
-            splitContainer1.Panel2.Controls.SetChildIndex(_assistant, 1);
-            _assistantButton.Checked = true;
+            OpenAssistant();
         };
+    }
+
+    private void OpenAssistant()
+    {
+        var settings = _assistantSettings;
+        if (_assistant != null || _assistantScript == null || !settings.Enabled || _assistantButton == null) return;
+        _assistant = new AssistantPanel(settings, ScriptAccess, _rawFileNodes.Count(n => WaWScriptDocument.IsScript(n.FileName)),
+            _scriptProviders.Values.Sum(docs => docs.Length), new AssistantChatStore(_openedFastFile.FfFilePath, settings.Provider),
+            FollowAssistantLink, (panel, token) => SendAssistantRequest(panel,
+                new AssistantClient(settings.Provider, settings.GetKey()), token), CloseAssistant);
+        splitContainer1.Panel2.Controls.Add(_assistant);
+        splitContainer1.Panel2.Controls.SetChildIndex(_assistant, 1);
+        _assistantButton.Checked = true;
+    }
+
+    private void InstallSelectionActions()
+    {
+        var menu = textEditorControlEx1.ActiveTextAreaControl.ContextMenuStrip;
+        if (menu == null) return;
+        var actions = _assistantMenu = new ToolStripMenuItem("Assistant");
+        menu.Items.Add(actions);
+        void Opening(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            actions.Available = _assistantScript != null && _assistantSettings.Enabled &&
+                ScriptArea.SelectionManager.SelectionCollection is [{ Length: > 0 }];
+            actions.Enabled = _assistant?.Busy != true;
+            foreach (ToolStripItem item in actions.DropDownItems)
+                item.Available = item.Text == "Explain" || ScriptAccess != AssistantAccess.ReadOnly;
+        }
+        menu.Opening += Opening;
+        actions.Disposed += (_, _) => menu.Opening -= Opening;
+        Add("Explain", "Explain what this selection does and cite the relevant lines.");
+        Add("Fix", "Find and fix bugs in this selection. Explain each change.");
+        Add("Refactor", "Refactor this selection for readability without changing behavior.");
+        Add("Modify", "Modify this selection to ");
+
+        void Add(string name, string prompt) => actions.DropDownItems.Add(name, null, (_, _) =>
+        {
+            if (_assistant?.Busy == true || _assistantScript == null || !_assistantSettings.Enabled) return;
+            if (_assistant?.Prompt.Length > 0 && MessageBox.Show(this, "Replace the current draft with this selection request?",
+                "Assistant", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+            OpenAssistant();
+            _assistant?.PrepareSelection(name, prompt);
+        });
+    }
+
+    private void FollowAssistantLink(ScriptLink link)
+    {
+        if (!_assistantSettings.Enabled || _assistantScript == null) return;
+        bool Match(string name) => string.Equals(name.Replace('\\', '/'), link.Name.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        if (link.Companion)
+        {
+            var docs = _scriptProviders.Values.SelectMany(p => p).Where(d => Match(d.Name)).Take(2).ToArray();
+            if (docs.Length == 1 && Locate(docs[0].Text) is { } target)
+            {
+                GoToScript(new(docs[0], target.Offset, target.Length));
+                return;
+            }
+        }
+        else
+        {
+            var nodes = _rawFileNodes.Where(n => Match(n.FileName)).Take(2).ToArray();
+            if (nodes.Length == 1 && Locate(nodes[0].RawFileContent) is { } target)
+            {
+                if (_activeScript != null && nodes[0] != _activeScript)
+                {
+                    _scriptHistory.Push((_activeScript, ScriptArea.Caret.Offset));
+                    _scriptBack.Enabled = true;
+                }
+                SelectScript(nodes[0], target.Offset, target.Length);
+                OpenAssistant();
+                return;
+            }
+        }
+        MessageBox.Show(this, "That script or line is missing or ambiguous in the loaded sources.", "Script reference");
+
+        (int Offset, int Length)? Locate(string text)
+        {
+            using var reader = new StringReader(text);
+            int offset = 0;
+            for (int i = 1; reader.ReadLine() is { } line; i++)
+            {
+                if (i == link.Line) return (offset, line.Length);
+                offset += line.Length;
+                offset += text.AsSpan(offset).StartsWith("\r\n") ? 2 : 1;
+            }
+            return null;
+        }
     }
 
     private void CloseAssistant()
@@ -108,27 +194,34 @@ public partial class MainWindowForm
 
         var mode = panel.Mode;
         string prompt = panel.Prompt;
-        var reply = await Task.Run(() => client.RunAsync(settings.Model, new ScriptProject(sources, game, platform), prompt, mode, token), token);
+        var history = panel.History;
+        var progress = panel.StartReply(active.FileName);
+        var project = new ScriptProject(sources, game, platform);
+        var reply = await Task.Run(() => client.RunAsync(settings.Model, project, prompt, mode, token, history, progress), token);
         token.ThrowIfCancellationRequested();
         if (_assistant != panel || IsDisposed) return;
-        panel.Answer = reply.Message;
-        if (reply.Updates.Count == 0 || mode == AssistantMode.Ask || access == AssistantAccess.ReadOnly) return;
+        void Finish(string answer) => panel.FinishReply(ScriptChat.Resolve(prompt, answer, project, nodes.Count));
+        if (reply.Updates.Count == 0 || mode == AssistantMode.Ask || access == AssistantAccess.ReadOnly)
+        {
+            Finish(reply.Message);
+            return;
+        }
 
         EnsureCurrent();
         if (access == AssistantAccess.CurrentScript || mode == AssistantMode.Review || reply.Diagnostics.Count > 0)
         {
-            using var review = new AssistantReviewForm(reply);
+            using var review = new AssistantReviewForm(reply with { Message = ScriptChat.Resolve(prompt, reply.Message, project, nodes.Count).Answer });
             if (review.ShowDialog(this) != DialogResult.OK)
             {
-                panel.Answer = "Proposal discarded.\r\n\r\n" + reply.Message;
+                Finish("Proposal discarded.\r\n\r\n" + reply.Message);
                 return;
             }
             EnsureCurrent();
         }
         ApplyAssistantUpdates(nodes, reply.Updates);
-        panel.Answer = (access == AssistantAccess.Workspace
+        Finish((access == AssistantAccess.Workspace
             ? $"Applied {reply.Updates.Count} unsaved script change(s). Review in Changes or undo as one edit."
-            : "Updated the current script. Use File → Save to keep your changes.") + "\r\n\r\n" + reply.Message;
+            : "Updated the current script. Use File → Save to keep your changes.") + "\r\n\r\n" + reply.Message);
 
         void EnsureCurrent()
         {

@@ -17,6 +17,8 @@ public sealed class ScriptProject
     private readonly string[] _visible;
     public GameVersion Game { get; }
     public string Platform { get; }
+    internal string Context { get; }
+    internal string ActiveScript => _files[0].Name;
     internal bool CanEdit => Game is GameVersion.CoD4 or GameVersion.WaW or GameVersion.MW2 && !_files[0].ReadOnly;
 
     public ScriptProject(IEnumerable<ScriptSource> files, GameVersion game, string platform)
@@ -32,6 +34,22 @@ public sealed class ScriptProject
             if (text.Contains('\0')) throw new InvalidDataException($"Embedded zero byte in {file.Name}.");
             return text;
         }).ToArray();
+        Context = ScriptChat.ContextKey(_files);
+    }
+
+    internal bool TryGetLocation(int id, int line, out string name, out int absolute)
+    {
+        name = "";
+        absolute = line;
+        if ((uint)id >= _files.Length || line < 1) return false;
+        using var reader = new StringReader(_visible[id]);
+        for (int i = 0; i < line; i++)
+            if (reader.ReadLine() == null) return false;
+        var source = _files[id];
+        name = source.Name;
+        for (int i = 0; i < source.Start; i++)
+            if (source.Text[i] == '\n' || source.Text[i] == '\r' && source.Text[i + 1] != '\n') absolute++;
+        return true;
     }
 
     internal string List(int start) => JsonSerializer.Serialize(new
