@@ -586,6 +586,12 @@ Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjus
 
 **Rendered Map** appears directly after **Raw Files** when a selected PS3 WaW `gfx_map` has render geometry. It can open without a collision map. **Collision Map** keeps geometry, collision materials and the summary. Each view loads on first use.
 
+The graphics world stores a brush model count at `+0x178` and a table pointer at `+0x17C`. Each `0x38`-byte row gives a surface count at `+0x30` and a first surface index at `+0x34`. Row zero contains static world geometry. Other rows use local vertices. Match the original row number to the entity's `model` value (`*N`), counting even empty rows. An empty row can have first surface `0xFFFFFFFF`.
+
+The preview applies the entity's optional `angles` and then its `origin`. The same transformed positions feed GLB export. Moving an entity recalculates its brush vertices from the original zone. If the table exists but an inline model lacks a unique valid placement, the preview omits that model. Without a brush table the reader keeps the existing world surfaces.
+
+On Der Riese, `*408` and `*409` belong to `warehouse_bridge` and `wnuen_bridge`. Their authored origins are `139 -1252 202` and `470 -1252 242`. The preview shows the stored pose. It does not execute the map's `bridge_init()` script, which raises the halves before power is switched on.
+
 Double-click a matching asset row or press Enter in **Graphics World** to open its rendered map, **Game World** to show navigation, or **Common World** to show lights. The editor matches full map names first and accepts a unique matching filename stem when the assets use different paths. Overlays depend on the available map data.
 
 Choose **Shaded** or **Wireframe** from the display dropdown. In **Shaded**, **Textures** shows material color maps and **Baked lighting** applies the zone's lightmaps and prop light grid. Draws without a usable baked sample use simple shading. **Fit** frames projected geometry near the dry collision bounds when available, with a margin for shoreline and props. Otherwise it fits the rendered mesh.

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Numerics;
 using System.Text;
 
@@ -12,6 +13,49 @@ public readonly record struct WaWCollisionMaterial(string Name, uint SurfaceFlag
 /// <summary>The header and optional entity text of a PS3 WaW map_ents body.</summary>
 public readonly record struct WaWMapEntities(int HeaderOffset, int TextOffset, int TextLength)
 {
+    public static bool TryReadVector(string? value, out Vector3 vector)
+    {
+        vector = default;
+        if (value == null) return false;
+        string[] fields = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (fields.Length != 3 || !Coordinate(fields[0], out float x) ||
+            !Coordinate(fields[1], out float y) || !Coordinate(fields[2], out float z)) return false;
+        vector = new(x, y, z);
+        return true;
+
+        static bool Coordinate(string text, out float coordinate) =>
+            float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out coordinate) && float.IsFinite(coordinate);
+    }
+
+    /// <summary>Bind inline brush models (*N) to their authored transforms. Model zero is the static world.</summary>
+    public static Dictionary<int, Matrix4x4> BrushTransforms(IEnumerable<IReadOnlyDictionary<string, string>> entities)
+    {
+        var transforms = new Dictionary<int, Matrix4x4>();
+        var seen = new HashSet<int>();
+        foreach (var fields in entities)
+        {
+            if (!fields.TryGetValue("model", out var model) || !model.StartsWith('*') ||
+                !int.TryParse(model.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out int index) || index <= 0)
+                continue;
+            // One set of local vertices cannot represent multiple instances.
+            if (!seen.Add(index))
+            {
+                transforms.Remove(index);
+                continue;
+            }
+            if (!TryReadVector(fields.GetValueOrDefault("origin"), out var origin)) continue;
+            Vector3 angles = default;
+            if (fields.TryGetValue("angles", out var value) && !TryReadVector(value, out angles)) continue;
+            angles *= MathF.PI / 180;
+            // WaW uses pitch, yaw, roll with Z up and X forward.
+            var transform = Matrix4x4.CreateRotationX(angles.Z) * Matrix4x4.CreateRotationY(angles.X) *
+                Matrix4x4.CreateRotationZ(angles.Y);
+            transform.Translation = origin;
+            transforms.Add(index, transform);
+        }
+        return transforms;
+    }
+
     internal int? AliasBlockOffset { get; init; }
     public uint DeclaredLength { get; init; }
     public string? ReadText(ReadOnlySpan<byte> zone) => TextOffset >= 0 && TextLength == DeclaredLength &&

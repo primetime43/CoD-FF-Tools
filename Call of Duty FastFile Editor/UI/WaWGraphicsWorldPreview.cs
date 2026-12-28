@@ -22,6 +22,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripButton _clearMarker = new("Clear marker") { Visible = false };
     private readonly List<MapEntity> _visibleEntities = new();
     private CollisionPreview? _preview;
+    private Action? _refreshBrushes;
     private bool _unavailable;
     private readonly CancellationTokenSource _loading = new();
     private readonly System.Windows.Forms.Timer _waterTimer = new() { Interval = 50 };
@@ -352,13 +353,17 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         void ApplyLighting() => _preview?.SetBakedLighting(bakedLighting.Checked ? lightmapMapping : null,
             bakedLighting.Checked ? modelLighting : null);
 
+        Dictionary<int, Matrix4x4> ReadBrushTransforms() =>
+            WaWMapEntities.BrushTransforms(_entities.Select(entity => entity.Properties));
+
         async Task LoadGeometryAsync(CancellationToken token)
         {
             try
             {
+                var transforms = ReadBrushTransforms();
                 var (data, bounds, environment) = await Task.Run(() =>
                 {
-                    var scene = WaWMapScene.Read(world, zone, token)?.WithImages(zone, ranges, token);
+                    var scene = WaWMapScene.Read(world, zone, token, transforms)?.WithImages(zone, ranges, token);
                     var extra = scene == null ? null : WaWMapEnvironment.Read(world, scene, zone, ranges, primaryLights, token);
                     return (scene, collision?.ReadDryMeshBounds(zone), extra);
                 }, token);
@@ -370,7 +375,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     return;
                 }
 
-                ShowMap(data, bounds, environment);
+                ShowMap(data, bounds, environment, transforms);
                 loading.Dispose();
                 toolbar.Enabled = true;
             }
@@ -387,7 +392,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             }
         }
 
-        void ShowMap(WaWMapScene data, (Vector3 Min, Vector3 Max)? bounds, WaWMapEnvironment? environment)
+        void ShowMap(WaWMapScene data, (Vector3 Min, Vector3 Max)? bounds, WaWMapEnvironment? environment,
+            Dictionary<int, Matrix4x4> transforms)
         {
             water.Available = data.Layers?.Water.Length > 0;
             shadows.Available = environment is { Sun: not null } &&
@@ -405,6 +411,15 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             views.SelectedIndex = view;
             _preview = new CollisionPreview(data.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
+            _refreshBrushes = () =>
+            {
+                var current = ReadBrushTransforms();
+                var updated = world.UpdateBrushes(zone, data, transforms, current);
+                transforms = current;
+                if (ReferenceEquals(data, updated)) return;
+                data = updated;
+                _preview.SetPositions(data.Positions);
+            };
             _preview.RendererChanged += name =>
             {
                 backend.Text = name;
@@ -471,7 +486,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     if (token.IsCancellationRequested) return;
                     if (updated != before)
                     {
-                        data = updated;
+                        data = updated with { Positions = data.Positions };
                         mapping = new(data.Coordinates, data.Textures, data.Layers, mapping?.Environment ?? environment);
                         ApplyDisplayMode();
                     }
@@ -669,6 +684,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     {
         if (_preview == null)
             return;
+        _refreshBrushes?.Invoke();
         _visibleEntities.Clear();
         var positions = new List<Vector3>();
         if (_entityOverlay.Checked)

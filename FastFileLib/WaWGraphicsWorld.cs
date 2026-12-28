@@ -118,7 +118,8 @@ public sealed class WaWGraphicsWorld
 
     public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone) => ReadMesh(zone, CancellationToken.None);
 
-    public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone, CancellationToken cancellationToken)
+    public WaWWorldMesh? ReadMesh(ReadOnlySpan<byte> zone, CancellationToken cancellationToken,
+        IReadOnlyDictionary<int, Matrix4x4>? brushTransforms = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (VertexCount <= 0 || IndexCount <= 0 || !WaWModel.Contains(zone, PositionOffset, VertexCount, 16) ||
@@ -130,6 +131,26 @@ public sealed class WaWGraphicsWorld
         Vector2[] lightmapCoordinates = Lightmaps.Count == 0 ? [] : new Vector2[VertexCount];
         for (int i = 0; i < VertexCount; i++)
             positions[i] = ReadVector(zone[(PositionOffset + i * 16)..]);
+
+        // Brush zero is already in world space. Other ranges are local to their *N entity.
+        // Keep the original surface numbers for material and shadow lookups.
+        bool[]? visible = null;
+        if (Data?.Brushes is { Count: > 0 } brushes)
+        {
+            visible = new bool[Surfaces.Count];
+            for (int i = 0; i < brushes.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var brush = brushes.Read(zone, i);
+                if (!HasSurfaces(brush)) continue;
+                if (i != 0)
+                {
+                    if (brushTransforms == null || !brushTransforms.TryGetValue(i, out var transform)) continue;
+                    TransformBrush(zone, positions, brush, transform);
+                }
+                Array.Fill(visible, true, (int)brush.FirstSurface, (int)brush.SurfaceCount);
+            }
+        }
 
         var alpha = new byte[VertexCount];
         var blends = new List<int>();
@@ -146,6 +167,7 @@ public sealed class WaWGraphicsWorld
         {
             var surface = Surfaces[surfaceIndex];
             cancellationToken.ThrowIfCancellationRequested();
+            if (visible != null && !visible[surfaceIndex]) continue;
             int waterColor = 0;
             bool shadowOnly = string.Equals(surface.Material.Name, "w/shadowcaster", StringComparison.OrdinalIgnoreCase);
             if (surface.Material.Name?.StartsWith("wc/sky_", StringComparison.OrdinalIgnoreCase) == true)
@@ -238,6 +260,41 @@ public sealed class WaWGraphicsWorld
                 MissingTextures = missing
             }
             : null;
+    }
+
+    private bool HasSurfaces(WaWWorldBrush brush) => brush.SurfaceCount > 0 &&
+        (ulong)brush.FirstSurface + brush.SurfaceCount <= (uint)Surfaces.Count;
+
+    private void TransformBrush(ReadOnlySpan<byte> zone, Vector3[] positions, WaWWorldBrush brush, Matrix4x4 transform)
+    {
+        for (int i = (int)brush.FirstSurface; i < brush.FirstSurface + brush.SurfaceCount; i++)
+        {
+            var surface = Surfaces[i];
+            ulong start = (ulong)surface.VertexBase + surface.FirstVertex;
+            if (start + (uint)surface.VertexCount > (uint)VertexCount) continue;
+            // Always read the local position from the zone so edits and shared vertices never accumulate offsets.
+            for (int v = (int)start; v < (int)start + surface.VertexCount; v++)
+                positions[v] = Vector3.Transform(ReadVector(zone[(PositionOffset + v * 16)..]), transform);
+        }
+    }
+
+    /// <summary>Refresh moved brush vertices without changing a scene being exported or rendered.</summary>
+    public WaWMapScene UpdateBrushes(ReadOnlySpan<byte> zone, WaWMapScene scene,
+        IReadOnlyDictionary<int, Matrix4x4> previous, IReadOnlyDictionary<int, Matrix4x4> current)
+    {
+        if (Data?.Brushes is not { Count: > 1 } brushes || scene.Positions.Length < VertexCount ||
+            !WaWModel.Contains(zone, PositionOffset, VertexCount, 16)) return scene;
+        Vector3[]? updated = null;
+        foreach (var (index, transform) in current)
+        {
+            if (index <= 0 || index >= brushes.Count || !previous.TryGetValue(index, out var old) || old == transform)
+                continue;
+            var brush = brushes.Read(zone, index);
+            if (!HasSurfaces(brush)) continue;
+            updated ??= (Vector3[])scene.Positions.Clone();
+            TransformBrush(zone, updated, brush, transform);
+        }
+        return updated == null ? scene : scene with { Positions = updated };
     }
 
     private static bool UsesLayerAlpha(WaWMaterialDetails? material)

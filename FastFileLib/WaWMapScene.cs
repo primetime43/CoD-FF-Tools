@@ -45,9 +45,10 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
         return this with { Textures = textures, TextureNames = names, MissingTextures = remaining };
     }
 
-    public static WaWMapScene? Read(WaWGraphicsWorld world, byte[] zone, CancellationToken token = default)
+    public static WaWMapScene? Read(WaWGraphicsWorld world, byte[] zone, CancellationToken token = default,
+        IReadOnlyDictionary<int, Matrix4x4>? brushTransforms = null)
     {
-        var mesh = world.ReadMesh(zone, token);
+        var mesh = world.ReadMesh(zone, token, brushTransforms);
         if (mesh == null) return null;
         var atlases = world.Lightmaps.Select(atlas =>
         {

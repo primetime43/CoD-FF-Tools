@@ -36,6 +36,64 @@ public class WaWGraphicsWorldTests
         Assert.Null(WaWMapFog.FromScript("main() { " + body + " }"));
 
     [Fact]
+    public void InlineBrushesUseEntityTransformsAndMissingPlacementsStayOutOfTheWorld()
+    {
+        byte[] header = new byte[0x3C];
+        Word(header, 0x18, 0x1000);
+        Word(header, 0x2C, 1);
+        Word(header, 0x30, uint.MaxValue);
+        Word(header, 0x34, (uint)CoD5AssetTypePS3.gfx_map);
+        Word(header, 0x38, uint.MaxValue);
+        byte[] world = new byte[0x330];
+        foreach (int offset in new[] { 4, 0x14, 0x40, 0x17C, 0x2B8 })
+            Word(world, offset, uint.MaxValue);
+        Word(world, 0x10, 6);
+        Word(world, 0x20, 2);
+        Word(world, 0x3C, 6);
+        Word(world, 0x178, 3);
+        byte[] brushes = new byte[3 * 56];
+        Word(brushes, 48, 1);
+        Word(brushes, 56 + 52, uint.MaxValue); // empty collision-only brush
+        Word(brushes, 112 + 48, 1);
+        Word(brushes, 112 + 52, 1);
+        byte[] positions = new byte[6 * 16];
+        Float(positions, 0, 25);
+        Float(positions, 4 * 16, 2);
+        byte[] surfaces = new byte[2 * 0x38];
+        Word(surfaces, 0x0C, 0x00030001);
+        Word(surfaces, 0x38 + 4, 3);
+        Word(surfaces, 0x38 + 0x0C, 0x00030001);
+        Word(surfaces, 0x38 + 0x10, 3);
+        byte[] zone = [.. header, .. world, .. "brush_world\0"u8,
+            0, 0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 2, .. brushes, .. positions, .. surfaces];
+        var original = zone.ToArray();
+        var map = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges).GraphicsWorld!;
+        Assert.Equal(new[] { 0, 1, 2 }, map.ReadMesh(zone)!.Indices);
+        var entity = new Dictionary<string, string> { ["model"] = "*2", ["origin"] = "100 -20 30", ["angles"] = "0 90 0" };
+        var placements = WaWMapEntities.BrushTransforms([entity]);
+        var scene = WaWMapScene.Read(map, zone, brushTransforms: placements)!;
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, scene.AllIndices);
+        Assert.Equal(new Vector3(25, 0, 0), scene.Positions[0]);
+        Assert.Equal(new Vector3(100, -18, 30), scene.Positions[4]);
+        entity["origin"] = "-100 20 40";
+        var moved = WaWMapEntities.BrushTransforms([entity]);
+        var changed = map.UpdateBrushes(zone, scene, placements, moved);
+        Assert.Equal(new Vector3(-100, 22, 40), changed.Positions[4]);
+        Assert.Equal(new Vector3(100, -18, 30), scene.Positions[4]);
+        Assert.Equal(scene.Positions, map.UpdateBrushes(zone, changed, moved, placements).Positions);
+        Assert.Equal(original, zone);
+    }
+
+    [Fact]
+    public void BrushBindingsRejectInvalidOrAmbiguousPlacements()
+    {
+        static Dictionary<string, string> Entity(string model, string origin = "0 0 0", string angles = "0 0 0") =>
+            new() { ["model"] = model, ["origin"] = origin, ["angles"] = angles };
+        Assert.Empty(WaWMapEntities.BrushTransforms([Entity("*0"), Entity("normal_model"), Entity("*-1"),
+            Entity("*1"), Entity("*1"), Entity("*2", "NaN 0 0"), Entity("*3", angles: "90 0")]));
+    }
+
+    [Fact]
     public void DrawSurfacesUseBatchRelativeIndicesAndTheBatchLayerStrideForBothUvSets()
     {
         byte[] prefix = new byte[0x3C];

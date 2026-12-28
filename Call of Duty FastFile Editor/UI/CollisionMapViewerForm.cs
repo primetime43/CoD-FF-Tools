@@ -185,7 +185,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
     internal sealed class CollisionPreview : Control
     {
         private const int MarkerRadius = 8;
-        private readonly Vector3[] _vertices;
+        private Vector3[] _vertices;
         private int[] _indices;
         private int[] _triangleColors = [];
         private readonly (Vector3 Minimum, Vector3 Maximum)[] _brushes;
@@ -303,6 +303,16 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _entityMarker = null;
             _moveEntity = null;
             Cursor = Cursors.Default;
+            Invalidate();
+        }
+
+        public void SetPositions(Vector3[] positions)
+        {
+            if (positions.Length != _vertices.Length) throw new ArgumentException("Vertex count changed.", nameof(positions));
+            _vertices = positions;
+            _projectionDirty = true;
+            _surface.InvalidateProjection();
+            _interactiveSurface?.InvalidateProjection();
             Invalidate();
         }
 

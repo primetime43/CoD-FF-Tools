@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Numerics;
 using System.Text;
 using FastFileLib;
@@ -302,23 +301,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public Dictionary<string, string> Properties { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        public bool TryGetOrigin(out Vector3 origin)
-        {
-            origin = default;
-            if (!Properties.TryGetValue("origin", out string? value))
-                return false;
-
-            string[] coordinates = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (coordinates.Length != 3 || !TryReadCoordinate(coordinates[0], out float x) ||
-                !TryReadCoordinate(coordinates[1], out float y) || !TryReadCoordinate(coordinates[2], out float z))
-                return false;
-
-            origin = new Vector3(x, y, z);
-            return true;
-
-            static bool TryReadCoordinate(string text, out float coordinate) =>
-                float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out coordinate) && float.IsFinite(coordinate);
-        }
+        public bool TryGetOrigin(out Vector3 origin) =>
+            WaWMapEntities.TryReadVector(Properties.GetValueOrDefault("origin"), out origin);
 
         /// <summary>
         /// Gets a display name for this entity
