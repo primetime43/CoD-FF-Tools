@@ -11,6 +11,24 @@ public sealed class WaWPs3SavePlan
     private readonly ZoneAssetCatalog _original;
     private readonly IReadOnlyDictionary<int, byte[]> _rawFiles;
     private readonly Dictionary<int, Dictionary<int, string>> _weaponLinks = [];
+    private readonly List<WaWPropPlacementEdit> _placements = [];
+
+    /// <summary>Apply to the save candidate before any rawfile relocation. Keep the open zone unchanged.</summary>
+    public void ApplyPlacement(byte[] data, WaWAssetRange world, int index, WaWPropPose pose)
+    {
+        var edit = WaWPropPlacementEdit.Create(data, world, index, pose);
+        if (data.Length != _expected.Length || !Matches(edit.TransformOffset - 4, 0x3C) ||
+            edit.Bounds != null && !Matches(edit.BoundsOffset, 0x1C))
+            throw new InvalidDataException($"XModel instance {index} has changed since the map was opened. Reload the original file.");
+
+        ExpectBytes(edit.TransformOffset, edit.Transform);
+        if (edit.Bounds != null) ExpectBytes(edit.BoundsOffset, edit.Bounds);
+        edit.Transform.CopyTo(data, edit.TransformOffset);
+        edit.Bounds?.CopyTo(data, edit.BoundsOffset);
+        _placements.Add(edit);
+
+        bool Matches(int offset, int size) => data.AsSpan(offset, size).SequenceEqual(_expected.AsSpan(offset, size));
+    }
 
     public void ExpectWeaponLinks(WaWAssetRange weapon)
     {
@@ -25,7 +43,7 @@ public sealed class WaWPs3SavePlan
     public void ExpectWeaponProvider(int pool, int field, string path) =>
         _providers[(pool, field)] = Path.GetFullPath(path);
 
-    internal bool NeedsWeaponMetadata => _weaponLinks.Count != 0 || _providers.Count != 0;
+    internal bool NeedsAssetMetadata => _weaponLinks.Count != 0 || _providers.Count != 0 || _placements.Count != 0;
 
     internal void VerifyProviders(WaWStringReferences? references, string zonePath, string? fastFilePath)
     {
@@ -95,6 +113,12 @@ public sealed class WaWPs3SavePlan
 
     internal void Verify(byte[] saved, WaWZoneValidation structure, WaWStringReferences? references = null)
     {
+        foreach (var group in _placements.GroupBy(edit => edit.Pool))
+        {
+            var world = references?.AssetRanges.FirstOrDefault(asset => asset.PoolOffset == group.Key)
+                ?? throw new InvalidDataException("Missing graphics world metadata.");
+            foreach (var edit in group) edit.Verify(saved, world);
+        }
         foreach (var (pool, links) in _weaponLinks)
             WaWWeaponLinkEditor.CheckLinks(references ?? throw new InvalidDataException("Missing weapon metadata."), pool, links);
         var entries = structure.Catalog.Entries;

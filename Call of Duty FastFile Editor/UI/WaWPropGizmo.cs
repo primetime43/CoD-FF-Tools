@@ -24,7 +24,10 @@ internal sealed class WaWPropGizmo
     public bool Local { get; set; }
     public float Step { get; set; }
     public event Action<WaWPropPose>? Changed;
-    public bool Dragging => _drag.HasValue;
+    public event Action? Committed;
+    public bool Dragging => _drag.HasValue || _surface != null;
+    private Lazy<WaWPropSurfaceDrag>? _surface;
+    private PreviewCamera _camera;
     private Handle? _drag;
     private WaWPropPose _start;
     private Vector2 _down;
@@ -154,8 +157,29 @@ internal sealed class WaWPropGizmo
         return true;
     }
 
+    public bool BeginSurface(Point point, PreviewCamera camera, WaWMapScene scene, WaWPropPlacement prop,
+        Vector3 grab, bool textured, WaWMapEnvironment? environment)
+    {
+        if (Pose is not { } pose || Rotate) return false;
+        _start = pose;
+        _camera = camera;
+        _down = new(point.X, point.Y);
+        // A click selects without building the surface index or changing the model's height.
+        _surface = new(() => new WaWPropSurfaceDrag(scene, prop, grab, textured, environment));
+        return true;
+    }
+
     public void Move(Point point)
     {
+        if (_surface != null)
+        {
+            if (!_surface.IsValueCreated && Math.Abs(point.X - _down.X) < SystemInformation.DragSize.Width / 2 &&
+                Math.Abs(point.Y - _down.Y) < SystemInformation.DragSize.Height / 2) return;
+            if (!new Rectangle(Point.Empty, _camera.Size).Contains(point)) return;
+            var next = _surface.Value.Move(_camera.Ray(point), _start, Local, Step);
+            if (next.HasValue && next != Pose) Changed?.Invoke(next.Value);
+            return;
+        }
         if (_drag is not { } handle) return;
         Vector2 mouse = new(point.X, point.Y);
         float delta;
@@ -184,6 +208,8 @@ internal sealed class WaWPropGizmo
     {
         if (!Dragging) return;
         _drag = null;
+        _surface = null;
         if (cancel) Changed?.Invoke(_start);
+        else if (Pose != _start) Committed?.Invoke();
     }
 }

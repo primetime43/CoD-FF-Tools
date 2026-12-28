@@ -18,6 +18,14 @@ internal readonly record struct PreviewCamera(Size Size, Vector2 Center, Vector2
     public bool Shadows { get; init; } = true;
     public float WaterTime { get; init; }
     public PreviewHighlight Highlight { get; init; }
+
+    public FastFileLib.WaWMapRay Ray(System.Drawing.Point point)
+    {
+        var plane = (new Vector2(point.X + 0.5f, point.Y + 0.5f) - Origin) / Scale + Center;
+        Vector3 offset = plane.X * Right + plane.Y * Down;
+        // Perspective depth starts at the shader's near plane. In an overview, positive Z faces the viewer.
+        return Eye is { } eye ? new(eye, Depth + offset, 1) : new(offset, -Depth, float.NegativeInfinity);
+    }
 }
 
 /// <summary>Offscreen Direct3D rendering. WinForms draws the editor overlays on the cached result.</summary>

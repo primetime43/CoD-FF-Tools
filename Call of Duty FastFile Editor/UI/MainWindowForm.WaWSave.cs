@@ -235,6 +235,13 @@ public partial class MainWindowForm
         }
         foreach (var (offset, patch) in _pendingLightEdits)
             ApplyPatch(offset, patch);
+        foreach (var (pool, placements) in _pendingPlacements)
+        {
+            if (placements.Count == 0) continue;
+            var world = _processResult.WaWAssetRanges.FirstOrDefault(asset => asset.PoolOffset == pool);
+            foreach (var (index, pose) in placements)
+                plan.ApplyPlacement(data, world, index, pose);
+        }
         foreach (var (offset, pending) in _pendingNavigationEdits)
             ApplyPatch(offset, WaWNavigationLinkEditor.CreatePatch(data, pending.Graph, pending.Links));
 
@@ -254,6 +261,7 @@ public partial class MainWindowForm
         Add(_pendingWaWLocalize.Count, "localized strings");
         Add(_pendingEntityMoves.Values.Sum(move => move.Positions.Count), "entity positions");
         Add(_pendingLightEdits.Count, "lights");
+        Add(_pendingPlacements.Values.Sum(edits => edits.Count), "XModel placements");
         Add(_pendingNavigationEdits.Values.Sum(edit => edit.Links.Count), "navigation links");
         Add(menus + _pendingWaWValues.Count, "asset value edits");
 

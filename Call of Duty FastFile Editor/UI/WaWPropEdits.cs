@@ -4,9 +4,8 @@ using FastFileLib;
 namespace Call_of_Duty_FastFile_Editor.UI;
 
 /// <summary>Map-local preview state. The source scene remains available for export and exact resets.</summary>
-internal sealed class WaWPropEdits(Vector3[] source)
+internal sealed class WaWPropEdits(Vector3[] source, Dictionary<int, WaWPropPose> changes)
 {
-    private readonly Dictionary<int, WaWPropPose> _changes = [];
     private Vector3[]? _preview;
     private int _index;
     private PreviewHighlight _range;
@@ -23,18 +22,48 @@ internal sealed class WaWPropEdits(Vector3[] source)
         _index = prop.ModelIndex;
         _range = range;
         Original = new(prop.Origin, angles, scale);
-        Current = _changes.GetValueOrDefault(_index, Original);
+        Current = changes.GetValueOrDefault(_index, Original);
     }
 
-    public void Apply(WaWPropPose pose)
+    public void Restore(WaWMapScene scene, WaWGraphicsWorld world, byte[] zone)
     {
-        if (Current == null || pose == Current) return;
+        if (changes.Count == 0) return;
+        foreach (var prop in scene.Props)
+        {
+            if (!changes.TryGetValue(prop.ModelIndex, out var pose)) continue;
+            Select(prop, VertexRange(scene, prop), world, zone);
+            if (Current.HasValue) Preview(pose);
+        }
+        Current = null;
+    }
+
+    // Each instance owns contiguous vertices. This survives GPU material batching and LOD changes.
+    public static PreviewHighlight VertexRange(WaWMapScene scene, WaWPropPlacement prop)
+    {
+        int start = scene.WorldIndices.Length + prop.FirstTriangle * 3;
+        int low = int.MaxValue, high = 0;
+        foreach (int vertex in scene.AllIndices.AsSpan(start, prop.TriangleCount * 3))
+        {
+            low = Math.Min(low, vertex);
+            high = Math.Max(high, vertex);
+        }
+        return new(low, high + 1);
+    }
+
+    public void Preview(WaWPropPose pose)
+    {
+        if (Current == null) return;
         _preview ??= (Vector3[])source.Clone();
         var slice = _range.Start.._range.End;
         pose.TransformFrom(Original, source.AsSpan(slice), _preview.AsSpan(slice));
         Current = pose;
-        if (pose == Original) _changes.Remove(_index);
-        else _changes[_index] = pose;
+    }
+
+    public void Commit()
+    {
+        if (Current is not { } pose) return;
+        if (pose == Original) changes.Remove(_index);
+        else changes[_index] = pose;
     }
 
     public void UpdateBrushes(Vector3[] positions, int worldVertexCount)

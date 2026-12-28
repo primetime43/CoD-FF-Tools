@@ -36,13 +36,16 @@ public readonly record struct WaWPropPose(Vector3 Position, Vector3 Angles, floa
     /// <summary>Apply a drag relative to its initial pose. A step of zero disables snapping.</summary>
     public WaWPropPose Drag(int axis, bool local, bool rotate, float delta, float step)
     {
-        if (step > 0) delta = MathF.Round(delta / step, MidpointRounding.AwayFromZero) * step;
+        delta = Snap(delta, step);
         if (delta == 0) return this;
         var direction = Axis(axis, local);
         if (!rotate) return this with { Position = Position + direction * delta };
         var rotation = Rotation * Matrix4x4.CreateFromAxisAngle(direction, delta * Radians);
         return this with { Angles = ReadAngles(rotation) };
     }
+
+    internal static float Snap(float delta, float step) =>
+        step > 0 ? MathF.Round(delta / step, MidpointRounding.AwayFromZero) * step : delta;
 
     // Start with the original placed mesh every time, preserving packed-axis rounding and avoiding drift.
     public void TransformFrom(WaWPropPose original, ReadOnlySpan<Vector3> source, Span<Vector3> destination)

@@ -25,7 +25,7 @@ public static class WaWPs3VerifiedSave
                 throw new InvalidDataException("The reopened zone bytes differ from the prepared edits.");
 
             WaWStringReferences? references = null;
-            var structure = plan?.NeedsWeaponMetadata == true
+            var structure = plan?.NeedsAssetMetadata == true
                 ? WaWPs3Validator.VerifyStructure(reopened, out references)
                 : WaWPs3Validator.VerifyStructure(reopened);
             if (structure.UsesWholeZoneBlock4)

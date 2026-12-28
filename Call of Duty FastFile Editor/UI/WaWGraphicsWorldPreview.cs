@@ -12,7 +12,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripCheckBox _entityOverlay = new("Entities");
     private readonly ToolStripCheckBox _editMode = new("Edit mode")
     {
-        ToolTipText = "Select a placed XModel to preview a move, rotation or change of scale. Saves and exports keep original placements."
+        ToolTipText = "Drag a prop across surfaces or drag an arrow along one axis."
     };
     private readonly ToolStripComboBox _entityClass = new()
     {
@@ -49,12 +49,13 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         IReadOnlyList<WaWAssetRange> ranges, IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, IReadOnlyList<WaWPrimaryLight> primaryLights,
         IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity,
         Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
-        Func<int, int, bool, WaWNavigationGraph>? editLink)
+        Func<int, int, bool, WaWNavigationGraph>? editLink,
+        Dictionary<int, WaWPropPose>? placements, Action updateSaveState)
     {
         _entities = entities;
         _moveEntity = moveEntity;
         var host = new Panel { Dock = DockStyle.Fill };
-        var inspector = new WaWPropInspector();
+        var inspector = new WaWPropInspector(placements != null);
         host.Controls.Add(inspector);
         var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Viewing angle" };
         views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric", "Free orbit"]);
@@ -270,12 +271,13 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
         void UpdateControls()
         {
+            string propHint = inspector.Rotate ? "Click to select  •  Drag a ring to rotate" : "Drag prop on surfaces  •  Drag arrow along axis";
             if (_preview?.InFirstPerson == true)
             {
                 counts.Text = _preview.MouseLook ? "Mouse look" : "First person";
                 camera.Text = $"Camera {settings.Speed}×";
                 controls.Text = (_preview.MouseLook ? "Click or Esc to release" :
-                    _editMode.Checked ? "Click prop to select  •  Right click to look around" : "Click to look around  •  Drag or arrows to turn") +
+                    _editMode.Checked ? propHint + "  •  Right click to look around" : "Click to look around  •  Drag or arrows to turn") +
                     "  •  WASD move  •  Q / E down / up  •  Wheel speed  •  Shift faster  •  Home reset" +
                     (_preview.MouseLook ? "" : _preview.HasSelectedProp ? "  •  Esc clear" : "  •  Esc exit");
                 controls.ToolTipText = "Space also moves up and C moves down. Use Camera for sensitivity and flight direction.";
@@ -284,8 +286,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             controls.ToolTipText = "";
             if (_editMode.Checked)
             {
-                counts.Text = "XModel preview";
-                controls.Text = "Click to select  •  Drag a handle to edit  •  Esc cancel or clear  •  Drag elsewhere to pan  •  Right drag orbit";
+                counts.Text = placements != null ? "XModel placements" : "XModel preview";
+                controls.Text = propHint + "  •  Esc cancel or clear  •  Drag elsewhere to pan  •  Right drag orbit";
                 return;
             }
             counts.Text = _showNavigation.Checked && (routes?.SelectedIndex.HasValue == true || !_showLights.Checked)
@@ -442,28 +444,41 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
             int view = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             views.SelectedIndex = view;
-            _preview = new CollisionPreview(data.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
+            var edits = new WaWPropEdits(data.Positions, placements ?? []);
+            edits.Restore(data, world, zone);
+            _preview = new CollisionPreview(edits.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
             _editMode.Available = data.Props.Count > 0;
-            var edits = new WaWPropEdits(data.Positions);
             var gizmo = _preview.Gizmo;
             inspector.SettingsChanged += () =>
             {
                 gizmo.Rotate = inspector.Rotate;
                 gizmo.Local = inspector.Local;
                 gizmo.Step = inspector.Step;
+                UpdateControls();
                 _preview.Invalidate();
             };
             void PreviewPose(WaWPropPose pose)
             {
-                edits.Apply(pose);
+                edits.Preview(pose);
                 gizmo.Pose = edits.Current;
                 inspector.ShowPose(pose);
                 _preview.SetPositions(edits.Positions);
             }
+            void CommitPose()
+            {
+                edits.Commit();
+                if (placements != null) updateSaveState();
+            }
+            void ApplyPose(WaWPropPose pose)
+            {
+                PreviewPose(pose);
+                CommitPose();
+            }
             gizmo.Changed += PreviewPose;
-            inspector.Edited += PreviewPose;
-            inspector.ResetRequested += () => PreviewPose(edits.Original);
+            gizmo.Committed += CommitPose;
+            inspector.Edited += ApplyPose;
+            inspector.ResetRequested += () => ApplyPose(edits.Original);
             _editMode.CheckedChanged += (_, _) =>
             {
                 if (_editMode.Checked)

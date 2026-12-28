@@ -16,12 +16,29 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
 
     /// <summary>Intersect the visible mesh on click. Orthographic rays can start on either side of the map.</summary>
     public WaWPropPlacement? PickProp(Vector3 origin, Vector3 direction, float near,
+        bool textured = true, WaWMapEnvironment? environment = null) =>
+        PickProp(new WaWMapRay(origin, direction, near), out _, textured, environment);
+
+    public WaWPropPlacement? PickProp(WaWMapRay ray, out Vector3 grabPoint,
         bool textured = true, WaWMapEnvironment? environment = null)
     {
+        grabPoint = default;
+        var hit = Intersect(ray, 0, AllIndices.Length, float.PositiveInfinity, textured, environment);
+        if (hit is not { } surface || surface.Index < WorldIndices.Length) return null;
+        grabPoint = ray.Origin + surface.Distance * ray.Direction;
+        int local = (surface.Index - WorldIndices.Length) / 3;
+        foreach (var prop in Props)
+            if (local >= prop.FirstTriangle && local - prop.FirstTriangle < prop.TriangleCount) return prop;
+        return null;
+    }
+
+    internal (int Index, float Distance)? Intersect(WaWMapRay ray, int start, int end, float closest,
+        bool textured, WaWMapEnvironment? environment)
+    {
+        var (origin, direction, near) = ray;
         int hit = -1;
-        float closest = float.PositiveInfinity;
         // Double-sided ray/triangle intersection. World triangles occlude props behind them.
-        for (int i = 0; i < AllIndices.Length; i += 3)
+        for (int i = start; i < end; i += 3)
         {
             int a = AllIndices[i], b = AllIndices[i + 1], c = AllIndices[i + 2];
             Vector3 p = Positions[a], ab = Positions[b] - p, ac = Positions[c] - p;
@@ -56,11 +73,7 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
             closest = distance;
             hit = i;
         }
-        if (hit < WorldIndices.Length) return null;
-        int local = (hit - WorldIndices.Length) / 3;
-        foreach (var prop in Props)
-            if (local >= prop.FirstTriangle && local - prop.FirstTriangle < prop.TriangleCount) return prop;
-        return null;
+        return hit < 0 ? null : (hit, closest);
     }
 
     /// <summary>Resolve named color images against their owning zone without retaining the provider's bytes.</summary>

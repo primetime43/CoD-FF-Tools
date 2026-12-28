@@ -23,7 +23,7 @@ internal sealed class WaWPropInspector : Panel
     public bool Local => _axes.SelectedIndex == 1;
     public float Step => _snap.SelectedItem is int step ? step : 0;
 
-    public WaWPropInspector()
+    public WaWPropInspector(bool canSave)
     {
         Dock = DockStyle.Right;
         Width = LogicalToDeviceUnits(252);
@@ -32,8 +32,8 @@ internal sealed class WaWPropInspector : Panel
         AccessibleName = "XModel placement";
         Visible = false;
         _headingFont = new Font(Font, FontStyle.Bold);
-        var title = new Label { Text = "Placed XModel  ·  Preview only", Font = _headingFont, Dock = DockStyle.Top, Height = Font.Height * 2 };
-        _hint = new Label { Text = "Click a prop to move, rotate or scale it. Changes last until this preview closes and are excluded from saves and exports.", Dock = DockStyle.Top, Height = Font.Height * 4 };
+        var title = new Label { Text = canSave ? "Placed XModel" : "Placed XModel  ·  Preview only", Font = _headingFont, Dock = DockStyle.Top, Height = Font.Height * 2 };
+        _hint = new Label { Text = "Drag a prop across surfaces or click to select it. Drag a colored arrow to move along one axis.", Dock = DockStyle.Top, Height = Font.Height * 5 };
         _fields = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Visible = false };
         _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LogicalToDeviceUnits(92)));
         _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -94,7 +94,9 @@ internal sealed class WaWPropInspector : Panel
         _fields.Controls.Add(_apply, 1, _fields.RowCount - 1);
         _apply.Click += (_, _) => ApplyFields();
         _reset.Click += (_, _) => ResetRequested?.Invoke();
-        var note = new Label { AutoSize = true, Text = "Preview edits are excluded from saves and exports.", MaximumSize = new Size(Width - Padding.Horizontal - 10, 0) };
+        var note = new Label { AutoSize = true, MaximumSize = new Size(Width - Padding.Horizontal - 10, 0),
+            Text = canSave ? "File → Save or Save As writes visual placements only. Collision stays in its original location. Save before exporting."
+                : "Preview edits are excluded from saves and exports." };
         _fields.Controls.Add(note, 0, _fields.RowCount++);
         _fields.SetColumnSpan(note, 2);
     }

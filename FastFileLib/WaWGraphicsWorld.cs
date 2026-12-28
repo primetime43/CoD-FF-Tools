@@ -47,6 +47,7 @@ public readonly record struct WaWWorldLightmap(WaWModelImage? Primary, WaWModelI
 
 public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
 {
+    public int BoundsOffset { get; init; } = -1;
     public byte ReflectionProbeIndex { get; init; }
 
     public bool TryReadTransform(ReadOnlySpan<byte> zone, out Matrix4x4 transform) =>

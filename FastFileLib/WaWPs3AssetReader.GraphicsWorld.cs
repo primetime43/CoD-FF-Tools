@@ -230,7 +230,7 @@ internal ref partial struct WaWPs3AssetReader
             Runtime(draw + 0x28 + i * 4, Word(draw + (i < 3 ? 0x20 : 0x24)), 4, 128);
         Runtime(draw + 0x40, Word(draw + 0x20), 8, 128);
         if (!WorldArray(draw + 0x44, Word(draw + 4), 2, 2) ||
-            !WorldArray(draw + 0x48, Word(draw), 0x1C) ||
+            !WorldArray(draw + 0x48, Word(draw), 0x1C, out int bounds) ||
             !WorldMaterials(draw + 0x4C, Word(world + 0x20), 0x38, 0x18, out surfaces) ||
             !WorldArray(draw + 0x50, Word(world + 0x100), 0x20))
             return false;
@@ -248,8 +248,10 @@ internal ref partial struct WaWPs3AssetReader
                 return false;
             if (_models != null)
             {
-                models[(instance - start) / 0x3C] = new WaWWorldModel(instance, model)
+                int index = (instance - start) / 0x3C;
+                models[index] = new WaWWorldModel(instance, model)
                 {
+                    BoundsOffset = bounds < 0 ? -1 : bounds + index * 0x1C,
                     ReflectionProbeIndex = _zone[instance + 0x2A]
                 };
                 if (model != null)

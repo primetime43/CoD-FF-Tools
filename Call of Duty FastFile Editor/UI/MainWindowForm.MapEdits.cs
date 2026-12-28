@@ -5,14 +5,17 @@ namespace Call_of_Duty_FastFile_Editor;
 public partial class MainWindowForm
 {
     private readonly Dictionary<int, byte[]> _pendingLightEdits = new();
+    private readonly Dictionary<int, Dictionary<int, WaWPropPose>> _pendingPlacements = [];
     private readonly Dictionary<int, (WaWNavigationGraph Graph, Dictionary<(int Node, int Link), bool> Links)> _pendingNavigationEdits = new();
 
-    private bool HasPendingMapEdits => _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 || _pendingNavigationEdits.Count > 0;
+    private bool HasPendingMapEdits => _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 ||
+        _pendingNavigationEdits.Count > 0 || _pendingPlacements.Values.Any(edits => edits.Count != 0);
 
     private void ClearPendingMapEdits()
     {
         _pendingEntityMoves.Clear();
         _pendingLightEdits.Clear();
+        _pendingPlacements.Clear();
         _pendingNavigationEdits.Clear();
     }
 

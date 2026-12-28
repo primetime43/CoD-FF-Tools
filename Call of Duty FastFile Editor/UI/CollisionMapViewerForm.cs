@@ -625,6 +625,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             if (!Gizmo.Dragging) return;
             Gizmo.Finish(cancel: true);
+            Cursor = Cursors.Cross;
             Capture = false;
             Invalidate();
         }
@@ -635,32 +636,18 @@ internal sealed class CollisionMapPreviewControl : UserControl
             else ClearProp();
         }
 
-        private void PickProp(Point point, WaWMapScene scene)
+        private bool PickProp(Point point, WaWMapScene scene)
         {
             if (!ReferenceEquals(scene.Positions, _vertices)) scene = scene with { Positions = _vertices };
             var camera = Camera(false);
-            Vector2 plane = (new Vector2(point.X + 0.5f, point.Y + 0.5f) - camera.Origin) / camera.Scale + camera.Center;
-            Vector3 offset = plane.X * camera.Right + plane.Y * camera.Down;
-            // Perspective depth starts at the shader's near plane. In an overview, positive Z faces the viewer.
-            var prop = scene.PickProp(camera.Eye ?? offset, camera.Eye.HasValue ? camera.Depth + offset : -camera.Depth,
-                camera.Eye.HasValue ? 1 : float.NegativeInfinity, _textures != null && _surfaceMode != SurfaceMode.Wireframe,
-                HardwareActive ? _textures?.Environment : null);
-            if (prop is not { } placement)
-            {
-                ClearProp();
-                return;
-            }
-            // Each instance owns contiguous vertices. This survives GPU material batching and LOD changes.
-            int start = scene.WorldIndices.Length + placement.FirstTriangle * 3;
-            int low = int.MaxValue, high = 0;
-            foreach (int vertex in scene.AllIndices.AsSpan(start, placement.TriangleCount * 3))
-            {
-                low = Math.Min(low, vertex);
-                high = Math.Max(high, vertex);
-            }
-            _highlight = new(low, high + 1);
+            bool textured = _textures != null && _surfaceMode != SurfaceMode.Wireframe;
+            var environment = HardwareActive ? _textures?.Environment : null;
+            var prop = scene.PickProp(camera.Ray(point), out var grab, textured, environment);
+            if (prop is not { } placement) return false;
+            _highlight = WaWPropEdits.VertexRange(scene, placement);
             PropSelected?.Invoke(placement);
             Invalidate();
+            return Gizmo.Rotate || Gizmo.BeginSurface(point, camera, scene, placement, grab, textured, environment);
         }
 
         private Bitmap? RenderGpu(int[] colors, bool moving, PreviewHighlight highlight = default)
@@ -921,9 +908,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
-                if (e.Button == MouseButtons.Left && HasSelectedProp && Gizmo.Begin(e.Location, Camera(false), DpiScale))
+                if (e.Button == MouseButtons.Left && PropScene != null &&
+                    (HasSelectedProp && Gizmo.Begin(e.Location, Camera(false), DpiScale) ||
+                     !Gizmo.Rotate && PickProp(e.Location, PropScene())))
                 {
                     _firstPerson?.Stop();
+                    Cursor = Cursors.SizeAll;
                     Capture = true;
                     Invalidate();
                     return;
@@ -1011,6 +1001,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             {
                 Gizmo.Move(e.Location);
                 Gizmo.Finish(cancel: false);
+                Cursor = Cursors.Cross;
                 Capture = false;
                 Invalidate();
                 return;
@@ -1027,7 +1018,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     bool click = !_cameraDragging && ClientRectangle.Contains(e.Location);
                     _dragButton = MouseButtons.None;
                     Capture = false;
-                    if (click && PropScene != null && e.Button == MouseButtons.Left) PickProp(e.Location, PropScene());
+                    if (click && PropScene != null && e.Button == MouseButtons.Left)
+                    {
+                        if (!Gizmo.Rotate || !PickProp(e.Location, PropScene())) ClearProp();
+                    }
                     else if (click && InFirstPerson && (e.Button == MouseButtons.Left || PropScene != null)) StartMouseLook();
                 }
             }
