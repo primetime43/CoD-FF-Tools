@@ -7,7 +7,8 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed record ModelTextureMapping(Vector2[] Coordinates, WaWModelTexture?[] Triangles, WaWWorldLayers? Layers = null);
+internal sealed record ModelTextureMapping(Vector2[] Coordinates, WaWModelTexture?[] Triangles, WaWWorldLayers? Layers = null,
+    WaWMapEnvironment? Environment = null, bool SurfaceDetail = true);
 internal sealed record ModelBakedLighting(int FirstTriangle, int[] Colors);
 
 internal sealed class CollisionSurfaceRenderer : IDisposable

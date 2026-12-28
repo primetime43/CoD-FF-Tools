@@ -248,7 +248,10 @@ internal ref partial struct WaWPs3AssetReader
                 return false;
             if (_models != null)
             {
-                models[(instance - start) / 0x3C] = new WaWWorldModel(instance, model);
+                models[(instance - start) / 0x3C] = new WaWWorldModel(instance, model)
+                {
+                    ReflectionProbeIndex = _zone[instance + 0x2A]
+                };
                 if (model != null)
                     _models.ModelAliases[WaWModelReadContext.Block4Pointer(blockStart + instance - start + 0x20)] = model;
             }
@@ -328,7 +331,11 @@ internal ref partial struct WaWPs3AssetReader
             {
                 surfaces[(record - start) / stride] = new WaWWorldSurface(Word(record), Word(record + 4), Word(record + 8),
                     HalfWord(record + 0x0C), Word(record + 0x10), HalfWord(record + 0x0E),
-                    material with { Pointer = pointer }) { LightmapIndex = _zone[record + 0x1C] };
+                    material with { Pointer = pointer })
+                {
+                    LightmapIndex = _zone[record + 0x1C],
+                    ReflectionProbeIndex = _zone[record + 0x1D]
+                };
             }
         }
         return true;

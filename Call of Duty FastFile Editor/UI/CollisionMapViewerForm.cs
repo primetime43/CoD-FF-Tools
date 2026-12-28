@@ -194,6 +194,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private string? _backend;
         public event Action<string>? RendererChanged;
         public string? RendererFailure => _gpu.Failure;
+        public bool HardwareActive => _backend != null && RendererFailure == null;
+        private FirstPersonCamera? _firstPerson;
+        public bool InFirstPerson => _firstPerson != null;
+        public event Action? FirstPersonChanged;
         private readonly System.Windows.Forms.Timer _cameraSettleTimer = new() { Interval = 120 };
         private readonly bool _asyncSoftware;
         private CollisionSurfaceRenderer? _interactiveSurface;
@@ -276,6 +280,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity, bool center = true)
         {
+            if (center) ExitFirstPerson();
             FinishEntityDrag(commit: false);
             _entityMarker = (position, name);
             _moveEntity = moveEntity;
@@ -306,8 +311,43 @@ internal sealed class CollisionMapPreviewControl : UserControl
             else Invalidate();
         }
 
+        public void EnterFirstPerson(FirstPersonCamera camera)
+        {
+            FinishEntityDrag(commit: false);
+            _firstPerson?.Dispose();
+            _firstPerson = camera;
+            Cursor = Cursors.Hand;
+            FirstPersonChanged?.Invoke();
+            Focus();
+            Invalidate();
+        }
+
+        public void ExitFirstPerson()
+        {
+            if (_firstPerson == null) return;
+            _firstPerson.Dispose();
+            _firstPerson = null;
+            _dragButton = MouseButtons.None;
+            _cameraDragging = false;
+            Capture = false;
+            Cursor = Cursors.Default;
+            FirstPersonChanged?.Invoke();
+            Invalidate();
+        }
+
+        public void RefreshCamera()
+        {
+            DeferFullResolution();
+            Invalidate();
+        }
+
         public void Fit()
         {
+            if (_firstPerson != null)
+            {
+                _firstPerson.Reset();
+                return;
+            }
             Vector2 min = new(float.PositiveInfinity);
             Vector2 max = new(float.NegativeInfinity);
             bool hasMesh = _surfaceMode != SurfaceMode.Hidden && _indices.Length > 0;
@@ -478,7 +518,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         private Bitmap? RenderGpu(int[] colors, bool moving)
         {
-            var camera = new PreviewCamera(ClientSize, _center, new Vector2(Width, Height) / 2 + _pan,
+            var camera = _firstPerson?.View(ClientSize, moving) ?? new PreviewCamera(ClientSize, _center, new Vector2(Width, Height) / 2 + _pan,
                 ViewScale, _right, _down, _depth, moving);
             return _gpu.Render(new PreviewMesh(_vertices, _indices, colors, _textures, _lightmaps, _modelLighting), camera);
         }
@@ -494,6 +534,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     using (copy) copy.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
                 };
             }
+            if (InFirstPerson)
+                throw new InvalidOperationException("The first-person view requires Direct3D 11.");
             UpdateProjectedGeometry();
             var vertices = (Vector3[])_projected.Clone();
             var indices = _indices;
@@ -538,6 +580,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             {
                 int[] colors = _surfaceMode == SurfaceMode.MaterialColors ? _triangleColors : [];
                 var rendered = RenderGpu(colors, interactive);
+                if (rendered == null && InFirstPerson) ExitFirstPerson();
                 string backend = rendered != null ? "GPU · Direct3D 11" : "CPU · Software";
                 if (_backend != backend)
                 {
@@ -580,6 +623,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     e.Graphics.DrawPath(pen, path);
             }
 
+            // Overview markers and their editing handles use an orthographic projection.
+            if (InFirstPerson) return;
             if (_showBrushes)
             {
                 using var pen = new Pen(Color.FromArgb(164, 233, 164, 75));
@@ -703,7 +748,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
-                if (e.Button == MouseButtons.Left)
+                if (!InFirstPerson && e.Button == MouseButtons.Left)
                 {
                     bool hit = HitEntityMarker(e.Location);
                     if (!hit && _lights?.HitTest(e.Location, ProjectToScreen) is int light)
@@ -732,6 +777,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             base.OnMouseMove(e);
             if (!Capture || _dragButton == MouseButtons.None)
             {
+                if (InFirstPerson) return;
                 Cursor = HitEntityMarker(e.Location) ? Cursors.SizeAll :
                     _lights?.HitTest(e.Location, ProjectToScreen) != null ||
                         _navigation?.HitTest(e.Location, ProjectToScreen) != null ? Cursors.Hand :
@@ -748,6 +794,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (delta == Vector2.Zero)
                 return;
             _cameraDragging = true;
+            if (_firstPerson != null)
+            {
+                _firstPerson.Look(delta);
+                return;
+            }
             if (_dragButton == MouseButtons.Right)
                 Orbit(delta);
             else
@@ -895,13 +946,22 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         protected override bool IsInputKey(Keys keyData) =>
             (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home ||
-            ((_entityDragStart != null || _navigation?.SelectedIndex != null || _lights?.SelectedIndex != null) &&
+            ((InFirstPerson || _entityDragStart != null || _navigation?.SelectedIndex != null || _lights?.SelectedIndex != null) &&
                 (keyData & Keys.KeyCode) == Keys.Escape) ||
             base.IsInputKey(keyData);
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (_firstPerson != null)
+            {
+                if (e.Control || e.Alt) return;
+                if (e.KeyCode == Keys.Escape) ExitFirstPerson();
+                else if (e.KeyCode == Keys.Home) _firstPerson.Reset();
+                else if (!_firstPerson.Press(e.KeyCode)) return;
+                e.Handled = true;
+                return;
+            }
             if (_entityDragStart != null)
             {
                 if (e.KeyCode == Keys.Escape)
@@ -942,10 +1002,22 @@ internal sealed class CollisionMapPreviewControl : UserControl
             Invalidate();
         }
 
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            _firstPerson?.Release(e.KeyCode);
+            base.OnKeyUp(e);
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            _firstPerson?.Stop();
+            base.OnLostFocus(e);
+        }
+
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (_entityDragStart != null)
+            if (InFirstPerson || _entityDragStart != null)
                 return;
             float zoom = Math.Clamp(_zoom * MathF.Pow(1.2f, e.Delta / 120f), 0.1f, 32f);
             if (zoom == _zoom)
@@ -967,6 +1039,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             if (disposing)
             {
+                _firstPerson?.Dispose();
                 _gpu.Dispose();
                 _surface.Dispose();
                 _interactiveSurface?.Dispose();

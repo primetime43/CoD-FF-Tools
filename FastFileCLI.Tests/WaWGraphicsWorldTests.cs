@@ -54,6 +54,8 @@ public class WaWGraphicsWorldTests
         Word(surfaces, 0x38 + 0x0C, 0x00030001);
         Word(surfaces, 0x38 + 0x10, 3);
         surfaces[0x38 + 0x1C] = 0x1F;
+        surfaces[0x1D] = 3;
+        surfaces[0x38 + 0x1D] = 7;
         byte[] zone = [.. prefix, .. world, .. "sample_world\0"u8,
             0, 0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 2, .. imagePointers,
             .. primary, .. "*lightmap0_primary\0"u8, .. new byte[128],
@@ -71,6 +73,7 @@ public class WaWGraphicsWorldTests
         Assert.Equal(new Vector2(0.75f, 0.25f), mesh.LightmapCoordinates[1]);
         Assert.Equal(new Vector2(0.125f, 0.875f), mesh.LightmapCoordinates[4]);
         Assert.Equal(new[] { 0, -1 }, mesh.LightmapIndices);
+        Assert.Equal(new[] { 3, 7 }, range.GraphicsWorld.Surfaces.Select(s => s.ReflectionProbeIndex));
         var atlas = Assert.Single(range.GraphicsWorld.Lightmaps);
         Assert.Equal("*lightmap0_primary", atlas.Primary?.Name);
         Assert.Equal("*lightmap0_secondary", atlas.Secondary?.Name);
@@ -81,6 +84,14 @@ public class WaWGraphicsWorldTests
         Assert.Equal(mesh.Indices, scene.AllIndices);
         Assert.NotNull(scene.Lightmaps[0]);
         Assert.Null(scene.Lightmaps[1]);
+        var environment = WaWMapEnvironment.Read(range.GraphicsWorld, scene, zone, [range], [], default);
+        Assert.Null(environment.Sky);
+        Assert.Null(environment.SkyCube);
+        Assert.Null(environment.Sun);
+        Assert.Equal(2, environment.Triangles.Length);
+        Assert.All(environment.Triangles, Assert.Null);
+        Assert.Throws<OperationCanceledException>(() =>
+            WaWMapEnvironment.Read(range.GraphicsWorld, scene, zone, [range], [], new CancellationToken(true)));
 
         // Resolve a named color image using the donor's offsets and leave the original scene intact.
         scene = scene with { MissingTextures = [new("*lightmap0_secondary", 1, 1)] };
@@ -204,6 +215,8 @@ public class WaWGraphicsWorldTests
         Float(instance, 0x1C, 1);
         Word(instance, 0x20, uint.MaxValue);
         byte[] outsideGrid = (byte[])instance.Clone();
+        instance[0x2A] = 4;
+        outsideGrid[0x2A] = 8;
         Float(outsideGrid, 4 + rowAxis * 4, -1024);
         byte[] model = new byte[0xD4];
         model[6] = 1;
@@ -237,6 +250,7 @@ public class WaWGraphicsWorldTests
         var range = Assert.Single(WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges);
         Assert.Equal(zone.Length, range.EndOffset);
         var props = range.GraphicsWorld!.ReadPlacedModels(zone);
+        Assert.Equal(new byte[] { 4, 8 }, range.GraphicsWorld.Models.Select(m => m.ReflectionProbeIndex));
         Assert.Throws<OperationCanceledException>(() => range.GraphicsWorld.ReadPlacedModels(zone, new CancellationToken(true)));
         Assert.Equal(2, props.InstanceCount);
         Assert.Equal(new[] { 0, 2 }, props.Placements.Select(prop => prop.FirstTriangle));

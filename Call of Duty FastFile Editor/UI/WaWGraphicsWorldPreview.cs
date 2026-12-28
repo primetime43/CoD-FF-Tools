@@ -39,13 +39,20 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric", "Free orbit"]);
         views.SelectedIndex = 3;
         var fit = new ToolStripButton("Fit");
+        var firstPerson = new ToolStripButton("First person") { Enabled = false };
+        var overlayDivider = new ToolStripSeparator();
         var display = new PreviewSurfacePicker();
         var textures = new ToolStripCheckBox("Textures") { Checked = true };
+        var detail = new ToolStripCheckBox("Surface detail")
+        {
+            Checked = true,
+            ToolTipText = "Use available normal maps, specular maps and reflection probes on the GPU."
+        };
         var bakedLighting = new ToolStripCheckBox("Baked lighting");
         var water = new ToolStripCheckBox("Water")
         {
             Available = false, Checked = true,
-            ToolTipText = "Preview the map’s water surfaces using static material colors. Included in PNG only."
+            ToolTipText = "Show water with its material colors. Surface detail adds available reflections. Included in PNG only."
         };
         var props = new ToolStripCheckBox("Props") { Checked = world.Models.Count > 0, Enabled = world.Models.Count > 0 };
         var routes = navigation?.Nodes.Any(node => node.HasPosition) == true ? new WaWNavigationOverlay(navigation) : null;
@@ -99,8 +106,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         saveScene.ToolTipText = "Includes all decoded textures, baked lighting and props, even when hidden.";
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
-        var toolbar = new ToolStrip(views, fit, export, loadTextures, new ToolStripSeparator(), display, textures, bakedLighting, props, water,
-            new ToolStripSeparator(), showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
+        var toolbar = new ToolStrip(views, fit, firstPerson, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, props, water,
+            overlayDivider, showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
             _clearMarker, showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false, ShowItemToolTips = true };
@@ -134,8 +141,14 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         fit.Click += (_, _) => { _preview?.Fit(); _preview?.Focus(); };
         display.SelectedIndexChanged += (_, _) => ApplyDisplayMode();
         textures.CheckedChanged += (_, _) => ApplyTextures();
+        detail.CheckedChanged += (_, _) => ApplyTextures();
         water.CheckedChanged += (_, _) => ApplyTextures();
         bakedLighting.CheckedChanged += (_, _) => ApplyLighting();
+        foreach (var option in new[] { textures, detail, water, bakedLighting, props })
+            option.CheckedChanged += (_, _) =>
+            {
+                if (_preview?.InFirstPerson == true) _preview.Focus();
+            };
         showNavigation.CheckedChanged += (_, _) =>
         {
             _preview?.SetNavigationOverlay(showNavigation.Checked ? routes : null);
@@ -197,6 +210,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
         void UpdateControls()
         {
+            if (_preview?.InFirstPerson == true)
+            {
+                counts.Text = "First person";
+                controls.Text = "WASD move   •   Drag to look   •   Q / E down / up   •   Shift faster   •   Home reset   •   Esc exit";
+                return;
+            }
             counts.Text = showNavigation.Checked && (routes?.SelectedIndex.HasValue == true || !showLights.Checked)
                 ? routes?.Status
                 : showLights.Checked ? $"{lights.Count} primary lights  •  Click a light or choose it from the list" : geometryCounts;
@@ -246,16 +265,28 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
         void ApplyTextures()
         {
-            water.Enabled = textures.Enabled && textures.Checked;
+            water.Enabled = display.Mode == SurfaceMode.Shaded && textures.Checked;
+            detail.Enabled = display.Mode == SurfaceMode.Shaded && textures.Checked && _preview?.HardwareActive == true;
             var active = textures.Checked ? mapping : null;
+            if (!detail.Checked && active != null) active = active with { SurfaceDetail = false };
             if (!water.Checked && active?.Layers is { } layers)
                 active = active with { Layers = layers with { Water = [] } };
             _preview?.SetTextures(active);
         }
 
+        void UpdateFirstPersonButton()
+        {
+            firstPerson.Enabled = display.Mode == SurfaceMode.Shaded && _preview?.HardwareActive == true;
+            firstPerson.ToolTipText = firstPerson.Enabled
+                ? _preview?.InFirstPerson == true ? "Return to the previous overview (Esc)"
+                    : "Explore from the selected entity or a player spawn. Fly freely through walls."
+                : "First person requires Shaded mode and Direct3D 11.";
+        }
+
         void ApplyDisplayMode()
         {
             bool shaded = display.Mode == SurfaceMode.Shaded;
+            UpdateFirstPersonButton();
             backend.Visible = shaded;
             textures.Enabled = shaded && mapping != null;
             ApplyTextures();
@@ -270,8 +301,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         {
             try
             {
-                var (data, bounds) = await Task.Run(() =>
-                    (WaWMapScene.Read(world, zone, token)?.WithImages(zone, ranges, token), collision.ReadDryMeshBounds(zone)), token);
+                var (data, bounds, environment) = await Task.Run(() =>
+                {
+                    var scene = WaWMapScene.Read(world, zone, token)?.WithImages(zone, ranges, token);
+                    var extra = scene == null ? null : WaWMapEnvironment.Read(world, scene, zone, ranges, primaryLights, token);
+                    return (scene, collision.ReadDryMeshBounds(zone), extra);
+                }, token);
                 if (token.IsCancellationRequested) return;
                 if (data == null)
                 {
@@ -280,7 +315,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     return;
                 }
 
-                ShowMap(data, bounds);
+                ShowMap(data, bounds, environment);
                 loading.Dispose();
                 toolbar.Enabled = true;
             }
@@ -297,10 +332,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             }
         }
 
-        void ShowMap(WaWMapScene data, (Vector3 Min, Vector3 Max)? bounds)
+        void ShowMap(WaWMapScene data, (Vector3 Min, Vector3 Max)? bounds, WaWMapEnvironment? environment)
         {
             water.Available = data.Layers?.Water.Length > 0;
-            mapping = data.Textures.Any(t => t != null) || water.Available ? new(data.Coordinates, data.Textures, data.Layers) : null;
+            mapping = data.Textures.Any(t => t != null) || water.Available || environment?.Sky != null || environment?.SkyCube != null
+                ? new(data.Coordinates, data.Textures, data.Layers, environment) : null;
             lightmapMapping = data.Lightmaps.Any(t => t != null) ? new(data.LightmapCoordinates, data.Lightmaps) : null;
             modelLighting = data.PropLighting.Any(c => c != 0) ? new(data.WorldIndices.Length / 3, data.PropLighting) : null;
             bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
@@ -311,7 +347,38 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview.RendererChanged += name =>
             {
                 backend.Text = name;
+                detail.Enabled = display.Mode == SurfaceMode.Shaded && textures.Checked && _preview.HardwareActive;
                 backend.ToolTipText = _preview.RendererFailure ?? "Hardware acceleration is active for shaded surfaces.";
+                UpdateFirstPersonButton();
+            };
+            var overviewTools = new List<ToolStripItem>();
+            _preview.FirstPersonChanged += () =>
+            {
+                bool exploring = _preview.InFirstPerson;
+                firstPerson.Text = exploring ? "Exit first person" : "First person";
+                fit.Text = exploring ? "Reset view" : "Fit";
+                if (exploring)
+                {
+                    overviewTools.AddRange(toolbar.Items.Cast<ToolStripItem>().SkipWhile(item => item != overlayDivider)
+                        .Where(item => item.Available));
+                    overviewTools.AddRange([views, display]);
+                }
+                foreach (var tool in overviewTools) tool.Available = !exploring;
+                if (!exploring) overviewTools.Clear();
+                lightDetails.Visible = !exploring && showLights.Checked && lightDetails.Text.Length > 0;
+                UpdateFirstPersonButton();
+                UpdateControls();
+            };
+            firstPerson.Click += (_, _) =>
+            {
+                if (_preview.InFirstPerson)
+                    _preview.ExitFirstPerson();
+                else
+                {
+                    var area = bounds ?? (data.Positions.Aggregate(Vector3.Min), data.Positions.Aggregate(Vector3.Max));
+                    _preview.EnterFirstPerson(new FirstPersonCamera(_selectedEntity?.Entity, _entities, data, area, _preview.RefreshCamera));
+                }
+                _preview.Focus();
             };
             ApplyDisplayMode();
             ApplyLighting();
@@ -339,7 +406,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     if (updated != before)
                     {
                         data = updated;
-                        mapping = new(data.Coordinates, data.Textures, data.Layers);
+                        mapping = new(data.Coordinates, data.Textures, data.Layers, environment);
                         ApplyDisplayMode();
                     }
                     if (data.MissingTextures.Count > 0)
@@ -473,6 +540,17 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             if (scene.MissingTextures.Count == 0) break;
         }
         return scene;
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape && _preview?.InFirstPerson == true)
+        {
+            _preview.ExitFirstPerson();
+            _preview.Focus();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override void Dispose(bool disposing)

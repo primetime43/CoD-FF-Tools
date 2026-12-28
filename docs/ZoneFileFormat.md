@@ -594,7 +594,26 @@ The hardware path keeps geometry and decoded texture levels on the GPU. Camera m
 
 For `wc_l_sm_b0c0n0s0` and `w_l_sm_b0c0n0s0` with source-alpha blending, the preview multiplies texture alpha by the interpolated layer byte at vertex offset `+0x03` and draws these surfaces after opaque geometry.
 
-**Water** appears for supported water geometry with decoded material constants. With **Textures** enabled, the preview uses `waterColor` for `w_water` and `wc_water`. For `wc_water_dynamic` it uses the stored `waterSkyColo` RGB and `waterColor` opacity. Vertex alpha modulates the result. This static approximation omits waves, live reflections, sky and shadow-caster passes.
+**Surface detail** uses the active zone's PS3 material bindings on Direct3D 11 with **Textures** enabled. The preview samples stored DXT5 mip levels for normal maps (semantic 5, alpha and green as tangent X and Y) and specular maps (semantic 8, RGB intensity and alpha gloss). It derives the tangent frame from the surface UVs and adjusts the existing shading with the type 1 primary light. The lighting response is an approximation of the game shaders.
+
+The reflection probe index is a byte at `+0x1D` in a `0x38` world surface and at `+0x2A` in a `0x3C` placed model draw record. These are zero-based indices into the graphics world's probe table. Index zero is reserved and Makin Day stores a solid red placeholder there. The preview skips zero, missing images and out-of-range indices. Specular surfaces sample the assigned six-face cube with blur based on gloss.
+
+**Water** appears for supported water geometry with decoded material constants. With **Textures** enabled, the preview uses `waterColor` for `w_water` and `wc_water`. For `wc_water_dynamic` it uses the stored `waterSkyColo` RGB and `waterColor` opacity. Vertex alpha modulates the result. **Surface detail** uses the shared sky cube for dynamic water, where local probes can create visible seams across open ocean. Other water surfaces prefer their local probe. The preview omits animated waves, live reflections and dynamic shadows.
+
+In first person with **Textures** enabled, the editor draws the graphics world's sky cube behind the camera-centered sky XModel. It looks up the model by the stored skybox name and uses its first LOD, UVs, material textures and cloud layers in surface order. Either source can be absent. The overview omits the sky background. Sky and surface detail appear in GPU PNG captures and are excluded from software rendering and GLB export.
+
+**First person** in **Rendered Map** requires **Shaded** mode and Direct3D 11. Pick an entity in the overview to start near it, or enter directly to use a player spawn. The camera uses the spawn's yaw when available. It starts 60 map units above the nearest world surface within 96 units below the origin, or 60 units above the origin when no nearby floor is found. Maps without a usable spawn open above the edge of the map facing the center.
+
+| Control | First-person action |
+| --- | --- |
+| W / S, A / D | Move forward and backward, strafe left and right |
+| Drag with either mouse button | Look around |
+| Q / E | Descend and ascend |
+| Hold Shift | Move faster |
+| Home or **Reset view** | Return to the starting position and direction |
+| Esc or **Exit first person** | Restore the previous overview |
+
+The camera can pass through geometry. Editing overlays are hidden while exploring. The PNG export captures the current perspective. Moving the camera does not change the zone or the GLB scene.
 
 **Load textures** appears when a color map has a named external image reference and usable UVs. Hover to see the names. Choose one or more WaW PS3 FastFiles or zones. The preview resolves the names against decoded image definitions in those files. Loaded textures apply to this preview and its exports. They leave the source zone unchanged.
 

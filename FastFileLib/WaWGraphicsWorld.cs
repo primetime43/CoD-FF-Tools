@@ -7,11 +7,18 @@ public readonly record struct WaWWorldSurface(uint LayerOffset, uint VertexBase,
     uint FirstIndex, int TriangleCount, WaWModelMaterial Material)
 {
     public int LightmapIndex { get; init; } = -1;
+    public int ReflectionProbeIndex { get; init; }
 }
 
 public readonly record struct WaWReflectionProbe(Vector3 Origin, uint ImagePointer, WaWModelImage? Image);
 
-public readonly record struct WaWWaterTriangle(int A, int B, int C, int Argb);
+public readonly record struct WaWWaterTriangle(int A, int B, int C, int Argb)
+{
+    public WaWMaterialDetails? Material { get; init; }
+    public int ReflectionProbeIndex { get; init; }
+}
+public readonly record struct WaWMapMaterialRange(int FirstTriangle, int TriangleCount,
+    WaWMaterialDetails Material, int ReflectionProbeIndex);
 public sealed record WaWWorldLayers(byte[] VertexAlpha, int[] BlendTriangles, WaWWaterTriangle[] Water);
 
 public readonly record struct WaWWorldLightmap(WaWModelImage? Primary, WaWModelImage? Secondary)
@@ -40,6 +47,8 @@ public readonly record struct WaWWorldLightmap(WaWModelImage? Primary, WaWModelI
 
 public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
 {
+    public byte ReflectionProbeIndex { get; init; }
+
     public bool TryReadTransform(ReadOnlySpan<byte> zone, out Matrix4x4 transform)
     {
         transform = default;
@@ -128,6 +137,7 @@ public sealed class WaWGraphicsWorld
         var layerGroups = ReadLayerGroups(zone, coordinates, lightmapCoordinates, alpha);
         var indices = new List<int>(IndexCount);
         var materials = new List<WaWModelImage?>(IndexCount / 3);
+        var ranges = new List<WaWMapMaterialRange>();
         var missing = new List<WaWMissingTexture>();
         var lightmapIndices = new List<int>(Lightmaps.Count == 0 ? 0 : IndexCount / 3);
         int surfacesRead = 0, texturedSurfaces = 0;
@@ -182,7 +192,10 @@ public sealed class WaWGraphicsWorld
                 int vertexBase = (int)surface.VertexBase;
                 if (waterColor != 0)
                 {
-                    water.Add(new(vertexBase + a, vertexBase + b, vertexBase + c, waterColor));
+                    water.Add(new(vertexBase + a, vertexBase + b, vertexBase + c, waterColor)
+                    {
+                        Material = surface.Material.Details, ReflectionProbeIndex = surface.ReflectionProbeIndex
+                    });
                     continue;
                 }
                 if (blend) blends.Add(materials.Count);
@@ -196,6 +209,8 @@ public sealed class WaWGraphicsWorld
             }
             if (any)
             {
+                if (hasLayers && surface.Material.Details is { } details)
+                    ranges.Add(new(firstTriangle, materials.Count - firstTriangle, details, surface.ReflectionProbeIndex));
                 if (hasLayers && texture == null && ColorReference(surface.Material) is { } reference)
                     missing.Add(new(reference, firstTriangle, materials.Count - firstTriangle));
                 surfacesRead++;
@@ -209,6 +224,7 @@ public sealed class WaWGraphicsWorld
             {
                 LightmapCoordinates = lightmapCoordinates,
                 LightmapIndices = lightmapIndices.ToArray(),
+                MaterialRanges = ranges,
                 Layers = blends.Count == 0 && water.Count == 0 ? null : new(alpha, blends.ToArray(), water.ToArray()),
                 MissingTextures = missing
             }
@@ -253,7 +269,7 @@ public sealed class WaWGraphicsWorld
         var prototypes = new Dictionary<WaWModel, WaWWorldMesh>();
         int detail = SelectPropDetail(cancellationToken);
         // Size the mesh from valid instances before allocating the large vertex and triangle arrays.
-        var instances = new List<(WaWWorldMesh Mesh, Matrix4x4 Transform, string? Name)>(Models.Count);
+        var instances = new List<(WaWWorldMesh Mesh, Matrix4x4 Transform, string? Name, byte Probe)>(Models.Count);
         int vertexCount = 0, indexCount = 0, surfaces = 0, texturedSurfaces = 0;
         foreach (var instance in Models)
         {
@@ -269,7 +285,7 @@ public sealed class WaWGraphicsWorld
             if (prototype.Indices.Length == 0)
                 continue;
 
-            instances.Add((prototype, transform, model.AssetName));
+            instances.Add((prototype, transform, model.AssetName, instance.ReflectionProbeIndex));
             vertexCount = checked(vertexCount + prototype.Positions.Length);
             indexCount = checked(indexCount + prototype.Indices.Length);
             surfaces += prototype.SurfaceCount;
@@ -285,10 +301,13 @@ public sealed class WaWGraphicsWorld
         int vertexStart = 0, indexStart = 0;
         var placements = new List<WaWPropPlacement>(instances.Count);
         var missing = new List<WaWMissingTexture>();
-        foreach (var (prototype, transform, name) in instances)
+        var ranges = new List<WaWMapMaterialRange>();
+        foreach (var (prototype, transform, name, probe) in instances)
         {
             cancellationToken.ThrowIfCancellationRequested();
             placements.Add(new(name, transform.Translation, indexStart / 3, prototype.Indices.Length / 3));
+            foreach (var range in prototype.MaterialRanges)
+                ranges.Add(range with { FirstTriangle = range.FirstTriangle + indexStart / 3, ReflectionProbeIndex = probe });
             foreach (var entry in prototype.MissingTextures)
                 missing.Add(entry with { FirstTriangle = entry.FirstTriangle + indexStart / 3 });
             for (int i = 0; i < prototype.Positions.Length; i++)
@@ -313,6 +332,7 @@ public sealed class WaWGraphicsWorld
         return new WaWWorldMesh(positions, indices, coordinates, textures, surfaces, texturedSurfaces, instances.Count)
         {
             BakedTriangleLighting = triangleLights,
+            MaterialRanges = ranges,
             Placements = placements,
             MissingTextures = missing
         };
@@ -355,6 +375,7 @@ public sealed class WaWGraphicsWorld
         var indices = new List<int>();
         var coordinates = new List<Vector2>();
         var textures = new List<WaWModelImage?>();
+        var ranges = new List<WaWMapMaterialRange>();
         var missing = new List<WaWMissingTexture>();
         int count = 0, texturedCount = 0;
         for (int i = lod.FirstSurface; i < lod.FirstSurface + lod.SurfaceCount; i++)
@@ -372,6 +393,8 @@ public sealed class WaWGraphicsWorld
             if ((texture?.FileOffset >= 0 || reference != null) && surface.TryReadTextureCoordinates(zone, out var uv))
             {
                 coordinates.AddRange(uv);
+                if (material.Details is { } details)
+                    ranges.Add(new(textures.Count, triangles.Length / 3, details, 0));
                 if (reference != null)
                     missing.Add(new(reference, textures.Count, triangles.Length / 3));
                 else
@@ -387,6 +410,7 @@ public sealed class WaWGraphicsWorld
         }
         return new WaWWorldMesh(positions.ToArray(), indices.ToArray(), coordinates.ToArray(), textures.ToArray(), count, texturedCount)
         {
+            MaterialRanges = ranges,
             MissingTextures = missing
         };
     }
@@ -454,6 +478,7 @@ public sealed record WaWWorldMesh(Vector3[] Positions, int[] Indices, Vector2[] 
     WaWModelImage?[] Textures, int SurfaceCount, int TexturedSurfaceCount, int InstanceCount = 0)
 {
     public IReadOnlyList<WaWPropPlacement> Placements { get; init; } = [];
+    public IReadOnlyList<WaWMapMaterialRange> MaterialRanges { get; init; } = [];
     public WaWWorldLayers? Layers { get; init; }
     public IReadOnlyList<WaWMissingTexture> MissingTextures { get; init; } = [];
     public Vector2[] LightmapCoordinates { get; init; } = [];
