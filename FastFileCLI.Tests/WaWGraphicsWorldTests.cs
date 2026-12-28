@@ -9,6 +9,44 @@ namespace FastFileCLI.Tests;
 public class WaWGraphicsWorldTests
 {
     [Fact]
+    public void PropTranslationUsesWorldOrRotatedLocalAxesAndRelativeSnap()
+    {
+        var pose = new WaWPropPose(new(2, 3, 4), new(0, 90, 0), 2);
+        Assert.Equal(new Vector3(-6, 3, 4), pose.Drag(0, false, false, -4, 8).Position);
+        Assert.True(Vector3.Distance(new(2, 11, 4), pose.Drag(0, true, false, 9, 8).Position) < 1e-5f);
+        Assert.Equal(pose, pose.Drag(2, true, false, 2, 8));
+        Assert.Equal(6.2f, pose.Drag(2, false, false, 2.2f, 0).Position.Z);
+    }
+
+    [Fact]
+    public void PropRotationHonorsAxisOrderAndVerticalPitch()
+    {
+        var pose = new WaWPropPose(default, new(0, 90, 0), 1);
+        var local = pose.Drag(0, true, true, 87, 15);
+        var world = pose.Drag(0, false, true, 87, 15);
+        Assert.True(Vector3.Distance(Vector3.UnitY, local.Axis(0, true)) < 1e-5f);
+        Assert.True(Vector3.Distance(Vector3.UnitZ, local.Axis(1, true)) < 1e-5f);
+        Assert.True(Vector3.Distance(Vector3.UnitZ, world.Axis(0, true)) < 1e-5f);
+        Assert.True(Vector3.Distance(-Vector3.UnitX, world.Axis(1, true)) < 1e-5f);
+        Assert.True(Vector3.Distance(-Vector3.UnitY, world.Axis(2, true)) < 1e-5f);
+    }
+
+    [Fact]
+    public void PropChangesUseOriginalPivotAndUniformScaleWithoutAccumulatingDrift()
+    {
+        var original = new WaWPropPose(new(10, 20, 30), new(0, 90, 0), 2);
+        var pose = new WaWPropPose(new(1, 2, 3), new(90, 0, 0), 3);
+        Vector3[] source = [original.Position, new(10, 22, 30)];
+        Vector3[] preview = new Vector3[source.Length];
+        for (int i = 0; i < 20; i++) pose.TransformFrom(original, source, preview);
+        Assert.Equal(pose.Position, preview[0]);
+        Assert.True(Vector3.Distance(new(1, 2, 0), preview[1]) < 1e-5f);
+        original.TransformFrom(original, source, preview);
+        Assert.Equal(source, preview);
+        Assert.Equal(new Vector3(10, 22, 30), source[1]);
+    }
+
+    [Fact]
     public void MapFogUsesOnlyLiteralGlobalCallsInMain()
     {
         var fog = WaWMapFog.FromScript("""

@@ -203,6 +203,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public event Action? CameraControlsChanged;
         public Func<WaWMapScene>? PropScene { get; set; }
         public event Action<WaWPropPlacement?>? PropSelected;
+        public WaWPropGizmo Gizmo { get; } = new();
+        public PreviewHighlight SelectedRange => _highlight;
+        private float DpiScale => DeviceDpi / 96f;
+        private bool _positionsChanged;
         private PreviewHighlight _highlight;
         public bool HasSelectedProp => _highlight.End > _highlight.Start;
         private readonly System.Windows.Forms.Timer _lookTimer = new() { Interval = 15 };
@@ -319,6 +323,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             if (positions.Length != _vertices.Length) throw new ArgumentException("Vertex count changed.", nameof(positions));
             _vertices = positions;
+            _positionsChanged = true;
             _projectionDirty = true;
             _surface.InvalidateProjection();
             _interactiveSurface?.InvalidateProjection();
@@ -399,6 +404,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void SuspendCamera()
         {
+            CancelPropDrag();
             if (_firstPerson == null) return;
             ReleaseMouseLook(restorePosition: false);
             _firstPerson.Stop();
@@ -592,7 +598,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private float ViewScale => Math.Min(Math.Max(1, Width - 32) / _extent.X,
             Math.Max(1, Height - 32) / _extent.Y) * _zoom;
 
-        private bool UseInteractiveResolution => _cameraDragging || _cameraSettleTimer.Enabled;
+        private bool UseInteractiveResolution => _cameraDragging || Gizmo.Dragging || _cameraSettleTimer.Enabled;
 
         public void SetMapEffects(bool shadows, bool fog, bool animateWater, float waterTime)
         {
@@ -609,13 +615,29 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void ClearProp()
         {
+            CancelPropDrag();
             _highlight = default;
             PropSelected?.Invoke(null);
             Invalidate();
         }
 
+        private void CancelPropDrag()
+        {
+            if (!Gizmo.Dragging) return;
+            Gizmo.Finish(cancel: true);
+            Capture = false;
+            Invalidate();
+        }
+
+        public void EscapeProp()
+        {
+            if (Gizmo.Dragging) CancelPropDrag();
+            else ClearProp();
+        }
+
         private void PickProp(Point point, WaWMapScene scene)
         {
+            if (!ReferenceEquals(scene.Positions, _vertices)) scene = scene with { Positions = _vertices };
             var camera = Camera(false);
             Vector2 plane = (new Vector2(point.X + 0.5f, point.Y + 0.5f) - camera.Origin) / camera.Scale + camera.Center;
             Vector3 offset = plane.X * camera.Right + plane.Y * camera.Down;
@@ -644,8 +666,23 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private Bitmap? RenderGpu(int[] colors, bool moving, PreviewHighlight highlight = default)
         {
             var camera = Camera(moving);
-            return _gpu.Render(new PreviewMesh(_vertices, _indices, colors, _textures, _lightmaps, _modelLighting),
-                camera with { Shadows = _showShadows, Fog = _showFog, WaterTime = _waterTime, Highlight = highlight });
+            var image = _gpu.Render(new PreviewMesh(_vertices, _indices, colors, _textures, _lightmaps, _modelLighting),
+                camera with { Shadows = _showShadows, Fog = _showFog, WaterTime = _waterTime, Highlight = highlight },
+                animated: _positionsChanged);
+            _positionsChanged = false;
+            return image;
+        }
+
+        public Action<Stream> CaptureOriginalView(Vector3[] positions)
+        {
+            if (ReferenceEquals(positions, _vertices)) return CaptureShadedView();
+            var preview = _vertices;
+            try
+            {
+                SetPositions(positions);
+                return CaptureShadedView();
+            }
+            finally { SetPositions(preview); }
         }
 
         // Keep Direct3D on the control thread. Only pass a private copy to the PNG encoder.
@@ -752,6 +789,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     e.Graphics.DrawPath(Pens.Gold, selected);
             }
 
+            if (HasSelectedProp && !MouseLook) Gizmo.Draw(e.Graphics, Camera(false), DpiScale, Font);
             // Overview markers and their editing handles use an orthographic projection.
             if (InFirstPerson) return;
             if (_showBrushes)
@@ -874,6 +912,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (Gizmo.Dragging) return;
             if (MouseLook)
             {
                 ReleaseMouseLook();
@@ -882,6 +921,13 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
+                if (e.Button == MouseButtons.Left && HasSelectedProp && Gizmo.Begin(e.Location, Camera(false), DpiScale))
+                {
+                    _firstPerson?.Stop();
+                    Capture = true;
+                    Invalidate();
+                    return;
+                }
                 if (PropScene == null && !InFirstPerson && e.Button == MouseButtons.Left)
                 {
                     bool hit = HitEntityMarker(e.Location);
@@ -914,10 +960,20 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (Gizmo.Dragging)
+            {
+                Gizmo.Move(e.Location);
+                return;
+            }
             if (!Capture || _dragButton == MouseButtons.None)
             {
+                if (PropScene != null && !MouseLook)
+                {
+                    Cursor = HasSelectedProp && Gizmo.Hover(e.Location, Camera(false), DpiScale) ? Cursors.Hand : Cursors.Cross;
+                    return;
+                }
                 if (InFirstPerson) return;
-                Cursor = PropScene != null ? Cursors.Cross : HitEntityMarker(e.Location) ? Cursors.SizeAll :
+                Cursor = HitEntityMarker(e.Location) ? Cursors.SizeAll :
                     _lights?.HitTest(e.Location, ProjectToScreen) != null ||
                         _navigation?.HitTest(e.Location, ProjectToScreen) != null ? Cursors.Hand :
                     FindEntityLocation(e.Location).HasValue ? Cursors.SizeAll : Cursors.Default;
@@ -951,6 +1007,14 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (Gizmo.Dragging && e.Button == MouseButtons.Left)
+            {
+                Gizmo.Move(e.Location);
+                Gizmo.Finish(cancel: false);
+                Capture = false;
+                Invalidate();
+                return;
+            }
             if (e.Button == _dragButton)
             {
                 if (_entityDragStart != null)
@@ -974,6 +1038,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             base.OnMouseCaptureChanged(e);
             if (!Capture)
             {
+                CancelPropDrag();
                 FinishEntityDrag(commit: false);
                 _dragButton = MouseButtons.None;
                 if (_cameraDragging)
@@ -1100,10 +1165,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Escape && HasSelectedProp && !MouseLook)
             {
-                ClearProp();
+                EscapeProp();
                 e.Handled = true;
                 return;
             }
+            if (Gizmo.Dragging) return;
             if (_firstPerson != null)
             {
                 if (e.Control || e.Alt)
@@ -1172,6 +1238,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
+            if (Gizmo.Dragging) return;
             if (_firstPerson != null)
             {
                 if (_firstPerson.ScrollSpeed(e.Delta)) CameraControlsChanged?.Invoke();

@@ -71,14 +71,15 @@ internal sealed class GpuPreviewRenderer : IDisposable
         try
         {
             if (_resources.Count == 0) Initialize();
-            if (_scene?.Mesh != mesh)
+            if (animated && _scene != null && _scene.Mesh.Positions.Length == mesh.Positions.Length &&
+                (_scene.Mesh with { Positions = mesh.Positions }) == mesh)
+                _scene.UpdatePose(_context, mesh.Positions);
+            else if (_scene?.Mesh != mesh)
             {
                 _scene?.Dispose();
                 _scene = new GpuPreviewScene(mesh);
                 _scene.Upload(_device, _context);
             }
-            else if (animated)
-                _scene.UpdatePose(_context);
             else if (camera == _lastCamera)
                 return _image;
 

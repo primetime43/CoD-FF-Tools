@@ -57,12 +57,7 @@ public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
         angles = default;
         if (!TryReadTransform(zone, out var matrix, out scale)) return false;
 
-        // X forward, Z up. At a vertical pitch, yaw and roll share one axis.
-        float horizontal = new Vector2(matrix.M11, matrix.M12).Length();
-        float pitch = MathF.Atan2(-matrix.M13, horizontal);
-        float yaw = horizontal > 0 ? MathF.Atan2(matrix.M12, matrix.M11) : MathF.Atan2(-matrix.M21, matrix.M22);
-        float roll = horizontal > 0 ? MathF.Atan2(matrix.M23, matrix.M33) : 0;
-        angles = new Vector3(pitch, yaw, roll) * (180 / MathF.PI);
+        angles = WaWPropPose.ReadAngles(matrix);
         return true;
     }
 

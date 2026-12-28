@@ -34,7 +34,7 @@ internal sealed class GpuPreviewScene : IDisposable
     private ID3D11Buffer? _flow;
     public ID3D11ShaderResourceView? SkyCube { get; private set; }
 
-    public PreviewMesh Mesh { get; }
+    public PreviewMesh Mesh { get; private set; }
     public float DepthScale { get; private set; }
 
     public GpuPreviewScene(PreviewMesh mesh, bool skyPass = false)
@@ -204,8 +204,10 @@ internal sealed class GpuPreviewScene : IDisposable
         DepthScale = 0.49f / MathF.Sqrt(maxSquared);
     }
 
-    public void UpdatePose(ID3D11DeviceContext context)
+    public void UpdatePose(ID3D11DeviceContext context, Vector3[] positions)
     {
+        Mesh = Mesh with { Positions = positions };
+        if (Shadow != null) Shadow.Ready = false;
         context.UpdateSubresource(Mesh.Positions, _positions!);
         UpdateDepthScale();
     }

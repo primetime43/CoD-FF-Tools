@@ -12,7 +12,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripCheckBox _entityOverlay = new("Entities");
     private readonly ToolStripCheckBox _editMode = new("Edit mode")
     {
-        ToolTipText = "Click a placed XModel to inspect its position, rotation and scale. Properties are read-only."
+        ToolTipText = "Select a placed XModel to preview a move, rotation or change of scale. Saves and exports keep original placements."
     };
     private readonly ToolStripComboBox _entityClass = new()
     {
@@ -284,8 +284,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             controls.ToolTipText = "";
             if (_editMode.Checked)
             {
-                counts.Text = "XModel selection";
-                controls.Text = "Click prop to select  •  Esc clear  •  Left drag pan  •  Right drag orbit  •  Wheel zoom";
+                counts.Text = "XModel preview";
+                controls.Text = "Click to select  •  Drag a handle to edit  •  Esc cancel or clear  •  Drag elsewhere to pan  •  Right drag orbit";
                 return;
             }
             counts.Text = _showNavigation.Checked && (routes?.SelectedIndex.HasValue == true || !_showLights.Checked)
@@ -445,6 +445,25 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview = new CollisionPreview(data.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
             _editMode.Available = data.Props.Count > 0;
+            var edits = new WaWPropEdits(data.Positions);
+            var gizmo = _preview.Gizmo;
+            inspector.SettingsChanged += () =>
+            {
+                gizmo.Rotate = inspector.Rotate;
+                gizmo.Local = inspector.Local;
+                gizmo.Step = inspector.Step;
+                _preview.Invalidate();
+            };
+            void PreviewPose(WaWPropPose pose)
+            {
+                edits.Apply(pose);
+                gizmo.Pose = edits.Current;
+                inspector.ShowPose(pose);
+                _preview.SetPositions(edits.Positions);
+            }
+            gizmo.Changed += PreviewPose;
+            inspector.Edited += PreviewPose;
+            inspector.ResetRequested += () => PreviewPose(edits.Original);
             _editMode.CheckedChanged += (_, _) =>
             {
                 if (_editMode.Checked)
@@ -460,7 +479,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             };
             _preview.PropSelected += selection =>
             {
-                inspector.Inspect(selection, world, zone);
+                edits.Select(selection, _preview.SelectedRange, world, zone);
+                gizmo.Pose = edits.Current;
+                inspector.Inspect(selection, world, edits.Current);
                 UpdateControls();
             };
             _refreshBrushes = () =>
@@ -470,7 +491,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 transforms = current;
                 if (ReferenceEquals(data, updated)) return;
                 data = updated;
-                _preview.SetPositions(data.Positions);
+                edits.UpdateBrushes(data.Positions, world.VertexCount);
+                _preview.SetPositions(edits.Positions);
             };
             _preview.RendererChanged += name =>
             {
@@ -626,7 +648,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             export.Text = "Exporting…";
             try
             {
-                var picture = asImage ? _preview.CaptureShadedView() : null;
+                var picture = asImage ? _preview.CaptureOriginalView(data.Positions) : null;
                 var sources = Enumerable.Range(0, lights.Count).Select(i => lights[i]).ToArray();
                 string result = await Task.Run(() => AssetExportFile.Save(path, extension, stream =>
                 {
@@ -723,7 +745,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     {
         if (keyData == Keys.Escape && _preview is { HasSelectedProp: true, MouseLook: false })
         {
-            _preview.ClearProp();
+            _preview.EscapeProp();
             _preview.Focus();
             return true;
         }

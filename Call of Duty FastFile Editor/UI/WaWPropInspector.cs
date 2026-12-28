@@ -1,14 +1,27 @@
 using FastFileLib;
+using System.Globalization;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-/// <summary>Read-only details for one placement in the graphics world's original draw table.</summary>
+/// <summary>Controls for one instance in the rendered map preview.</summary>
 internal sealed class WaWPropInspector : Panel
 {
     private readonly Label _hint;
     private readonly Font _headingFont;
     private readonly TableLayoutPanel _fields;
     private readonly TextBox _name, _index, _offset, _x, _y, _z, _pitch, _yaw, _roll, _scale;
+
+    private readonly Label _error = new() { AutoSize = true, Visible = false };
+    private readonly Button _apply = new() { Text = "Apply", Dock = DockStyle.Top, AutoSize = true };
+    private readonly Button _reset = new() { Text = "Reset prop", Dock = DockStyle.Top, AutoSize = true };
+    private readonly ComboBox _tool, _axes, _snap;
+    private readonly TextBox[] _numbers;
+    public event Action<WaWPropPose>? Edited;
+    public event Action? ResetRequested;
+    public event Action? SettingsChanged;
+    public bool Rotate => _tool.SelectedIndex == 1;
+    public bool Local => _axes.SelectedIndex == 1;
+    public float Step => _snap.SelectedItem is int step ? step : 0;
 
     public WaWPropInspector()
     {
@@ -19,10 +32,10 @@ internal sealed class WaWPropInspector : Panel
         AccessibleName = "XModel placement";
         Visible = false;
         _headingFont = new Font(Font, FontStyle.Bold);
-        var title = new Label { Text = "Placed XModel  ·  Read-only", Font = _headingFont, Dock = DockStyle.Top, Height = Font.Height * 2 };
-        _hint = new Label { Text = "Click a prop on the map to inspect it.", Dock = DockStyle.Top, Height = Font.Height * 4 };
+        var title = new Label { Text = "Placed XModel  ·  Preview only", Font = _headingFont, Dock = DockStyle.Top, Height = Font.Height * 2 };
+        _hint = new Label { Text = "Click a prop to move, rotate or scale it. Changes last until this preview closes and are excluded from saves and exports.", Dock = DockStyle.Top, Height = Font.Height * 4 };
         _fields = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Visible = false };
-        _fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LogicalToDeviceUnits(92)));
         _fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Controls.Add(_fields);
         Controls.Add(_hint);
@@ -34,7 +47,27 @@ internal sealed class WaWPropInspector : Panel
         _fields.SetColumnSpan(_name, 2);
         _index = Field("Instance");
         _offset = Field("Zone offset");
-        Heading("Position");
+        _tool = Choice("Tool", "Move", "Rotate");
+        _axes = Choice("Axes", "World", "Local");
+        object[] grid = ["Off", 1, 4, 8, 16, 32, 64];
+        _snap = Choice("Snap", grid);
+        _snap.FormattingEnabled = true;
+        _snap.Format += (_, e) =>
+        {
+            if (e.ListItem is int step) e.Value = Rotate ? $"{step}°" : $"{step} {(step == 1 ? "unit" : "units")}";
+        };
+        int moveSnap = 0, rotateSnap = 0;
+        _tool.SelectedIndexChanged += (_, _) =>
+        {
+            if (Rotate) moveSnap = _snap.SelectedIndex;
+            else rotateSnap = _snap.SelectedIndex;
+            _snap.Items.Clear();
+            _snap.Items.AddRange(Rotate ? ["Off", 1, 5, 15, 30, 45, 90] : grid);
+            _snap.SelectedIndex = Rotate ? rotateSnap : moveSnap;
+        };
+        _axes.SelectedIndexChanged += (_, _) => SettingsChanged?.Invoke();
+        _snap.SelectedIndexChanged += (_, _) => SettingsChanged?.Invoke();
+        Heading("World position");
         _x = Field("X");
         _y = Field("Y");
         _z = Field("Z");
@@ -42,13 +75,65 @@ internal sealed class WaWPropInspector : Panel
         _pitch = Field("Pitch");
         _yaw = Field("Yaw");
         _roll = Field("Roll");
-        Heading("Size");
+        Heading("Uniform scale");
         _scale = Field("Scale");
+        _numbers = [_x, _y, _z, _pitch, _yaw, _roll, _scale];
+        foreach (var box in _numbers)
+        {
+            box.ReadOnly = false;
+            box.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                ApplyFields();
+            };
+        }
+        _fields.Controls.Add(_error, 0, _fields.RowCount++);
+        _fields.SetColumnSpan(_error, 2);
+        _fields.Controls.Add(_reset, 0, _fields.RowCount++);
+        _fields.Controls.Add(_apply, 1, _fields.RowCount - 1);
+        _apply.Click += (_, _) => ApplyFields();
+        _reset.Click += (_, _) => ResetRequested?.Invoke();
+        var note = new Label { AutoSize = true, Text = "Preview edits are excluded from saves and exports.", MaximumSize = new Size(Width - Padding.Horizontal - 10, 0) };
+        _fields.Controls.Add(note, 0, _fields.RowCount++);
+        _fields.SetColumnSpan(note, 2);
+    }
+
+    private ComboBox Choice(string label, params object[] options)
+    {
+        int row = _fields.RowCount++;
+        _fields.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row);
+        var box = new ComboBox { AccessibleName = label, Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+        box.Items.AddRange(options);
+        box.SelectedIndex = 0;
+        _fields.Controls.Add(box, 1, row);
+        return box;
+    }
+
+    private void ApplyFields()
+    {
+        Span<float> values = stackalloc float[7];
+        for (int i = 0; i < _numbers.Length; i++)
+        {
+            var field = _numbers[i];
+            // Depth scaling uses squared lengths. Reject values that already overflow when squared.
+            if (!float.TryParse(field.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out float value) ||
+                !float.IsFinite(value * value) || field == _scale && value <= 0)
+            {
+                _error.Text = field == _scale ? "Enter a valid positive scale." : $"Enter a valid number for {field.AccessibleName}.";
+                _error.Visible = true;
+                field.Focus();
+                field.SelectAll();
+                return;
+            }
+            values[i] = value;
+        }
+        Edited?.Invoke(new(new(values[..3]), new(values[3..6]), values[6]));
     }
 
     private void Heading(string text)
     {
-        var heading = new Label { Text = text, Font = _headingFont, AutoSize = true, Margin = new Padding(3, 14, 3, 5) };
+        var heading = new Label { Text = text, Font = _headingFont, AutoSize = true, Margin = new Padding(3, 7, 3, 3) };
         _fields.Controls.Add(heading, 0, _fields.RowCount++);
         _fields.SetColumnSpan(heading, 2);
     }
@@ -62,7 +147,7 @@ internal sealed class WaWPropInspector : Panel
         return value;
     }
 
-    public void Inspect(WaWPropPlacement? selection, WaWGraphicsWorld world, byte[] zone)
+    public void Inspect(WaWPropPlacement? selection, WaWGraphicsWorld world, WaWPropPose? pose)
     {
         _fields.Visible = selection.HasValue;
         _hint.Visible = !selection.HasValue;
@@ -71,19 +156,24 @@ internal sealed class WaWPropInspector : Panel
         _name.Text = prop.Name ?? "(unnamed XModel)";
         _index.Text = prop.ModelIndex.ToString();
         _offset.Text = $"0x{instance.InstanceOffset:X}";
-        _x.Text = prop.Origin.X.ToString("G");
-        _y.Text = prop.Origin.Y.ToString("G");
-        _z.Text = prop.Origin.Z.ToString("G");
-        if (instance.TryReadPose(zone, out var angles, out float scale))
-        {
-            _pitch.Text = Angle(angles.X);
-            _yaw.Text = Angle(angles.Y);
-            _roll.Text = Angle(angles.Z);
-            _scale.Text = scale.ToString("G");
-        }
-        else _pitch.Text = _yaw.Text = _roll.Text = _scale.Text = "Unavailable";
+        foreach (var box in _numbers) box.Enabled = pose.HasValue;
+        _apply.Enabled = _reset.Enabled = pose.HasValue;
+        if (pose.HasValue) ShowPose(pose.Value);
+        else foreach (var box in _numbers) box.Text = "Unavailable";
+    }
 
-        static string Angle(float degrees) => degrees == 0 ? "0" : degrees.ToString("0.###");
+    public void ShowPose(WaWPropPose pose)
+    {
+        _error.Visible = false;
+        _x.Text = pose.Position.X.ToString("G");
+        _y.Text = pose.Position.Y.ToString("G");
+        _z.Text = pose.Position.Z.ToString("G");
+        _pitch.Text = Angle(pose.Angles.X);
+        _yaw.Text = Angle(pose.Angles.Y);
+        _roll.Text = Angle(pose.Angles.Z);
+        _scale.Text = pose.Scale.ToString("G");
+
+        static string Angle(float angle) => angle == 0 ? "0" : angle.ToString("G");
     }
 
     protected override void Dispose(bool disposing)
