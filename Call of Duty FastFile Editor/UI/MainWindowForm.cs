@@ -13,7 +13,6 @@ using System.IO;
 using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
-using CoD5AssetTypePS3 = FastFileLib.GameDefinitions.CoD5AssetTypePS3;
 using static Call_of_Duty_FastFile_Editor.Service.GitHubReleaseChecker;
 
 namespace Call_of_Duty_FastFile_Editor
@@ -160,7 +159,11 @@ namespace Call_of_Duty_FastFile_Editor
         public MainWindowForm(IRawFileService rawFileService)
         {
             InitializeComponent();
-            collision_Map_AssetTabPage.VisibleChanged += CollisionTabVisibilityChanged;
+            foreach (var page in new[] { _renderedMapPage, collision_Map_AssetTabPage, _entitiesPage })
+                page.VisibleChanged += (_, _) =>
+                {
+                    if (page.Visible) _activateMapTab?.Invoke(page);
+                };
             reloadRawFilesPatternMatchingToolStripMenuItem.Available = false;
             var compareFastFiles = new ToolStripMenuItem("Compare FastFiles…");
             compareFastFiles.Click += (_, _) =>
@@ -698,7 +701,6 @@ namespace Call_of_Duty_FastFile_Editor
             PopulateStringTables();
             PopulateStructuredDataDefs();
             PopulateMaterials();
-            PrepareCollisionTab();
 
             // Ghosts has no script-string parser.
             if (!_openedFastFile.IsGhostsFile && ShowAssetType("tags"))
@@ -719,6 +721,7 @@ namespace Call_of_Duty_FastFile_Editor
                     mainTabControl.TabPages.Remove(tagsTabPage);
                 }
             }
+            PrepareMapTabs();
             PopulateAssetTabs();
             PopulateDependencyGraph();
             if (mainTabControl.SelectedIndex < 0 && mainTabControl.TabCount > 0)
@@ -1312,7 +1315,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (verified != null)
                     _processResult.WaWAssetRanges = verified;
                 ClearPendingMapEdits();
-                PrepareCollisionTab();
+                PrepareMapTabs();
             }
 
             static (int, uint, int, int, int, int) Bounds(WaWAssetRange range) =>
@@ -3622,166 +3625,6 @@ namespace Call_of_Duty_FastFile_Editor
         private ToolStripItem? _collisionShowOnMapButton;
         private Func<MapEntity, bool, Action?>? _getCollisionEntityMapAction;
 
-        private bool _collisionPending;
-
-        private void CollisionTabVisibilityChanged(object? sender, EventArgs e)
-        {
-            if (!_collisionPending || !collision_Map_AssetTabPage.Visible) return;
-            try
-            {
-                PopulateCollision_Map_Asset_StringData();
-            }
-            catch (Exception ex)
-            {
-                ClearCollisionMapView();
-                collision_Map_AssetTabPage.Controls.Add(new Label
-                {
-                    Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
-                    Text = $"Could not load the collision map. {ex.Message}"
-                });
-            }
-        }
-
-        private void PrepareCollisionTab()
-        {
-            // Verified ranges let us advertise the tab without building the entity tree and mesh.
-            if (!collision_Map_AssetTabPage.Visible && IsWaWPs3Open &&
-                _processResult.WaWAssetRanges.Any(r => r.CollisionMap.HasValue || r.MapEntities is { TextLength: > 0 }))
-            {
-                ClearCollisionMapView();
-                _collisionPending = true;
-                ShowCollisionTab();
-                return;
-            }
-            PopulateCollision_Map_Asset_StringData();
-        }
-
-        private void ShowCollisionTab()
-        {
-            collision_Map_AssetTabPage.Text = "Collision Map";
-            if (!mainTabControl.TabPages.Contains(collision_Map_AssetTabPage))
-                mainTabControl.TabPages.Insert(Math.Min(1, mainTabControl.TabPages.Count), collision_Map_AssetTabPage);
-        }
-
-        private void PopulateCollision_Map_Asset_StringData()
-        {
-            ClearCollisionMapView();
-            var zone = _openedFastFile.OpenedFastFileZone;
-            var ranges = _processResult?.WaWAssetRanges ?? [];
-            WaWAssetRange[] geometry = ranges.Where(range => range.CollisionMap.HasValue).ToArray();
-            var verifiedMaterials = geometry
-                .SelectMany(range => range.CollisionMap.GetValueOrDefault().ReadMaterials(zone.Data)).ToArray();
-            var entitySources = ranges.Select(range => (range.Name, Body: range.CollisionMap?.MapEntities ?? range.MapEntities))
-                .Where(source => source.Body is { TextLength: > 0 })
-                .DistinctBy(source => source.Body!.Value.HeaderOffset)
-                .Select(source => (source.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, source.Body!.Value)))
-                .Where(source => source.Data != null)
-                .ToArray();
-            foreach (var (_, data) in entitySources)
-            {
-                if (_pendingEntityMoves.TryGetValue(data.DataStartOffset, out var pending))
-                    foreach (var entity in data.Entities)
-                        if (pending.Positions.TryGetValue(entity.SourceOffset - data.DataStartOffset, out var position))
-                            entity.Properties["origin"] = position;
-            }
-            _mapEntsData = entitySources.FirstOrDefault().Data;
-            _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, verifiedMaterials, _mapEntsData);
-            bool hasEntities = _mapEntsData != null;
-            bool hasMaterials = _clipMapAsset?.Materials?.Count > 0;
-
-            if (geometry.Length == 0 && !hasEntities && !hasMaterials)
-            {
-                mainTabControl.TabPages.Remove(collision_Map_AssetTabPage);
-                return;
-            }
-
-            ShowCollisionTab();
-            var sections = new TabControl
-            {
-                Dock = DockStyle.Fill,
-                Padding = new Point(6, 3)
-            };
-            bool hasRenderedMap = false;
-            if (geometry.Length > 0)
-            {
-                var geometryTab = BuildCollisionGeometryTab(geometry, zone.Data, out var selectMap);
-                sections.TabPages.Add(geometryTab);
-                var renderedMaps = ranges.Where(range => range.GraphicsWorld != null && range.Name != null)
-                    .Select(range => (World: range, Collision: geometry.FirstOrDefault(collision => collision.Name != null &&
-                        string.Equals(Path.GetFileNameWithoutExtension(collision.Name), Path.GetFileNameWithoutExtension(range.Name),
-                            StringComparison.OrdinalIgnoreCase))))
-                    .Where(pair => pair.Collision.CollisionMap.HasValue)
-                    .Select(pair => (pair.World, pair.Collision, Entities: entitySources.FirstOrDefault(source =>
-                        source.Data.DataStartOffset == pair.Collision.CollisionMap?.MapEntities?.TextOffset).Data,
-                        Navigation: ranges.FirstOrDefault(range => range.Navigation != null &&
-                            range.TypeId == (uint)(pair.Collision.TypeId == (uint)CoD5AssetTypePS3.col_map_mp
-                                ? CoD5AssetTypePS3.game_map_mp : CoD5AssetTypePS3.game_map_sp) &&
-                            string.Equals(range.Name, pair.Collision.Name, StringComparison.OrdinalIgnoreCase)).Navigation,
-                        Lights: ranges.FirstOrDefault(range => range.PrimaryLights != null &&
-                            string.Equals(range.Name, pair.Collision.Name, StringComparison.OrdinalIgnoreCase)).PrimaryLights))
-                    .ToArray();
-                hasRenderedMap = renderedMaps.Length > 0;
-                var lightDefinitions = ranges.Where(range => range.LightDefinition.HasValue && range.Name != null)
-                    .GroupBy(range => range.Name!, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(group => group.Key, group => group.First().LightDefinition.GetValueOrDefault(), StringComparer.OrdinalIgnoreCase);
-                Func<int, WaWGraphicsWorldPreview>? selectRenderedMap = null;
-                var renderedTab = hasRenderedMap ? AddRenderedMapTab(sections, renderedMaps, lightDefinitions, zone.Data, out selectRenderedMap) : null;
-                _getCollisionEntityMapAction = (entity, preferRendered) =>
-                {
-                    if (_mapEntsData is not { } source || !entity.TryGetOrigin(out var origin))
-                        return null;
-                    int mapIndex = Array.FindIndex(geometry, range =>
-                        range.CollisionMap?.MapEntities?.TextOffset == source.DataStartOffset);
-                    if (mapIndex < 0)
-                        return null;
-                    int renderedIndex = preferRendered && renderedTab != null ? Array.FindIndex(renderedMaps, pair =>
-                        pair.Collision.PoolOffset == geometry[mapIndex].PoolOffset) : -1;
-
-                    return () =>
-                    {
-                        if (renderedIndex >= 0 && selectRenderedMap != null)
-                        {
-                            var preview = selectRenderedMap(renderedIndex);
-                            sections.SelectedTab = renderedTab;
-                            if (preview.ShowEntity(entity))
-                                return;
-                        }
-                        sections.SelectedTab = geometryTab;
-                        selectMap(mapIndex).ShowEntity(origin, entity.DisplayName,
-                            movedPosition => StageCollisionEntityMove(source, entity, movedPosition));
-                    };
-                };
-            }
-            if (hasEntities)
-            {
-                var entitiesTab = new TabPage("Entities");
-                entitiesTab.VisibleChanged += (_, _) =>
-                {
-                    if (!entitiesTab.Visible || entitiesTab.Controls.Count != 0) return;
-                    BuildEntitiesTabUI(entitiesTab, entitySources, hasRenderedMap);
-                    PopulateCollisionEntityTree();
-                    ThemeManager.ApplyTheme(entitiesTab);
-                };
-                sections.TabPages.Add(entitiesTab);
-            }
-            if (hasMaterials)
-            {
-                var materialsTab = new TabPage("Materials");
-                BuildMaterialsTabUI(materialsTab);
-                sections.TabPages.Add(materialsTab);
-                PopulateCollisionMaterialsList();
-            }
-            if (hasEntities || hasMaterials)
-            {
-                var summaryTab = new TabPage("Summary");
-                BuildSummaryTabUI(summaryTab);
-                sections.TabPages.Add(summaryTab);
-            }
-
-            collision_Map_AssetTabPage.Controls.Add(sections);
-            ThemeManager.ApplyTheme(sections);
-        }
-
         private void StageCollisionEntityMove(MapEntsData source, MapEntity entity, Vector3 movedPosition)
         {
             string position = FormattableString.Invariant($"{movedPosition.X:R} {movedPosition.Y:R} {movedPosition.Z:R}");
@@ -3794,74 +3637,6 @@ namespace Call_of_Duty_FastFile_Editor
                 PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
         }
 
-        private TabPage AddRenderedMapTab(TabControl sections,
-            (WaWAssetRange World, WaWAssetRange Collision, MapEntsData? Entities, WaWNavigationGraph? Navigation,
-                IReadOnlyList<WaWPrimaryLight>? Lights)[] worlds, IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, byte[] zone,
-            out Func<int, WaWGraphicsWorldPreview> selectMap)
-        {
-            var tab = new TabPage("Rendered Map");
-            sections.TabPages.Add(tab);
-            Panel? host = null;
-            ComboBox? maps = null;
-            WaWGraphicsWorldPreview? preview = null;
-            int selected = 0;
-            int revision = _textureRevision;
-            tab.VisibleChanged += (_, _) =>
-            {
-                if (tab.Visible && preview != null && revision != _textureRevision) ShowWorld(selected);
-            };
-            sections.Selected += (_, e) =>
-            {
-                if (e.TabPage == tab)
-                    ShowWorld(selected).RefreshEntities();
-            };
-            selectMap = ShowWorld;
-            return tab;
-
-            WaWGraphicsWorldPreview ShowWorld(int index)
-            {
-                if (preview != null && selected == index && revision == _textureRevision)
-                    return preview;
-                revision = _textureRevision;
-                if (host == null)
-                {
-                    host = new Panel { Dock = DockStyle.Fill };
-                    tab.Controls.Add(host);
-                    if (worlds.Length > 1)
-                    {
-                        maps = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Rendered map" };
-                        foreach (var world in worlds)
-                            maps.Items.Add(world.World.Name!);
-                        maps.SelectedIndex = index;
-                        maps.SelectedIndexChanged += (_, _) =>
-                        {
-                            if (maps.SelectedIndex >= 0)
-                                ShowWorld(maps.SelectedIndex);
-                        };
-                        tab.Controls.Add(maps);
-                        ThemeManager.ApplyTheme(maps);
-                    }
-                }
-                selected = index;
-                preview?.Dispose();
-                var pair = worlds[index];
-                var navigation = pair.Navigation;
-                if (navigation != null && _pendingNavigationEdits.TryGetValue(navigation.HeaderOffset, out var pending))
-                    navigation = WaWNavigationLinkEditor.WithEdits(navigation, pending.Links);
-                var lights = pair.Lights?.Select(light => _pendingLightEdits.TryGetValue(light.RecordOffset, out var bytes)
-                    ? WaWPrimaryLightEditor.ReadPatch(bytes, light) : light).ToArray() ?? [];
-                preview = new WaWGraphicsWorldPreview(pair.World.Name!, pair.World.GraphicsWorld!, pair.Collision.CollisionMap.GetValueOrDefault(),
-                    zone, _processResult.WaWAssetRanges, pair.Entities?.Entities ?? [], navigation, lights, lightDefinitions, pair.Entities is { } source
-                        ? (entity, position) => StageCollisionEntityMove(source, entity, position)
-                        : null, StagePrimaryLight, pair.Navigation is { CanEditLinks: true } graph
-                        ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null) { Dock = DockStyle.Fill };
-                host.Controls.Add(preview);
-                ThemeManager.ApplyTheme(preview);
-                if (maps != null)
-                    maps.SelectedIndex = index;
-                return preview;
-            }
-        }
 
         private static TabPage BuildCollisionGeometryTab(WaWAssetRange[] geometry, byte[] zone,
             out Func<int, CollisionMapPreviewControl> selectMap)
@@ -3908,11 +3683,14 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
-        private void ClearCollisionMapView()
+        private void ClearMapViews()
         {
-            _collisionPending = false;
-            while (collision_Map_AssetTabPage.Controls.Count > 0)
-                collision_Map_AssetTabPage.Controls[0].Dispose();
+            _activateMapTab = null;
+            _openMapAsset = null;
+            _entitySourcePicker = null;
+            foreach (var page in new[] { _renderedMapPage, collision_Map_AssetTabPage, _entitiesPage })
+                while (page.Controls.Count > 0)
+                    page.Controls[0].Dispose();
             _clipMapAsset = null;
             _mapEntsData = null;
             _getCollisionEntityMapAction = null;
@@ -3927,7 +3705,7 @@ namespace Call_of_Duty_FastFile_Editor
             _collisionEditEntityButton = null!;
         }
 
-        private void BuildEntitiesTabUI(TabPage tab, (string? Name, MapEntsData Data)[] entitySources, bool hasRenderedMap)
+        private void BuildEntitiesTabUI(TabPage tab, (string? Name, MapEntsData Data)[] entitySources, bool hasRenderedMap, bool hasGeometry)
         {
             var export = new ToolStripDropDownButton("Export");
             export.DropDownItems.Add("Entity file (.ent)", null, CollisionExportEntities_Click);
@@ -3953,7 +3731,7 @@ namespace Call_of_Duty_FastFile_Editor
             { GripStyle = ToolStripGripStyle.Hidden };
             if (_getCollisionEntityMapAction != null)
             {
-                if (hasRenderedMap)
+                if (hasRenderedMap && hasGeometry)
                 {
                     var show = new ToolStripSplitButton("Show on map") { Enabled = false };
                     show.ButtonClick += (_, _) => ShowSelectedEntity(preferRendered: true);
@@ -3963,7 +3741,7 @@ namespace Call_of_Duty_FastFile_Editor
                 else
                 {
                     var show = new ToolStripButton("Show on map") { Enabled = false };
-                    show.Click += (_, _) => ShowSelectedEntity(preferRendered: false);
+                    show.Click += (_, _) => ShowSelectedEntity(preferRendered: hasRenderedMap);
                     _collisionShowOnMapButton = show;
                 }
                 toolbar.Items.Insert(toolbar.Items.Count - 1, _collisionShowOnMapButton);
@@ -3977,6 +3755,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (entitySources.Length > 1)
             {
                 var sourcePicker = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+                _entitySourcePicker = sourcePicker;
                 foreach (var (name, data) in entitySources)
                     sourcePicker.Items.Add($"{name ?? "Map entities"} (0x{data.DataStartOffset:X})");
                 sourcePicker.SelectedIndex = 0;
@@ -3985,7 +3764,7 @@ namespace Call_of_Duty_FastFile_Editor
                     if (sourcePicker.SelectedIndex < 0)
                         return;
                     _mapEntsData = entitySources[sourcePicker.SelectedIndex].Data;
-                    _clipMapAsset.MapEnts = _mapEntsData;
+                    if (_clipMapAsset != null) _clipMapAsset.MapEnts = _mapEntsData;
                     PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
                 };
                 toolbar.Items.Insert(0, sourcePicker);
@@ -4365,7 +4144,11 @@ namespace Call_of_Duty_FastFile_Editor
             var entity = node?.Tag as MapEntity;
             _collisionEditEntityButton.Enabled = entity != null;
             if (_collisionShowOnMapButton != null)
+            {
                 _collisionShowOnMapButton.Enabled = entity != null && _getCollisionEntityMapAction?.Invoke(entity, true) != null;
+                if (_collisionShowOnMapButton is ToolStripSplitButton show)
+                    show.DropDownItems[0].Enabled = entity != null && _getCollisionEntityMapAction?.Invoke(entity, false) != null;
+            }
             _collisionEntityTitle.Text = entity?.DisplayName ?? node?.Text ?? "No matching entities";
             _collisionEntityOffset.Text = entity != null ? $"Zone offset 0x{entity.SourceOffset:X}" :
                 node != null ? "Select an entity in this class." : string.Empty;
@@ -5454,6 +5237,7 @@ namespace Call_of_Duty_FastFile_Editor
                 var current = _processResult.WaWAssetRanges.FirstOrDefault(a => a.PoolOffset == range.PoolOffset);
                 if (current.StartOffset == range.StartOffset && current.TypeId == range.TypeId) range = current;
             }
+            if (_openMapAsset?.Invoke(range) == true) return true;
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone, OpenWaWMaterialInspector) :
                 range.Image is { } image ? WaWImagePreview.CreateViewer(image, zone, IsWaWPs3Open ? ApplyWaWImageEdit : null) :
                 range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
@@ -5647,7 +5431,7 @@ namespace Call_of_Duty_FastFile_Editor
             ShowStringTablePreview(null);
             stringTablesListView.Items.Clear();
             stringTablesListView.Columns.Clear();
-            ClearCollisionMapView();
+            ClearMapViews();
 
             // Clear menu files UI
             menuFilesTreeView.Nodes.Clear();

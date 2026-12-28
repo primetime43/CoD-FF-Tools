@@ -277,6 +277,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void SetNavigationOverlay(WaWNavigationOverlay? navigation) { _navigation = navigation; Invalidate(); }
         public void SetLightOverlay(WaWLightOverlay? lights) { _lights = lights; Invalidate(); }
         public Func<int, bool>? SelectEntityLocation { get; set; }
+        public Action? ActivateEntityMarker { get; set; }
 
         public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity, bool center = true)
         {
@@ -751,6 +752,11 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 if (!InFirstPerson && e.Button == MouseButtons.Left)
                 {
                     bool hit = HitEntityMarker(e.Location);
+                    if (hit && e.Clicks == 2 && ActivateEntityMarker != null)
+                    {
+                        ActivateEntityMarker();
+                        return;
+                    }
                     if (!hit && _lights?.HitTest(e.Location, ProjectToScreen) is int light)
                     {
                         SelectLight(light);

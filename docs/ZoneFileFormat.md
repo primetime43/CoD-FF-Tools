@@ -572,9 +572,9 @@ The collision map’s pointer at `+0xB4` selects the `map_ents` body. `0xFFFFFFF
 | `+0x04` | Entity text presence word |
 | `+0x08` | Entity text byte count, including the trailing NUL in the retail samples |
 
-The `0x0C`-byte header loads in block 0. An inline name precedes the text and occupies block 4. A packed name consumes no file bytes. If the text word is nonzero, exactly the declared count of bytes loads in block 4 with byte alignment. The editor uses this range for **Collision Map → Entities** on PS3 WaW. Double-click an entity with an `origin` or click **Show on map** to center its position in **Geometry**.
+The `0x0C`-byte header loads in block 0. An inline name precedes the text and occupies block 4. A packed name consumes no file bytes. If the text word is nonzero, exactly the declared count of bytes loads in block 4 with byte alignment. The top-level **Entities** tab uses this range on PS3 WaW. Double-click an entity with an `origin` or click **Show on map** to center it in **Rendered Map**. If only collision geometry is available, the same action opens **Collision Map → Geometry**.
 
-On **Rendered Map**, toggle **Entities** to show markers with stored origins. Use the **All entities** dropdown to show a single class. Click a marker to identify it, or drag it directly in the current view plane. **Show on map** centers an entity on the rendered map when available and also offers **Collision Geometry**.
+On **Rendered Map**, toggle **Entities** to show markers with stored origins. Use the **All entities** dropdown to show a single class. Click a marker to identify it, double-click to select its entry in **Entities**, or drag it directly in the current view plane. When both views are available, the **Show on map** dropdown also offers **Collision Geometry**.
 
 Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjust it. **Esc** cancels a drag. **File → Save** writes pending origins into the current PS3 WaW FastFile or zone while preserving the entity payload size. The editor prompts to save on close. **Entities → Export → Entity file (.ent)** exports the edited text separately.
 
@@ -584,7 +584,11 @@ Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjus
 | `mp_kneedeep.ff` | `0x2D2A823` | `0x2D2A82F` | 245,202 | 2,345 |
 | `nazi_zombie_factory.ff` | `0x5986C5A` | `0x5986C66` | 281,187 | 2,398 |
 
-**Collision Map → Rendered Map** uses the matching `gfx_map` for terrain and buildings. Choose **Shaded** or **Wireframe** from the display dropdown. In **Shaded**, **Textures** shows material color maps and **Baked lighting** applies the zone's lightmaps and prop light grid. Draws without a usable baked sample use simple shading. **Fit** frames projected geometry near the dry collision bounds, with a margin for shoreline and props.
+**Rendered Map** appears directly after **Raw Files** when a selected PS3 WaW `gfx_map` has render geometry. It can open without a collision map. **Collision Map** keeps geometry, collision materials and the summary. Each view loads on first use.
+
+Double-click a matching asset row or press Enter in **Graphics World** to open its rendered map, **Game World** to show navigation, or **Common World** to show lights. The editor matches full map names first and accepts a unique matching filename stem when the assets use different paths. Overlays depend on the available map data.
+
+Choose **Shaded** or **Wireframe** from the display dropdown. In **Shaded**, **Textures** shows material color maps and **Baked lighting** applies the zone's lightmaps and prop light grid. Draws without a usable baked sample use simple shading. **Fit** frames projected geometry near the dry collision bounds when available, with a margin for shoreline and props. Otherwise it fits the rendered mesh.
 
 **Props** adds placed XModels. The editor starts with the most detailed stored meshes and steps down one level across the scene until the expanded props fit within 300,000 triangles and 450,000 vertices, or all models reach their last available level. These limits are editor performance targets. Every valid placement is retained.
 

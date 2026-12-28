@@ -351,7 +351,6 @@ public partial class MainWindowForm
         HideUnless(stringTablesTabPage, "stringtable");
         HideUnless(_structDataTabPage, "structureddatadef");
         HideUnless(_materialsTabPage, "material");
-        HideUnless(collision_Map_AssetTabPage, "col_map", "col_map_sp", "col_map_mp", "map_ents");
 
         void HideUnless(TabPage? page, params string[] typeNames)
         {
@@ -377,6 +376,7 @@ public partial class MainWindowForm
         "structureddatadef" => _structDataTabPage,
         "material" => _materialsTabPage,
         "col_map" or "col_map_sp" or "col_map_mp" => collision_Map_AssetTabPage,
+        "map_ents" => _entitiesPage,
         _ => null
     };
 
@@ -399,6 +399,15 @@ public partial class MainWindowForm
             return;
         }
         var list = CreateAssetList(("Name", 300));
+        string[] worldColumns = type switch
+        {
+            "gfx_map" => ["Surfaces", "Vertices", "Props", "Lightmaps", "Probes"],
+            "game_map_mp" or "game_map_sp" => ["Path nodes", "Stored links"],
+            "com_map" => ["Primary lights", "Water cells", "Burnable cells"],
+            _ => []
+        };
+        foreach (string column in worldColumns)
+            list.Columns.Add(column, 100);
         if (type == "fx")
             list.Columns.Add("Emitters", 75);
         else if (type == "impactfx")
@@ -428,6 +437,22 @@ public partial class MainWindowForm
         var browser = CreateAssetBrowser(rows, list, source =>
         {
             var item = new ListViewItem(source.SubItems[6].Text) { Tag = source, ToolTipText = source.ToolTipText };
+            if (worldColumns.Length > 0)
+            {
+                var asset = source.Tag is WaWAssetRange rangeData ? rangeData : default;
+                long[] counts = asset switch
+                {
+                    { GraphicsWorld: { } world } => [world.Surfaces.Count, world.VertexCount, world.Models.Count,
+                        world.Lightmaps.Count, world.ReflectionProbes.Count],
+                    { Navigation: { } graph } => [graph.Nodes.Count, graph.Nodes.Sum(node => (long)node.Links.Count)],
+                    { CommonWorld: { } common } => [common.LightCount, common.WaterCount, common.BurnableCount],
+                    _ => []
+                };
+                for (int i = 0; i < worldColumns.Length; i++)
+                    item.SubItems.Add(i < counts.Length ? counts[i].ToString("N0") : "—");
+                if (counts.Length > 0 && mainTabControl.TabPages.Contains(_renderedMapPage))
+                    item.ToolTipText += "\nDouble-click or press Enter to open the matching rendered map.";
+            }
             if (type == "fx")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Effect: { } effect } range && range.Name?.StartsWith(',') != true
                     ? effect.Elements.Count.ToString("N0") : "—");

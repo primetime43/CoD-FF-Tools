@@ -111,7 +111,7 @@ public partial class MainWindowForm
         }
         if (owner.Model != null)
             PopulateAssetTabs();
-        if ((owner.Model != null || owner.GraphicsWorld != null) && mainTabControl.TabPages.Contains(collision_Map_AssetTabPage))
-            PopulateCollision_Map_Asset_StringData();
+        if (owner.Model != null || owner.GraphicsWorld != null)
+            PrepareMapTabs();
     }
 }

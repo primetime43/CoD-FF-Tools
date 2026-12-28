@@ -55,7 +55,7 @@ public partial class AssetSelectionDialog : Form
 
             bool hasViewer = definition.IsSupportedAssetTypeName(type) ||
                 wawPs3 && type is ("fx" or "impactfx" or "sound" or "snddriverglobals" or "xmodel" or "menu" or "map_ents" or "physpreset" or "physconstraints" or "font" or "image"
-                    or "xmodelpieces" or "loaded_sound" or "packindex" or "vertexshader" or "pixelshader");
+                    or "xmodelpieces" or "loaded_sound" or "packindex" or "vertexshader" or "pixelshader" or "gfx_map");
             choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], group.Count(),
                 hasViewer ? "Viewer" : "Asset list"));
         }

@@ -26,7 +26,19 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly CancellationTokenSource _loading = new();
     private (MapEntity Entity, Vector3 Position)? _selectedEntity;
 
-    public WaWGraphicsWorldPreview(string mapName, WaWGraphicsWorld world, WaWCollisionMap collision, byte[] zone,
+    private readonly ToolStripCheckBox _showLights = new("Lights");
+    private readonly ToolStripCheckBox _showNavigation = new("Navigation") { ToolTipText = "Show AI path nodes and links" };
+    public event Action<MapEntity>? EntityActivated;
+
+    public void ShowOverlay(bool navigation, bool lights)
+    {
+        if (!navigation && !lights) return;
+        _preview?.ExitFirstPerson();
+        if (navigation && _showNavigation.Available) _showNavigation.Checked = true;
+        if (lights && _showLights.Available) _showLights.Checked = true;
+    }
+
+    public WaWGraphicsWorldPreview(string mapName, WaWGraphicsWorld world, WaWCollisionMap? collision, byte[] zone,
         IReadOnlyList<WaWAssetRange> ranges, IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, IReadOnlyList<WaWPrimaryLight> primaryLights,
         IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity,
         Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
@@ -56,11 +68,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         var props = new ToolStripCheckBox("Props") { Checked = world.Models.Count > 0, Enabled = world.Models.Count > 0 };
         var routes = navigation?.Nodes.Any(node => node.HasPosition) == true ? new WaWNavigationOverlay(navigation) : null;
-        var showNavigation = new ToolStripCheckBox("Navigation")
-        {
-            Available = routes != null,
-            ToolTipText = "Show AI path nodes and links"
-        };
+        _showNavigation.Available = routes != null;
         var linkPicker = new ToolStripComboBox
         {
             AccessibleName = "Outgoing navigation link", DropDownStyle = ComboBoxStyle.DropDownList,
@@ -68,7 +76,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         var linkAction = new ToolStripButton("Remove link") { Available = false };
         var lights = new WaWLightOverlay(primaryLights, lightDefinitions);
-        var showLights = new ToolStripCheckBox("Lights") { Available = lights.Count > 0 };
+        _showLights.Available = lights.Count > 0;
         var editLightButton = new ToolStripButton("Edit light…") { Available = false };
         var lightPicker = new ToolStripComboBox
         {
@@ -107,8 +115,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
         var toolbar = new ToolStrip(views, fit, firstPerson, export, loadTextures, new ToolStripSeparator(), display, textures, detail, bakedLighting, props, water,
-            overlayDivider, showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
-            _clearMarker, showLights, lightPicker, editLightButton)
+            overlayDivider, _showNavigation, linkPicker, linkAction, _entityOverlay, _entityClass,
+            _clearMarker, _showLights, lightPicker, editLightButton)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var status = new StatusStrip { SizingGrip = false, ShowItemToolTips = true };
         var backend = new ToolStripStatusLabel { BorderSides = ToolStripStatusLabelBorderSides.Right };
@@ -149,9 +157,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             {
                 if (_preview?.InFirstPerson == true) _preview.Focus();
             };
-        showNavigation.CheckedChanged += (_, _) =>
+        _showNavigation.CheckedChanged += (_, _) =>
         {
-            _preview?.SetNavigationOverlay(showNavigation.Checked ? routes : null);
+            _preview?.SetNavigationOverlay(_showNavigation.Checked ? routes : null);
             RefreshNavigationDetails();
         };
         linkPicker.SelectedIndexChanged += (_, _) => UpdateLinkAction();
@@ -172,10 +180,10 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 MessageBox.Show(this, ex.Message, "Edit navigation link", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         };
-        showLights.CheckedChanged += (_, _) =>
+        _showLights.CheckedChanged += (_, _) =>
         {
-            _preview?.SetLightOverlay(showLights.Checked ? lights : null);
-            lightPicker.Available = showLights.Checked;
+            _preview?.SetLightOverlay(_showLights.Checked ? lights : null);
+            lightPicker.Available = _showLights.Checked;
             RefreshLightDetails();
         };
         lightPicker.SelectedIndexChanged += (_, _) =>
@@ -216,12 +224,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 controls.Text = "WASD move   •   Drag to look   •   Q / E down / up   •   Shift faster   •   Home reset   •   Esc exit";
                 return;
             }
-            counts.Text = showNavigation.Checked && (routes?.SelectedIndex.HasValue == true || !showLights.Checked)
+            counts.Text = _showNavigation.Checked && (routes?.SelectedIndex.HasValue == true || !_showLights.Checked)
                 ? routes?.Status
-                : showLights.Checked ? $"{lights.Count} primary lights  •  Click a light or choose it from the list" : geometryCounts;
-            controls.Text = showLights.Checked && lights.SelectedIndex.HasValue
+                : _showLights.Checked ? $"{lights.Count} primary lights  •  Click a light or choose it from the list" : geometryCounts;
+            controls.Text = _showLights.Checked && lights.SelectedIndex.HasValue
                 ? "Esc: clear light"
-                : showNavigation.Checked && routes?.SelectedIndex.HasValue == true
+                : _showNavigation.Checked && routes?.SelectedIndex.HasValue == true
                 ? "Orange arrows: one-way  •  Esc: clear node"
                 : (_entityOverlay.Checked || _selectedEntity.HasValue ? "Drag marker: move entity  •  " : "") +
                     "Left drag: pan  •  Right drag: orbit  •  Wheel: zoom";
@@ -230,16 +238,16 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         void RefreshLightDetails()
         {
             lightPicker.SelectedIndex = lights.SelectedIndex.GetValueOrDefault(-1) + 1;
-            lightDetails.Text = showLights.Checked ? lights.Details : "";
+            lightDetails.Text = _showLights.Checked ? lights.Details : "";
             lightDetails.Visible = lightDetails.Text.Length > 0;
-            editLightButton.Available = showLights.Checked && lights.SelectedIndex is int index && lights[index].Type is >= 1 and <= 3;
+            editLightButton.Available = _showLights.Checked && lights.SelectedIndex is int index && lights[index].Type is >= 1 and <= 3;
             UpdateControls();
         }
 
         void RefreshNavigationDetails(int selection = 0)
         {
             linkPicker.Items.Clear();
-            if (showNavigation.Checked && navigation != null && routes?.SelectedIndex is int node && editLink != null)
+            if (_showNavigation.Checked && navigation != null && routes?.SelectedIndex is int node && editLink != null)
             {
                 foreach (var link in navigation.Nodes[node].Links)
                 {
@@ -305,7 +313,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 {
                     var scene = WaWMapScene.Read(world, zone, token)?.WithImages(zone, ranges, token);
                     var extra = scene == null ? null : WaWMapEnvironment.Read(world, scene, zone, ranges, primaryLights, token);
-                    return (scene, collision.ReadDryMeshBounds(zone), extra);
+                    return (scene, collision?.ReadDryMeshBounds(zone), extra);
                 }, token);
                 if (token.IsCancellationRequested) return;
                 if (data == null)
@@ -365,7 +373,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 }
                 foreach (var tool in overviewTools) tool.Available = !exploring;
                 if (!exploring) overviewTools.Clear();
-                lightDetails.Visible = !exploring && showLights.Checked && lightDetails.Text.Length > 0;
+                lightDetails.Visible = !exploring && _showLights.Checked && lightDetails.Text.Length > 0;
                 UpdateFirstPersonButton();
                 UpdateControls();
             };
@@ -375,7 +383,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     _preview.ExitFirstPerson();
                 else
                 {
-                    var area = bounds ?? (data.Positions.Aggregate(Vector3.Min), data.Positions.Aggregate(Vector3.Max));
+                    // Unused vertices can include the far ocean or sky. Frame the rendered terrain.
+                    var area = bounds ?? TerrainBounds(data);
                     _preview.EnterFirstPerson(new FirstPersonCamera(_selectedEntity?.Entity, _entities, data, area, _preview.RefreshCamera));
                 }
                 _preview.Focus();
@@ -436,12 +445,18 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 loadTextures.ToolTipText = "Choose additional FastFiles for these color images\n" + string.Join("\n", missing);
             }
             _preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
-            _preview.SetNavigationOverlay(showNavigation.Checked ? routes : null);
+            _preview.SetNavigationOverlay(_showNavigation.Checked ? routes : null);
             _preview.NavigationSelectionChanged += (_, _) => RefreshNavigationDetails();
-            _preview.SetLightOverlay(showLights.Checked ? lights : null);
+            _preview.SetLightOverlay(_showLights.Checked ? lights : null);
             _preview.LightSelectionChanged += (_, _) => RefreshLightDetails();
             if (_moveEntity != null)
+            {
                 _preview.SelectEntityLocation = index => ShowEntity(_visibleEntities[index], center: false);
+                _preview.ActivateEntityMarker = () =>
+                {
+                    if (_selectedEntity is { } selected) EntityActivated?.Invoke(selected.Entity);
+                };
+            }
             host.Controls.Add(_preview);
             _preview.BringToFront();
             if (_selectedEntity is { } selected)
@@ -561,6 +576,17 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _loading.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    private static (Vector3 Min, Vector3 Max) TerrainBounds(WaWMapScene scene)
+    {
+        Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+        foreach (int i in scene.WorldIndices)
+        {
+            min = Vector3.Min(min, scene.Positions[i]);
+            max = Vector3.Max(max, scene.Positions[i]);
+        }
+        return (min, max);
     }
 
     public bool ShowEntity(MapEntity entity, bool center = true)
