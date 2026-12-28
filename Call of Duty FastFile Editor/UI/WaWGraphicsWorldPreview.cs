@@ -47,6 +47,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripCheckBox _showLights = new("Lights");
     private readonly ToolStripCheckBox _showNavigation = new("Navigation") { ToolTipText = "Show AI path nodes and links" };
     public event Action<MapEntity>? EntityActivated;
+    public Panel Inspectors { get; } = new() { Dock = DockStyle.Fill, Visible = false };
+    public bool HasInspector => _editMode.Checked || _playerClips.Checked;
+    public event Action? InspectorChanged;
 
     public void ShowOverlay(bool navigation, bool lights)
     {
@@ -70,7 +73,8 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _moveEntity = moveEntity;
         var host = new Panel { Dock = DockStyle.Fill };
         var inspector = new WaWPropInspector(placements != null);
-        host.Controls.Add(inspector);
+        inspector.Dock = DockStyle.Fill;
+        Inspectors.Controls.Add(inspector);
         var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Viewing angle" };
         views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric", "Free orbit"]);
         views.SelectedIndex = 3;
@@ -81,25 +85,25 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             ToolTipText = "Change movement speed, mouse sensitivity and flight direction." };
         var overlayDivider = new ToolStripSeparator();
         var display = new PreviewSurfacePicker();
-        var textures = new ToolStripCheckBox("Textures") { Checked = true };
-        var detail = new ToolStripCheckBox("Surface detail")
+        var textures = new ToolStripMenuItem("Textures") { Checked = true };
+        var detail = new ToolStripMenuItem("Surface detail")
         {
             Checked = true,
             ToolTipText = "Use available normal maps, specular maps and reflection probes on the GPU."
         };
-        var bakedLighting = new ToolStripCheckBox("Baked lighting");
-        var shadows = new ToolStripCheckBox("Sun shadows") { Available = false, Checked = true,
+        var bakedLighting = new ToolStripMenuItem("Baked lighting");
+        var shadows = new ToolStripMenuItem("Sun shadows") { Available = false, Checked = true,
             ToolTipText = "Preview shadows from the map’s sun, shadow geometry and placed models." };
-        var fog = new ToolStripCheckBox("Fog") { Available = false, Checked = true };
-        var animate = new ToolStripCheckBox("Animate water") { Available = false,
+        var fog = new ToolStripMenuItem("Fog") { Available = false, Checked = true };
+        var animate = new ToolStripMenuItem("Animate water") { Available = false,
             ToolTipText = "Play the water material’s scrolling textures. Turn off to pause at full quality." };
         var elapsed = new System.Diagnostics.Stopwatch();
-        var water = new ToolStripCheckBox("Water")
+        var water = new ToolStripMenuItem("Water")
         {
             Available = false, Checked = true,
             ToolTipText = "Show water with its material colors. Surface detail adds available reflections. Included in PNG only."
         };
-        var props = new ToolStripCheckBox("Props") { Checked = world.Models.Count > 0, Enabled = world.Models.Count > 0 };
+        var props = new ToolStripMenuItem("Props") { Checked = world.Models.Count > 0, Enabled = world.Models.Count > 0 };
         var routes = navigation?.Nodes.Any(node => node.HasPosition) == true ? new WaWNavigationOverlay(navigation) : null;
         _showNavigation.Available = routes != null;
         var linkPicker = new ToolStripComboBox
@@ -148,8 +152,18 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
         var movement = new FirstPersonMode(() => _preview);
+        var layers = new ToolStripDropDownButton("Layers");
+        foreach (var layer in new[] { textures, detail, bakedLighting, shadows, props, water, animate, fog })
+        {
+            layer.CheckOnClick = true;
+            layers.DropDownItems.Add(layer);
+            layer.CheckedChanged += (_, _) =>
+            {
+                if (_preview?.InFirstPerson == true) _preview.Focus();
+            };
+        }
         var toolbar = new ToolStrip(views, fit, firstPerson, movement, camera, new ToolStripSeparator(), display,
-            textures, detail, bakedLighting, shadows, props, water, animate, fog, new ToolStripSeparator(), export, loadTextures)
+            layers, new ToolStripSeparator(), export, loadTextures)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         bool hasCollision = stageClip != null && collision?.Data != null;
         _playerClips.Available = hasCollision && collision?.BrushCount > 0;
@@ -233,11 +247,6 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             UpdateEffects();
         }
         _waterTimer.Tick += (_, _) => ApplyEffects();
-        foreach (var option in new[] { textures, detail, water, bakedLighting, props, shadows, fog, animate })
-            option.CheckedChanged += (_, _) =>
-            {
-                if (_preview?.InFirstPerson == true) _preview.Focus();
-            };
         _showNavigation.CheckedChanged += (_, _) =>
         {
             if (_showNavigation.Checked) _playerClips.Checked = _editMode.Checked = false;
@@ -552,12 +561,13 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     if (clipInspector == null)
                     {
                         clipInspector = new WaWClipInspector(clips!.Value, clipState, stageClip!, _preview);
-                        host.Controls.Add(clipInspector);
-                        _preview.BringToFront();
+                        clipInspector.Dock = DockStyle.Fill;
+                        Inspectors.Controls.Add(clipInspector);
                         ThemeManager.ApplyTheme(clipInspector);
                     }
                 }
                 if (clipInspector != null) clipInspector.Visible = _playerClips.Checked;
+                InspectorChanged?.Invoke();
                 _preview.SetClips(_playerClips.Checked ? clipInspector : null);
                 _preview.Invalidate();
                 _preview.Focus();
@@ -637,6 +647,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 }
                 _preview.PropScene = _editMode.Checked ? () => data : null;
                 inspector.Visible = _editMode.Checked;
+                InspectorChanged?.Invoke();
                 _preview.ClearProp();
                 _preview.Focus();
             };
@@ -998,6 +1009,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         {
             _loading.Cancel();
             _waterTimer.Dispose();
+            Inspectors.Dispose();
             _loading.Dispose();
         }
         base.Dispose(disposing);

@@ -159,7 +159,7 @@ namespace Call_of_Duty_FastFile_Editor
         public MainWindowForm(IRawFileService rawFileService)
         {
             InitializeComponent();
-            _mapEditorPage.Controls.Add(_mapSections);
+            _mapEditorPage.Controls.Add(PageViewport(_mapSections));
             foreach (var page in new[] { _renderedMapPage, collision_Map_AssetTabPage, _entitiesPage })
                 page.VisibleChanged += (_, _) =>
                 {
@@ -257,6 +257,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             // Create loading panel
+            InitializeWorkspace(validateFastFile);
             CreateLoadingPanel();
             ThemeManager.ApplyTheme(this);
         }
@@ -321,6 +322,7 @@ namespace Call_of_Duty_FastFile_Editor
             _loadingPanel.Visible = false;
             SetUIEnabled(true);
             _isLoading = false;
+            QueueWorkspace();
         }
 
         /// <summary>
@@ -333,6 +335,9 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Disable/enable main content
             splitContainer1.Enabled = enabled;
+            _workspace.Enabled = enabled;
+            _leftPane.SetInteractive(enabled);
+            _rightPane.SetInteractive(enabled);
         }
 
         /// <summary>
@@ -744,6 +749,7 @@ namespace Call_of_Duty_FastFile_Editor
         {
             // Show the tab control now that a file is loaded
             mainTabControl.Visible = true;
+            QueueWorkspace();
 
             // Enable relevant menu items
             renameRawFileToolStripMenuItem.Enabled = true;
@@ -811,7 +817,7 @@ namespace Call_of_Duty_FastFile_Editor
                         var parentNode = GetOrCreateFolderNode(folderNodes, folderPath, filesTreeView.Nodes);
 
                         // Create file node under the folder
-                        var fileNode = new TreeNode(fileName) // Keep full path as node text for compatibility
+                        var fileNode = new TreeNode(displayName)
                         {
                             Tag = rawFileNode
                         };
@@ -1032,6 +1038,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void ShowRawFile(RawFileNode? node)
         {
+            QueueWorkspace();
             bool isScript = WaWScriptDocument.IsScript(node?.FileName);
             HideScriptTools(keepAssistant: isScript && _assistant is { Busy: false });
             bool script = IsWaWPs3Open && isScript;
@@ -1119,6 +1126,7 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     selectedNode.HasUnsavedChanges = true;
                     _hasUnsavedChanges = true;
+                    QueueWorkspace();
                 }
 
                 RefreshSelectionStatus();
@@ -4441,7 +4449,7 @@ namespace Call_of_Duty_FastFile_Editor
                 if (node != null)
                 {
                     tv.SelectedNode = node;
-                    _rightClickedItemText = node.Text;
+                    _rightClickedItemText = node.Tag is RawFileNode file ? file.FileName : node.Text;
                 }
                 else
                 {
@@ -5424,9 +5432,18 @@ namespace Call_of_Duty_FastFile_Editor
             zone.LoadData();
             zone.ReadHeaderFields();
             zone.ParseAssetPool();
+            var reopen = _documents.OpenDocuments.Select(d => (d.Page.Name, d.Page.Text, Raw: d.Raw?.FileName)).ToArray();
             ResetAllViews();
             ApplyAssetRecords(ParseAssetRecords(_openedFastFile));
             LoadZoneDataToUI();
+            // A verified save rereads the zone. Never hold a pre-save asset or disposed page in a document.
+            var pages = mainTabControl.TabPages.Cast<TabPage>().Concat(_mapSections.TabPages.Cast<TabPage>()).ToArray();
+            foreach (var (name, text, path) in reopen)
+            {
+                var page = pages.FirstOrDefault(p => p.Name == name && p.Text == text);
+                var file = path == null ? null : _rawFileNodes?.FirstOrDefault(n => n.FileName == path);
+                if (page != null && (path == null || file != null)) _documents.SelectDocument(new(page, file));
+            }
         }
 
         /// <summary>
@@ -5436,6 +5453,9 @@ namespace Call_of_Duty_FastFile_Editor
         {
             // Hide the tab control when no file is loaded
             mainTabControl.Visible = false;
+            _documents.RemoveWhere(_ => true);
+            _explorer.SetEntries([]);
+            QueueWorkspace();
             // Removing dynamic pages can invalidate the cached index of Asset Pool or Logs.
             mainTabControl.SelectedIndex = -1;
 
@@ -5642,7 +5662,6 @@ namespace Call_of_Duty_FastFile_Editor
                 mainTabControl.SelectedTab = tab;
             this.SetProgramTitle(_openedFastFile.IsFromZoneFile
                 ? $"{_openedFastFile.ZoneFilePath} (Zone File)" : _openedFastFile.FfFilePath);
-            _saveState.IsLink = false;
             _saveState.Text = $"Saved and verified · {verified:N0} asset ranges";
             _saveState.Visible = true;
         }
@@ -6212,8 +6231,8 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             // Get the selected raw file
-            string selectedFileName = filesTreeView.SelectedNode.Text;
-            var rawFileToDelete = _rawFileNodes.FirstOrDefault(r => r.FileName == selectedFileName);
+            var rawFileToDelete = filesTreeView.SelectedNode.Tag as RawFileNode;
+            string selectedFileName = rawFileToDelete?.FileName ?? filesTreeView.SelectedNode.Text;
 
             if (rawFileToDelete == null)
             {

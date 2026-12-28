@@ -14,7 +14,6 @@ public partial class MainWindowForm
         fileToolStripMenuItem.DropDownOpening += (_, _) =>
             review.Enabled = IsWaWPs3Open && mainTabControl.Visible && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true);
         review.Click += (_, _) => ReviewChanges();
-        _saveState.Click += (_, _) => { if (_saveState.IsLink) ReviewChanges(); };
         InitializeEditHistory();
     }
 

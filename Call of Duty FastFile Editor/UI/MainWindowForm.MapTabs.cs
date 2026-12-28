@@ -46,7 +46,7 @@ public partial class MainWindowForm
         // Insert ahead of the asset inspectors, keeping Raw Files first when present.
         int slot = mainTabControl.TabPages.Contains(rawFilesPage) ? 1 : 0;
         bool workspace = worlds.Length > 0;
-        collision_Map_AssetTabPage.Text = workspace ? "Collision data" : "Collision Map";
+        collision_Map_AssetTabPage.Text = "Collision Data";
         _entitiesPage.Text = workspace ? "Entity browser" : "Entities";
         Place(_mapEditorPage, workspace);
         Place(collision_Map_AssetTabPage, !workspace && geometry.Length > 0);
@@ -257,6 +257,14 @@ public partial class MainWindowForm
             revision = _textureRevision;
             preview?.Dispose();
             preview = next;
+            _propertyHost.Controls.Add(next.Inspectors);
+            ThemeManager.ApplyTheme(next.Inspectors);
+            next.InspectorChanged += () =>
+            {
+                if (next.HasInspector && next.Visible) _rightPane.Reveal();
+                QueueWorkspace();
+            };
+            QueueWorkspace();
             _renderedMapPage.Controls.Add(preview);
             preview.BringToFront();
             ThemeManager.ApplyTheme(_renderedMapPage);

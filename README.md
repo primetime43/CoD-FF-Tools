@@ -24,7 +24,7 @@ The [shared save service](FastFileLib/FastFileSaveService.cs) reopens the staged
 
 | Tool | Description |
 |------|-------------|
-| FastFile Editor | Edit raw files, localized strings, weapons, and menus inside existing FastFiles. Async loader with drag/drop, File Report viewer, and a logging tab. |
+| FastFile Editor | Edit raw files, localized strings, weapons, and menus inside existing FastFiles. Includes drag and drop, File Report and live logs. |
 | FastFile Compiler | Build new FastFiles from scratch using raw files and localized strings. Platform dropdown for PS3 / Xbox 360 (signed or unsigned) / PC / Wii. |
 | FastFile Converter | Patch compatible same-layout zones or rebuild rawfile and localize assets for the target platform |
 | FastFile Extractor | Simple extract/repack utility for zone files |
@@ -32,6 +32,16 @@ The [shared save service](FastFileLib/FastFileSaveService.cs) reopens the staged
 | FastFile Validator (`FastFileValidatorGUI` and `ffvalidate`) | Check unsigned WaW PS3 FastFiles and zones, script syntax and external references |
 
 **Choose Asset Tabs** opens with the source file. **Viewer** indicates a dedicated view or inspector, and **Asset list** shows pool entries for that type. Your selection controls the tabs, and the Asset Pool keeps all entries.
+
+### Editor workspace
+
+Use **Asset Explorer** to filter the views available in the loaded file. Select a view or a raw file to open a document. **Ctrl+Tab** and **Ctrl+Shift+Tab** switch documents. **Ctrl+W** or the × on a tab closes the view. Staged edits stay pending until you save or revert them.
+
+Use **World → Map Editor** for first-person navigation and collision overlays on the rendered map. Enable **Edit props** or **Player clips** to edit the selection in **Properties**. **Layers** controls textures, lighting and other display options. Use **Inspect → Collision Data** to examine the underlying geometry, materials and collision summary.
+
+Drag the pane dividers to resize them. Use the header arrows to collapse or float either side pane. Close a floating pane to dock it again. The **View** menu restores hidden panes.
+
+Use **Changes** to see staged WaW PS3 edits and **Review changes** to compare or revert them. **Validation** summarizes the loaded zone header and opens the validator for the saved file. **Logs** shows editor activity. Select the active panel again to collapse it.
 
 ### Validate FastFiles
 

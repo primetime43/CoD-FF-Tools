@@ -9,7 +9,7 @@ internal sealed class CollisionMapViewerForm : Form
 {
     public CollisionMapViewerForm(WaWAssetRange asset, byte[] zone)
     {
-        Text = $"Collision Map – {asset.Name ?? $"0x{asset.StartOffset:X}"}";
+        Text = $"Collision Data – {asset.Name ?? $"0x{asset.StartOffset:X}"}";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1050, 730);
         MinimumSize = new Size(640, 400);

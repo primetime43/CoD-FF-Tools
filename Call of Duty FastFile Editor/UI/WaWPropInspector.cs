@@ -110,15 +110,8 @@ internal sealed class WaWPropInspector : Panel
         };
         _axes.SelectedIndexChanged += (_, _) => SettingsChanged?.Invoke();
         _snap.SelectedIndexChanged += (_, _) => SettingsChanged?.Invoke();
-        Heading("World position");
-        _x = Field("X");
-        _y = Field("Y");
-        _z = Field("Z");
-        Heading("Rotation (degrees)");
-        _pitch = Field("Pitch");
-        _yaw = Field("Yaw");
-        _roll = Field("Roll");
-        Heading("Uniform scale");
+        (_x, _y, _z) = VectorFields("World position", "X", "Y", "Z");
+        (_pitch, _yaw, _roll) = VectorFields("Rotation (degrees)", "Pitch", "Yaw", "Roll");
         _scale = Field("Scale");
         _numbers = [_x, _y, _z, _pitch, _yaw, _roll, _scale];
         foreach (var box in _numbers)
@@ -227,11 +220,23 @@ internal sealed class WaWPropInspector : Panel
         Edited?.Invoke(new(new(values[..3]), new(values[3..6]), values[6]));
     }
 
-    private void Heading(string text)
+    private (TextBox, TextBox, TextBox) VectorFields(string text, params string[] names)
     {
         var heading = new Label { Text = text, Font = _headingFont, AutoSize = true, Margin = new Padding(3, 7, 3, 3) };
         _fields.Controls.Add(heading, 0, _fields.RowCount++);
         _fields.SetColumnSpan(heading, 2);
+        var row = new TableLayoutPanel { ColumnCount = 3, RowCount = 2, AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
+        _fields.Controls.Add(row, 0, _fields.RowCount++);
+        _fields.SetColumnSpan(row, 2);
+        var boxes = new TextBox[3];
+        for (int i = 0; i < 3; i++)
+        {
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+            row.Controls.Add(new Label { Text = names[i], AutoSize = true }, i, 0);
+            boxes[i] = new TextBox { AccessibleName = names[i], Dock = DockStyle.Top };
+            row.Controls.Add(boxes[i], i, 1);
+        }
+        return (boxes[0], boxes[1], boxes[2]);
     }
 
     private TextBox Field(string label)

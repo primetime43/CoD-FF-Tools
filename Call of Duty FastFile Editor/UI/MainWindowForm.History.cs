@@ -127,6 +127,15 @@ public partial class MainWindowForm
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (!_isLoading && mainTabControl.Visible)
+        {
+            if (keyData == (Keys.Control | Keys.W)) { _documents.CloseActive(); return true; }
+            if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+            {
+                _documents.Cycle((keyData & Keys.Shift) == 0 ? 1 : -1);
+                return true;
+            }
+        }
         // Let search boxes and in-progress numeric/grid edits use native text undo.
         if (Control.FromHandle(msg.HWnd) is not TextBoxBase && HistoryKey(keyData)) return true;
         return base.ProcessCmdKey(ref msg, keyData);

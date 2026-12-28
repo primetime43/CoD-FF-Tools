@@ -131,16 +131,14 @@ public partial class MainWindowForm
         if (!IsWaWPs3Open)
             return;
         RecordPendingEdit(typing);
+        QueueWorkspace();
         bool pending = HasPendingWaWSave;
         _hasUnsavedChanges = pending;
         if (pending && !Text.EndsWith('*'))
             Text += "*";
         else if (!pending && Text.EndsWith('*'))
             Text = Text[..^1];
-        _saveState.LinkColor = ThemeManager.Accent;
-        _saveState.IsLink = pending;
-        _saveState.Text = "Review changes…";
-        _saveState.Visible = pending;
+        _saveState.Visible = false;
     }
 
     private bool ConfirmWaWSave()
@@ -361,7 +359,6 @@ public partial class MainWindowForm
             RememberOpenedFile(target!);
             DeleteWorkingZone(file);
         }
-        _saveState.IsLink = false;
         _saveState.Text = $"Saved and verified · {verified:N0} asset ranges" +
             (verifiedEdits.Count == 0 ? "" : $" · {string.Join(", ", verifiedEdits)}");
         _saveState.Visible = true;
