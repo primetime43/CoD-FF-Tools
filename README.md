@@ -101,7 +101,7 @@ The editor stores up to 24 completed exchanges per FastFile path and provider un
 
 - **Current script** is the default. **Selection only** restricts access to highlighted text. **Workspace** permits access to all loaded scripts in the current FastFile, including unsaved changes.
 - **Ask only** is available for script text, including read-only files. **Review first** opens a side-by-side diff before changing the active script in CoD4, WaW or MW2. Edits must fit the available space on formats that use fixed allocations.
-- WaW PS3 also supports multi-file edits, one-step batch undo, the Changes inspector and optional read-only scripts from **Sources**. Its **Automatic** mode stages checked edits immediately and asks for review if the changed files have diagnostics.
+- WaW on PS3, Xbox 360, PC and Wii supports multi-file edits when the editor can stage pending changes. Choose **Workspace** to allow edits across loaded scripts and optionally include read-only scripts from **Sources**. **Automatic** stages checked edits immediately and asks for review if the changed files have diagnostics. Use **Review changes** to inspect the batch or undo it in one step.
 - **Stop** cancels further work. Switching scripts or closing the panel also cancels a running request. Partial streamed replies cannot apply edits. Data already sent stays subject to the provider's policies.
 
 The separate `FastFileLib.AI` project handles provider calls, script search and proposed edits. It checks exact matches, scope and explicit size limits. WaW scripts also get syntax and reference checks. These offline checks cannot guarantee in-game behavior. Applied changes remain pending until you save.

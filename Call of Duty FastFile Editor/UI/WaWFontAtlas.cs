@@ -30,7 +30,16 @@ internal sealed class WaWFontAtlas : IDisposable
         try
         {
             int[] colors = pixels.Pixels.ToArray();
-            if (image.Format == 0x81)
+            if (image.NativePlatform == Platform.Wii && material.Details?.Textures.Entries
+                .FirstOrDefault(t => t.NameHash == 0x0A301628).Image is { } alphaMap &&
+                alphaMap.DecodeBaseMip(zone) is { } alpha && alpha.Width == pixels.Width && alpha.Height == pixels.Height)
+            {
+                // Wii can store glyph coverage in a separate intensity map.
+                var coverage = alpha.Pixels.Span;
+                for (int i = 0; i < colors.Length; i++)
+                    colors[i] = (colors[i] & 0xFFFFFF) | ((coverage[i] & 255) << 24);
+            }
+            else if (image.Format == 0x81)
             {
                 // A single-channel font atlas stores coverage in the decoded luminance byte.
                 for (int i = 0; i < colors.Length; i++)

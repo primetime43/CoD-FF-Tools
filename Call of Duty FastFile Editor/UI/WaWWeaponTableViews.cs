@@ -58,11 +58,14 @@ internal static class WaWWeaponTableViews
                 info.Text = field switch
                 {
                     null => "No resolved values.",
+                    { Editable: false, Numeric: true } => "Read only. This value or its ownership could not be verified for editing.",
                     { Editable: false } => "Read only. No compatible replacement for this slot.",
                     { Numeric: true } => "Enter a number using a decimal point.",
                     { Kind: WaWWeaponTableKind.ScriptId } => "Reuse a script string from the same role. Check the animation and sound pairing.",
                     { Kind: WaWWeaponTableKind.Material } => "Choose an earlier material with the same TechSet and texture layout.",
-                    _ => "Choose a sound from this table family. The game may need a companion file."
+                    { Kind: WaWWeaponTableKind.Sound } when field.WriteOffset != field.Offset =>
+                        "Choose a sound with the same name length. The game may need a companion file.",
+                    _ => "Choose an earlier sound from this table family. The game may need a companion file."
                 };
                 if (field?.Uses.Count > 1) info.Text += "   Shared by " + string.Join(", ", field.Uses);
                 if (chart == null) return;

@@ -41,11 +41,25 @@ public sealed class WaWScriptDocument
         if (Reader.Check() is { } error) Reader.Diagnostics.Add(error);
     }
 
-    public static WaWScriptDocument[] ReadProvider(string path)
+    public static WaWScriptDocument[] ReadProvider(string path) => ReadProvider(path, Platform.PS3);
+
+    public static WaWScriptDocument[] ReadProvider(string path, Platform platform)
     {
-        var (zone, refs) = WaWPs3Validator.ReadProvider(path);
-        return RawFileScanner.ReadWaWPs3RawFiles(zone, refs).Where(r => IsScript(r.Name))
-            .Select(r => new WaWScriptDocument(r.Name, Encoding.UTF8.GetString(r.Data), path)).ToArray();
+        if (platform == Platform.PS3)
+        {
+            var (zone, refs) = WaWPs3Validator.ReadProvider(path);
+            return Documents(RawFileScanner.ReadWaWPs3RawFiles(zone, refs));
+        }
+
+        var (data, error) = WaWDependencyFiles.TryReadZone(path, platform);
+        if (data == null) throw new InvalidDataException(error);
+        var catalog = ZoneAssetCatalog.FromZone(data, GameVersion.WaW, platform == Platform.Xbox360,
+            platform == Platform.PC, platform == Platform.Wii);
+        return Documents(RawFileScanner.ReadVerified(data, catalog, GameVersion.WaW, platform == Platform.PC, includeFooter: false));
+
+        WaWScriptDocument[] Documents(IEnumerable<RawFileLocation> files) =>
+            files.Where(r => IsScript(r.Name))
+                .Select(r => new WaWScriptDocument(r.Name, Encoding.UTF8.GetString(r.Data), path)).ToArray();
     }
 
     internal void BeginFunction(string name, int offset, List<string> parameters)

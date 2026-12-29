@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -51,7 +51,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public int? SharedTextOffset { get; set; }
         public bool IsSharedTextSource { get; set; }
         public bool HasUnresolvedText => SharedTextPointer.HasValue && !SharedTextOffset.HasValue;
-        public bool IsReadOnlyText => SharedTextPointer.HasValue || IsSharedTextSource;
+        public bool LayoutReadOnly { get; set; }
+        public bool IsReadOnlyText => LayoutReadOnly || SharedTextPointer.HasValue || IsSharedTextSource;
         public string DisplayText => HasUnresolvedText ? $"[unresolved 0x{SharedTextPointer:X8}]" : LocalizedText;
 
         /// <summary>

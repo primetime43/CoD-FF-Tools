@@ -65,7 +65,7 @@ public partial class MainWindowForm
         foreach (var group in changes.GroupBy(c => c.Key.File))
         {
             var matches = _rawFileNodes.Where(n => n.FileName.Equals(group.Key, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (!IsWaWPs3Open || matches.Length != 1)
+            if (!UsesWaWPendingEdits || matches.Length != 1)
                 throw new InvalidOperationException($"Expected one current script named {group.Key}.");
             var node = matches[0];
             string pending = WaWZombieGameplay.Apply(node.RawFileContent, group.ToDictionary(), table);
@@ -86,7 +86,7 @@ public partial class MainWindowForm
                 $"{c.Key.Label} in {fn}() at line {c.Key.Line} → {c.Value}" : $"{c.Key.Group} / {c.Key.Label} → {c.Value}"));
         using var review = new ScriptReviewForm(edits, summary);
         if (review.ShowDialog(this) != DialogResult.OK) return false;
-        if (!IsWaWPs3Open || !nodes.All(_rawFileNodes.Contains)) throw new InvalidOperationException("The open file changed.");
+        if (!UsesWaWPendingEdits || !nodes.All(_rawFileNodes.Contains)) throw new InvalidOperationException("The open file changed.");
         ApplyScriptUpdates(nodes, edits);
         return true;
     }

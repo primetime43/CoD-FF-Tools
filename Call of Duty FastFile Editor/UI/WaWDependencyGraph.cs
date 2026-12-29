@@ -5,6 +5,7 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 internal sealed class WaWDependencyGraph : UserControl
 {
     private readonly string _activePath;
+    private readonly Platform _platform;
     private readonly IReadOnlyList<WaWAssetDependency> _references;
     private readonly Dictionary<string, Provider> _providers = new(StringComparer.OrdinalIgnoreCase);
     private readonly GraphCanvas _canvas = new() { Dock = DockStyle.Fill };
@@ -13,6 +14,14 @@ internal sealed class WaWDependencyGraph : UserControl
         Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false,
         ShowItemToolTips = true, AccessibleName = "References for the selected graph node"
     };
+    private readonly TextBox _filter = new()
+    {
+        Dock = DockStyle.Fill, PlaceholderText = "Filter by name, type, source, #record or provider",
+        AccessibleName = "Filter references in the selected node"
+    };
+    private readonly Label _visibleCount = new() { Dock = DockStyle.Right, AutoSize = true, Padding = new Padding(6, 4, 4, 0) };
+    private GraphRow[] _rows = [];
+    private GraphRow[] _selectedRows = [];
     private readonly Button _add = new() { Text = "Add FastFiles…", AutoSize = true };
     private readonly Button _scanFolder = new() { Text = "Scan Folder…", AutoSize = true };
     private readonly Button _cancelScan = new() { Text = "Cancel Scan", AutoSize = true, Visible = false };
@@ -27,22 +36,34 @@ internal sealed class WaWDependencyGraph : UserControl
     private sealed record GraphRow(WaWAssetDependency Reference, Provider[] Matches);
     private sealed record Group(string Key, string Label, string Tooltip, GraphRow[] Rows);
 
-    public WaWDependencyGraph(string activePath, IReadOnlyList<WaWAssetDependency> references, int verifiedAssets,
+    public WaWDependencyGraph(string activePath, Platform platform, IReadOnlyList<WaWAssetDependency> references, int verifiedAssets,
         uint declaredAssets, Action<int> showSource,
         IEnumerable<(string Path, WaWAssetDependencies Assets, bool Partial)> workspace)
     {
         Dock = DockStyle.Fill;
         AccessibleName = "FastFile dependency graph";
         _activePath = activePath;
+        _platform = platform;
         _references = references;
         _coverage = verifiedAssets == declaredAssets ? "" :
             $"  •  Partial zone read ({verifiedAssets:N0}/{declaredAssets:N0})";
 
-        var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Padding = new Padding(4) };
+        var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4) };
         tools.Controls.AddRange([_add, _scanFolder, _cancelScan, _status]);
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1100, 550), SplitterDistance = 510 };
         split.Panel1.Controls.Add(_canvas);
+        var search = new Panel { Dock = DockStyle.Top, Height = _filter.PreferredHeight + 6, Padding = new Padding(0, 1, 0, 4) };
+        search.Controls.Add(_filter);
+        search.Controls.Add(_visibleCount);
+        _filter.TextChanged += (_, _) => FilterRows();
+        _filter.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Escape) return;
+            _filter.Clear();
+            e.SuppressKeyPress = true;
+        };
         split.Panel2.Controls.Add(_details);
+        split.Panel2.Controls.Add(search);
         Controls.Add(split);
         Controls.Add(tools);
 
@@ -69,7 +90,7 @@ internal sealed class WaWDependencyGraph : UserControl
         {
             using var dialog = new OpenFileDialog
             {
-                Title = "Add FastFiles to the dependency graph",
+                Title = $"Add WaW {platform} FastFiles to the dependency graph",
                 Filter = "FastFiles (*.ff)|*.ff",
                 Multiselect = true,
                 InitialDirectory = Path.GetDirectoryName(_activePath)
@@ -81,7 +102,7 @@ internal sealed class WaWDependencyGraph : UserControl
         {
             using var dialog = new FolderBrowserDialog
             {
-                Description = "Search this folder and its subfolders for FastFile providers.",
+                Description = $"Search this folder and its subfolders for WaW {platform} providers.",
                 SelectedPath = Path.GetDirectoryName(_activePath) ?? ""
             };
             if (dialog.ShowDialog(this) == DialogResult.OK)
@@ -103,7 +124,7 @@ internal sealed class WaWDependencyGraph : UserControl
         var cancellation = scan.Token;
         _add.Enabled = _scanFolder.Enabled = false;
         _cancelScan.Visible = true;
-        _status.Text = "Reading FastFiles…";
+        _status.Text = $"Reading WaW {_platform} FastFiles…";
         var alreadyRead = _providers.Keys.Append(_activePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var targets = _references.Select(reference => reference.Target).Distinct().ToArray();
 
@@ -151,22 +172,16 @@ internal sealed class WaWDependencyGraph : UserControl
         }
     }
 
-    private static Provider? ReadProvider(string path, WaWAssetKey[] targets)
+    private Provider? ReadProvider(string path, WaWAssetKey[] targets)
     {
-        var (data, _) = WaWDependencyFiles.TryReadPs3Zone(path);
+        var (data, _) = WaWDependencyFiles.TryReadZone(path, _platform);
         if (data == null)
             return null;
 
         try
         {
-            var zone = WaWStringReferences.Create(data, false, [], collectAssetRanges: true, collectNamedAssets: true);
-            if (zone.VerifiedEndOffset == 0)
-                return null;
-
-            var definitions = WaWAssetDependencies.Read(zone, collectReferences: false);
-            uint declaredAssets = FastFileConstants.ReadUInt32(data,
-                FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false), littleEndian: false);
-            return new Provider(path, targets.Where(definitions.Defines).ToHashSet(), zone.VerifiedAssetCount != declaredAssets);
+            var (definitions, verified, declared) = WaWAssetDependencies.ReadZone(data, _platform, collectReferences: false);
+            return new Provider(path, targets.Where(definitions.Defines).ToHashSet(), verified != declared);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or OverflowException)
         {
@@ -179,6 +194,7 @@ internal sealed class WaWDependencyGraph : UserControl
         var rows = _references.Select(reference => new GraphRow(reference,
             _providers.Values.Where(provider => provider.Definitions.Contains(reference.Target))
                 .OrderBy(provider => provider.Path, StringComparer.OrdinalIgnoreCase).ToArray())).ToArray();
+        _rows = rows;
         var groups = rows.Where(row => row.Matches.Length > 0)
             .SelectMany(row => row.Matches.Select(provider => (provider.Path, Row: row)))
             .GroupBy(match => match.Path, StringComparer.OrdinalIgnoreCase)
@@ -194,8 +210,8 @@ internal sealed class WaWDependencyGraph : UserControl
         int unresolved = rows.Count(row => row.Matches.Length == 0);
         int partial = _providers.Values.Count(provider => provider.Partial);
         string fileCount = _providers.Count == 1 ? "1 file checked" : $"{_providers.Count:N0} files checked";
-        _status.Text = $"{rows.Length:N0} external references  •  {unresolved:N0} unresolved  •  {fileCount}" +
-            (partial == 0 ? "" : $" ({partial:N0} partial)") + (_failed == 0 ? "" : $"  •  {_failed:N0} unreadable or unsupported") + _coverage;
+        _status.Text = $"{_platform}  •  {rows.Length:N0} external references  •  {unresolved:N0} unresolved  •  {fileCount}" +
+            (partial == 0 ? "" : $" ({partial:N0} partial)") + (_failed == 0 ? "" : $"  •  {_failed:N0} unreadable or incompatible files") + _coverage;
         _add.Enabled = _scanFolder.Enabled = rows.Length != 0;
 
         _tooltips.RemoveAll();
@@ -236,16 +252,34 @@ internal sealed class WaWDependencyGraph : UserControl
         }
     }
 
-    private void ShowRows(IEnumerable<GraphRow> rows, string? key)
+    private void ShowRows(GraphRow[] rows, string? key)
     {
         _selectedGroup = key;
+        _selectedRows = rows.OrderBy(row => row.Reference.Target.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(row => row.Reference.SourceAssetIndex).ToArray();
         ApplyNodeColors();
+        FilterRows();
+    }
+
+    internal void ShowSource(int index)
+    {
+        _filter.Text = $"#{index + 1}";
+        if (_selectedGroup != null) ShowRows(_rows, null);
+        _filter.Focus();
+        _filter.SelectAll();
+    }
+
+    private void FilterRows()
+    {
+        string query = _filter.Text.Trim();
+        int? source = query.StartsWith('#') && int.TryParse(query.AsSpan(1), out int number) && number > 0
+            ? number - 1 : null;
+        bool Matches(string value) => value.Contains(query, StringComparison.OrdinalIgnoreCase);
         _details.BeginUpdate();
         try
         {
             _details.Items.Clear();
-            foreach (var row in rows.OrderBy(row => row.Reference.Target.Name, StringComparer.OrdinalIgnoreCase)
-                         .ThenBy(row => row.Reference.SourceAssetIndex))
+            foreach (var row in _selectedRows)
             {
                 var reference = row.Reference;
                 string provider = row.Matches.Length switch
@@ -254,7 +288,11 @@ internal sealed class WaWDependencyGraph : UserControl
                     1 => Path.GetFileName(row.Matches[0].Path),
                     _ => $"{row.Matches.Length} matching FastFiles"
                 };
-                var item = new ListViewItem([reference.Target.Name, reference.Target.Type.ToString(), reference.SourceName, provider])
+                if (source.HasValue && source != reference.SourceAssetIndex) continue;
+                if (!source.HasValue && query.Length > 0 && !Matches(reference.Target.Name) && !Matches(reference.Target.Type.ToString()) &&
+                    !Matches(reference.SourceName) && !Matches(provider) && !row.Matches.Any(m => Matches(Path.GetFileName(m.Path))))
+                    continue;
+                var item = new ListViewItem([reference.Target.Name, reference.Target.Type.ToString(), $"#{reference.SourceAssetIndex + 1}  {reference.SourceName}", provider])
                 {
                     Tag = reference,
                     ToolTipText = $"{reference.Target.Name}\n{reference.SourceName} (#{reference.SourceAssetIndex + 1}) at 0x{reference.SourceOffset:X}" +
@@ -266,6 +304,7 @@ internal sealed class WaWDependencyGraph : UserControl
         finally
         {
             _details.EndUpdate();
+            _visibleCount.Text = $"{_details.Items.Count:N0} of {_selectedRows.Length:N0}";
         }
     }
 

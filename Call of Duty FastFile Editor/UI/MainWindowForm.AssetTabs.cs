@@ -45,11 +45,12 @@ public partial class MainWindowForm
 
     private void InitializeAssetPoolFilters()
     {
-        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Padding = new Padding(3, 0, 3, 0) };
+        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 1, Padding = new Padding(3, 0, 3, 0) };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         assetPoolSearchPanel.Height = Math.Max(30, _assetPoolTypeFilter.PreferredHeight + 8);
@@ -67,6 +68,9 @@ public partial class MainWindowForm
         bar.Controls.Add(assetPoolSearchTextBox, 3, 0);
         bar.Controls.Add(_coverageFilter, 4, 0);
         bar.Controls.Add(_coverageButton, 5, 0);
+        bar.Controls.Add(_showReferences, 6, 0);
+        assetPoolListView.SelectedIndexChanged += (_, _) => UpdateReferenceButton();
+        _showReferences.Click += (_, _) => ShowSelectedReferences();
         _coverageButton.Click += (_, _) => ShowAssetCoverage();
         assetPoolSearchPanel.Controls.Add(bar);
         ResetAssetPoolFilters();
@@ -74,7 +78,7 @@ public partial class MainWindowForm
 
     private void ResetAssetPoolFilters()
     {
-        _assetActionsButton.Visible = IsWaWPs3Open;
+        _assetActionsButton.Visible = CanRebuildWaWPool;
         var types = _assetCatalog.ByType.Select(group => group.TypeName)
             .Select(type => new AssetPoolTypeChoice(type, AssetTypeFilterLabel(type)))
             .OrderBy(choice => choice.Label, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -309,7 +313,8 @@ public partial class MainWindowForm
         var rows = entries.Select(entry =>
         {
             var (range, asset) = entry;
-            string name = asset.Name.Value?.TrimStart(',') ?? "Unnamed";
+            string name = asset.Name.Value?.TrimStart(',') ??
+                (asset.Name.Pointer == 0 ? "Unnamed" : $"Unresolved name 0x{asset.Name.Pointer:X8}");
             string owner = asset.Offset == range.StartOffset ? "Asset Pool" : range.Name ?? $"0x{range.StartOffset:X}";
             return new ListViewItem([name, owner, $"0x{asset.Offset:X}",
                 asset.Name.Value?.StartsWith(',') == true ? "Named reference" : "Definition"])
@@ -324,8 +329,7 @@ public partial class MainWindowForm
             {
                 var current = _processResult?.WaWAssetRanges.SelectMany(a => a.PhysicsAssets ?? [])
                     .FirstOrDefault(p => p.Offset == asset.Offset) ?? asset;
-                using var viewer = new WaWPhysicsViewerForm(current, zone, IsWaWPs3Open ? ApplyWaWPresetEdit : null,
-                    IsWaWPs3Open ? RecordWaWEdit : null);
+                using var viewer = CreatePhysicsViewer(current, zone);
                 viewer.ShowDialog(this);
             }
         };
@@ -403,13 +407,19 @@ public partial class MainWindowForm
         string[] worldColumns = type switch
         {
             "gfx_map" => ["Surfaces", "Vertices", "Props", "Lightmaps", "Probes"],
-            "game_map_mp" or "game_map_sp" => ["Path nodes", "Stored links"],
-            "com_map" => ["Primary lights", "Water cells", "Burnable cells"],
+            "game_map_mp" or "game_map_sp" => ["Path nodes", "Active links", "Removed links"],
+            "com_map" => ["Active lights", "Light slots", "Water cells", "Burnable cells"],
             _ => []
         };
         foreach (string column in worldColumns)
             list.Columns.Add(column, 100);
-        if (type == "fx")
+        if (type == "lightdef")
+        {
+            list.Columns.Add("Attenuation image", 220);
+            list.Columns.Add("Sampler", 90);
+            list.Columns.Add("Lightmap start", 110);
+        }
+        else if (type == "fx")
             list.Columns.Add("Emitters", 75);
         else if (type == "impactfx")
             list.Columns.Add("Used slots", 85);
@@ -419,7 +429,10 @@ public partial class MainWindowForm
             list.Columns.Add("Glyphs", 75);
         }
         else if (type == "sound")
+        {
             list.Columns.Add("Aliases", 75);
+            list.Columns.Add("Audio in zone", 150);
+        }
         else if (type == "destructibledef")
             list.Columns.Add("Pieces", 75);
         list.Columns.Add("Index", 65);
@@ -445,8 +458,10 @@ public partial class MainWindowForm
                 {
                     { GraphicsWorld: { } world } => [world.Surfaces.Count, world.VertexCount, world.Models.Count,
                         world.Lightmaps.Count, world.ReflectionProbes.Count],
-                    { Navigation: { } graph } => [graph.Nodes.Count, graph.Nodes.Sum(node => (long)node.Links.Count)],
-                    { CommonWorld: { } common } => [common.LightCount, common.WaterCount, common.BurnableCount],
+                    { Navigation: { } graph } => [graph.Nodes.Count, graph.Nodes.Sum(node => (long)node.DeclaredLinks),
+                        graph.Nodes.Sum(node => (long)node.Links.Count(link => link.IsRemoved))],
+                    { CommonWorld: { } common } => [asset.PrimaryLights?.Count(l => l.Type != 0) ?? 0,
+                        common.LightCount, common.WaterCount, common.BurnableCount],
                     _ => []
                 };
                 for (int i = 0; i < worldColumns.Length; i++)
@@ -454,7 +469,20 @@ public partial class MainWindowForm
                 if (counts.Length > 0 && mainTabControl.TabPages.Contains(_mapEditorPage))
                     item.ToolTipText += "\nDouble-click or press Enter to open the matching map in Map Editor.";
             }
-            if (type == "fx")
+            if (type == "lightdef")
+            {
+                var definition = source.Tag is WaWAssetRange range ? range.LightDefinition : null;
+                string? imageName = definition?.AttenuationName;
+                item.SubItems.Add(imageName?.StartsWith(',') == true ? imageName[1..] + " (reference)"
+                    : !string.IsNullOrEmpty(imageName) ? imageName
+                    : definition is { AttenuationPointer: > 0 } unresolved
+                        ? $"Unresolved (0x{unresolved.AttenuationPointer:X8})" : "—");
+                item.SubItems.Add(definition is { } light ? $"0x{light.SamplerState:X2}" : "—");
+                item.SubItems.Add(definition?.LightmapLookupStart.ToString() ?? "—");
+                if (definition?.AttenuationImage?.HasPixels == true)
+                    item.ToolTipText += "\nDouble-click to inspect the attenuation image.";
+            }
+            else if (type == "fx")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Effect: { } effect } range && range.Name?.StartsWith(',') != true
                     ? effect.Elements.Count.ToString("N0") : "—");
             else if (type == "impactfx")
@@ -467,7 +495,11 @@ public partial class MainWindowForm
                 item.SubItems.Add(font?.GlyphCount.ToString("N0") ?? "—");
             }
             else if (type == "sound")
-                item.SubItems.Add(source.Tag is WaWAssetRange { Sound: { } sound } ? sound.DeclaredCount.ToString("N0") : "—");
+            {
+                var sound = source.Tag is WaWAssetRange asset ? asset.Sound : null;
+                item.SubItems.Add(sound?.DeclaredCount.ToString("N0") ?? "—");
+                item.SubItems.Add(DescribeAudio(sound));
+            }
             else if (type == "destructibledef")
                 item.SubItems.Add(source.Tag is WaWAssetRange { Destructible: { } definition }
                     ? definition.DeclaredPieceCount.ToString("N0") : "—");
@@ -485,11 +517,28 @@ public partial class MainWindowForm
             list.SelectedItems[0].Tag is ListViewItem source && OpenAssetInspector(source);
     }
 
+    private static string DescribeAudio(WaWSoundAliasList? sound)
+    {
+        if (sound == null) return "—";
+        int clips = 0, previews = 0;
+        foreach (var alias in sound.Aliases)
+        {
+            if (alias.File is not { EmbeddedBytes: > 0 } file) continue;
+            if (file.Type == 3) previews++;
+            else clips++;
+        }
+        if (previews > 0 && clips > 0) return $"{clips} full, {previews} partial";
+        if (clips > 0) return $"{clips} embedded";
+        if (previews > 0) return $"{previews} partial";
+        return sound.Aliases.Count < sound.DeclaredCount || sound.Aliases.Any(a => a.File == null && a.FilePointer != 0)
+            ? "Unresolved" : "None";
+    }
+
     private void AddSoundExportControls(Panel browser, ListView list, WaWSoundPreviewSource source)
     {
         list.MultiSelect = true;
-        var export = new Button { Text = "Export Selected MP3s…", AutoSize = true, Enabled = false };
-        var choosePack = new Button { Text = "Choose Sound Pack…", AutoSize = true };
+        var export = new Button { Text = $"Export selected {source.Extension.ToUpperInvariant()}…", AutoSize = true, Enabled = false };
+        var choosePack = new Button { Text = "Choose Sound Pack…", AutoSize = true, Visible = source.SupportsPacks };
         var status = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
         bar.Controls.AddRange([export, choosePack, status]);
@@ -521,7 +570,7 @@ public partial class MainWindowForm
                 var row = (ListViewItem)item.Tag!;
                 return (row.SubItems[6].Text, row.Tag is WaWAssetRange asset ? asset.Sound : null);
             }).ToArray();
-            using var dialog = new FolderBrowserDialog { Description = "Choose a folder for the selected MP3s",
+            using var dialog = new FolderBrowserDialog { Description = "Choose a folder for the selected sounds",
                 UseDescriptionForTitle = true };
             if (dialog.ShowDialog(this) != DialogResult.OK)
                 return;
@@ -553,7 +602,7 @@ public partial class MainWindowForm
 
     private void ShowSoundExportResult(string folder, WaWSoundExporter.Result result)
     {
-        string summary = $"Exported {result.Saved:N0} MP3s to {folder}.";
+        string summary = $"Exported {result.Saved:N0} audio files to {folder}.";
         if (result.Previews > 0)
             summary += $" {result.Previews:N0} contain only the embedded preview.";
         if (result.Issues.Count == 0)

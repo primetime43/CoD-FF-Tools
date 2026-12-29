@@ -14,6 +14,11 @@ public static class WaWZoneAssetList
     private const int MaxStringBytes = 4_096;
     private const int MaxAssets = 100_000;
 
+    internal static bool MatchesPayload(byte[] zone, int headerSize, int end, bool pc) =>
+        end >= headerSize && end <= zone.Length &&
+        FastFileConstants.ReadUInt32(zone, 0, pc) == end - (headerSize - 16) &&
+        !zone.AsSpan(end).ContainsAnyExcept((byte)0);
+
     public static bool TryLocate(byte[] zone, bool isXbox360, out int stringsStart, out int assetTableStart) =>
         TryRead(zone, isXbox360, readScriptStrings: false, out stringsStart, out assetTableStart, out _);
 

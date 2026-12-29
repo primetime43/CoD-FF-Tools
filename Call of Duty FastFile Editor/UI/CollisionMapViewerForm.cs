@@ -185,7 +185,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
     public void EnablePlayerClips(WaWCollisionMap map, byte[] zone, Func<WaWPlayerClip, WaWClipState> read,
         Action<WaWPlayerClip, WaWClipState> stage)
     {
-        if (map.BrushCount == 0 || map.Data == null || !_preview.HasBrushes) return;
+        if (map.BrushCount == 0 || !_preview.HasBrushes) return;
         var toggle = new ToolStripCheckBox("Player clips") { ToolTipText = "Inspect and change invisible barriers that block players" };
         _toolbar.Items.Add(toggle);
         var clips = _preview.BindPlayerClips(zone, map, read);
@@ -213,7 +213,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         _refreshMarker?.Invoke();
     }
 
-    public void ShowEntity(MapEntity entity, Action<Vector3> moveEntity)
+    public void ShowEntity(MapEntity entity, Action<Vector3>? moveEntity)
     {
         if (!entity.TryGetOrigin(out var position)) return;
         _preview.ShowEntity(position, entity.DisplayName, moveEntity);
@@ -223,7 +223,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
                 _preview.ShowEntity(current, entity.DisplayName, moveEntity, center: false);
         };
         _clearEntityMarker.Visible = true;
-        _controlsHint.Text = "Drag marker to move  •  File → Save to keep changes  •  Right drag: orbit  •  Wheel: zoom";
+        _controlsHint.Text = moveEntity == null ? "Read-only marker  •  Right drag to orbit  •  Wheel to zoom"
+            : "Drag marker to move  •  File → Save to keep changes  •  Right drag: orbit  •  Wheel: zoom";
         FocusViewport();
     }
 
@@ -427,7 +428,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public Action? ActivateEntityMarker { get; set; }
 
-        public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity, bool center = true)
+        public void ShowEntity(Vector3 position, string name, Action<Vector3>? moveEntity, bool center = true)
         {
             if (center) CenterOn(position);
             FinishEntityDrag(commit: false);
@@ -1107,7 +1108,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
                     }
                     if (!hit && FindEntityLocation(e.Location) is int index)
                         hit = SelectEntityLocation?.Invoke(index) == true;
-                    if (hit && _entityMarker is { } marker)
+                    if (hit && _moveEntity != null && _entityMarker is { } marker)
                         _entityDragStart = (e.Location, marker.Position);
                 }
                 _dragPoint = e.Location;
@@ -1320,7 +1321,14 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (!commit)
                 _entityMarker = (start.Position, marker.Name);
             else if (marker.Position != start.Position)
-                _moveEntity?.Invoke(marker.Position);
+            {
+                try { _moveEntity?.Invoke(marker.Position); }
+                catch (InvalidDataException error)
+                {
+                    _entityMarker = (start.Position, marker.Name);
+                    MessageBox.Show(this, error.Message, "Cannot move entity", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
             Invalidate();
         }
 

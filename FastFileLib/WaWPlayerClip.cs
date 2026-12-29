@@ -1,6 +1,5 @@
 using System.Numerics;
 using static System.Buffers.Binary.BinaryPrimitives;
-using static FastFileLib.WaWGraphicsWorld;
 
 namespace FastFileLib;
 
@@ -9,9 +8,10 @@ public readonly record struct WaWClipState(bool BlocksPlayers, Vector3 Minimum, 
 /// <summary>One static world brush whose original material mask includes player clipping.</summary>
 public sealed class WaWPlayerClip
 {
-    private const uint Player = 0x10000;
+    internal const uint Player = 0x10000;
     private const int Stride = 0x50;
     private readonly uint _contents;
+    private readonly bool _pc;
     private readonly int _vertexOffset;
     private readonly Vector3[] _points;
     public int Index { get; }
@@ -23,24 +23,39 @@ public sealed class WaWPlayerClip
     public bool BoundsOnly => _points.Length == 0;
 
     private WaWPlayerClip(int index, int offset, string material, uint contents, WaWClipState state,
-        Vector3[] points, int vertexOffset, bool exclusiveBox)
+        Vector3[] points, int vertexOffset, bool exclusiveBox, bool pc)
     {
         Index = index;
         Offset = offset;
         Material = material;
         Original = state;
+        _pc = pc;
         _contents = contents;
         _points = points;
         _vertexOffset = vertexOffset;
         CanResize = PlayerOnly && exclusiveBox && HasEightCorners();
     }
 
-    public static IReadOnlyList<WaWPlayerClip> Read(byte[] zone, WaWCollisionMap map)
+    public static IReadOnlyList<WaWPlayerClip> Read(byte[] zone, WaWCollisionMap map) =>
+        Read(zone, map, firstOnly: false);
+
+    internal static bool HasClips(byte[] zone, WaWCollisionMap map) =>
+        Read(zone, map, firstOnly: true).Count != 0;
+
+    private static IReadOnlyList<WaWPlayerClip> Read(byte[] zone, WaWCollisionMap map, bool firstOnly)
     {
-        if (map.Data is not { } data || map.LeafBrushPointer == 0 || map.BrushOffset < 0 ||
-            map.BrushCount <= 0 || map.BrushCount > (zone.Length - map.BrushOffset) / Stride) return [];
+        if (map.BrushOffset < 0 || map.BrushCount <= 0 ||
+            map.BrushCount > (zone.Length - map.BrushOffset) / Stride) return [];
+        if (map.InlineBrushes is { } tables)
+        {
+            var indices = tables.WorldBrushes(zone, map, Player, out uint address, out _);
+            if (indices.Length == 0) return [];
+            var points = new WaWMapTable<Vector3>(tables.Vertices, (uint)tables.VertexCount, 12, map.ReadVector);
+            return ReadClips(zone, map, points, address, indices, firstOnly);
+        }
+        if (map.Data == null || map.LeafBrushPointer == 0) return [];
         var world = WorldBrushes(zone, map, Player);
-        return ReadClips(zone, map, data, world);
+        return ReadClips(zone, map, map.Data.BrushVertices, map.BrushVertexPointer, world, firstOnly);
     }
 
     internal static bool[] WorldBrushes(byte[] zone, WaWCollisionMap map, uint mask)
@@ -79,17 +94,18 @@ public sealed class WaWPlayerClip
         return world;
     }
 
-    private static IReadOnlyList<WaWPlayerClip> ReadClips(byte[] zone, WaWCollisionMap map, WaWCollisionData data, bool[] world)
+    private static IReadOnlyList<WaWPlayerClip> ReadClips(byte[] zone, WaWCollisionMap map,
+        WaWMapTable<Vector3> vertices, uint address, bool[] world, bool firstOnly)
     {
         var materials = map.ReadMaterials(zone);
         var clips = new List<WaWPlayerClip>();
-        uint Word(int field) => ReadUInt32BigEndian(zone.AsSpan(field));
-        var uses = new byte[data.BrushVertices.Count];
+        uint Word(int field) => map.Word(zone.AsSpan(field));
+        var uses = new byte[vertices.Count];
         for (int i = 0; i < map.BrushCount; i++)
         {
             int offset = map.BrushOffset + i * Stride;
             int count = (int)Word(offset + 0x48);
-            int start = TableIndex(Word(offset + 0x4C), map.BrushVertexPointer, data.BrushVertices, count);
+            int start = TableIndex(Word(offset + 0x4C), address, vertices, count);
             if (start < 0) continue;
             for (int j = start; j < start + count; j++)
                 if (uses[j] < 2) uses[j]++;
@@ -107,7 +123,7 @@ public sealed class WaWPlayerClip
             string? name = null;
             for (int face = 0; face < 6; face++)
             {
-                int id = ReadUInt16BigEndian(zone.AsSpan(offset + 0x24 + face * 2));
+                int id = map.Half(zone.AsSpan(offset + 0x24 + face * 2));
                 if (id >= materials.Length || materials[id].ContentFlags != contents)
                 {
                     name = null;
@@ -116,22 +132,22 @@ public sealed class WaWPlayerClip
                 name ??= materials[id].Name;
             }
             if (name == null) continue;
-            var low = ReadVector(zone.AsSpan(offset));
-            var high = ReadVector(zone.AsSpan(offset + 16));
+            var low = map.ReadVector(zone.AsSpan(offset));
+            var high = map.ReadVector(zone.AsSpan(offset + 16));
             if (!ValidBox(low, high)) continue;
             int count = (int)Word(offset + 0x48);
-            int start = TableIndex(Word(offset + 0x4C), map.BrushVertexPointer, data.BrushVertices, count);
+            int start = TableIndex(Word(offset + 0x4C), address, vertices, count);
             int vertexOffset = -1;
             Vector3[] points = [];
             bool box = Word(offset + 0x1C) == 0 && Word(offset + 0x20) == 0;
             if (start >= 0 && count is >= 4 and <= 256)
             {
                 points = new Vector3[count];
-                vertexOffset = data.BrushVertices.Offset + start * 12;
+                vertexOffset = vertices.Offset + start * 12;
                 for (int j = 0; j < count; j++)
                 {
                     if (uses[start + j] != 1) box = false;
-                    var p = data.BrushVertices.Read(zone, start + j);
+                    var p = vertices.Read(zone, start + j);
                     if (!float.IsFinite(p.LengthSquared()))
                     {
                         points = [];
@@ -140,7 +156,9 @@ public sealed class WaWPlayerClip
                     points[j] = p;
                 }
             }
-            clips.Add(new(index, offset, name, contents, new((current & Player) != 0, low, high), points, vertexOffset, box));
+            if (map.InlineBrushes.HasValue && points.Length == 0) continue;
+            clips.Add(new(index, offset, name, contents, new((current & Player) != 0, low, high), points, vertexOffset, box, map.LittleEndian));
+            if (firstOnly) break;
         }
         return clips;
     }
@@ -151,6 +169,13 @@ public sealed class WaWPlayerClip
         long delta = pointer - address;
         return delta % table.Stride == 0 && delta / table.Stride <= table.Count - count ? (int)(delta / table.Stride) : -1;
     }
+
+    internal bool Matches(WaWPlayerClip brush, WaWClipState expected) =>
+        Index == brush.Index && Offset == brush.Offset && _pc == brush._pc &&
+        _contents == brush._contents && Material == brush.Material && Original == expected &&
+        _vertexOffset == brush._vertexOffset && CanResize == brush.CanResize &&
+        (expected.Minimum != brush.Original.Minimum || expected.Maximum != brush.Original.Maximum ||
+            _points.AsSpan().SequenceEqual(brush._points));
 
     private bool HasEightCorners()
     {
@@ -223,14 +248,16 @@ public sealed class WaWPlayerClip
     {
         Validate(state);
         uint saved = Original.BlocksPlayers ? _contents : _contents & ~Player;
-        if (ReadUInt32BigEndian(zone.AsSpan(Offset + 12)) != saved ||
+        Vector3 ReadVector(ReadOnlySpan<byte> bytes) => WaWCollisionMap.ReadVector(bytes, _pc);
+        if (FastFileConstants.ReadUInt32(zone, Offset + 12, _pc) != saved ||
             ReadVector(zone.AsSpan(Offset)) != Original.Minimum || ReadVector(zone.AsSpan(Offset + 16)) != Original.Maximum)
             throw new InvalidDataException($"Brush #{Index} changed since loading. Reopen the map.");
         var changes = new List<(int, byte[])>();
         if (state.BlocksPlayers != Original.BlocksPlayers)
         {
             var bytes = new byte[4];
-            WriteUInt32BigEndian(bytes, saved ^ Player);
+            if (_pc) WriteUInt32LittleEndian(bytes, saved ^ Player);
+            else WriteUInt32BigEndian(bytes, saved ^ Player);
             changes.Add((Offset + 12, bytes));
         }
         if (state.Minimum == Original.Minimum && state.Maximum == Original.Maximum) return changes;
@@ -251,10 +278,12 @@ public sealed class WaWPlayerClip
         }
         return changes;
 
-        static byte[] Encode(Vector3 vector)
+        byte[] Encode(Vector3 vector)
         {
             var bytes = new byte[12];
-            for (int axis = 0; axis < 3; axis++) WriteSingleBigEndian(bytes.AsSpan(axis * 4), vector[axis]);
+            for (int axis = 0; axis < 3; axis++)
+                if (_pc) WriteSingleLittleEndian(bytes.AsSpan(axis * 4), vector[axis]);
+                else WriteSingleBigEndian(bytes.AsSpan(axis * 4), vector[axis]);
             return bytes;
         }
     }

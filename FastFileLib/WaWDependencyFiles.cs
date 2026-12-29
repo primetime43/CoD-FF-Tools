@@ -40,15 +40,40 @@ public static class WaWDependencyFiles
         return candidates.Where(name => !checkedNames.Contains(name)).Select(name => name + ".ff").ToArray();
     }
 
-    public static (byte[]? Zone, string? Error) TryReadPs3Zone(string path)
+    public static (byte[] Zone, IReadOnlyList<WaWAssetRange> Ranges) ReadCompanion(string path, Platform target)
     {
+        if (target == Platform.PS3)
+        {
+            var (bytes, references) = WaWPs3Validator.ReadProvider(path);
+            return (bytes, references.AssetRanges);
+        }
+        var (zone, error) = TryReadZone(path, target);
+        if (zone == null) throw new InvalidDataException(error);
+        if (target == Platform.Xbox360)
+        {
+            ZoneAssetCatalog.ReadVerifiedWaWXbox360(zone, out var walk);
+            return (zone, walk.AssetRanges);
+        }
+        return (zone, ZoneAssetCatalog.ReadWaWInlinePreviews(zone, target));
+    }
+
+    public static (byte[]? Zone, string? Error) TryReadPs3Zone(string path) => TryReadZone(path, Platform.PS3);
+
+    public static (byte[]? Zone, string? Error) TryReadZone(string path, Platform target)
+    {
+        string expected = target switch
+        {
+            Platform.PS3 => "PS3", Platform.Xbox360 => "Xbox 360", Platform.PC => "PC", Platform.Wii => "Wii",
+            _ => throw new ArgumentOutOfRangeException(nameof(target))
+        };
         try
         {
             if (Path.GetExtension(path).Equals(".zone", StringComparison.OrdinalIgnoreCase))
-                return (File.ReadAllBytes(path), null);
+                return target == Platform.PS3 ? (File.ReadAllBytes(path), null) :
+                    (null, $"Choose a World at War {expected} FastFile to verify its platform.");
             var format = FastFileInfo.FromFile(path);
-            if (format.GameVersion != GameVersion.WaW || format.Platform != "PS3")
-                return (null, "Choose a World at War PS3 FastFile.");
+            if (format.GameVersion != GameVersion.WaW || format.Platform != expected)
+                return (null, $"Choose a World at War {expected} FastFile.");
             string temporary = Path.GetTempFileName();
             try
             {

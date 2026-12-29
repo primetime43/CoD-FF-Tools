@@ -619,10 +619,15 @@ public class FastFileInfo
         // 52-byte layout (ScriptStringsPtr @ 0x28, AssetsPtr @ 0x30): CoD4/WaW (any platform),
         // MW2 PS3. MemAlloc magic should have caught all retail console zones at this point,
         // so reaching here typically means CoD4/WaW PC with a non-magic MemAlloc.
-        if (Has(0x28) && Has(0x30))
+        if (isLE == true && Has(0x30))
         {
-            if (isLE == true) return GameVersion.WaW;   // PC: WaW is the common modding target
-            // BE without a magic match is unusual — return Unknown rather than guess.
+            if (Has(0x28)) return GameVersion.WaW;
+            // Retail WaW PC patches with no script strings serialize a null pointer.
+            // Require the inline asset table to fit the declared payload.
+            uint count = FastFileConstants.ReadUInt32(header, 0x2C, true);
+            if (header.AsSpan(0x24, 8).IndexOfAnyExcept((byte)0) < 0 && count > 0 &&
+                16L + (long)count * ZoneAssetPool.RecordSize <= FastFileConstants.ReadUInt32(header, 0, true))
+                return GameVersion.WaW;
         }
 
         return GameVersion.Unknown;

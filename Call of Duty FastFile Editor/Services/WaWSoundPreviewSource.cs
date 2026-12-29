@@ -2,15 +2,24 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.Services;
 
-internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath)
+internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath, Platform target)
 {
+    public Platform Target => target;
+    public bool SupportsPacks => target == Platform.PS3;
+    public string Extension => target switch
+    {
+        Platform.PS3 => "mp3",
+        Platform.Xbox360 => "xma",
+        _ => "wav"
+    };
+
     public byte[] Zone { get; } = zone;
     public string? SoundPackPath { get; set; }
 
     public (ReadOnlyMemory<byte> Data, string Source, bool IsPartial) ReadAudio(WaWSoundFile file, string? audioPath,
         IReadOnlyList<string>? soundPacks = null)
     {
-        if (audioPath != null && file.Type is 2 or 3)
+        if (SupportsPacks && audioPath != null && file.Type is 2 or 3)
         {
             foreach (string path in soundPacks ?? GetSoundPacks())
             {
@@ -28,17 +37,21 @@ internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath)
             offset >= 0 && offset <= Zone.Length && bytes <= Zone.Length - offset)
         {
             bool partial = file.Type == 3;
+            if (!SupportsPacks)
+                return (WaWSoundAudio.Export(Zone, file, target), partial
+                    ? "Embedded preview only. The full stream is external."
+                    : $"Embedded {Extension.ToUpperInvariant()} audio", partial);
             return (RequireMp3(Zone.AsMemory(offset, (int)bytes)),
                 partial ? "Embedded preview (primed portion)" : "Embedded audio", partial);
         }
 
-        string message = file.Type is 2 or 3
+        string message = SupportsPacks && file.Type is 2 or 3
             ? "Audio wasn't found in a sound pack. Choose the matching .pak file."
             : "This sound has no audio payload in the loaded zone.";
         return (default, message, false);
     }
 
-    public string[] GetSoundPacks() => FindSoundPacks().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    public string[] GetSoundPacks() => SupportsPacks ? FindSoundPacks().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
 
     public static string? GetAudioPath(WaWSoundFile? file)
     {

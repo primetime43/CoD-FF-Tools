@@ -4,27 +4,17 @@ using Xunit;
 
 namespace FastFileCLI.Tests;
 
-/// <summary>
-/// Round-trip tests for PC WaW FastFiles. These need real PC WaW samples and only
-/// run when those samples exist at <see cref="SampleDir"/> on the machine. In CI or
-/// on a machine without the samples, the tests are skipped.
-///
-/// The point of round-trip: decompress original FF → recompress via PC compile path
-/// → decompress that → byte-compare against original zone bytes. If both zones match,
-/// the FF format is structurally correct (zlib content may differ in compression level
-/// but the decompressed payload should be identical).
-/// </summary>
+/// <summary>Set WAW_PC_SAMPLES to include local World at War PC files in round-trip checks.</summary>
 public class PcWaWRoundTripTests
 {
-    // Local path to PC WaW samples. Not committed to the repo. Tests are skipped
-    // (via Skip on the [SkippableFact]) if the directory doesn't exist.
-    private const string SampleDir = @"C:\Users\primetime43\Downloads\PC WAW files";
+    private static string? SampleDir => Environment.GetEnvironmentVariable("WAW_PC_SAMPLES");
 
     public static IEnumerable<object[]> Samples()
     {
         // Emit a sentinel row when samples are absent so xUnit doesn't fail the Theory
         // with "no data found". The test body handles the sentinel by skipping the assert.
-        if (!Directory.Exists(SampleDir))
+        string? directory = SampleDir;
+        if (string.IsNullOrWhiteSpace(directory))
         {
             yield return new object[] { "(no samples available)", "" };
             yield break;
@@ -36,10 +26,12 @@ public class PcWaWRoundTripTests
             "mp_makin_day_load.ff",
             "patch.ff",
             "patch_mp (1).ff",
-            // skip credits.ff/localized_mp_*.ff in CI - they're 7-10MB and slower
+            "credits.ff",
+            "intro_pac.ff",
+            "outro.ff",
         })
         {
-            string path = Path.Combine(SampleDir, name);
+            string path = Path.Combine(directory, name);
             if (File.Exists(path))
             {
                 anyEmitted = true;
@@ -47,7 +39,7 @@ public class PcWaWRoundTripTests
             }
         }
         if (!anyEmitted)
-            yield return new object[] { "(no samples available)", "" };
+            throw new InvalidOperationException("WAW_PC_SAMPLES contains none of the expected FastFiles.");
     }
 
     [Theory]
@@ -56,6 +48,8 @@ public class PcWaWRoundTripTests
     {
         if (string.IsNullOrEmpty(samplePath))
             return; // No samples on this machine; treat as skipped.
+
+        Assert.Equal(sampleName, Path.GetFileName(samplePath));
 
         // 1. Decompress original
         byte[] originalFf = File.ReadAllBytes(samplePath);
@@ -84,6 +78,69 @@ public class PcWaWRoundTripTests
         // 6. Zones must match byte-for-byte
         Assert.Equal(originalZone.Length, roundTrippedZone.Length);
         Assert.Equal(originalZone, roundTrippedZone);
+    }
+
+    [Fact]
+    public void LocalizedMapModelsResolveSharedVertexAndSkinBuffers()
+    {
+        if (string.IsNullOrWhiteSpace(SampleDir)) return;
+        string input = Path.Combine(SampleDir, "localized_mp_castle.ff");
+        if (!File.Exists(input)) return;
+        byte[] zone = DecompressPcFf(File.ReadAllBytes(input));
+        var assets = ZoneAssetCatalog.ReadWaWInlinePreviews(zone, Platform.PC);
+        var models = assets.Where(asset => asset.Model != null).Select(asset => asset.Model!).ToArray();
+        Assert.Equal(70, models.Length);
+        int surfaces = 0;
+        foreach (var model in models)
+        foreach (var surface in model.Surfaces)
+        {
+            Assert.True(surface.TryReadMesh(zone, out var vertices, out _));
+            Assert.True(surface.TryReadSkin(zone, model.BoneCount, out var skin));
+            Assert.Equal(vertices.Length, skin.Length);
+            Assert.Equal(surface.PositionOffset + 16, surface.SecondaryVertexOffset);
+            surfaces++;
+        }
+        Assert.Equal(940, surfaces);
+    }
+
+    [Theory]
+    [InlineData("nazi_zombie_factory_patch.ff", 50, 1)]
+    [InlineData("nazi_zombie_asylum_patch.ff", 19, 0)]
+    [InlineData("patch.ff", 23, 3)]
+    [InlineData("credits.ff", 13, 0)]
+    [InlineData("intro_pac.ff", 1, 0)]
+    [InlineData("outro.ff", 1, 0)]
+    public void MixedZoneResizeRestoresEveryByte(string name, int expectedFiles, int expectedTables)
+    {
+        if (string.IsNullOrWhiteSpace(SampleDir)) return;
+        string input = Path.Combine(SampleDir, name);
+        if (!File.Exists(input)) return;
+        using var dir = new TempDir();
+        string zone = Path.Combine(dir.Path, "working.zone");
+        string output = Path.Combine(dir.Path, "copy.ff");
+        byte[] original = DecompressPcFf(File.ReadAllBytes(input));
+
+        byte[] Resize(byte[] source, int direction)
+        {
+            var catalog = ZoneAssetCatalog.FromZone(source, GameVersion.WaW, false, true, false);
+            Assert.Equal(expectedTables, catalog.ResolvedTables.Count);
+            Assert.DoesNotContain(catalog.ResolvedTables.Values.SelectMany(t => t.Cells), c => c.IsUnresolved);
+            var files = RawFileScanner.ReadVerified(source, catalog, GameVersion.WaW, true, includeFooter: false);
+            Assert.Equal(expectedFiles, files.Count);
+            var sizes = new Dictionary<int, int>();
+            foreach (var file in files)
+            {
+                Assert.True(catalog.CanResizeRawFile(file.HeaderOffset));
+                sizes.Add(file.HeaderOffset, file.DataSize + direction * (1 + sizes.Count % 17));
+            }
+            WaWFixedLayoutSave.Save(source, Platform.PC, zone, output, new Dictionary<int, byte[]>(),
+                new Dictionary<int, string>(), [], original: input, rawAllocations: sizes);
+            return DecompressPcFf(File.ReadAllBytes(output));
+        }
+
+        var expanded = Resize(original, 1);
+        Assert.True(expanded.Length > original.Length);
+        Assert.Equal(original, Resize(expanded, -1));
     }
 
     [Fact]

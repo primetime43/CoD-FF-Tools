@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace FastFileLib;
 
 /// <summary>
@@ -16,6 +14,7 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
     private int _index;
     private int _delta;
     public int RequiredSize { get; private set; }
+    internal bool LittleEndian { get; init; }
     internal WaWPropRemoval? Removal { get; init; }
 
     // Called in allocation order, before the reader aligns the next array.
@@ -124,9 +123,9 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
         Shift(slot, countDelta * ZoneAssetPool.RecordSize);
     }
 
-    // Cell strings are the final, byte-aligned allocations in each StringTable.
-    // Replay the header and cell-array alignments before splicing that table's text.
-    internal byte[] ResizeCells(byte[] zone, WaWStringReferences ranges,
+    // Both StringTable cells and Localize values are byte-aligned. For each
+    // asset, any aligned allocations precede the strings being replaced.
+    internal byte[] ResizeStrings(byte[] zone, WaWStringReferences ranges,
         IEnumerable<(int Asset, int Field, int Block, int OldSize, int NewSize)> edits)
     {
         int step = 0;
@@ -180,24 +179,44 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
         }
     }
 
+    // A localization import can change thousands of strings. Check each target
+    // against the ordered, disjoint ranges without scanning the entire batch.
+    private bool Replaced(int address)
+    {
+        int lo = 0, hi = _payloads.Count;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            var (start, end) = _payloads[mid];
+            if (address < start) hi = mid;
+            else if (address >= end) lo = mid + 1;
+            else return true;
+        }
+        return false;
+    }
+
     internal byte[] Apply(byte[] zone, WaWStringReferences ranges)
     {
         RequiredSize = checked(ranges.VerifiedEndBlockOffset + _delta);
         if (RequiredSize is < 0 or > 0x20000000)
-            throw new InvalidDataException("The resized allocation exceeds the PS3 block 4 address space.");
+            throw new InvalidDataException("The resized allocation exceeds the block 4 address space.");
         if (_shifts.Count == 0) return zone;
+
+        for (int i = 1; i < _payloads.Count; i++)
+            if (_payloads[i].Start < _payloads[i - 1].End)
+                throw new InvalidDataException("Overlapping or out-of-order block 4 replacements.");
 
         byte[]? relocated = null;
         foreach (var (field, target) in _fields)
         {
-            if (target >= ranges.VerifiedEndBlockOffset || _payloads.Any(p => target >= p.Start && target < p.End))
+            if (target >= ranges.VerifiedEndBlockOffset || Replaced(target))
                 throw new InvalidDataException($"The packed reference at zone offset 0x{field:X} would lose its target at block 4 + 0x{target:X}.");
             int destination = Translate(target);
             if (destination == target) continue;
             if ((uint)destination >= (uint)RequiredSize)
                 throw new InvalidDataException($"The relocated pointer at 0x{field:X} exceeds block 4.");
             relocated ??= (byte[])zone.Clone();
-            BinaryPrimitives.WriteUInt32BigEndian(relocated.AsSpan(field), WaWModelReadContext.Block4Pointer(destination));
+            FastFileConstants.WriteUInt32(relocated, field, WaWModelReadContext.Block4Pointer(destination), LittleEndian);
         }
         return relocated ?? zone;
     }
@@ -205,16 +224,21 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
     public WaWStringReferences VerifyResult(WaWStringReferences before, byte[] updated, int countDelta = 0)
     {
         var after = WaWPs3Validator.InspectForResize(updated);
+        VerifyLayout(before, after, countDelta);
+        return after;
+    }
+
+    internal void VerifyLayout(WaWStringReferences before, WaWStringReferences after, int countDelta = 0)
+    {
         if (after.VerifiedAssetCount != before.VerifiedAssetCount + countDelta || after.VerifiedEndBlockOffset != RequiredSize)
             throw new InvalidDataException("The resized zone does not match the predicted asset layout.");
         foreach (int address in before.StringAddresses)
         {
-            if (_payloads.Any(p => address >= p.Start && address < p.End)) continue;
+            if (Replaced(address)) continue;
             if (!before.TryResolve(WaWModelReadContext.Block4Pointer(address), out _, out var original) ||
                 !after.TryResolve(WaWModelReadContext.Block4Pointer(Translate(address)), out _, out var saved) ||
                 !original.Span.SequenceEqual(saved.Span))
                 throw new InvalidDataException($"Could not verify the string at block 4 offset 0x{address:X} after resizing.");
         }
-        return after;
     }
 }

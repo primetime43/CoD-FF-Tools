@@ -1,5 +1,4 @@
 using System.Numerics;
-using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace FastFileLib;
 
@@ -15,6 +14,7 @@ public readonly record struct WaWWalkHit(WaWWalkStop Reason, WaWWalkSource? Sour
 public sealed class WaWWalkWorld
 {
     public const float EyeHeight = 60;
+    public int DecodedPropCount { get; private set; }
     private const float Radius = 15, Height = 70, Step = 18, Walkable = 0.65f;
     private const float CellSize = 128;
     private readonly Dictionary<(int, int), List<int>> _cells = [];
@@ -41,7 +41,11 @@ public sealed class WaWWalkWorld
         }
 
         var clips = WaWPlayerClip.Read(zone, map).ToDictionary(c => c.Index);
-        var world = WaWPlayerClip.WorldBrushes(zone, map, WaWCollisionTriangle.PlayerMask);
+        var world = map.InlineWalk?.World ?? WaWPlayerClip.WorldBrushes(zone, map, WaWCollisionTriangle.PlayerMask);
+        var sides = map.InlineWalk?.Sides ?? map.Data?.Sides;
+        var planesTable = map.InlineWalk?.Planes ?? map.Data?.Planes;
+        uint sideAddress = map.InlineWalk?.SideAddress ?? map.SidePointer;
+        uint planeAddress = map.InlineWalk?.PlaneAddress ?? map.PlanePointer;
         for (int i = 0; i < world.Length; i++)
         {
             if (!world[i]) continue;
@@ -53,16 +57,16 @@ public sealed class WaWWalkWorld
             WaWPlane[] planes = [];
             if (count != 0)
             {
-                var data = map.Data!;
-                int start = WaWPlayerClip.TableIndex(Word(offset + 0x20), map.SidePointer, data.Sides, count);
+                if (sides == null || planesTable == null) continue;
+                int start = WaWPlayerClip.TableIndex(Word(offset + 0x20), sideAddress, sides, count);
                 if (start < 0 || count > 1024) continue;
                 planes = new WaWPlane[count];
                 for (int j = 0; j < count; j++)
                 {
-                    var side = data.Sides.Read(zone, start + j);
-                    int index = WaWPlayerClip.TableIndex(side.Plane, map.PlanePointer, data.Planes, 1);
+                    var side = sides.Read(zone, start + j);
+                    int index = WaWPlayerClip.TableIndex(side.Plane, planeAddress, planesTable, 1);
                     if (index < 0) break;
-                    planes[j] = data.Planes.Read(zone, index);
+                    planes[j] = planesTable.Read(zone, index);
                 }
                 if (planes[^1].Normal == Vector3.Zero) continue;
             }
@@ -78,13 +82,14 @@ public sealed class WaWWalkWorld
                 if (removed.Contains(i)) continue;
                 var draw = props.Draw(i);
                 var source = new WaWWalkSource(WaWWalkKind.XModel, i, draw.InstanceOffset, draw.Model?.AssetName);
-                foreach (var triangle in props.ReadMesh(zone, i, changes.TryGetValue(i, out var pose) ? pose : null))
-                    result.AddTriangle(triangle, source);
+                var mesh = props.ReadMesh(zone, i, changes.TryGetValue(i, out var pose) ? pose : null);
+                if (mesh.Length != 0) result.DecodedPropCount++;
+                foreach (var triangle in mesh) result.AddTriangle(triangle, source);
             }
         }
         return result;
 
-        uint Word(int field) => ReadUInt32BigEndian(zone.AsSpan(field));
+        uint Word(int field) => map.Word(zone.AsSpan(field));
     }
 
     public void AddTriangle(WaWCollisionTriangle triangle, WaWWalkSource? source = null)

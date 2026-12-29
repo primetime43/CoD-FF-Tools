@@ -353,6 +353,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private int GetFreeSpace(RawFileNode node)
         {
+            if (_verifiedOnly && node.IsMedia) return 0;
             byte[] bytes = node.RawFileBytes ?? [];
             int used = _verifiedOnly ? bytes.AsSpan().LastIndexOfAnyExcept((byte)0) + 1 : bytes.Length;
             return Math.Max(0, node.MaxSize - used);

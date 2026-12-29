@@ -53,7 +53,7 @@ internal ref partial struct WaWPs3AssetReader
         var surfaceData = collect && Word(model + 0x20) != 0 ? new WaWModelSurface[surfaces] : [];
         if (Word(model + 0x20) != 0)
         {
-            const int surfaceSize = 0x50;
+            int surfaceSize = _xbox ? 0x74 : 0x50;
             if (!Array(surfaces, surfaceSize, out int list, out int end))
                 return false;
             for (int surface = list; surface < end; surface += surfaceSize)
@@ -122,7 +122,7 @@ internal ref partial struct WaWPs3AssetReader
             }
             _models!.Model = new WaWModel((int)bones, (int)roots, boneNames, parents, bonePose, surfaceData, materialData, lods)
             {
-                AssetName = Word(model) == Inline ? ReadModelString(nameIndex) : null,
+                IsXbox360 = _xbox, AssetName = Word(model) == Inline ? ReadModelString(nameIndex) : null,
                 MaterialTableOffset = materialTable,
                 LodRampType = _zone[model + 7], DeclaredLods = HalfWord(model + 0xB4),
                 DeclaredSurfaces = _zone[model + 6], DeclaredCollisionSurfaces = Word(model + 0x8C),
@@ -170,12 +170,17 @@ internal ref partial struct WaWPs3AssetReader
         uint blendWords = (uint)(one + 3 * two + 5 * three + 7 * four);
         uint vertices = HalfWord(surface + 2);
         if (!ModelArray(surface + 0x14, blendWords, 2, 2, WaWModelBufferKind.Blend, out int blendOffset) ||
-            !ModelArray(surface + 0x18, vertices, 0x10, 16, WaWModelBufferKind.Positions, out int positionOffset))
+            !ModelArray(surface + 0x18, vertices, _xbox ? 0x20 : 0x10, 16, WaWModelBufferKind.Positions, out int positionOffset))
             return false;
 
         uint secondaryVertices = Word(surface + 0x24);
         int secondaryOffset = -1;
-        if (_zone[surface + 1] == 0 && Word(surface + 0x30) == 1)
+        if (_xbox)
+        {
+            // Xbox stores position and attributes in one interleaved buffer.
+            if (positionOffset >= 0) secondaryOffset = positionOffset + 16;
+        }
+        else if (_zone[surface + 1] == 0 && Word(surface + 0x30) == 1)
         {
             const WaWModelBufferKind kind = WaWModelBufferKind.SecondaryVertices;
             int bytes = (int)vertices * 0x10;
@@ -199,8 +204,9 @@ internal ref partial struct WaWPs3AssetReader
             return false;
 
         const int rigidListSize = 0x0C;
-        uint rigidPointer = Word(surface + 0x34);
-        uint rigidCount = Word(surface + 0x30);
+        int rigidField = surface + (_xbox ? 0x3C : 0x30);
+        uint rigidPointer = Word(rigidField + 4);
+        uint rigidCount = Word(rigidField);
         int rigidOffset = -1;
         IReadOnlyList<WaWRigidGroup> groups = [];
         if (rigidPointer == Inline)
@@ -232,7 +238,7 @@ internal ref partial struct WaWPs3AssetReader
         {
             if (rigidCount <= int.MaxValue)
                 rigidOffset = _models.Resolve(WaWModelBufferKind.Rigid, rigidPointer, (int)rigidCount);
-            Streams?.CheckData(rigidPointer, surface + 0x34, _block, "rigid vertices",
+            Streams?.CheckData(rigidPointer, rigidField + 4, _block, "rigid vertices",
                 (long)rigidCount * rigidListSize, 4, rigidOffset >= 0);
             if (_models.RigidGroups.TryGetValue(rigidOffset, out var shared))
                 groups = shared.Count == rigidCount ? shared : System.Array.AsReadOnly(shared.Take((int)rigidCount).ToArray());
@@ -243,7 +249,7 @@ internal ref partial struct WaWPs3AssetReader
             return false;
         data = new WaWModelSurface((int)vertices, (int)triangles, positionOffset, indexOffset, secondaryOffset)
         {
-            TileMode = _zone[surface], Flags = _zone[surface + 1], Word06 = HalfWord(surface + 6),
+            Interleaved = _xbox, TileMode = _zone[surface], Flags = _zone[surface + 1], Word06 = HalfWord(surface + 6),
             RigidGroups = groups,
             Skin = new WaWModelSkin(blendOffset, one, two, three, four, rigidOffset, rigidPointer == 0 ? 0 : (int)rigidCount)
         };
@@ -303,11 +309,8 @@ internal ref partial struct WaWPs3AssetReader
             return false;
 
         if (_models != null)
-            (_physicsAssets ??= []).Add(new WaWPhysicsPreset(preset, PhysicsText(namePointer, nameIndex),
-                unchecked((int)Word(preset + 4)), Single(preset + 8), Single(preset + 0x0C),
-                Single(preset + 0x10), Single(preset + 0x14), Single(preset + 0x18),
-                sound, Single(preset + 0x20), Single(preset + 0x24),
-                Word(preset + 0x28), Single(preset + 0x2C)));
+            (_physicsAssets ??= []).Add(new WaWNativeFields(_zone, false).Preset(preset,
+                PhysicsText(namePointer, nameIndex), sound));
         return true;
     }
 
@@ -342,20 +345,7 @@ internal ref partial struct WaWPs3AssetReader
             if (!PhysicsConstraintFields(row, out var first, out var second, out var material))
                 return false;
             if (slots != null)
-                slots[i] = new WaWPhysicsConstraint(row, HalfWord(row), unchecked((int)Word(row + 4)),
-                    new WaWPhysicsEndpoint((int)Word(row + 8), HalfWord(row + 0x10), first) { TargetIndex = (int)Word(row + 0x0C) },
-                    new WaWPhysicsEndpoint((int)Word(row + 0x18), HalfWord(row + 0x20), second) { TargetIndex = (int)Word(row + 0x1C) },
-                    unchecked((int)Word(row + 0x60)), unchecked((int)Word(row + 0x64)),
-                    material with { Pointer = Word(row + 0x8C) })
-                {
-                    AttachmentOffset = ModelVector(row + 0x28), FirstPosition = ModelVector(row + 0x34),
-                    SecondPosition = ModelVector(row + 0x40), Direction = ModelVector(row + 0x4C),
-                    Flags = Word(row + 0x58), Timeout = (int)Word(row + 0x5C),
-                    Distance = Single(row + 0x68), Damping = Single(row + 0x6C), Power = Single(row + 0x70),
-                    Scale = ModelVector(row + 0x74), SpinScale = Single(row + 0x80),
-                    MinimumAngle = Single(row + 0x84), MaximumAngle = Single(row + 0x88),
-                    Handle = (int)Word(row + 0x90), RopeIndex = (int)Word(row + 0x94)
-                };
+                slots[i] = new WaWNativeFields(_zone, false).Constraint(row, first, second, material);
         }
         return true;
     }
@@ -386,11 +376,15 @@ internal ref partial struct WaWPs3AssetReader
     private bool PackedOrGeometry(int field, out WaWGeometryList? result)
     {
         result = null;
+        // Xbox geometry lists prefix the count/pointer/vector with two float3 bounds.
+        int prefix = _xbox ? 0x18 : 0;
+        int size = prefix + 0x14;
         if (Word(field) != Inline)
-            return SharedModelData(field, 0x14, "physics geometry", _models?.GeometryLists, out result);
-        if (!Array(1, 0x14, out int header, out _))
+            return SharedModelData(field, size, "physics geometry", _models?.GeometryLists, out result);
+        if (!Array(1, size, out int header, out _))
             return false;
-        uint slot = WaWModelReadContext.Block4Pointer(_block - 0x14);
+        uint slot = WaWModelReadContext.Block4Pointer(_block - size);
+        header += prefix;
         WaWGeometry[] entries = [];
         const int geometrySize = 0x44;
         if (Word(header + 4) != 0)
@@ -411,7 +405,7 @@ internal ref partial struct WaWPs3AssetReader
         }
         if (_models != null)
         {
-            result = new(header, ModelVector(header + 8), System.Array.AsReadOnly(entries));
+            result = new(header - prefix, ModelVector(header + 8), System.Array.AsReadOnly(entries));
             _models.GeometryLists[slot] = result;
         }
         return true;
@@ -558,10 +552,7 @@ internal ref partial struct WaWPs3AssetReader
             {
                 var entries = new WaWFontGlyph[(int)count];
                 for (int offset = start; offset < end; offset += glyphSize)
-                    entries[(offset - start) / glyphSize] = new WaWFontGlyph(HalfWord(offset),
-                        unchecked((sbyte)_zone[offset + 2]), unchecked((sbyte)_zone[offset + 3]), _zone[offset + 4],
-                        _zone[offset + 5], _zone[offset + 6], Single(offset + 8), Single(offset + 0x0C),
-                        Single(offset + 0x10), Single(offset + 0x14));
+                    entries[(offset - start) / glyphSize] = WaWFontGlyph.Read(_zone[offset..]);
                 glyphs = System.Array.AsReadOnly(entries);
                 _models.FontGlyphs[WaWModelReadContext.Block4Pointer(blockStart)] = glyphs;
             }

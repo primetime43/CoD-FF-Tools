@@ -8,7 +8,7 @@ internal sealed class WaWPhysicsViewerForm : Form
 {
     public WaWPhysicsViewerForm(WaWPhysicsAsset asset, byte[] zone,
         Func<WaWPhysicsPreset, WaWPhysicsPreset, WaWPhysicsPreset>? apply = null,
-        Action<WaWValueEdit>? applied = null)
+        Func<WaWPhysicsConstraints, int, float[], WaWPhysicsConstraints>? applyConstraint = null)
     {
         string type = asset is WaWPhysicsPreset ? "Physics Preset" : "Physics Constraints";
         Text = $"{type} – {asset.Name.Value?.TrimStart(',') ?? "Unnamed"}";
@@ -55,7 +55,7 @@ internal sealed class WaWPhysicsViewerForm : Form
         else if (asset is WaWPhysicsConstraints constraints)
         {
             summary = $"{constraints.DeclaredCount:N0} active constraints  •  {constraints.Slots.Count:N0} stored slots  •  {summary}";
-            Controls.Add(CreateConstraintsView(details, constraints, zone, applied));
+            Controls.Add(CreateConstraintsView(details, constraints, zone, applyConstraint));
         }
         Controls.Add(new Label { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8), Text = summary });
         ThemeManager.ApplyTheme(this);
@@ -77,9 +77,10 @@ internal sealed class WaWPhysicsViewerForm : Form
     }
 
     private SplitContainer CreateConstraintsView(ListView details, WaWPhysicsConstraints definition, byte[] zone,
-        Action<WaWValueEdit>? applied)
+        Func<WaWPhysicsConstraints, int, float[], WaWPhysicsConstraints>? applyConstraint)
     {
-        WaWZoneAssetList.TryReadScriptStrings(zone, false, out _, out _, out var tags);
+        ZoneAssetPool.TryReadScriptStrings(zone, GameVersion.WaW, false, false, definition.NativePlatform == Platform.Wii,
+            out _, out _, out var tags);
         int activeCount = (int)Math.Min(definition.DeclaredCount, (uint)definition.Slots.Count);
         var slots = CreateList("Constraint slots", ("Slot", 65), ("Tag", 155), ("Type", 65),
             ("First endpoint", 180), ("Second endpoint", 180), ("Zone offset", 100));
@@ -95,26 +96,20 @@ internal sealed class WaWPhysicsViewerForm : Form
         };
         split.Panel1.Controls.Add(slots);
         var edit = new Button { Text = "Edit constraint…", AutoSize = true, Enabled = false,
-            Visible = applied != null && WaWValueEditor.CanEditConstraints(definition) };
+            Visible = applyConstraint != null && WaWValueEditor.CanEditConstraints(definition) };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
         bar.Controls.AddRange([edit, unused]);
         split.Panel1.Controls.Add(bar);
         edit.Click += (_, _) =>
         {
-            if (applied == null || slots.SelectedIndices.Count != 1) return;
+            if (applyConstraint == null || slots.SelectedIndices.Count != 1) return;
             int index = slots.SelectedIndices[0];
             var s = definition.Slots[index];
             using var dialog = new WaWValueEditDialog($"Constraint {index + 1} – {definition.Name.Value}",
                 "Uses the stored game units. Changes affect every object using this constraint.",
                 [("Distance", s.Distance), ("Damping", s.Damping), ("Power", s.Power),
                  ("Spin scale", s.SpinScale), ("Minimum angle", s.MinimumAngle), ("Maximum angle", s.MaximumAngle)],
-                v =>
-                {
-                    var result = WaWValueEditor.SetConstraint(zone, definition, index, v[0], v[1], v[2], v[3], v[4], v[5]);
-                    applied(result);
-                    definition = result.References.AssetRanges.SelectMany(a => a.PhysicsAssets ?? [])
-                        .OfType<WaWPhysicsConstraints>().First(c => c.Offset == definition.Offset);
-                });
+                v => definition = applyConstraint(definition, index, v));
             if (dialog.ShowDialog(this) == DialogResult.OK) SelectSlot();
         };
         split.Panel2.Controls.Add(details);

@@ -40,13 +40,14 @@ internal static class WaWSoundExporter
                         issues.Add($"{label} — {reason}");
                         continue;
                     }
-                    string target = GetBatchPath(folder, path ?? sound.Aliases[i].Name ?? name, partial, nextSuffix);
-                    WriteMp3(target, audio.Span, overwrite: false);
+                    string target = GetBatchPath(folder, path ?? sound.Aliases[i].Name ?? name, partial, source.Extension, nextSuffix);
+                    WriteAudio(target, audio.Span, overwrite: false);
                     saved++;
                     if (partial)
                     {
                         previews++;
-                        issues.Add($"{label} — Exported the embedded preview. Choose the matching .pak file to export the full clip.");
+                        issues.Add($"{label} — Exported the embedded preview. " + (source.SupportsPacks
+                            ? "Choose the matching .pak file to export the full clip." : "The full stream is external."));
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -58,7 +59,7 @@ internal static class WaWSoundExporter
         return new Result(saved, previews, issues.AsReadOnly());
     }
 
-    private static string GetBatchPath(string folder, string path, bool partial, Dictionary<string, int> nextSuffix)
+    private static string GetBatchPath(string folder, string path, bool partial, string extension, Dictionary<string, int> nextSuffix)
     {
         var parts = path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < parts.Length - 1; i++)
@@ -68,7 +69,7 @@ internal static class WaWSoundExporter
                 throw new IOException("The output path includes a linked directory.");
         }
 
-        string requested = Path.Combine(folder, ExportFileName(path, partial));
+        string requested = Path.Combine(folder, ExportFileName(path, partial, extension));
         string candidate = requested;
         int suffix = nextSuffix.GetValueOrDefault(requested, 2);
         if (nextSuffix.ContainsKey(requested) || File.Exists(candidate) || Directory.Exists(candidate))
@@ -78,19 +79,19 @@ internal static class WaWSoundExporter
                 stem = stem[..^"-preview".Length];
             do
             {
-                candidate = Path.Combine(folder, $"{stem}-{suffix++}{(partial ? "-preview" : "")}.mp3");
+                candidate = Path.Combine(folder, $"{stem}-{suffix++}{(partial ? "-preview" : "")}.{extension}");
             } while (File.Exists(candidate) || Directory.Exists(candidate));
         }
         nextSuffix[requested] = suffix;
         return candidate;
     }
 
-    public static string ExportFileName(string? audioPath, bool partial)
+    public static string ExportFileName(string? audioPath, bool partial, string extension)
     {
         string name = audioPath == null ? "" : audioPath[(audioPath.LastIndexOfAny(['/', '\\']) + 1)..];
         if (name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
             name = name[..^4];
-        return SafeName(name, "sound") + (partial ? "-preview.mp3" : ".mp3");
+        return SafeName(name, "sound") + (partial ? "-preview." : ".") + extension;
     }
 
     private static string SafeName(string name, string fallback = "_")
@@ -107,7 +108,7 @@ internal static class WaWSoundExporter
         return name;
     }
 
-    public static void WriteMp3(string path, ReadOnlySpan<byte> audio, bool overwrite)
+    public static void WriteAudio(string path, ReadOnlySpan<byte> audio, bool overwrite)
     {
         string temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
         bool ownsTemp = false;

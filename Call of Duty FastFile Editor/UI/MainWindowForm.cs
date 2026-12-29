@@ -688,6 +688,7 @@ namespace Call_of_Duty_FastFile_Editor
             _techSets = _processResult.TechSets;
             _weapons = _processResult.Weapons;
             _images = _processResult.Images;
+            records.PcTextures?.Apply(_images.Select(i => i.WaWImage).OfType<WaWModelImage>());
             _stringTables = _processResult.StringTables;
             _materials = _processResult.Materials;
             _structuredDataDefs = _processResult.StructuredDataDefs;
@@ -711,8 +712,8 @@ namespace Call_of_Duty_FastFile_Editor
         private void LoadZoneDataToUI()
         {
             RefreshTableEdits(reloading: true);
-            increaseFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize File" : "Increase File Size";
-            increaseRawFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize Raw File" : "Increase Raw File Size";
+            increaseFileSizeToolStripMenuItem.Text = CanResizeWaWRawFiles ? "Resize File" : "Increase File Size";
+            increaseRawFileSizeToolStripMenuItem.Text = CanResizeWaWRawFiles ? "Resize Raw File" : "Increase Raw File Size";
 
             LoadAssetPoolIntoListView();
 
@@ -966,7 +967,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void filesTreeView_BeforeSelect(object sender, TreeViewCancelEventArgs e)
         {
-            if (IsWaWPs3Open)
+            if (UsesWaWPendingEdits)
                 return;
             if (_previousSelectedNode?.Tag is RawFileNode prevNode && prevNode.HasUnsavedChanges)
             {
@@ -1039,7 +1040,7 @@ namespace Call_of_Duty_FastFile_Editor
         private void filesTreeView_NodeMouseDoubleClick(object? sender, TreeNodeMouseClickEventArgs e)
         {
             if (e.Node?.Tag is not RawFileNode node) return;
-            if (!node.IsImage) return;
+            if (!node.IsMedia) return;
             using var viewer = new RawFileImageViewerForm(node);
             viewer.ShowDialog(this);
         }
@@ -1058,14 +1059,15 @@ namespace Call_of_Duty_FastFile_Editor
             QueueWorkspace();
             bool isScript = WaWScriptDocument.IsScript(node?.FileName);
             HideScriptTools(keepAssistant: isScript && _assistant is { Busy: false });
-            bool script = IsWaWPs3Open && isScript;
+            bool script = WaWFeatures.ScriptTools && isScript;
             ThemeManager.SetScriptMode(textEditorControlEx1, script);
             _rawImagePreview?.Dispose();
             _rawImagePreview = null;
-            var image = node is { IsImage: true } ? node : null;
+            var image = node is { IsMedia: true } ? node : null;
             textEditorControlEx1.TextChanged -= textEditorControlEx1_TextChanged;
             try
             {
+                textEditorControlEx1.IsReadOnly = WaWFeatures.FixedLayout && !UsesWaWPendingEdits;
                 textEditorControlEx1.Visible = image == null;
                 textEditorControlEx1.SetTextAndRefresh(image != null ? string.Empty : node?.RawFileContent ?? string.Empty);
             }
@@ -1086,17 +1088,21 @@ namespace Call_of_Duty_FastFile_Editor
         private void RefreshSelectionStatus()
         {
             var raw = mainTabControl.SelectedTab == rawFilesPage ? filesTreeView.SelectedNode?.Tag as RawFileNode : null;
-            bool canEdit = raw is { IsImage: false };
+            bool text = raw is { IsMedia: false };
+            checkSyntaxToolStripMenuItem.Enabled = text;
             compressCodeToolStripMenuItem.Enabled = formatCodeToolStripMenuItem.Enabled =
-                removeCommentsToolStripMenuItem.Enabled = checkSyntaxToolStripMenuItem.Enabled = canEdit;
+                removeCommentsToolStripMenuItem.Enabled = text && !textEditorControlEx1.IsReadOnly;
 
             selectedFileCurrentSizeStatusLabel.Visible = raw != null;
             if (raw != null)
             {
-                selectedItemStatusLabel.Text = raw.FileName;
+                selectedItemStatusLabel.Text = text && textEditorControlEx1.IsReadOnly
+                    ? $"{raw.FileName} · Read-only (incomplete asset ranges)" : raw.FileName;
                 selectedItemStatusLabel.Visible = selectedFileMaxSizeStatusLabel.Visible = true;
                 UIManager.UpdateRawFileSizes(selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel,
-                    raw, IsWaWPs3Open, WaWRawAllocation(raw));
+                    raw, CanResizeWaWRawFile(raw), WaWRawAllocation(raw));
+                if (WaWFeatures.FixedLayout && UsesWaWPendingEdits)
+                    selectedFileMaxSizeStatusLabel.Text += CanResizeWaWRawFile(raw) ? " · Resizable" : " · Fixed size";
                 return;
             }
 
@@ -1126,14 +1132,14 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void textEditorControlEx1_TextChanged(object? sender, EventArgs e)
         {
-            // Fetch the selected node from the TreeView
-            if (filesTreeView.SelectedNode?.Tag is RawFileNode { IsImage: false } selectedNode)
+            if (textEditorControlEx1.IsReadOnly) return;
+            if (filesTreeView.SelectedNode?.Tag is RawFileNode { IsMedia: false } selectedNode)
             {
                 // Update the RawFileContent in memory
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
                 if (selectedNode == _activeScript) ScriptChanged();
                 // Mark the file as having unsaved changes (dirty)
-                if (IsWaWPs3Open)
+                if (UsesWaWPendingEdits)
                 {
                     selectedNode.HasUnsavedChanges = !string.Equals(selectedNode.RawFileContent,
                         Encoding.UTF8.GetString(selectedNode.RawFileBytes), StringComparison.Ordinal);
@@ -1164,7 +1170,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            if (IsWaWPs3Open)
+            if (UsesWaWPendingEdits || WaWFeatures.FixedLayout)
             {
                 TrySaveWaWEdits();
                 return;
@@ -1244,7 +1250,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                 if (saveFileDialog.ShowDialog() == DialogResult.OK)
                 {
-                    if (IsWaWPs3Open)
+                    if (UsesWaWPendingEdits || WaWFeatures.FixedLayout)
                     {
                         TrySaveWaWEdits(saveFileDialog.FileName);
                         return;
@@ -1381,7 +1387,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             // Sync current raw file editor text to the selected node (if any)
-            if (filesTreeView.SelectedNode?.Tag is RawFileNode { IsImage: false, HasUnsavedChanges: true } selectedNode)
+            if (filesTreeView.SelectedNode?.Tag is RawFileNode { IsMedia: false, HasUnsavedChanges: true } selectedNode)
             {
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
             }
@@ -1781,6 +1787,13 @@ namespace Call_of_Duty_FastFile_Editor
                                 }
                                 return;
                             }
+                            if (WaWFeatures.FixedLayout)
+                            {
+                                if (!UsesWaWPendingEdits) throw new InvalidDataException("Cannot inject into a zone with unverified asset ranges.");
+                                if (!CanChangeWaWLayout()) return;
+                                SaveWaWEdits(null, new Dictionary<int, byte[]> { [existingNode.StartOfFileHeader] = rawFileContent });
+                                return;
+                            }
                             if (newFileMaxSize > existingNode.MaxSize)
                                 _rawFileService.IncreaseSize(_openedFastFile.ZoneFilePath, existingNode, rawFileContent);
                             else
@@ -1795,7 +1808,7 @@ namespace Call_of_Duty_FastFile_Editor
                     }
                     else
                     {
-                        if (IsWaWPs3Open)
+                        if (CanRebuildWaWPool)
                         {
                             RebuildWaWZone($"Add raw file '{rawFileNameFromHeader}'",
                                 builder => builder.AddRawFile(rawFileNameFromHeader, rawFileContent), "rawfile");
@@ -1948,12 +1961,13 @@ namespace Call_of_Duty_FastFile_Editor
             RawFileNode selectedNode = GetSelectedRawFileNode();
             if (selectedNode == null)
                 return;
-            if (IsWaWPs3Open)
+            if (CanRebuildWaWPool)
             {
                 RenameWaWAsset(selectedNode.StartOfFileHeader, selectedNode.FileName);
                 return;
             }
 
+            if (WaWFeatures.FixedLayout && !CanRebuildFromDecodedAssets()) return;
             _rawFileService.RenameRawFile(filesTreeView, _openedFastFile.FfFilePath, _openedFastFile.ZoneFilePath, _rawFileNodes, _openedFastFile);
 
             // Recompress to .ff so the rename actually reaches the game (issue #14 family).
@@ -2056,7 +2070,7 @@ namespace Call_of_Duty_FastFile_Editor
                 lvi.SubItems.Add($"0x{size:X}");
                 lvi.SubItems.Add(entry.DisplayText);
                 if (entry.IsReadOnlyText)
-                    lvi.ToolTipText = "Shared string · Read-only";
+                    lvi.ToolTipText = entry.LayoutReadOnly ? "Read-only · Incomplete layout or unresolved string aliases" : "Shared string · Read-only";
 
                 // Add the ListViewItem to the ListView.
                 localizeListView.Items.Add(lvi);
@@ -2365,11 +2379,11 @@ namespace Call_of_Duty_FastFile_Editor
             {
                 AddPropRow("Name", target);
                 AddPropRow("Entry", "Named menu reference");
-                AddPropRow("Referenced by", Path.GetFileName(ActiveMenuPath));
+                AddPropRow("Referenced by", Path.GetFileName(ActiveWaWPath));
                 AddPropRow("Reference offset", $"0x{menu.StartOffset:X}");
                 if (_menuPreview?.Menu is { } definition)
                 {
-                    string path = _menuDefinitionSource?.Path ?? ActiveMenuPath;
+                    string path = _menuDefinitionSource?.Path ?? ActiveWaWPath;
                     AddPropRow("Defined in", Path.GetFileName(path));
                     AddPropRow("Definition offset", $"0x{definition.StartOffset:X}");
                     AddPropRow("Definition path", path);
@@ -2391,16 +2405,16 @@ namespace Call_of_Duty_FastFile_Editor
             if (_selectedMenuList?.HasVerifiedRanges == true)
                 AddPropRow("Zone end", $"0x{menu.EndOffset:X} (exclusive)");
 
-            // EditableValues carry the menu's rect + 5 colors (parsed with their zone offsets). These
-            // rows are editable — committing a change writes it back to the zone at the value's offset.
             if (menu.EditableValues != null)
             {
+                bool editable = !WaWFeatures.FixedLayout || UsesWaWPendingEdits &&
+                    WaWFixedMenuEdit.CanEdit(_assetCatalog, _processResult.WaWAssetRanges, menu.StartOffset, menu.Name);
                 foreach (var v in menu.EditableValues)
                 {
                     if (string.Equals(v.Name, "itemCount", StringComparison.OrdinalIgnoreCase))
                         continue;
                     Color? swatch = v.Type == MenuValueType.Color ? ColorFromFloats(v.FloatValues) : null;
-                    AddEditableRow(v, swatch);
+                    AddEditableRow(v, swatch, editable);
                 }
             }
         }
@@ -2408,12 +2422,14 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>Adds a menu-property row backed by an editable <see cref="MenuValue"/> (committing
         /// the Value cell writes it to the zone). The row Tag carries the value so the edit handler
         /// can find it.</summary>
-        private void AddEditableRow(MenuValue v, Color? swatch)
+        private void AddEditableRow(MenuValue v, Color? swatch, bool editable)
         {
             int i = _menuPropsGrid!.Rows.Add(v.Name, v.GetDisplayValue());
             var row = _menuPropsGrid.Rows[i];
             row.Tag = v;
-            row.Cells[1].ToolTipText = "Editable — double-click to change, Enter to commit";
+            row.Cells[1].ReadOnly = !editable;
+            row.Cells[1].ToolTipText = row.Cells[1].ReadOnly ? "Requires a verified local menu definition" :
+                "Editable — double-click to change, Enter to commit";
             if (swatch.HasValue)
             {
                 row.Cells[1].Style.BackColor = swatch.Value;
@@ -2426,9 +2442,15 @@ namespace Call_of_Duty_FastFile_Editor
         {
             if (_menuPropsGrid == null || e.ColumnIndex != 1) return;
             var row = _menuPropsGrid.Rows[e.RowIndex];
-            if (row.Tag is not MenuValue mv) return;
+            if (row.Cells[1].ReadOnly || row.Tag is not MenuValue mv) return;
 
             string text = row.Cells[1].Value?.ToString() ?? string.Empty;
+            if (text == mv.GetDisplayValue()) return;
+            if (WaWFeatures.FixedLayout)
+            {
+                ApplyFixedMenuValue(row, mv, text);
+                return;
+            }
             if (mv.ParseValue(text) && _openedFastFile?.OpenedFastFileZone?.Data != null)
             {
                 mv.IsModified = true;
@@ -2456,6 +2478,55 @@ namespace Call_of_Duty_FastFile_Editor
                 // Invalid input — revert to the stored value.
                 row.Cells[1].Value = mv.GetDisplayValue();
             }
+        }
+
+        private void ApplyFixedMenuValue(DataGridViewRow row, MenuValue value, string input)
+        {
+            var menu = _selectedMenuDef!;
+            var platform = WaWFeatures.Target!.Value;
+            var parts = input.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            try
+            {
+                if (parts.Length != (value.Type == MenuValueType.Int ? 1 : 4))
+                    throw new InvalidDataException("Enter one fullScreen value or four components.");
+                var components = new float[parts.Length];
+                for (int i = 0; i < parts.Length; i++)
+                    if (!float.TryParse(parts[i], System.Globalization.NumberStyles.Float, null, out components[i]))
+                        throw new InvalidDataException("Enter numeric values separated by spaces.");
+                var edit = WaWFixedMenuEdit.Create(platform, menu.StartOffset, menu.Name, value.Name, components);
+                if (edit.Offset != value.Offset || edit.Value.Length != value.Size)
+                    throw new InvalidDataException("The menu field does not match the loaded layout.");
+                var data = _openedFastFile.OpenedFastFileZone.Data.AsSpan(edit.Offset, value.Size);
+                var before = data.ToArray();
+                edit.Value.CopyTo(data);
+                if (value.Type == MenuValueType.Int)
+                    menu.Fullscreen = value.IntValue = (int)components[0];
+                else
+                {
+                    if (platform == Platform.Wii && value.Type == MenuValueType.Color)
+                        for (int i = 0; i < 4; i++) components[i] = edit.Value[i] / 255f;
+                    components.CopyTo(value.FloatValues, 0);
+                    if (value.Type == MenuValueType.Rect)
+                    {
+                        var rect = menu.Window.Rect;
+                        (rect.X, rect.Y, rect.W, rect.H) = (components[0], components[1], components[2], components[3]);
+                    }
+                    else
+                    {
+                        var color = ColorFromFloats(components);
+                        row.Cells[1].Style.BackColor = color;
+                        row.Cells[1].Style.ForeColor = color.GetBrightness() < 0.45f ? Color.White : Color.Black;
+                    }
+                }
+                TrackWaWBytes(value.Offset, before, "Menu", $"{menu.Name} · {value.Name}", value.Type.ToString(), menu: edit);
+                _menuPreview?.Invalidate();
+                row.Cells[1].ErrorText = "";
+            }
+            catch (InvalidDataException ex)
+            {
+                row.Cells[1].ErrorText = ex.Message;
+            }
+            row.Cells[1].Value = value.GetDisplayValue();
         }
 
         private void PopulateItemProps(ItemDef item)
@@ -2512,7 +2583,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void MenuFilesTextEditor_TextChanged(object? sender, EventArgs e)
         {
-            if (_selectedMenuDef == null)
+            if (_selectedMenuDef == null || WaWFeatures.FixedLayout)
                 return;
 
             // Mark as having unsaved changes
@@ -2661,7 +2732,8 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            bool showPs3Details = _openedFastFile is { IsCod5File: true, Platform: "PS3" };
+            bool showSlotDetails = _techSets.Any(t => t.HasSlotDetails);
+            bool referencesOnly = _techSets.All(t => t is { NativePlatform: Platform.Xbox360, ReferencedName: not null });
 
             // Ensure the tab is shown
             if (!mainTabControl.TabPages.Contains(techSetsTabPage))
@@ -2680,15 +2752,18 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Add the required columns.
             techSetsListView.Columns.Add("Name", 200);
-            if (showPs3Details)
+            if (showSlotDetails || referencesOnly)
                 techSetsListView.Columns.Add("Entry", 140);
-            techSetsListView.Columns.Add(showPs3Details ? "Populated Slots" : "Active Techniques", 120);
-            techSetsListView.Columns.Add("World Vert Format", 120);
+            if (!referencesOnly)
+            {
+                techSetsListView.Columns.Add(showSlotDetails ? "Populated Slots" : "Active Techniques", 120);
+                techSetsListView.Columns.Add("World Vert Format", 120);
+            }
             techSetsListView.Columns.Add("Start Offset", 100);
             techSetsListView.Columns.Add("End Offset", 100);
-            techSetsListView.Columns.Add(showPs3Details ? "Stored Size" : "Size", 80);
-            _viewTechSetButton.Parent!.Visible = showPs3Details;
-            if (!showPs3Details)
+            techSetsListView.Columns.Add(showSlotDetails ? "Stored Size" : "Size", 80);
+            _viewTechSetButton.Parent!.Visible = showSlotDetails;
+            if (!showSlotDetails && !referencesOnly)
                 techSetsListView.Columns.Add("Technique List", 400);
 
             // Loop through each techset.
@@ -2698,16 +2773,21 @@ namespace Call_of_Duty_FastFile_Editor
                 ListViewItem lvi = new ListViewItem(techSet.Name);
 
                 // Add subitems.
-                if (showPs3Details)
-                    lvi.SubItems.Add(techSet.ReferencedName is { } target ? $"Reference to {target}" : "Definition");
-                lvi.SubItems.Add($"{techSet.ActiveTechniqueCount}/{techSet.Techniques.Length}");
-                lvi.SubItems.Add($"0x{techSet.WorldVertFormat:X2}");
+                if (referencesOnly)
+                    lvi.SubItems.Add($"External reference to {techSet.ReferencedName}");
+                else
+                {
+                    if (showSlotDetails)
+                        lvi.SubItems.Add(techSet.ReferencedName is { } target ? $"Reference to {target}" : "Definition");
+                    lvi.SubItems.Add($"{techSet.ActiveTechniqueCount}/{techSet.Techniques.Length}");
+                    lvi.SubItems.Add($"0x{techSet.WorldVertFormat:X2}");
+                }
                 lvi.SubItems.Add($"0x{techSet.StartOffset:X}");
                 lvi.SubItems.Add($"0x{techSet.EndOffset:X}");
                 int size = techSet.EndOffset - techSet.StartOffset;
                 lvi.SubItems.Add($"0x{size:X}");
 
-                if (!showPs3Details)
+                if (!showSlotDetails && !referencesOnly)
                     lvi.SubItems.Add(string.Join(", ", techSet.Techniques
                         .Where(technique => technique is { IsPresent: true }).Select(technique => technique.Name)));
 
@@ -2731,19 +2811,17 @@ namespace Call_of_Duty_FastFile_Editor
             xAnimsTabPage.Controls.Add(bar);
             xAnimsListView.SelectedIndexChanged += (_, _) =>
                 _editXAnimTiming.Enabled = xAnimsListView.SelectedItems.Count == 1 &&
-                    xAnimsListView.SelectedItems[0].Tag is WaWAssetRange asset && WaWValueEditor.CanEditTiming(asset);
+                    xAnimsListView.SelectedItems[0].Tag is WaWAssetRange asset && CanEditWaWTiming(asset);
             _editXAnimTiming.Click += (_, _) =>
             {
-                if (!IsWaWPs3Open || xAnimsListView.SelectedItems.Count != 1) return;
+                if (xAnimsListView.SelectedItems.Count != 1) return;
                 var row = xAnimsListView.SelectedItems[0];
-                if (row.Tag is not WaWAssetRange { Animation: { } clip } asset) return;
+                if (row.Tag is not WaWAssetRange { Animation: { } clip } asset || !CanEditWaWTiming(asset)) return;
                 using var dialog = new WaWValueEditDialog($"Animation – {asset.Name}",
                     $"Changes playback speed for all {clip.FrameCount} frames. Events stay at their original frames.",
                     [("Frames per second", clip.FrameRate)], values =>
                     {
-                        var edit = WaWValueEditor.SetFrameRate(_openedFastFile.OpenedFastFileZone.Data, asset, values[0]);
-                        RecordWaWEdit(edit);
-                        var current = edit.References.AssetRanges.First(r => r.PoolOffset == asset.PoolOffset);
+                        var current = ApplyWaWTiming(asset, values[0]);
                         row.Tag = current;
                         row.SubItems[2].Text = current.Animation!.FrameRate.ToString("0.0###");
                         row.SubItems[3].Text = $"{current.Animation.Duration:F2}s";
@@ -2754,7 +2832,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void PopulateXAnims()
         {
-            _editXAnimTiming.Visible = IsWaWPs3Open;
+            _editXAnimTiming.Visible = IsWaWPs3Open || WaWFeatures.FixedLayout && UsesWaWPendingEdits;
             var verified = _processResult?.WaWAssetRanges.Where(range => range.Animation != null).ToArray() ?? [];
             if (verified.Length == 0)
             {
@@ -2789,29 +2867,34 @@ namespace Call_of_Duty_FastFile_Editor
             xAnimsListView.Columns.Add("Start Offset", 100);
             xAnimsListView.Columns.Add("End Offset", 100);
             xAnimsListView.Columns.Add("Size", 80);
+            xAnimsListView.Columns.Add("Tracks", 100);
 
-            foreach (var range in verified)
+            var editableClips = WaWFeatures.FixedLayout
+                ? _assetCatalog.Entries.Where(e => e.TypeName == "xanim" && e.Editable).Select(e => e.PoolOffset).ToHashSet()
+                : null;
+            foreach (var asset in verified)
             {
-                var animation = range.Animation!;
-                AddRow(range, range.Name ?? $"XAnim at 0x{range.StartOffset:X}", animation.FrameCount,
-                    animation.FrameRate, animation.Duration, animation.BoneCount, animation.Loops, animation.HasDelta,
-                    range.StartOffset, range.EndOffset);
-            }
-
-            void AddRow(object tag, string name, ushort frames, float rate, double? duration, int bones,
-                bool loops, bool delta, int start, int end)
-            {
-                var row = new ListViewItem([name, frames.ToString(), float.IsFinite(rate) && rate > 0 ? rate.ToString("0.0###") : "—",
-                    duration is double seconds && double.IsFinite(seconds) ? $"{seconds:F2}s" : "—",
-                    bones.ToString(), loops ? "Yes" : "No", delta ? "Yes" : "No",
-                    $"0x{start:X}", $"0x{end:X}", $"0x{end - start:X}"]) { Tag = tag };
-                if (tag is WaWAssetRange asset)
+                var clip = asset.Animation!;
+                string name = asset.Name ?? $"XAnim at 0x{asset.StartOffset:X}";
+                bool reference = name.StartsWith(',');
+                string tracks = reference ? "Reference" : clip.IsEventOnly ? "Events only" :
+                    clip.BoneCount > 0 ? "Bone tracks" : clip.HasDelta ? "Delta" : "—";
+                var row = new ListViewItem([name, reference ? "—" : clip.FrameCount.ToString(),
+                    !reference && clip.Duration.HasValue ? clip.FrameRate.ToString("0.0###") : "—",
+                    !reference && clip.Duration is double seconds ? $"{seconds:F2}s" : "—",
+                    reference ? "—" : clip.BoneCount.ToString(), reference ? "—" : clip.Loops ? "Yes" : "No",
+                    reference ? "—" : clip.HasDelta ? "Yes" : "No",
+                    $"0x{asset.StartOffset:X}", $"0x{asset.EndOffset:X}", $"0x{asset.EndOffset - asset.StartOffset:X}", tracks])
                 {
-                    row.ToolTipText = "Double-click or press Enter to inspect this animation.";
-                    if (IsWaWPs3Open && !WaWValueEditor.CanEditTiming(asset))
-                        row.ToolTipText += frames == 0 ? "\nA zero-frame clip has no playback rate to adjust."
-                            : "\nEditing requires a local clip with matching frame rate and frequency.";
-                }
+                    Tag = asset,
+                    ToolTipText = reference ? "External reference. Double-click to find a matching animation in same-platform FastFiles." :
+                        clip.IsEventOnly ? "Events only. Double-click to play the event timeline." :
+                        "Double-click or press Enter to inspect this animation."
+                };
+                if (!reference && !(editableClips?.Contains(asset.PoolOffset) ?? WaWValueEditor.CanEditTiming(asset)))
+                    row.ToolTipText += clip.FrameCount == 0 ? "\nA zero-frame clip has no playback rate to adjust."
+                        : !UsesWaWPendingEdits ? "\nThe asset walk is incomplete. This clip is read-only."
+                        : "\nEditing requires a local clip with matching frame rate and frequency.";
                 xAnimsListView.Items.Add(row);
             }
         }
@@ -2846,6 +2929,9 @@ namespace Call_of_Duty_FastFile_Editor
             weaponsListView.GridLines = true;
 
             // Add the required columns.
+            bool inspectOnly = WaWFeatures.FixedLayout && !UsesWaWPendingEdits;
+            editWeaponMenuItem.Text = inspectOnly ? "Inspect weapon…" : "Quick Edit...";
+            advancedEditWeaponMenuItem.Text = inspectOnly ? "Inspect all fields…" : "Advanced Edit...";
             weaponsListView.Columns.Add("Internal Name", 180);
             weaponsListView.Columns.Add("Display Name", 150);
             weaponsListView.Columns.Add("Type", 60);
@@ -2857,7 +2943,7 @@ namespace Call_of_Duty_FastFile_Editor
             weaponsListView.Columns.Add("Damage", 55);
             weaponsListView.Columns.Add("Clip Size", 60);
             weaponsListView.Columns.Add("Max Ammo", 65);
-            if (IsWaWPs3Open)
+            if (WaWFeatures.HasViewer("weapon"))
             {
                 weaponsListView.Columns.Add("Start Ammo", 80);
                 weaponsListView.Columns.Add("Min Damage", 85);
@@ -2904,7 +2990,7 @@ namespace Call_of_Duty_FastFile_Editor
                     lvi.SubItems.Add(weapon.MaxAmmo >= 0 ? weapon.MaxAmmo.ToString() : "N/A");
                 }
 
-                if (IsWaWPs3Open)
+                if (WaWFeatures.HasViewer("weapon"))
                 {
                     lvi.SubItems.Add(weapon.StartingAmmo.ToString());
                     lvi.SubItems.Add(weapon.MinDamage.ToString());
@@ -2951,17 +3037,19 @@ namespace Call_of_Duty_FastFile_Editor
             imagesListView.FullRowSelect = true;
             imagesListView.GridLines = true;
 
-            imagesInstructionLabel.Visible = !IsWaWPs3Open;
+            bool imageViewer = WaWFeatures.HasViewer("image");
+            imagesInstructionLabel.Visible = !imageViewer;
+            ConfigurePcTextures();
             if (_imageFilter != null)
-                _imageFilter.Visible = IsWaWPs3Open;
-            if (IsWaWPs3Open)
+                _imageFilter.Visible = imageViewer;
+            if (imageViewer)
             {
                 if (_imageFilter == null)
                 {
                     _imageFilter = new TextBox
                     {
                         Dock = DockStyle.Top, AccessibleName = "Filter images",
-                        PlaceholderText = "Filter by image, format, or source asset. Double-click to preview, export, or replace a texture."
+                        PlaceholderText = "Filter by image, format, storage or source asset. Double-click to preview or export a texture."
                     };
                     _imageFilter.TextChanged += (_, _) => PopulateWaWImageRows();
                     imagesTabPage.Controls.Add(_imageFilter);
@@ -2976,6 +3064,7 @@ namespace Call_of_Duty_FastFile_Editor
                 imagesListView.Columns.Add("Header", 90);
                 imagesListView.Columns.Add("Pixels", 90);
                 imagesListView.Columns.Add("Source asset", 300);
+                if (WaWFeatures.Target == Platform.PC) imagesListView.Columns.Add("External source", 360);
                 if (_imageFilter.TextLength == 0)
                     PopulateWaWImageRows();
                 else
@@ -3032,16 +3121,24 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     var data = image.WaWImage;
                     string format = data?.FormatName ?? "—";
-                    if (!image.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                    string storage = data?.ExternalSource != null ? "External" :
+                        data?.CanLoadExternal == true ? "Needs IWI" :
+                        image.Name.StartsWith(',') ? "Reference" :
+                        data == null || data.UnavailableReason != null ? "Header only" :
+                        image.IsStreaming ? "Streamed" : "Inline";
+                    if (!storage.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !image.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                         !format.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        data?.ExternalSource?.Contains(query, StringComparison.OrdinalIgnoreCase) != true &&
                         !image.AdditionalData.Contains(query, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    imagesListView.Items.Add(new ListViewItem([image.Name, format, image.Resolution,
-                        data?.Mips.Count.ToString() ?? "—", data?.FaceCount.ToString() ?? "—",
-                        data == null ? "—" : image.FormattedSize,
-                        data == null ? "Header only" : image.IsStreaming ? "Streamed" : "Inline",
+                    bool available = data is { UnavailableReason: null };
+                    imagesListView.Items.Add(new ListViewItem([image.Name, format, image.Name.StartsWith(',') ? "—" : image.Resolution,
+                        available ? data!.Mips.Count.ToString() : "—", available ? data!.FaceCount.ToString() : "—",
+                        available && data!.ExternalSource == null ? image.FormattedSize : "—",
+                        storage,
                         $"0x{image.StartOffset:X}", image.DataOffset < 0 ? "—" : $"0x{image.DataOffset:X}",
-                        image.AdditionalData]) { Tag = image });
+                        image.AdditionalData, data?.ExternalSource ?? "—"]) { Tag = image });
                 }
             }
             finally
@@ -3068,7 +3165,7 @@ namespace Call_of_Duty_FastFile_Editor
                 }
                 using var previewForm = image.WaWImage is { } data
                     ? WaWImagePreview.CreateViewer(data, _openedFastFile.OpenedFastFileZone.Data,
-                        IsWaWPs3Open ? ApplyWaWImageEdit : null)
+                        CanEditWaWImages ? ApplyWaWImageEdit : null)
                     : new ImagePreviewForm(image);
                 previewForm.ShowDialog(this);
             }
@@ -3204,7 +3301,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            if (IsWaWPs3Open)
+            if (WaWFeatures.HasViewer("weapon"))
             {
                 EditWaWWeapon(selectedItem, weapon, advanced: true);
                 return;
@@ -3263,7 +3360,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            if (IsWaWPs3Open)
+            if (WaWFeatures.HasViewer("weapon"))
             {
                 EditWaWWeapon(selectedItem, weapon, advanced: false);
                 return;
@@ -3321,18 +3418,31 @@ namespace Call_of_Duty_FastFile_Editor
             var range = _processResult!.WaWAssetRanges.FirstOrDefault(r => r.StartOffset == weapon.StartOffset);
             if (!weapon.HasVerifiedOffset || range.WeaponPreview == null || range.EndOffset != weapon.EndOffset)
             {
-                MessageBox.Show(this, "No verified PS3 weapon definition was found for this row.", "Weapon");
+                MessageBox.Show(this, "No verified WaW weapon definition was found for this row.", "Weapon");
                 return;
             }
             var zone = _openedFastFile.OpenedFastFileZone.Data;
             using var editor = new WaWWeaponEditorForm(zone, range, advanced, () =>
                 new WaWWeaponBrowser(range, AnimationSource(zone), CompanionModels(),
                     _recentFiles.Paths.ToArray(), _waWDependencyFolders, RememberAnimationModelSource, OpenWaWMaterialInspector),
-                _processResult.WaWAssetRanges, _processResult.WaWStructure);
+                _processResult.WaWAssetRanges, _processResult.WaWStructure, UsesWaWPendingEdits);
+            if (!UsesWaWPendingEdits)
+            {
+                editor.ShowDialog(this);
+                return;
+            }
             var previous = zone[range.StartOffset..range.EndOffset];
             var originalRange = range;
             if (editor.ShowDialog(this) != DialogResult.OK) return;
 
+            if (editor.UpdatedFixedRanges is { } fixedRanges && editor.UpdatedCatalog is { } catalog)
+            {
+                _assetCatalog = _processResult.Catalog = catalog;
+                _processResult.WaWDependencies = catalog.Dependencies;
+                RefreshValueReferences(fixedRanges);
+                range = fixedRanges.First(r => r.PoolOffset == range.PoolOffset);
+                PopulateDependencyGraph();
+            }
             if (editor.UpdatedReferences is { } references)
             {
                 foreach (var (field, path) in editor.ChangedLinkSources)
@@ -3352,7 +3462,7 @@ namespace Call_of_Duty_FastFile_Editor
                 string label = $"{field.Name} · {string.Join(" / ", field.Uses)}";
                 TrackWaWBytes(field.WriteOffset, editor.PreviousValues[field.Offset], "Weapon", label,
                     field.Numeric ? "Weapon number" : "Weapon binding", field.Value, editor.Tables.Value(field.Offset),
-                    (range.PoolOffset, field.Parent));
+                    (range.PoolOffset, field.Parent), weaponBindingIndex: field.BindingIndex);
             }
             TrackWaWWeaponEdit(originalRange, range, editor.ChangedFields, previous);
             UpdateWeaponListViewItem(item, weapon);
@@ -3374,7 +3484,7 @@ namespace Call_of_Duty_FastFile_Editor
             item.SubItems[8].Text = weapon.Damage.ToString();
             item.SubItems[9].Text = weapon.ClipSize.ToString();
             item.SubItems[10].Text = weapon.MaxAmmo.ToString();
-            if (IsWaWPs3Open)
+            if (WaWFeatures.HasViewer("weapon"))
             {
                 item.SubItems[11].Text = weapon.StartingAmmo.ToString();
                 item.SubItems[12].Text = weapon.MinDamage.ToString();
@@ -3592,7 +3702,7 @@ namespace Call_of_Duty_FastFile_Editor
                 UI.ThemeManager.ApplyTheme(_materialsTabPage);
             }
 
-            _exportSelectedMaterials.Visible = _exportShownMaterials.Visible = IsWaWPs3Open;
+            _exportSelectedMaterials.Visible = _exportShownMaterials.Visible = WaWFeatures.HasViewer("material");
             if (!mainTabControl.TabPages.Contains(_materialsTabPage))
                 AddAssetTab(_materialsTabPage);
 
@@ -3610,6 +3720,9 @@ namespace Call_of_Duty_FastFile_Editor
             string query = _materialsSearchBox?.Text.Trim() ?? "";
             var uses = _processResult?.WaWStructure?.MaterialLinks.Where(link => link.FieldOffset >= 0)
                 .ToLookup(link => link.MaterialOffset, link => _processResult.WaWAssetRanges[link.AssetIndex].Name ?? "");
+            if (WaWFeatures.FixedLayout && _assetCatalog.MaterialLinks.Count > 0)
+                uses = _assetCatalog.MaterialLinks.Where(link => link.FieldOffset >= 0)
+                    .ToLookup(link => link.MaterialOffset, link => _assetCatalog.Entries[link.AssetIndex].Body?.Name ?? "");
             _materialsListView.Columns[7].Width = uses?.Count > 0 ? 65 : 0;
             _materialsListView.BeginUpdate();
             try
@@ -3627,9 +3740,11 @@ namespace Call_of_Duty_FastFile_Editor
                         continue;
                     string name = mat.WaWDetails == null ? mat.Name : mat.Name.TrimStart(',');
                     string techSet = mat.WaWDetails == null ? mat.TechniqueSetName : mat.TechniqueSetName.TrimStart(',');
-                    var row = new ListViewItem([name, mat.IsStructuredView ? mat.TextureCount.ToString() : "—",
-                        mat.IsStructuredView ? mat.ConstantCount.ToString() : "—",
-                        mat.IsStructuredView ? mat.StateBitsCount.ToString() : "—", techSet,
+                    bool external = mat.WaWDetails?.Name?.StartsWith(',') == true;
+                    bool showCounts = mat.IsStructuredView && !external;
+                    var row = new ListViewItem([name, showCounts ? mat.TextureCount.ToString() : "—",
+                        showCounts ? mat.ConstantCount.ToString() : "—",
+                        showCounts ? mat.StateBitsCount.ToString() : "—", external ? "Named reference" : techSet,
                         mat.AdditionalData, offset, users?.Count().ToString("N0") ?? "—"]) { Tag = mat };
                     _materialsListView.Items.Add(row);
                 }
@@ -3680,6 +3795,17 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void StageCollisionEntityMove(MapEntsData source, MapEntity entity, Vector3 movedPosition)
         {
+            if (WaWFeatures.FixedLayout)
+            {
+                var owner = FixedEntityOwner(source);
+                if (owner == null || !source.Entities.Contains(entity))
+                    throw new InvalidDataException("The selected entity is no longer editable. Reopen the map.");
+                var positions = new Dictionary<int, string>(_pendingEntityMoves.GetValueOrDefault(source.DataStartOffset).Positions ?? []);
+                int key = entity.SourceOffset - source.DataStartOffset;
+                if (PendingOrigin(entity, movedPosition) is { } position) positions[key] = position;
+                else positions.Remove(key);
+                FixedEntityEdit(source, positions).Prepare(_openedFastFile.OpenedFastFileZone.Data, WaWFeatures.Target!.Value, owner);
+            }
             SetPendingOrigin(source, entity, movedPosition);
             UpdateWaWSaveState();
             if (_collisionSearchTextBox != null)
@@ -3748,7 +3874,7 @@ namespace Call_of_Duty_FastFile_Editor
             CollisionMapPreviewControl CreatePreview(int index)
             {
                 var control = new CollisionMapPreviewControl(geometry[index], zone) { Dock = DockStyle.Fill };
-                if (IsWaWPs3Open)
+                if (CanEditPlayerClips(geometry[index].PoolOffset))
                     control.EnablePlayerClips(geometry[index].CollisionMap!.Value, zone, ClipState, StagePlayerClip);
                 host.Controls.Add(control);
                 ThemeManager.ApplyTheme(control);
@@ -3890,11 +4016,13 @@ namespace Call_of_Duty_FastFile_Editor
 
             _collisionEntityTitle = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
             _collisionEntityOffset = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-            _collisionEditEntityButton = new Button { Anchor = AnchorStyles.Right, AutoSize = true, Text = "Edit entity" };
+            _collisionEditEntityButton = new Button { Anchor = AnchorStyles.Right, AutoSize = true,
+                Text = WaWFeatures.FixedLayout ? "Move entity" : "Edit entity" };
             _collisionEditEntityButton.Click += (_, _) =>
             {
-                if (_collisionEntityTreeView.SelectedNode?.Tag is MapEntity entity)
-                    ShowMapEntityEditor(entity);
+                if (_collisionEntityTreeView.SelectedNode?.Tag is not MapEntity entity) return;
+                if (!WaWFeatures.FixedLayout) ShowMapEntityEditor(entity);
+                else if (_mapEntsData != null) EditEntityOrigin(_mapEntsData, entity);
             };
             var detailsHeader = new TableLayoutPanel
             {
@@ -4220,7 +4348,8 @@ namespace Call_of_Duty_FastFile_Editor
         {
             _collisionPropertyGrid.Rows.Clear();
             var entity = node?.Tag as MapEntity;
-            _collisionEditEntityButton.Enabled = entity != null;
+            _collisionEditEntityButton.Enabled = entity != null && (!WaWFeatures.FixedLayout ||
+                _mapEntsData != null && entity.TryGetOrigin(out _) && CanMoveEntities(_mapEntsData));
             if (_collisionShowOnMapButton != null)
             {
                 _collisionShowOnMapButton.Enabled = entity != null && _getCollisionEntityMapAction?.Invoke(entity, true) != null;
@@ -4245,8 +4374,10 @@ namespace Call_of_Duty_FastFile_Editor
                 var locate = _getCollisionEntityMapAction?.Invoke(entity, true);
                 if (locate != null)
                     locate();
-                else
+                else if (!WaWFeatures.FixedLayout)
                     ShowMapEntityEditor(entity);
+                else if (_mapEntsData != null)
+                    EditEntityOrigin(_mapEntsData, entity);
             }
         }
 
@@ -4547,7 +4678,7 @@ namespace Call_of_Duty_FastFile_Editor
                 ResetAllViews();
                 return;
             }
-            if (IsWaWPs3Open)
+            if (UsesWaWPendingEdits)
             {
                 if (!ConfirmWaWSave())
                     return;
@@ -4666,6 +4797,13 @@ namespace Call_of_Duty_FastFile_Editor
 
         private bool CanRebuildFromDecodedAssets()
         {
+            if (WaWFeatures.FixedLayout && (_hasUnsupportedAssets || !CanChangeWaWLayout()))
+            {
+                if (_hasUnsupportedAssets)
+                    MessageBox.Show(this, "Rebuilding this zone would discard assets. Edit existing allocations instead.",
+                        "Rebuild unavailable", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
             if (_canRebuildFromDecodedAssets) return true;
             MessageBox.Show("The asset table, raw files or localized strings could not be fully decoded. " +
                 "Rebuilding could discard data. Check Asset Pool → Coverage.",
@@ -4924,7 +5062,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             // Warn if adding new entries to a zone with unsupported assets
-            if (wouldAdd > 0 && _hasUnsupportedAssets && !IsWaWPs3Open)
+            if (wouldAdd > 0 && _hasUnsupportedAssets && !UsesWaWPendingEdits)
             {
                 var unsupportedTypes = ZoneFileBuilder.GetUnsupportedAssetInfo(
                     _openedFastFile.OpenedFastFileZone, _openedFastFile);
@@ -4985,9 +5123,9 @@ namespace Call_of_Duty_FastFile_Editor
                     }
                     if (string.Equals(existing.LocalizedText, text, StringComparison.Ordinal))
                         continue;
-                    if (IsWaWPs3Open)
+                    if (UsesWaWPendingEdits)
                     {
-                        if (WaWLocalizeEditError(existing, text) != null)
+                        if (WaWLocalizeEditError(existing, text, WaWFeatures.Target, CanResizeWaWLocalizedText) != null)
                         {
                             skipped++;
                             continue;
@@ -4999,7 +5137,7 @@ namespace Call_of_Duty_FastFile_Editor
                 }
                 else
                 {
-                    if (IsWaWPs3Open)
+                    if (UsesWaWPendingEdits)
                     {
                         skipped++;
                         continue;
@@ -5027,15 +5165,17 @@ namespace Call_of_Duty_FastFile_Editor
             if (updated > 0 || added > 0)
             {
                 _hasUnsavedChanges = true;
-                _localizeNeedsRebuild = !IsWaWPs3Open;
+                _localizeNeedsRebuild = !UsesWaWPendingEdits;
                 UpdateWaWSaveState();
             }
 
             string status = $"Import complete.\nUpdated: {updated}\nAdded: {added}\nSkipped: {skipped}";
             if (readOnly > 0)
                 status += $"\nShared strings kept read-only: {readOnly}";
-            if (IsWaWPs3Open && skipped > 0)
-                status += "\nWaW PS3 imports update existing strings that fit their text allocation.";
+            if (UsesWaWPendingEdits && skipped > 0)
+                status += CanResizeWaWLocalizedText
+                    ? "\nOnly existing, editable keys with valid Latin-1 text can be imported."
+                    : "\nWaW imports update existing strings that fit their text allocation.";
             MessageBox.Show(status, "Import Localize", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -5052,20 +5192,21 @@ namespace Call_of_Duty_FastFile_Editor
 
             var entry = _localizedEntries[index];
             string currentKey = entry.Key ?? "(no key)";
-            string? newText = PromptForLocalizeEdit(currentKey, entry.DisplayText, entry.IsReadOnlyText);
+            string? newText = PromptForLocalizeEdit(currentKey, entry.DisplayText, entry.IsReadOnlyText,
+                UsesWaWPendingEdits && WaWFeatures.FixedLayout ? entry : null);
             if (newText == null)
                 return;
             if (string.Equals(entry.LocalizedText, newText, StringComparison.Ordinal))
                 return;
-            if (IsWaWPs3Open)
+            if (UsesWaWPendingEdits)
             {
-                if (!entry.IsReadOnlyText && newText.Length > entry.KeyStartOffset - entry.StartOfFileHeader - 9)
+                if (IsWaWPs3Open && !entry.IsReadOnlyText && newText.Length > entry.KeyStartOffset - entry.StartOfFileHeader - 9)
                 {
                     RebuildWaWZone($"Expand localized text for '{currentKey}'",
                         builder => builder.SetLocalizedValue(entry.StartOfFileHeader, newText));
                     return;
                 }
-                if (WaWLocalizeEditError(entry, newText) is { } error)
+                if (WaWLocalizeEditError(entry, newText, WaWFeatures.Target, CanResizeWaWLocalizedText) is { } error)
                 {
                     MessageBox.Show(this, error, "Localize Edit", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
@@ -5085,9 +5226,9 @@ namespace Call_of_Duty_FastFile_Editor
             System.Diagnostics.Debug.WriteLine($"[DEBUG]   LocalizedText='{entry.LocalizedText}'");
         }
 
-        private static string? PromptForLocalizeEdit(string key, string currentText, bool readOnly)
+        private string? PromptForLocalizeEdit(string key, string currentText, bool readOnly, LocalizedEntry? native = null)
         {
-            int originalLength = currentText?.Length ?? 0;
+            int originalLength = native == null ? currentText.Length : native.KeyStartOffset - native.StartOfFileHeader - 9;
 
             using var form = new Form
             {
@@ -5122,10 +5263,21 @@ namespace Call_of_Duty_FastFile_Editor
                 ReadOnly = readOnly
             };
 
-            // Update character count label
+            var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(455, 320), Width = 80 };
             void UpdateCharCount()
             {
-                int current = textbox.Text?.Length ?? 0;
+                int current = textbox.Text.Length;
+                if (native != null)
+                {
+                    string? error = WaWLocalizeEditError(native, textbox.Text, WaWFeatures.Target, CanResizeWaWLocalizedText);
+                    ok.Enabled = error == null;
+                    charCountLabel.AutoSize = false;
+                    charCountLabel.Size = new Size(435, 44);
+                    charCountLabel.ForeColor = error == null ? ThemeManager.Text : ThemeManager.Error;
+                    string mode = CanResizeWaWLocalizedText ? "Resizes on save" : "Fixed size · Shorter text is padded";
+                    charCountLabel.Text = error ?? $"{current:N0} bytes  ·  Original {originalLength:N0} bytes  ·  {mode}";
+                    return;
+                }
                 string status = current > originalLength ? " (will rebuild zone)" :
                                current < originalLength ? " (will pad with spaces)" : "";
                 charCountLabel.Text = $"Characters: {current} / Original: {originalLength}{status}";
@@ -5134,7 +5286,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             textbox.TextChanged += (s, e) => UpdateCharCount();
             if (readOnly)
-                charCountLabel.Text = "Shared string · Read-only";
+                charCountLabel.Text = native?.LayoutReadOnly == true ? "Unverified layout · Read-only" : "Shared string · Read-only";
             else
                 UpdateCharCount();
 
@@ -5147,7 +5299,6 @@ namespace Call_of_Duty_FastFile_Editor
                 form.AcceptButton = cancel;
             else
             {
-                var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(455, 320), Width = 80 };
                 form.Controls.Add(ok);
                 form.AcceptButton = ok;
             }
@@ -5233,7 +5384,7 @@ namespace Call_of_Duty_FastFile_Editor
             int totalAssets = _assetCatalog.Total.Total;
             var verifiedRanges = _processResult?.WaWAssetRanges ?? [];
             int verifiedEnd = _processResult?.WaWVerifiedEndOffset ?? 0;
-            bool hasWaWRangeVerification = IsWaWPs3Open;
+            bool hasWaWRangeVerification = WaWFeatures.ConsoleDefinitions;
 
             // Columns for the list view
             assetPoolListView.Columns.Add($"Index", 60);
@@ -5293,7 +5444,10 @@ namespace Call_of_Duty_FastFile_Editor
                 else if (byOffset.TryGetValue(asset.PoolOffset, out var range) && range.TypeId == asset.TypeId)
                 {
                     lvi.Tag = range;
-                    if (range.CollisionMap.HasValue || range.Model != null || range.Effect != null || range.Image != null ||
+                    if (range.Sound != null && range.UnresolvedNamePointer is uint address)
+                        lvi.SubItems[6].Text = $"Shared name 0x{address:X8}";
+                    if (range.PrimaryLights != null || range.LightDefinition?.AttenuationImage?.HasPixels == true ||
+                        range.CollisionMap.HasValue || range.Model != null || range.Effect != null || range.Image != null ||
                         range.ImpactEffects != null || range.Font != null || range.Sound != null || range.SoundDriverGlobals != null ||
                         range.Destructible != null || range.TopLevelPhysics != null || range.Shader != null ||
                         range.PackIndex != null || range.ModelPieces != null || range.LoadedSound != null ||
@@ -5319,30 +5473,34 @@ namespace Call_of_Duty_FastFile_Editor
             if (row.Tag is not WaWAssetRange range || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
                 return false;
 
-            if (IsWaWPs3Open && _processResult != null)
+            if (WaWFeatures.Target != null && _processResult != null)
             {
                 var current = _processResult.WaWAssetRanges.FirstOrDefault(a => a.PoolOffset == range.PoolOffset);
                 if (current.StartOffset == range.StartOffset && current.TypeId == range.TypeId) range = current;
             }
             if (_openMapAsset?.Invoke(range) == true) return true;
             using Form? viewer = range.Model is { } model ? new WaWModelViewerForm(range, model, zone, OpenWaWMaterialInspector) :
-                range.Image is { } image ? WaWImagePreview.CreateViewer(image, zone, IsWaWPs3Open ? ApplyWaWImageEdit : null) :
+                range.Image is { } image ? WaWImagePreview.CreateViewer(image, zone, CanEditWaWImages ? ApplyWaWImageEdit : null) :
+                range.LightDefinition?.AttenuationImage is { HasPixels: true } attenuation ? WaWImagePreview.CreateViewer(attenuation, zone, CanEditWaWImages ? ApplyWaWImageEdit : null) :
                 range.Material is { Details: { } material } ? MakeWaWMaterialInspector(material, zone) :
+                range.PrimaryLights != null ? CreatePrimaryLightViewer(range) :
+                range.Navigation != null ? CreateNavigationViewer(range) :
                 range.CollisionMap.HasValue ? new CollisionMapViewerForm(range, zone) :
                 range.Effect != null ? new WaWEffectViewerForm(range, _processResult!.WaWAssetRanges,
-                    GetSoundPreviewSource(zone), IsWaWPs3Open ? ApplyWaWEffectEdit : null, IsWaWPs3Open ? RecordWaWEdit : null) :
+                    GetSoundPreviewSource(zone), CanEditWaWEffects ? ApplyWaWEffectEdit : null, IsWaWPs3Open ? RecordWaWEdit : null,
+                    CanEditWaWEffects && WaWFeatures.FixedLayout ? ApplyFixedCurves : null, OpenWaWMaterialInspector) :
                 range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
-                    _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone)) :
+                    _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone), OpenWaWMaterialInspector) :
                 range.Font is { } font ? new WaWFontViewerForm(range, font, zone) :
                 range.Sound != null || range.LoadedSound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone),
-                    apply: IsWaWPs3Open ? ApplyWaWSoundEdit : null) :
+                    apply: CanEditWaWSound(range) ? ApplyWaWSoundEdit : null) :
                 range.Shader is { } shader ? new WaWShaderPassViewerForm(range.Name, shader, _processResult?.WaWTechniques, zone) :
                 range.ModelPieces != null || range.PackIndex != null ? WaWStandaloneTables.Create(range) :
                 range.SoundDriverGlobals is { } settings ? WaWSoundDriverView.CreateDialog(range, settings) :
                 range.Destructible != null ? new WaWDestructibleViewerForm(range, zone, _processResult!.WaWAssetRanges,
-                    OpenWaWMaterialInspector, IsWaWPs3Open ? RecordWaWEdit : null) :
-                range.TopLevelPhysics is { } physicsAsset ? new WaWPhysicsViewerForm(physicsAsset, zone,
-                    IsWaWPs3Open ? ApplyWaWPresetEdit : null, IsWaWPs3Open ? RecordWaWEdit : null) :
+                    OpenWaWMaterialInspector, IsWaWPs3Open ? RecordWaWEdit : null,
+                    WaWFeatures.Target == Platform.Wii && UsesWaWPendingEdits ? ApplyFixedDestructible : null) :
+                range.TopLevelPhysics is { } physicsAsset ? CreatePhysicsViewer(physicsAsset, zone) :
                 range.Animation != null ? new WaWXAnimViewerForm(range, AnimationSource(zone),
                     CompanionModels(), _recentFiles.Paths.ToArray(),
                     RememberAnimationModelSource, _waWDependencyFolders) : null;
@@ -5354,7 +5512,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private WaWXAnimModelSource AnimationSource(byte[] zone) => new(
             _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath,
-            zone, _processResult?.WaWAssetRanges ?? []);
+            zone, _processResult?.WaWAssetRanges ?? [], WaWFeatures.Target ?? Platform.PS3);
 
         private void RememberAnimationModelSource(WaWXAnimModelSource source)
         {
@@ -5369,7 +5527,7 @@ namespace Call_of_Duty_FastFile_Editor
         private WaWSoundPreviewSource GetSoundPreviewSource(byte[] zone)
         {
             if (_soundPreviewSource?.Zone != zone)
-                _soundPreviewSource = new WaWSoundPreviewSource(zone, _openedFastFile?.FfFilePath);
+                _soundPreviewSource = new WaWSoundPreviewSource(zone, _openedFastFile?.FfFilePath, WaWFeatures.Target ?? Platform.PS3);
             return _soundPreviewSource;
         }
 
@@ -5480,8 +5638,11 @@ namespace Call_of_Duty_FastFile_Editor
             zone.ReadHeaderFields();
             zone.ParseAssetPool();
             var reopen = _documents.OpenDocuments.Select(d => (d.Page.Name, d.Page.Text, Raw: d.Raw?.FileName)).ToArray();
+            var textures = _processResult?.PcTextures;
             ResetAllViews();
-            ApplyAssetRecords(ParseAssetRecords(_openedFastFile));
+            var records = ParseAssetRecords(_openedFastFile);
+            records.PcTextures = textures;
+            ApplyAssetRecords(records);
             LoadZoneDataToUI();
             // A verified save rereads the zone. Never hold a pre-save asset or disposed page in a document.
             var pages = mainTabControl.TabPages.Cast<TabPage>().Concat(_mapSections.TabPages.Cast<TabPage>()).ToArray();
@@ -5594,7 +5755,7 @@ namespace Call_of_Duty_FastFile_Editor
                 e.Cancel = !ConfirmProjectClose();
                 return;
             }
-            if (e.CloseReason == CloseReason.UserClosing && IsWaWPs3Open)
+            if (e.CloseReason == CloseReason.UserClosing && UsesWaWPendingEdits)
             {
                 e.Cancel = !ConfirmWaWSave();
                 if (!e.Cancel)
@@ -5685,11 +5846,24 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
-        /// <summary>
-        /// Adjust the size of the selected raw file node.
-        /// Rebuilds the entire zone file to avoid data corruption from byte shifting.
-        /// </summary>
-        private bool IsWaWPs3Open => _openedFastFile is { IsCod5File: true, IsPC: false, IsWii: false, IsXbox360: false };
+        private WaWEditorCapabilities WaWFeatures => WaWEditorCapabilities.For(_openedFastFile);
+        private bool IsWaWPs3Open => WaWFeatures.Ps3Layout;
+        private bool CanResizeWaWRawFiles => IsWaWPs3Open || WaWFeatures.FixedLayout && _assetCatalog.HasResizableRawFiles;
+        private bool CanResizeWaWRawFile(RawFileNode node) => IsWaWPs3Open ||
+            WaWFeatures.FixedLayout && _assetCatalog.CanResizeRawFile(node.StartOfFileHeader);
+        private bool UsesWaWPendingEdits => IsWaWPs3Open || WaWFeatures.Target is { } target &&
+            WaWFixedLayoutSave.Supports(_assetCatalog, target);
+
+        private bool CheckWaWRawResize(RawFileNode? node = null)
+        {
+            if (node == null ? CanResizeWaWRawFiles : CanResizeWaWRawFile(node)) return true;
+            string reason = WaWFeatures.Target == Platform.Xbox360
+                ? "Resizing requires a complete Xbox 360 asset walk with verified allocations and references."
+                : "Resizing requires verified allocations and references, or an inline raw file at the end of the asset list. Other files must fit their existing allocation.";
+            MessageBox.Show(this, reason,
+                "Resize unavailable", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
 
         private bool CanChangeWaWLayout()
         {
@@ -5717,7 +5891,11 @@ namespace Call_of_Duty_FastFile_Editor
         {
             var file = _openedFastFile;
             var tab = mainTabControl.SelectedTab;
-            int verified = WaWPs3VerifiedSave.Save(data, file.ZoneFilePath, file.IsFromZoneFile ? null : file.FfFilePath, plan);
+            string? target = file.IsFromZoneFile ? null : file.FfFilePath;
+            int verified = IsWaWPs3Open
+                ? WaWPs3VerifiedSave.Save(data, file.ZoneFilePath, target, plan)
+                : WaWFixedLayoutSave.Save(data, WaWFeatures.Target!.Value, file.ZoneFilePath, target,
+                    new Dictionary<int, byte[]>(), new Dictionary<int, string>(), [], file.IsSigned, target);
             if (addedType != null && _selectedAssetTypes != null)
                 _selectedAssetTypes = _selectedAssetTypes.Append(addedType).ToHashSet(StringComparer.OrdinalIgnoreCase);
             RefreshZoneData();
@@ -5735,8 +5913,9 @@ namespace Call_of_Duty_FastFile_Editor
             RawFileNode selectedNode = GetSelectedRawFileNode();
             if (selectedNode == null)
                 return;
-            if (IsWaWPs3Open)
+            if (IsWaWPs3Open || WaWFeatures.FixedLayout)
             {
+                if (!CheckWaWRawResize(selectedNode)) return;
                 PromptWaWRawSize(selectedNode);
                 return;
             }
@@ -5843,10 +6022,17 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            bool verifiedTransfer = IsWaWPs3Open;
-            if (verifiedTransfer && !CanChangeWaWLayout())
+            if (WaWFeatures.FixedLayout && !CheckWaWRawResize()) return;
+            bool verifiedTransfer = CanResizeWaWRawFiles;
+            if (verifiedTransfer && !CanChangeWaWLayout()) return;
+            var candidates = WaWFeatures.FixedLayout ? _rawFileNodes.Where(CanResizeWaWRawFile).ToList() : _rawFileNodes;
+            if (verifiedTransfer && candidates.Count < 2)
+            {
+                MessageBox.Show(this, "A transfer requires two resizable raw files.", "Transfer unavailable",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
-            using (var transferForm = new SpaceTransferForm(_rawFileNodes, verifiedTransfer))
+            }
+            using (var transferForm = new SpaceTransferForm(candidates, verifiedTransfer))
             {
                 if (transferForm.ShowDialog(this) == DialogResult.OK)
                 {
@@ -5855,6 +6041,15 @@ namespace Call_of_Duty_FastFile_Editor
                         var donor = transferForm.SelectedDonor;
                         var recipient = transferForm.SelectedRecipient;
                         int bytesToTransfer = transferForm.BytesToTransfer;
+                        if (verifiedTransfer && WaWFeatures.FixedLayout)
+                        {
+                            SaveWaWEdits(null, transfer: new Dictionary<int, int>
+                            {
+                                [donor.StartOfFileHeader] = donor.MaxSize - bytesToTransfer,
+                                [recipient.StartOfFileHeader] = checked(recipient.MaxSize + bytesToTransfer)
+                            });
+                            return;
+                        }
                         if (verifiedTransfer)
                         {
                             byte[] transferred = WaWPs3RawFileEditor.Transfer(_openedFastFile.OpenedFastFileZone.Data,
@@ -6294,7 +6489,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            if (IsWaWPs3Open)
+            if (CanRebuildWaWPool)
             {
                 if (GetSelectedRawFileNode() is { } node)
                     RemoveWaWAsset(node.StartOfFileHeader, node.FileName);

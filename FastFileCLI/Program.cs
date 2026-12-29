@@ -225,8 +225,9 @@ class Program
             case "p":
                 Console.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file> [--keep-allocation]");
                 Console.WriteLine();
-                Console.WriteLine("Replaces the contents of a raw file in place. Content must fit in the");
-                Console.WriteLine("existing slot - use the GUI editor to grow a raw file.");
+                Console.WriteLine("Replaces a raw file in the zone. WaW supports resizing when the loader");
+                Console.WriteLine("layout is verified or the file is in a safe PC or Wii raw file suffix.");
+                Console.WriteLine("Use --keep-allocation on WaW to pad shorter content and reject growth.");
                 break;
 
             default:
@@ -435,7 +436,7 @@ class Program
 
     /// <summary>
     /// Decompresses (if needed), detects game/platform, and runs the shared
-    /// <see cref="ZoneHeaderInspector"/> with per-file measurements for WaW PS3.
+    /// <see cref="ZoneHeaderInspector"/> with per-file measurements for WaW PS3, PC and Wii.
     /// </summary>
     static ZoneHeaderReport BuildZoneHeaderReport(string path)
     {
@@ -707,8 +708,8 @@ class Program
             Console.WriteLine($"  ScriptStringCount:  {scriptCount}");
             Console.WriteLine($"  AssetCount:         {assetCount}");
 
-            // MemAlloc validation - PC computes per-zone, no fixed value to validate against.
-            if (!isPC)
+            // PC and Wii allocations are zone-specific.
+            if (!isPC && !isWii)
             {
                 uint expected = ExpectedMemAlloc1(gv, isXbox360);
                 if (expected != 0 && blockTemp != expected)
@@ -730,8 +731,10 @@ class Program
                 assetCount <= (zone.Length - poolStart) / ZoneAssetPool.RecordSize)
             {
                 WaWStringReferences? references = null;
-                var catalog = wawConsole && !isXbox360
-                    ? WaWPs3Validator.VerifyStructure(zone, out references).Catalog
+                var catalog = wawConsole
+                    ? isXbox360
+                        ? ZoneAssetCatalog.ReadWaWXbox360(zone, poolStart, (int)assetCount, out references)
+                        : WaWPs3Validator.VerifyStructure(zone, out references).Catalog
                     : ZoneAssetCatalog.FromTable(zone, poolStart, (int)assetCount, gv, isXbox360, isPC, isWii);
 
                 int poolEnd = poolStart + (int)assetCount * ZoneAssetPool.RecordSize;
@@ -752,7 +755,7 @@ class Program
                 Console.WriteLine();
                 Console.WriteLine(catalog.FormatCoverage());
                 if (references != null)
-                    PrintWaWPs3AssetRanges(zone, poolStart, assetCount, blockLarge, references);
+                    PrintWaWConsoleAssetRanges(zone, poolStart, assetCount, blockLarge, references, isXbox360);
                 if (showAssetRanges && catalog.Total.Verified > 0)
                     PrintAssetRanges(catalog);
             }
@@ -765,10 +768,10 @@ class Program
         }
     }
 
-    static void PrintWaWPs3AssetRanges(byte[] zone, int poolStart, uint assetCount, uint blockLarge, WaWStringReferences references)
+    static void PrintWaWConsoleAssetRanges(byte[] zone, int poolStart, uint assetCount, uint blockLarge, WaWStringReferences references, bool xbox)
     {
         Console.WriteLine();
-        Console.WriteLine("== WaW PS3 Asset Range Verification ==");
+        Console.WriteLine($"== WaW {(xbox ? "Xbox 360" : "PS3")} Asset Range Verification ==");
         if (references.VerifiedEndOffset == 0)
         {
             Console.WriteLine("  Could not begin range verification using the inline asset table and block sizes.");
@@ -781,12 +784,12 @@ class Program
             ? " [matches header]"
             : references.VerifiedAssetCount == assetCount ? " [differs from header]" : "";
         Console.WriteLine($"  Block 4 cursor:    0x{references.VerifiedEndBlockOffset:X} / 0x{blockLarge:X}{blockStatus}");
-        Console.WriteLine($"  TechSets read:     {references.TechSets.Count}");
+        if (!xbox) Console.WriteLine($"  TechSets read:     {references.TechSets.Count}");
         if (references.VerifiedAssetCount < assetCount)
         {
             int index = references.VerifiedAssetCount;
             uint type = ReadU32BE(zone, poolStart + index * ZoneAssetPool.RecordSize);
-            var assetType = (FastFileLib.GameDefinitions.CoD5AssetTypePS3)type;
+            var assetType = ZoneAssetCatalog.TypeName(type, GameVersion.WaW, xbox, false, false);
             Console.WriteLine($"  Stopped before record {index + 1} ({assetType}, type 0x{type:X2}).");
         }
 
@@ -1065,7 +1068,7 @@ class Program
         var zoneData = File.ReadAllBytes(zonePath);
         bool isPC = FastFileInfo.IsZoneDataPC(zoneData);
         byte[] newContent = File.ReadAllBytes(contentPath);
-        var rawFiles = ReadRawFiles(zonePath, zoneData, out bool wawPs3, out var catalog);
+        var rawFiles = ReadRawFiles(zonePath, zoneData, out Platform? wawPlatform, out var catalog);
         var matches = rawFiles.Where(rf => rf.Name.Equals(rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (matches.Length == 0)
             matches = rawFiles.Where(rf => rf.Name.EndsWith("/" + rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -1082,7 +1085,7 @@ class Program
             return 1;
         }
 
-        if (wawPs3)
+        if (wawPlatform != null)
         {
             int contentLength = newContent.Length;
             if (args.Skip(3).Contains("--keep-allocation"))
@@ -1091,8 +1094,18 @@ class Program
                     throw new InvalidDataException("The replacement is larger than the current allocation.");
                 Array.Resize(ref newContent, target.DataSize);
             }
-            byte[] updated = WaWPs3RawFileEditor.Replace(zoneData, target.HeaderOffset, newContent);
-            File.WriteAllBytes(zonePath, updated);
+            if (wawPlatform != Platform.PS3)
+            {
+                WaWFixedLayoutSave.Save(zoneData, wawPlatform.Value, zonePath, null,
+                    new Dictionary<int, byte[]> { [target.HeaderOffset] = newContent },
+                    new Dictionary<int, string>(), [],
+                    rawAllocations: new Dictionary<int, int> { [target.HeaderOffset] = newContent.Length });
+            }
+            else
+            {
+                byte[] updated = WaWPs3RawFileEditor.Replace(zoneData, target.HeaderOffset, newContent);
+                File.WriteAllBytes(zonePath, updated);
+            }
             Console.WriteLine($"Patched: {target.Name} ({contentLength} content bytes, allocation {target.DataSize} -> {newContent.Length}).");
             return 0;
         }
@@ -1243,7 +1256,7 @@ class Program
         return (bytes, gv, isPC);
     }
 
-    static IReadOnlyList<RawFileLocation> ReadRawFiles(string inputPath, byte[] zone, out bool wawPs3,
+    static IReadOnlyList<RawFileLocation> ReadRawFiles(string inputPath, byte[] zone, out Platform? wawPlatform,
         out ZoneAssetCatalog catalog)
     {
         var info = Path.GetExtension(inputPath).ToLowerInvariant() is ".ff" or ".ffm"
@@ -1262,7 +1275,9 @@ class Program
                 refs.VerifiedEndBlockOffset == ReadU32BE(zone, FastFileConstants.BlockSizeLargeOffset))
                 game = GameVersion.WaW;
         }
-        wawPs3 = game == GameVersion.WaW && platform == "PS3";
+        wawPlatform = game != GameVersion.WaW ? null :
+            xbox ? Platform.Xbox360 : pc ? Platform.PC : platform == "Wii" ? Platform.Wii :
+            platform == "PS3" ? Platform.PS3 : null;
         catalog = ZoneAssetCatalog.FromZone(zone, game, xbox, pc, platform == "Wii");
         var files = RawFileScanner.ReadVerified(zone, catalog, game, pc, includeFooter: false);
         var first = catalog.Entries.FirstOrDefault(e => !e.Verified);

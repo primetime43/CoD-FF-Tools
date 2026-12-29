@@ -16,6 +16,62 @@ internal sealed class WaWXAnimPlayback : UserControl
             $"{Model.Name} ({Rig.MatchedTrackCount}/{TrackCount} tracks)";
     }
 
+    internal static Action AttachClock(Control owner, TrackBar slider, WaWXAnim animation,
+        Button play, WaWXAnimPreview? view = null)
+    {
+        var clock = new Stopwatch();
+        var timer = new System.Windows.Forms.Timer { Interval = 16 };
+        float startFrame = 0;
+        void StopPlayback()
+        {
+            timer.Stop();
+            clock.Stop();
+            view?.SetPlaying(false);
+            play.Text = "Play";
+        }
+        owner.Disposed += (_, _) => timer.Dispose();
+        slider.ValueChanged += (_, _) => view?.SetFrame(slider.Value);
+        slider.MouseDown += (_, _) => StopPlayback();
+        slider.KeyDown += (_, _) => StopPlayback();
+        owner.VisibleChanged += (_, _) =>
+        {
+            if (!owner.Visible)
+                StopPlayback();
+        };
+        timer.Tick += (_, _) =>
+        {
+            float frame = startFrame + (float)(clock.Elapsed.TotalSeconds * animation.FrameRate);
+            if (frame >= slider.Maximum)
+            {
+                if (animation.Loops)
+                    frame %= slider.Maximum;
+                else
+                {
+                    slider.Value = slider.Maximum;
+                    view?.SetFrame(slider.Value);
+                    StopPlayback();
+                    return;
+                }
+            }
+            slider.Value = (int)frame;
+            view?.SetFrame(frame);
+        };
+        play.Click += (_, _) =>
+        {
+            if (timer.Enabled)
+            {
+                StopPlayback();
+                return;
+            }
+            startFrame = slider.Value == slider.Maximum ? 0 : slider.Value;
+            clock.Restart();
+            play.Text = "Pause";
+            view?.SetPlaying(true);
+            timer.Start();
+        };
+        return StopPlayback;
+    }
+
     public WaWXAnimPlayback(string clipName, WaWXAnim animation, WaWXAnimModelSource current, IReadOnlyList<WaWXAnimModelSource> previous,
         IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource, TrackBar slider,
         RecentFiles? dependencyFolders, WaWWeaponPreview? selectedWeapon = null)
@@ -24,7 +80,8 @@ internal sealed class WaWXAnimPlayback : UserControl
         Pose = pose;
         if (pose == null)
         {
-            Controls.Add(new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = error });
+            Controls.Add(new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+                Text = clipName.StartsWith(',') ? $"External animation reference. Open a {current.Target} FastFile containing {clipName[1..]}." : error });
             return;
         }
 
@@ -39,63 +96,14 @@ internal sealed class WaWXAnimPlayback : UserControl
         Controls.Add(toolbar);
         Controls.Add(status);
 
-        var clock = new Stopwatch();
-        var timer = new System.Windows.Forms.Timer { Interval = 16 };
         var lifetime = new CancellationTokenSource();
         var cancellation = lifetime.Token;
-        float startFrame = 0;
-        StopPlayback = () =>
-        {
-            timer.Stop();
-            clock.Stop();
-            view.SetPlaying(false);
-            play.Text = "Play";
-        };
         Disposed += (_, _) =>
         {
             lifetime.Cancel();
             lifetime.Dispose();
-            timer.Dispose();
         };
-        slider.ValueChanged += (_, _) => view.SetFrame(slider.Value);
-        slider.MouseDown += (_, _) => StopPlayback();
-        slider.KeyDown += (_, _) => StopPlayback();
-        VisibleChanged += (_, _) =>
-        {
-            if (!Visible)
-                StopPlayback();
-        };
-        timer.Tick += (_, _) =>
-        {
-            float frame = startFrame + (float)(clock.Elapsed.TotalSeconds * animation.FrameRate);
-            if (frame >= slider.Maximum)
-            {
-                if (animation.Loops)
-                    frame %= slider.Maximum;
-                else
-                {
-                    slider.Value = slider.Maximum;
-                    view.SetFrame(slider.Value);
-                    StopPlayback();
-                    return;
-                }
-            }
-            slider.Value = (int)frame;
-            view.SetFrame(frame);
-        };
-        play.Click += (_, _) =>
-        {
-            if (timer.Enabled)
-            {
-                StopPlayback();
-                return;
-            }
-            startFrame = slider.Value == slider.Maximum ? 0 : slider.Value;
-            clock.Restart();
-            play.Text = "Pause";
-            view.SetPlaying(true);
-            timer.Start();
-        };
+        StopPlayback = AttachClock(this, slider, animation, play, view);
         direction.SelectedIndexChanged += (_, _) => view.SetView(direction.SelectedIndex);
         if (animation.BoneCount == 0)
         {
@@ -194,7 +202,7 @@ internal sealed class WaWXAnimPlayback : UserControl
         {
             using var dialog = new FolderBrowserDialog
             {
-                Description = "Choose a folder containing WaW PS3 FastFiles",
+                Description = "Choose a folder containing WaW FastFiles for the current platform",
                 UseDescriptionForTitle = true,
                 SelectedPath = dependencyFolders?.Paths.FirstOrDefault() ?? Path.GetDirectoryName(current.Path) ?? ""
             };
@@ -207,7 +215,7 @@ internal sealed class WaWXAnimPlayback : UserControl
         {
             using var dialog = new OpenFileDialog
             {
-                Title = "Add WaW PS3 Models", Filter = "WaW FastFiles and zones (*.ff;*.zone)|*.ff;*.zone",
+                Title = "Add WaW Models", Filter = current.Filter,
                 InitialDirectory = Path.GetDirectoryName(sources.LastOrDefault()?.Path ?? current.Path)
             };
             if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -218,7 +226,7 @@ internal sealed class WaWXAnimPlayback : UserControl
             status.Text = "Looking for compatible XModels…";
             try
             {
-                var (source, loadError) = await Task.Run(() => WaWXAnimModelSource.TryRead(path));
+                var (source, loadError) = await Task.Run(() => WaWXAnimModelSource.TryRead(path, current.Target));
                 if (IsDisposed)
                     return;
                 if (source == null)
@@ -275,7 +283,7 @@ internal sealed class WaWXAnimPlayback : UserControl
                         WaWDependencyFiles.IsCompanionPatch(path, current.Path);
                     if (!companionPatch && selectedFolder == null && assembly.MissingModels(SelectedModel()).Length == 0)
                         break;
-                    var (source, _) = await Task.Run(() => WaWXAnimModelSource.TryRead(path), cancellation);
+                    var (source, _) = await Task.Run(() => WaWXAnimModelSource.TryRead(path, current.Target), cancellation);
                     if (IsDisposed)
                         return;
                     if (source == null)

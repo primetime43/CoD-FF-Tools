@@ -20,11 +20,11 @@ internal sealed class SoundPreviewPlayer : IDisposable
         }
     }
 
-    public void Play(ReadOnlySpan<byte> data)
+    public void Play(ReadOnlySpan<byte> data, bool wave)
     {
         Stop();
 
-        string path = Path.Combine(Path.GetTempPath(), _alias + ".mp3");
+        string path = Path.Combine(Path.GetTempPath(), _alias + (wave ? ".wav" : ".mp3"));
         try
         {
             using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -32,7 +32,7 @@ internal sealed class SoundPreviewPlayer : IDisposable
                 _path = path;
                 stream.Write(data);
             }
-            Send($"open \"{path}\" type mpegvideo alias {_alias}");
+            Send($"open \"{path}\" type {(wave ? "waveaudio" : "mpegvideo")} alias {_alias}");
             Send($"play {_alias}");
         }
         catch

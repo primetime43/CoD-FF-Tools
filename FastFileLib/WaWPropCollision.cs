@@ -1,5 +1,4 @@
 using System.Numerics;
-using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace FastFileLib;
 
@@ -35,8 +34,8 @@ public sealed class WaWPropCollision
         var map = Clip.CollisionMap!.Value;
         if (map.StaticModelCount == 0) return;
         if (map.StaticModels.Count != map.StaticModelCount || Clip.EndOffset > zone.Length ||
-            ReadUInt32BigEndian(zone.AsSpan(Clip.StartOffset + 0x10)) != map.StaticModelCount ||
-            ReadUInt32BigEndian(zone.AsSpan(Clip.StartOffset + 0x14)) != uint.MaxValue)
+            map.Word(zone.AsSpan(Clip.StartOffset + 0x10)) != map.StaticModelCount ||
+            map.Word(zone.AsSpan(Clip.StartOffset + 0x14)) != uint.MaxValue)
             throw new InvalidDataException("Cannot verify the static collision array.");
 
         var byOrigin = map.StaticModels.Select((c, i) => (Collider: c, Index: i))
@@ -48,7 +47,7 @@ public sealed class WaWPropCollision
         {
             var draw = world.Models[i];
             if (!draw.TryReadTransform(zone, out var transform)) continue;
-            uint pointer = ReadUInt32BigEndian(zone.AsSpan(draw.InstanceOffset + 0x20));
+            uint pointer = map.Word(zone.AsSpan(draw.PointerOffset));
             if (pointer is < 0x80000001 or > 0xA0000000) continue;
             var key = (pointer, transform.Translation);
             var candidates = byOrigin[key];
@@ -78,7 +77,7 @@ public sealed class WaWPropCollision
             if (draws.Count != colliders.Length || !_pairs.ContainsKey(draws[0])) continue;
             var first = world.Models[draws[0]];
             if (first.BoundsOffset < 0 || draws.Any(i =>
-                !Identical(first.InstanceOffset, world.Models[i].InstanceOffset, 0x3C) ||
+                !Identical(first.InstanceOffset, world.Models[i].InstanceOffset, first.RecordSize) ||
                 !Identical(first.BoundsOffset, world.Models[i].BoundsOffset, 0x1C)) ||
                 colliders.Any(c => !Identical(colliders[0].Collider.Offset, c.Collider.Offset, 0x50))) continue;
 
@@ -91,6 +90,15 @@ public sealed class WaWPropCollision
             }
         }
 
+        if (world.GeometryOnly && owners.Count < map.StaticModels.Count)
+        {
+            // A collider with no known owner could belong to an apparently visual-only draw.
+            var unmatched = map.StaticModels.Where((_, i) => !owners.ContainsKey(i)).Select(c => c.ModelPointer).ToHashSet();
+            for (int i = 0; i < world.Models.Count; i++)
+                if (!_pairs.ContainsKey(i) && unmatched.Contains(map.Word(zone.AsSpan(world.Models[i].PointerOffset))))
+                    _ambiguous.Add(i);
+        }
+
         bool Identical(int a, int b, int size) => a >= 0 && b >= 0 && a <= zone.Length - size && b <= zone.Length - size &&
             zone.AsSpan(a, size).SequenceEqual(zone.AsSpan(b, size));
         bool SameMap(WaWAssetRange r) => string.Equals(name, MapName(r), StringComparison.OrdinalIgnoreCase);
@@ -100,11 +108,21 @@ public sealed class WaWPropCollision
     /// <summary>All original draw indices in an interchangeable group, including the selected copy.</summary>
     public IReadOnlyList<int> Copies(int drawIndex) => _copies.GetValueOrDefault(drawIndex) ?? [];
 
+    internal int ColliderOffset(int drawIndex) =>
+        Find(drawIndex) is int link ? Clip.CollisionMap!.Value.StaticModels[link].Offset : -1;
+
     public int? Find(int drawIndex)
     {
+        if ((uint)drawIndex >= _world.Models.Count)
+            throw new InvalidDataException($"Missing draw instance #{drawIndex}.");
+        if (_world.GeometryOnly && (Clip.CollisionMap == null || _world.Models[drawIndex].BoundsOffset < 0 ||
+            _world.Models[drawIndex].Model == null))
+            throw new InvalidDataException("Cannot verify the matching collision map, XModel or placement bounds.");
         if (_ambiguous.Contains(drawIndex))
             throw new InvalidDataException($"XModel #{drawIndex} has no unique matching collision transform.");
         if (!_pairs.TryGetValue(drawIndex, out int index)) return null;
+        if (_world.GeometryOnly && _world.Models[drawIndex].InlinePlatform != Platform.Wii)
+            throw new InvalidDataException("Cannot verify static collision records for this platform.");
         if (_linked) throw new InvalidDataException("Linked collision sectors prevent safe placement edits.");
         return index;
     }
@@ -115,7 +133,7 @@ public sealed class WaWPropCollision
         if (_ambiguous.Contains(drawIndex) || !_pairs.TryGetValue(drawIndex, out int index)) return [];
         var draw = _world.Models[drawIndex];
         if (draw.Model is not { } model) return [];
-        var lod = model.Lods.FirstOrDefault(l => l.Index == model.CollisionLod);
+        var lod = model.DedicatedCollisionLod ?? model.Lods.FirstOrDefault(l => l.Index == model.CollisionLod);
         if (lod.SurfaceCount == 0 || lod.SurfaceCount != model.CollisionSurfaces.Count ||
             lod.FirstSurface < 0 || lod.FirstSurface > model.Surfaces.Count - lod.SurfaceCount) return [];
 
@@ -125,26 +143,41 @@ public sealed class WaWPropCollision
         var z = c.InverseAxisZ;
         if (!Matrix4x4.Invert(new Matrix4x4(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0,
             z.X, z.Y, z.Z, 0, 0, 0, 0, 1), out var transform)) return [];
+        var original = transform;
+        original.Translation = c.Origin;
         if (pose is { } edit)
         {
             if (!draw.TryReadPose(zone, out var angles, out float scale) || !(scale > 0)) return [];
             transform = edit.Angles == angles ? transform * (edit.Scale / scale) : edit.Rotation * edit.Scale;
         }
         transform.Translation = pose?.Position ?? c.Origin;
+        if (_world.GeometryOnly && (!float.IsFinite(c.Minimum.LengthSquared() + c.Maximum.LengthSquared()) ||
+            Vector3.Min(c.Minimum, c.Maximum) != c.Minimum)) return [];
         var result = new List<WaWCollisionTriangle>();
         for (int i = 0; i < lod.SurfaceCount; i++)
         {
             var surface = model.Surfaces[lod.FirstSurface + i];
             if (!surface.TryReadMesh(zone, out var points, out var indices)) return [];
+            if (_world.GeometryOnly)
+                foreach (int vertex in indices)
+                    if (!Inside(Vector3.Transform(points[vertex], original))) return [];
             for (int j = 0; j < points.Length; j++) points[j] = Vector3.Transform(points[j], transform);
             for (int j = 0; j < indices.Length; j += 3)
-                result.Add(new(points[indices[j]], points[indices[j + 1]], points[indices[j + 2]],
-                    model.CollisionSurfaces[i].Contents));
+            {
+                Vector3 a = points[indices[j]], b = points[indices[j + 1]], d = points[indices[j + 2]];
+                result.Add(new(a, b, d, model.CollisionSurfaces[i].Contents));
+            }
         }
         return result.ToArray();
+
+        // Allow a small rounding error when reconstructing the world-space points
+        // from a native inverse transform. Reject meshes outside the stored collider.
+        bool Inside(Vector3 point) => float.IsFinite(point.LengthSquared()) &&
+            Vector3.DistanceSquared(point, Vector3.Clamp(point, c.Minimum, c.Maximum)) <= 0.25f;
     }
 
     internal IEnumerable<int> DrawIndices => _pairs.Keys;
+    internal bool BelongsTo(WaWGraphicsWorld world) => _world == world;
     internal WaWWorldModel Draw(int index) => _world.Models[index];
 
     internal static bool Matches(WaWCollisionInstance c, Matrix4x4 transform)

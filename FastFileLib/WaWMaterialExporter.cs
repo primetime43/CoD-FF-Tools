@@ -5,7 +5,7 @@ using FastFileLib.GameDefinitions;
 
 namespace FastFileLib;
 
-/// <summary>Exports selected PS3 material records and locally decodable base mips from one zone.</summary>
+/// <summary>Exports selected WaW material records and locally decodable base mips from one zone.</summary>
 public static class WaWMaterialExporter
 {
     public sealed record Result(int Materials, int Pngs, int UnresolvedReferences, int UnavailableTextureSlots);
@@ -30,26 +30,48 @@ public static class WaWMaterialExporter
     {
         var image = texture.Image ?? throw new InvalidDataException("This texture has no local image.");
         string name = image.Name ?? texture.ImageName ?? $"{material.Name}_{texture.Role}";
-        return FileStem(name, image.FileOffset) + ".png";
+        return FileStem(name, image.External == null ? image.FileOffset : image.HeaderOffset) + ".png";
     }
 
     public static Result Write(Stream output, byte[] zone, IEnumerable<int> materialOffsets,
-        Func<WaWModelTexture, byte[]> encodePng)
+        Func<WaWModelTexture, byte[]> encodePng, Platform platform = Platform.PS3, WaWPcTextureSet? external = null)
     {
         var selected = materialOffsets.Distinct().ToArray();
         if (selected.Length == 0) throw new InvalidDataException("Select at least one material.");
 
         // Re-read the snapshot to include pending edits, even if a viewer still holds an older record.
-        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
-        if (references == null) throw new InvalidDataException("Cannot locate the WaW PS3 asset list.");
-        var all = references.AssetRanges.SelectMany(r => r.MaterialDetails ?? []).ToDictionary(m => m.Offset);
+        IReadOnlyList<WaWAssetRange> ranges;
+        IReadOnlyList<WaWMaterialLink> links;
+        ZoneAssetCatalog? native = null;
+        if (platform == Platform.PS3)
+        {
+            var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+            if (references == null) throw new InvalidDataException("Cannot locate the WaW PS3 asset list.");
+            ranges = references.AssetRanges;
+            links = structure.MaterialLinks;
+        }
+        else if (platform == Platform.Xbox360)
+        {
+            native = ZoneAssetCatalog.ReadVerifiedWaWXbox360(zone, out var walk);
+            ranges = walk.AssetRanges;
+            links = native.MaterialLinks;
+        }
+        else
+        {
+            if (platform is not (Platform.PC or Platform.Wii))
+                throw new NotSupportedException($"Material export is unavailable for {platform}.");
+            ranges = ZoneAssetCatalog.ReadWaWInlinePreviews(zone, platform, out native);
+            links = native.MaterialLinks;
+            if (platform == Platform.PC) external?.Apply(ranges.SelectMany(r => r.Images ?? []));
+        }
+        var all = ranges.SelectMany(r => r.MaterialDetails ?? []).ToDictionary(m => m.Offset);
         foreach (int offset in selected)
             if (!all.ContainsKey(offset))
                 throw new InvalidDataException($"No verified material record at zone offset 0x{offset:X}.");
 
         var byName = all.Values.Where(m => m.Name is { Length: > 0 } name && name[0] != ',')
             .ToLookup(m => m.Name!, StringComparer.OrdinalIgnoreCase);
-        var uses = structure.MaterialLinks.Where(l => l.FieldOffset >= 0).ToLookup(l => l.MaterialOffset);
+        var uses = links.Where(l => l.FieldOffset >= 0).ToLookup(l => l.MaterialOffset);
         using var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
         var packed = new HashSet<int>();
         var images = new Dictionary<int, string?>();
@@ -73,14 +95,14 @@ public static class WaWMaterialExporter
                 packedFile = PackedFile(record),
                 assignments = uses[offset].Select(link => new
                 {
-                    asset = references.AssetRanges[link.AssetIndex].Name,
-                    type = ((CoD5AssetTypePS3)references.AssetRanges[link.AssetIndex].TypeId).ToString(),
+                    asset = native == null ? ranges[link.AssetIndex].Name : native.Entries[link.AssetIndex].Body?.Name,
+                    type = native?.Entries[link.AssetIndex].TypeName ?? ((CoD5AssetTypePS3)ranges[link.AssetIndex].TypeId).ToString(),
                     link.FieldOffset, link.Pointer
                 }),
                 definition = source == null ? null : new
                 {
                     source.Name, source.Offset, packedFile = PackedFile(source),
-                    source.TechniqueSetName, source.TechniqueSetPointer, source.Settings,
+                    source.TechniqueSetName, source.TechniqueSetPointer, settings = source.Settings,
                     textureCount = source.Textures.DeclaredCount,
                     textures = source.Textures.Entries.Select((t, i) => Texture(source, t, i)).ToArray(),
                     constantCount = source.Constants.DeclaredCount,
@@ -88,14 +110,15 @@ public static class WaWMaterialExporter
                     {
                         c.Name, c.NameHash, c.ValueOffset, value = new[] { c.Value.X, c.Value.Y, c.Value.Z, c.Value.W }
                     }),
-                    stateCount = source.States.DeclaredCount, renderStates = source.States.Entries
+                    stateCount = source.States.DeclaredCount, renderStates = platform == Platform.PS3 ? (object)source.States.Entries :
+                        source.States.Entries.Select(state => new { state.Words?.Word0, state.Words?.Word1, decoded = state.Words })
                 }
             };
         }).ToArray();
 
         var result = new Result(materials.Length, images.Values.Count(path => path != null), unresolved, unavailable);
         using var manifest = archive.CreateEntry("materials.json").Open();
-        JsonSerializer.Serialize(manifest, new { summary = result, materials }, JsonOptions);
+        JsonSerializer.Serialize(manifest, new { platform, summary = result, materials }, JsonOptions);
         return result;
 
         string PackedFile(WaWMaterialDetails m)
@@ -113,7 +136,8 @@ public static class WaWMaterialExporter
         {
             var image = texture.Image;
             string? png = null;
-            if (image is { FileOffset: >= 0 } && !images.TryGetValue(image.FileOffset, out png))
+            int key = image?.External == null ? image?.FileOffset ?? -1 : ~image.HeaderOffset;
+            if (image is { HasPixels: true } && !images.TryGetValue(key, out png))
             {
                 if (image.DecodeBaseMip(zone) is { } decoded)
                 {
@@ -121,17 +145,17 @@ public static class WaWMaterialExporter
                     using var entry = archive.CreateEntry(png, CompressionLevel.NoCompression).Open();
                     entry.Write(encodePng(decoded));
                 }
-                images.Add(image.FileOffset, png);
+                images.Add(key, png);
             }
             if (png == null) unavailable++;
             return new
             {
                 slot, texture.Role, texture.Semantic, texture.NameHash, texture.NameStart, texture.NameEnd,
-                texture.Sampler, texture.Sampling, texture.MatureContent, texture.ResourcePointer,
+                texture.Sampler, sampling = texture.Sampling, texture.MatureContent, texture.ResourcePointer,
                 imageName = texture.ImageName ?? image?.Name, width = image?.Width, height = image?.Height,
-                format = image?.Format,
+                format = image?.Format, externalSource = image?.ExternalSource,
                 png, reason = png != null ? null : texture.IsWater ? "Water data" :
-                    image == null || image.FileOffset < 0 ? "No local image data" : "Unsupported image layout"
+                    image?.UnavailableReason ?? (image == null || image.FileOffset < 0 ? "No local image data" : "Unsupported image layout")
             };
         }
     }

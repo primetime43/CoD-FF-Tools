@@ -12,6 +12,8 @@ public readonly record struct WaWTechSetPass(int FileOffset, uint DeclarationPoi
     uint VertexShaderPointer, WaWTechSetString? VertexShaderName,
     uint PixelShaderPointer, WaWTechSetString? PixelShaderName, int ArgumentCount)
 {
+    public WaWTechSetString? WiiResourceName { get; init; }
+    public uint WiiResourcePointer { get; init; }
     public WaWShaderProgram? VertexProgram { get; init; }
     public WaWShaderProgram? PixelProgram { get; init; }
     public WaWVertexDeclaration? Declaration { get; init; }
@@ -35,6 +37,7 @@ public readonly record struct WaWTechnique(uint Pointer, WaWTechSetString? Name,
 public sealed record WaWTechSet(WaWTechSetString? Name, byte WorldVertFormat, IReadOnlyList<WaWTechnique> Techniques,
     IReadOnlyList<WaWTechSetString> ShaderNames, int StartOffset, int EndOffset, int EndBlockOffset)
 {
+    public Platform NativePlatform { get; init; } = Platform.PS3;
     public IReadOnlyList<WaWTechSetStringReference> PackedShaderNames { get; init; } = [];
     public uint NamePointer { get; init; }
 }

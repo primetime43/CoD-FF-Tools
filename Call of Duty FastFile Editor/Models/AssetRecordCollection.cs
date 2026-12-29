@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -18,6 +18,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public List<MaterialAsset> Materials { get; set; } = new List<MaterialAsset>();
         public List<TechSetAsset> TechSets { get; set; } = new List<TechSetAsset>();
         public List<WeaponAsset> Weapons { get; set; } = new List<WeaponAsset>();
+        internal FastFileLib.WaWPcTextureSet? PcTextures { get; set; }
         public List<ImageAsset> Images { get; set; } = new List<ImageAsset>();
         public List<ZoneAssetRecord> UpdatedRecords { get; set; } = new List<ZoneAssetRecord>();
         public IReadOnlyList<FastFileLib.WaWAssetRange> WaWAssetRanges { get; set; } = [];

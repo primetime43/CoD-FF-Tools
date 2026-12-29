@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace FastFileLib;
 
 /// <summary>Edits existing PS3 WaW rawfiles without rebuilding the asset pool.</summary>
@@ -63,44 +61,20 @@ public static class WaWPs3RawFileEditor
             resize |= length != file.DataSize;
         }
 
-        uint declaredSize = ReadWord(zone, blockSizeField);
+        uint declaredSize = FastFileConstants.ReadUInt32BigEndian(zone, blockSizeField);
         int countField = FastFileConstants.GetAssetCountOffset(GameVersion.WaW, false, false);
-        if (resize && (before.VerifiedAssetCount != ReadWord(zone, countField) ||
+        if (resize && (before.VerifiedAssetCount != FastFileConstants.ReadUInt32BigEndian(zone, countField) ||
             (before.VerifiedEndBlockOffset != declaredSize && !before.HasLegacyRawAllocation)))
             throw new InvalidDataException("Resizing requires verified ranges for every asset and a matching block 4 size.");
 
         WaWBlock4Relocation? relocation = null;
         if (resize)
             relocation = WaWBlock4Relocation.Prepare(zone, replacements, out zone);
-        byte[] updated = new byte[checked(zone.Length + delta)];
-        int source = 0;
-        int destination = 0;
-        foreach (var file in edits)
-        {
-            var content = replacements[file.HeaderOffset];
-            int prefixSize = file.DataOffset - source;
-            zone.AsSpan(source, prefixSize).CopyTo(updated.AsSpan(destination));
-            WriteWord(updated, destination + file.SizeOffset - source, (uint)content.Length);
-            destination += prefixSize;
-            content.CopyTo(updated, destination);
-            destination += content.Length;
-            source = file.DataOffset + file.DataSize;
-        }
-        zone.AsSpan(source).CopyTo(updated.AsSpan(destination));
-        if (relocation == null)
-        {
-            if (before.HasLegacyRawAllocation)
-                WriteWord(updated, blockSizeField, (uint)before.VerifiedEndBlockOffset);
-            return updated;
-        }
-
-        WriteWord(updated, 0, checked((uint)((long)ReadWord(zone, 0) + delta)));
-        WriteWord(updated, blockSizeField, (uint)relocation.RequiredSize);
-        relocation.VerifyResult(before, updated);
+        int? blockSize = relocation?.RequiredSize;
+        if (blockSize == null && before.HasLegacyRawAllocation)
+            blockSize = before.VerifiedEndBlockOffset;
+        var updated = WaWRawFileResize.Splice(zone, replacements, edits, delta, blockSize);
+        relocation?.VerifyResult(before, updated);
         return updated;
     }
-
-    private static uint ReadWord(byte[] data, int offset) => BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(offset));
-    private static void WriteWord(byte[] data, int offset, uint value) =>
-        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(offset), value);
 }

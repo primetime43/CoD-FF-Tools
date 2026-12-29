@@ -45,8 +45,16 @@ public readonly record struct WaWWorldLightmap(WaWModelImage? Primary, WaWModelI
     }
 }
 
+public readonly record struct WaWWiiSurfaceCoverage(int StaticDraws, int LocalDraws, int GroupedWithoutDraw, int Unresolved);
+
+public sealed record WaWWorldSurfaceGroup(string Name, uint ByteCount, int SurfaceCount, IReadOnlyList<ushort> SurfaceIndices);
+
 public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
 {
+    internal Platform? InlinePlatform { get; init; }
+    internal int RecordSize => InlinePlatform switch { Platform.PC => 92, Platform.Wii => 64, _ => 60 };
+    internal int PointerOffset => InstanceOffset + (InlinePlatform == null ? 32 : 56);
+    internal int TransformOffset => InstanceOffset + (InlinePlatform == Platform.Wii ? 0 : 4);
     public int BoundsOffset { get; init; } = -1;
     public byte ReflectionProbeIndex { get; init; }
 
@@ -62,23 +70,46 @@ public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
         return true;
     }
 
-    private bool TryReadTransform(ReadOnlySpan<byte> zone, out Matrix4x4 transform, out float scale)
+    internal bool TryReadTransform(ReadOnlySpan<byte> zone, out Matrix4x4 transform, out float scale)
     {
         transform = default;
         scale = 0;
-        if (!WaWModel.Contains(zone, InstanceOffset, 1, 0x3C))
+        if (!WaWModel.Contains(zone, InstanceOffset, 1, RecordSize))
             return false;
 
         var record = zone[InstanceOffset..];
-        Vector3 origin = WaWGraphicsWorld.ReadVector(record[4..]);
-        scale = BinaryPrimitives.ReadSingleBigEndian(record[0x1C..]);
+        bool pc = InlinePlatform == Platform.PC;
+        bool wii = InlinePlatform == Platform.Wii;
+        Vector3 origin = Vector(record[(wii ? 36 : 4)..], pc);
+        scale = pc ? BinaryPrimitives.ReadSingleLittleEndian(record[52..]) :
+            BinaryPrimitives.ReadSingleBigEndian(record[(wii ? 48 : 28)..]);
         if (!float.IsFinite(origin.X) || !float.IsFinite(origin.Y) || !float.IsFinite(origin.Z) ||
             !float.IsFinite(scale) || scale <= 0)
             return false;
 
-        Vector3 x = WaWGraphicsWorld.ReadPackedDirection(record[0x10..]);
-        Vector3 y = WaWGraphicsWorld.ReadPackedDirection(record[0x14..]);
-        Vector3 z = WaWGraphicsWorld.ReadPackedDirection(record[0x18..]);
+        Vector3 x, y, z;
+        if (pc || wii)
+        {
+            // PC stores the float basis after the origin. Wii stores it before the origin.
+            var axes = record[(pc ? 16 : 0)..];
+            x = Vector(axes, pc);
+            y = Vector(axes[12..], pc);
+            z = Vector(axes[24..], pc);
+            // Wii has already applied the scale to every basis vector.
+            if (wii)
+            {
+                x /= scale;
+                y /= scale;
+                z /= scale;
+            }
+            if (!Unit(x) || !Unit(y) || !Unit(z)) return false;
+        }
+        else
+        {
+            x = WaWGraphicsWorld.ReadPackedDirection(record[0x10..]);
+            y = WaWGraphicsWorld.ReadPackedDirection(record[0x14..]);
+            z = WaWGraphicsWorld.ReadPackedDirection(record[0x18..]);
+        }
         if (Vector3.Dot(Vector3.Cross(x, y), z) < 0.98f)
             return false;
 
@@ -88,8 +119,13 @@ public readonly record struct WaWWorldModel(int InstanceOffset, WaWModel? Model)
             z.X * scale, z.Y * scale, z.Z * scale, 0,
             origin.X, origin.Y, origin.Z, 1);
         return true;
-    }
 
+        static bool Unit(Vector3 axis) => MathF.Abs(axis.LengthSquared() - 1f) < 0.01f;
+        static Vector3 Vector(ReadOnlySpan<byte> bytes, bool pc) => pc
+            ? new(BinaryPrimitives.ReadSingleLittleEndian(bytes), BinaryPrimitives.ReadSingleLittleEndian(bytes[4..]),
+                BinaryPrimitives.ReadSingleLittleEndian(bytes[8..]))
+            : WaWGraphicsWorld.ReadVector(bytes);
+    }
 }
 
 public sealed class WaWGraphicsWorld
@@ -117,6 +153,43 @@ public sealed class WaWGraphicsWorld
         _lightGrid = lightGrid;
     }
 
+    internal WaWInlineWorld? InlineGeometry { get; init; }
+    internal (int First, int Stride) MaterialFields { get; init; }
+
+    public int? MaterialSurfaceIndex(int field)
+    {
+        int offset = field - MaterialFields.First;
+        int stride = MaterialFields.Stride;
+        return stride > 0 && offset >= 0 && offset % stride == 0 && offset / stride < Surfaces.Count
+            ? offset / stride : null;
+    }
+    public IReadOnlyList<WaWWorldSurfaceGroup> SurfaceGroups { get; internal init; } = [];
+    /// <summary>Partition the Wii surface table by resolved draw records, before decoding triangles.</summary>
+    public WaWWiiSurfaceCoverage? WiiSurfaceCoverage()
+    {
+        if (InlineGeometry is not { Draws: { } draws } geometry) return null;
+        var grouped = new HashSet<int>();
+        foreach (var group in SurfaceGroups)
+            foreach (var id in group.SurfaceIndices)
+                grouped.Add(id);
+        int world = 0, local = 0, missing = 0, unresolved = 0;
+        for (int i = 0; i < draws.Length; i++)
+        {
+            if (draws[i] == null)
+            {
+                if (grouped.Contains(i)) missing++;
+                else unresolved++;
+            }
+            else if (i >= geometry.First && i - geometry.First < geometry.Count) world++;
+            else local++;
+        }
+        return new(world, local, missing, unresolved);
+    }
+
+    public bool GeometryOnly => InlineGeometry != null;
+    public bool HasGeometry => InlineGeometry?.Draws is { } draws
+        ? draws.Any(draw => draw != null) : VertexCount > 0 && IndexCount > 0 && Surfaces.Count > 0;
+
     public int PositionOffset { get; }
     public WaWWorldData? Data { get; internal init; }
     public int VertexCount { get; }
@@ -136,6 +209,7 @@ public sealed class WaWGraphicsWorld
         IReadOnlyDictionary<int, Matrix4x4>? brushTransforms = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (InlineGeometry != null) return InlineGeometry.Read(this, zone, cancellationToken);
         if (VertexCount <= 0 || IndexCount <= 0 || !WaWModel.Contains(zone, PositionOffset, VertexCount, 16) ||
             !WaWModel.Contains(zone, IndexOffset, IndexCount, 2))
             return null;
@@ -419,9 +493,30 @@ public sealed class WaWGraphicsWorld
         };
     }
 
-    private static WaWModelLod PropLod(WaWModel model, int detail) =>
-        model.Lods.Count == 0 ? new WaWModelLod(0, 0, 0, model.Surfaces.Count)
-            : model.Lods[Math.Min(detail, model.Lods.Count - 1)];
+    private static WaWModelLod PropLod(WaWModel model, int detail)
+    {
+        if (model.Lods.Count == 0)
+            return model.InlinePlatform == Platform.Wii ? default : new(0, 0, 0, model.Surfaces.Count);
+        int selected = Math.Min(detail, model.Lods.Count - 1);
+        if (model.InlinePlatform != Platform.Wii) return model.Lods[selected];
+
+        // Use the nearest complete Wii display LOD. Secondary position buffers
+        // are useful for inspection but do not establish rendered geometry.
+        int bestIndex = -1;
+        for (int i = 0; i < model.Lods.Count; i++)
+        {
+            var lod = model.Lods[i];
+            bool complete = lod.SurfaceCount > 0;
+            for (int s = lod.FirstSurface; s < lod.FirstSurface + lod.SurfaceCount; s++)
+            {
+                var surface = model.Surfaces[s];
+                if (!surface.HasMeshData || surface.DisplayListOffset == null) { complete = false; break; }
+            }
+            if (complete && (bestIndex < 0 || Math.Abs(i - selected) < Math.Abs(bestIndex - selected)))
+                bestIndex = i;
+        }
+        return bestIndex < 0 ? default : model.Lods[bestIndex];
+    }
 
     // The preview expands every placement. Count instances, including repeated props,
     // before allocating meshes and retain all placements even on unusually dense maps.
@@ -440,7 +535,7 @@ public sealed class WaWGraphicsWorld
                 var lod = PropLod(model, detail);
                 for (int i = lod.FirstSurface; i < lod.FirstSurface + lod.SurfaceCount; i++)
                 {
-                    triangles += model.Surfaces[i].TriangleCount;
+                    triangles += model.Surfaces[i].DisplayTriangleCount;
                     vertices += model.Surfaces[i].VertexCount;
                 }
             }
@@ -463,7 +558,10 @@ public sealed class WaWGraphicsWorld
         {
             var surface = model.Surfaces[i];
             if (!surface.TryReadMesh(zone, out var vertices, out var triangles))
+            {
+                if (model.InlinePlatform != null) return new([], [], [], [], 0, 0);
                 continue;
+            }
             int start = positions.Count;
             positions.AddRange(vertices);
             foreach (ushort index in triangles)
@@ -471,7 +569,7 @@ public sealed class WaWGraphicsWorld
             var material = i < model.Materials.Count ? model.Materials[i] : default;
             var texture = material.ColorImage;
             string? reference = texture == null ? ColorReference(material) : null;
-            if ((texture?.FileOffset >= 0 || reference != null) && surface.TryReadTextureCoordinates(zone, out var uv))
+            if ((texture?.HasPixels == true || reference != null) && surface.TryReadTextureCoordinates(zone, out var uv))
             {
                 coordinates.AddRange(uv);
                 if (material.Details is { } details)

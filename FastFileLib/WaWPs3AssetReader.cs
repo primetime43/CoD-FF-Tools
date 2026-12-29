@@ -11,7 +11,8 @@ internal ref partial struct WaWPs3AssetReader
     private const int FxElementSize = 0x100;
     private readonly ReadOnlySpan<byte> _zone;
     private readonly int _blockLimit;
-    private bool _xboxEffects;
+    private bool _xbox;
+    private WaWNativeBlock? _wiiBlock;
     private readonly List<WaWTechSetString> _strings;
     private int _file;
     private int _block;
@@ -43,7 +44,7 @@ internal ref partial struct WaWPs3AssetReader
         _materialDetails = null;
     }
 
-    public static bool TryRead(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, int file, int block, int blockLimit,
+    public static bool TryRead(ReadOnlySpan<byte> zone, CoD5AssetTypePS3 type, bool xbox, int file, int block, int blockLimit,
         bool collectMenus, bool collectNamedAssets, WaWModelReadContext? models,
         out int endFile, out int endBlock, out IReadOnlyList<WaWTechSetString> strings,
         out WaWMenuList? menuList, out WaWCollisionMap? collisionMap, out WaWMapEntities? mapEntities,
@@ -59,7 +60,7 @@ internal ref partial struct WaWPs3AssetReader
         namedAssets = [];
         physicsAssets = [];
         materialDetails = [];
-        var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus, models, collectNamedAssets);
+        var reader = new WaWPs3AssetReader(zone, file, block, blockLimit, collectMenus, models, collectNamedAssets) { _xbox = xbox };
         bool success = type switch
         {
             CoD5AssetTypePS3.xmodelpieces => reader.ModelPieces(collect: models != null),
@@ -141,20 +142,8 @@ internal ref partial struct WaWPs3AssetReader
                 if (records != null)
                 {
                     int index = (light - lights) / lightSize;
-                    records[index] = new WaWPrimaryLight(index, _zone[light],
-                        WaWGraphicsWorld.ReadVector(_zone[(light + 0x08)..]),
-                        WaWGraphicsWorld.ReadVector(_zone[(light + 0x14)..]),
-                        WaWGraphicsWorld.ReadVector(_zone[(light + 0x20)..]),
-                        BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x2C)..]),
-                        BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x30)..]),
-                        BinaryPrimitives.ReadSingleBigEndian(_zone[(light + 0x34)..]),
-                        namePointer, _strings.Count > nameIndex ? ReadModelString(nameIndex) : null)
-                    {
-                        RecordOffset = light, CanUseShadowMap = _zone[light + 1] != 0,
-                        Exponent = _zone[light + 2], Priority = (sbyte)_zone[light + 3],
-                        CullDistance = (short)HalfWord(light + 4), ExpandedCosine = Single(light + 0x38),
-                        RotationLimit = Single(light + 0x3C), TranslationLimit = Single(light + 0x40)
-                    };
+                    records[index] = WaWPrimaryLight.Read(_zone[light..], light, index,
+                        _strings.Count > nameIndex ? ReadModelString(nameIndex) : null, false);
                 }
             }
         }
@@ -268,13 +257,15 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
+    internal const int WindowBackground = 0xA4;
+
     private bool Window(int header, out WaWMenuText name, out WaWMenuText group, out WaWModelMaterial background)
     {
         background = default;
         group = default;
-        uint pointer = Word(header + 0xA4);
+        uint pointer = Word(header + WindowBackground);
         if (!MenuText(ReferenceWord(header), out name) || !MenuText(ReferenceWord(header + 0x34), out group) ||
-            !MaterialPointer(header + 0xA4, out background))
+            !MaterialPointer(header + WindowBackground, out background))
             return false;
         background = background with { Pointer = pointer };
         return true;
@@ -311,7 +302,7 @@ internal ref partial struct WaWPs3AssetReader
                 return false;
         if (_models != null && background.Pointer != 0 && (background.Name != null || background.NamePointer != 0 ||
             background.ColorImage != null || background.PreviewImage != null))
-            _models.Materials[WaWModelReadContext.Block4Pointer(blockStart + 0xA4)] = background;
+            _models.Materials[WaWModelReadContext.Block4Pointer(blockStart + WindowBackground)] = background;
         if (items != null)
         {
             const uint windowVisible = 0x4;
@@ -484,7 +475,7 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private static IReadOnlyList<WaWMenuComparison>? ReadComparisons(WaWMenuToken[] tokens)
+    internal static IReadOnlyList<WaWMenuComparison>? ReadComparisons(WaWMenuToken[] tokens)
     {
         if (!tokens[0].IsOperator(0x10))
             return null;
@@ -539,17 +530,23 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    // These two console assets share their stream layout. Xbox uses smaller
-    // material headers inside FX, and inline Xbox models are not handled here.
-    internal static bool TryReadXboxBody(byte[] zone, int start, bool effect, out string name, out int end)
+    // Legacy zones without a usable block allocation can still expose ranges,
+    // but cannot resolve aliases or supply editable definitions.
+    internal static bool TryReadConsoleBody(byte[] zone, int start, bool xbox, bool effect, out string name, out int end,
+        WaWModelReadContext? previews = null, WaWNativeBlock? wiiBlock = null)
     {
         name = "";
         end = start;
-        var reader = new WaWPs3AssetReader(zone, start, 0, int.MaxValue, false, null, false)
-            { _xboxEffects = effect };
+        var reader = new WaWPs3AssetReader(zone, start, wiiBlock?.Cursor ?? 0, int.MaxValue, false, previews, false)
+            { _xbox = xbox, _wiiBlock = wiiBlock };
         if (!(effect ? reader.Effect() : reader.Animation()) || reader.Word(start) != Inline ||
             reader._strings.Count == 0 || reader._strings[0].Length == 0) return false;
         var first = reader._strings[0];
+        if (wiiBlock != null)
+        {
+            wiiBlock.String(first.FileOffset, first.Length + 1);
+            wiiBlock.Allocate(-1, reader._block - wiiBlock.Cursor, 1);
+        }
         name = System.Text.Encoding.Latin1.GetString(zone, first.FileOffset, first.Length);
         end = reader._file;
         return true;
@@ -566,19 +563,25 @@ internal ref partial struct WaWPs3AssetReader
         uint emission = Word(header + 0x18);
         ulong count = (ulong)looping + oneShot + emission;
         bool hasElements = Word(header + 0x20) != 0;
-        if (!hasElements && count != 0 && !_xboxEffects)
+        if (_xbox && hasElements && Word(header + 0x20) != Inline)
+            return InvalidEffect(header + 0x20, "Unsupported Xbox 360 FX element array pointer.");
+        if (!hasElements && count != 0 && !_xbox)
             return InvalidEffect(header + 0x20, $"FX declares {count} elements without an element array.");
         int blockStart = (_block + 3) & ~3;
         int elements = _file, end = _file;
         if (count > uint.MaxValue || hasElements && !Array((uint)count, FxElementSize, out elements, out end))
             return false;
-        List<WaWEffectElement>? records = collect ? new((int)count) : null;
+        List<WaWEffectElement>? records = collect && (hasElements || count == 0) ? new((int)count) : null;
         for (int element = elements; element < end; element += FxElementSize)
         {
             List<WaWEffectReference>? references = collect ? [] : null;
             int velocity = -1, appearance = -1;
             int velocityCount = _zone[element + 0xB6] + 1, appearanceCount = _zone[element + 0xB7] + 1;
             WaWEffectTrail? trail = null;
+            if (_xbox && Word(element + 0xB8) is not (0 or Inline))
+                return InvalidEffect(element + 0xB8, "Unsupported Xbox 360 FX velocity pointer.");
+            if (_xbox && Word(element + 0xBC) is not (0 or Inline))
+                return InvalidEffect(element + 0xBC, "Unsupported Xbox 360 FX appearance pointer.");
             if (Word(element + 0xB8) != 0 && !Array((uint)velocityCount, WaWEffectElement.VelocityStride, out velocity, out _) ||
                 Word(element + 0xBC) != 0 && !Array((uint)appearanceCount, WaWEffectElement.AppearanceStride, out appearance, out _) ||
                 !EffectVisuals(element, blockStart + element - elements, references))
@@ -592,42 +595,14 @@ internal ref partial struct WaWPs3AssetReader
 
             if (records != null)
             {
-                int index = records.Count;
-                var group = index < looping ? WaWEffectElementGroup.Looping :
-                    (uint)index < (ulong)looping + oneShot ? WaWEffectElementGroup.OneShot : WaWEffectElementGroup.Emission;
-                records.Add(new WaWEffectElement(index, element, group, _zone[element + 0xB4], _zone[element + 0xB5],
-                    Word(element), new WaWEffectTimeRange((int)Word(element + 0x28), (int)Word(element + 0x2C)),
-                    new WaWEffectTimeRange((int)Word(element + 0x30), (int)Word(element + 0x34)),
-                    group == WaWEffectElementGroup.Looping ? (int)Word(element + 4) : null,
-                    group == WaWEffectElementGroup.Looping ? (int)Word(element + 8) : null, references!.AsReadOnly())
-                {
-                    VisualSlotCount = visualSlots,
-                    VelocityOffset = velocity,
-                    AppearanceOffset = appearance,
-                    VelocityCount = velocity < 0 ? 0 : velocityCount,
-                    AppearanceCount = appearance < 0 ? 0 : appearanceCount,
-                    SpawnRange = FxRange(element + 0x0C), FadeIn = FxRange(element + 0x14), FadeOut = FxRange(element + 0x1C),
-                    CullRadius = Single(element + 0x24), Origin = FxAxes(element + 0x38),
-                    OffsetRadius = FxRange(element + 0x50), OffsetHeight = FxRange(element + 0x58),
-                    Angles = FxAxes(element + 0x60), AngularVelocity = FxAxes(element + 0x78),
-                    InitialRotation = FxRange(element + 0x90), Gravity = FxRange(element + 0x98),
-                    Reflection = FxRange(element + 0xA0),
-                    Atlas = new(_zone[element + 0xA8], _zone[element + 0xA9], _zone[element + 0xAA], _zone[element + 0xAB],
-                        _zone[element + 0xAC], _zone[element + 0xAD], HalfWord(element + 0xAE)),
-                    WindInfluence = Single(element + 0xB0),
-                    CollisionMin = WaWGraphicsWorld.ReadVector(_zone[(element + 0xC4)..]),
-                    CollisionMax = WaWGraphicsWorld.ReadVector(_zone[(element + 0xD0)..]),
-                    EmissionDistance = FxRange(element + 0xE8), EmissionVariance = FxRange(element + 0xF0),
-                    Trail = trail, SortOrder = _zone[element + 0xFC], LightingFraction = _zone[element + 0xFD],
-                    UseItemClip = _zone[element + 0xFE],
-                    SpawnCount = group == WaWEffectElementGroup.OneShot ? (int)Word(element + 4) : 0,
-                    SpawnVariation = group == WaWEffectElementGroup.OneShot ? (int)Word(element + 8) : 0
-                });
+                records.Add(new WaWNativeFields(_zone, false).Element(element, records.Count, looping, oneShot,
+                    visualSlots, velocity, appearance, trail, references!.AsReadOnly()));
             }
         }
         if (records != null)
             _models!.Effect = new WaWEffect((int)looping, (int)oneShot, (int)emission, records.AsReadOnly())
             {
+                NativePlatform = _xbox ? Platform.Xbox360 : Platform.PS3,
                 Flags = Word(header + 4), TotalSize = Word(header + 8),
                 LoopingLife = (int)Word(header + 12), Priority = _zone[header + 0x1C]
             };
@@ -737,7 +712,6 @@ internal ref partial struct WaWPs3AssetReader
         switch (type)
         {
             case 6:
-                if (_xboxEffects && pointer >= Insert) return false;
                 if (!ModelPointer(field, out var model))
                     return false;
                 RecordEffectVisual(new WaWEffectReference(slot, field, WaWEffectReferenceKind.Model, pointer, model?.AssetName)
@@ -750,9 +724,6 @@ internal ref partial struct WaWPs3AssetReader
             case 11:
                 return EffectString(field, WaWEffectReferenceKind.Effect, slot, references, includeEmpty: true);
             default:
-                if (_xboxEffects)
-                    return pointer < Insert || Take(0x60, out int header) &&
-                        !_zone.Slice(header + 4, 0x5C).ContainsAnyExcept((byte)0) && XString(Word(header));
                 int body = _file;
                 if (!MaterialPointer(field, out var material))
                     return false;
@@ -783,9 +754,6 @@ internal ref partial struct WaWPs3AssetReader
         return true;
     }
 
-    private WaWEffectRange FxRange(int offset) => new(Single(offset), Single(offset + 4));
-    private WaWEffectAxes FxAxes(int offset) => new(FxRange(offset), FxRange(offset + 8), FxRange(offset + 16));
-
     private bool EffectTrail(bool collect, out WaWEffectTrail? result)
     {
         result = null;
@@ -793,14 +761,14 @@ internal ref partial struct WaWPs3AssetReader
             return false;
         uint vertices = Word(trail + 0x0C), indices = Word(trail + 0x14);
         int vertexOffset = -1, indexOffset = -1;
-        if (!_xboxEffects && vertices != 0 && Word(trail + 0x10) == 0)
+        if (!_xbox && vertices != 0 && Word(trail + 0x10) == 0)
             return InvalidEffect(trail + 0x10, $"FX trail declares {vertices} vertices without a vertex array.");
-        if (!_xboxEffects && indices != 0 && Word(trail + 0x18) == 0)
+        if (!_xbox && indices != 0 && Word(trail + 0x18) == 0)
             return InvalidEffect(trail + 0x18, $"FX trail declares {indices} indices without an index array.");
         if (Word(trail + 0x10) != 0 && !Array(vertices, WaWEffectTrail.VertexStride, out vertexOffset, out _) ||
             Word(trail + 0x18) != 0 && !Array(indices, 2, out indexOffset, out _))
             return false;
-        if (!_xboxEffects)
+        if (!_xbox)
         {
             for (int i = 0; i < indices; i++)
             {
@@ -810,7 +778,7 @@ internal ref partial struct WaWPs3AssetReader
                     return InvalidEffect(field, $"FX trail index {i} selects vertex {vertex} with only {vertices} vertices.");
             }
         }
-        if (collect)
+        if (collect && (vertices == 0 || vertexOffset >= 0) && (indices == 0 || indexOffset >= 0))
             result = new(trail, (int)Word(trail), (int)Word(trail + 4), (int)Word(trail + 8),
                 vertexOffset, (int)vertices, indexOffset, (int)indices);
         return true;
@@ -859,49 +827,8 @@ internal ref partial struct WaWPs3AssetReader
             WaWSoundFile? file = null;
             if (filePointer == Inline && !SoundFile(out file) || filePointer == Insert)
                 return false;
-            records?.Add(new WaWSoundAlias(entry, name,
-                BitConverter.UInt32BitsToSingle(Word(entry + 0x1C)), BitConverter.UInt32BitsToSingle(Word(entry + 0x20)),
-                BitConverter.UInt32BitsToSingle(Word(entry + 0x24)), BitConverter.UInt32BitsToSingle(Word(entry + 0x28)),
-                Word(entry + 0x84), filePointer, file)
-            {
-                NamePointer = namePointer, SubtitleSource = subtitle, SecondarySource = secondary, ChainSource = chain,
-                NameHash = Word(entry + 0x04),
-                Sequence = Word(entry + 0x18),
-                DistanceMin = Single(entry + 0x2C),
-                DistanceMax = Single(entry + 0x30),
-                ReverbDistanceMax = Single(entry + 0x34),
-                SlavePercentage = Single(entry + 0x38),
-                Probability = Single(entry + 0x3C),
-                LfePercentage = Single(entry + 0x40),
-                CenterPercentage = Single(entry + 0x44),
-                EnvelopeMin = Single(entry + 0x48),
-                EnvelopeMax = Single(entry + 0x4C),
-                EnvelopePercentage = Single(entry + 0x50),
-                PriorityMin = Single(entry + 0x54),
-                PriorityMax = Single(entry + 0x58),
-                PriorityThresholdMin = Single(entry + 0x5C),
-                PriorityThresholdMax = Single(entry + 0x60),
-                ReverbSend = Single(entry + 0x64),
-                Word68 = Word(entry + 0x68),
-                Word6C = Word(entry + 0x6C),
-                OcclusionLevel = Single(entry + 0x70),
-                OcclusionWetDry = Single(entry + 0x74),
-                MoveTime = Word(entry + 0x78),
-                StartDelay = Word(entry + 0x7C),
-                SpeakerMap = Word(entry + 0x80),
-                VolumeFalloffCurve = Word(entry + 0x88),
-                ReverbFalloffCurve = Word(entry + 0x8C),
-                VolumeMinFalloffCurve = Word(entry + 0x90),
-                ReverbMinFalloffCurve = Word(entry + 0x94),
-                LimitType = Word(entry + 0x98),
-                Word9C = Word(entry + 0x9C),
-                EntityLimitCount = Word(entry + 0xA0),
-                WordA4 = Word(entry + 0xA4),
-                RandomizeType = Word(entry + 0xA8),
-                WordAC = Word(entry + 0xAC),
-                WordB0 = Word(entry + 0xB0),
-                WordB4 = Word(entry + 0xB4),
-            });
+            records?.Add(WaWSoundAlias.Read(_zone.Slice(entry, aliasSize), _xbox ? Platform.Xbox360 : Platform.PS3,
+                entry, name, subtitle, secondary, chain, file));
         }
         if (records != null)
         {
@@ -1000,6 +927,31 @@ internal ref partial struct WaWPs3AssetReader
         if (pointer < Insert)
             return true;
         int blockStart = (_block + 3) & ~3;
+        if (_xbox)
+        {
+            if (!ReserveAlias(pointer) || !Take(0xA0, out int loaded) || !SoundString(ReferenceWord(loaded), out string? xboxName))
+                return false;
+            uint audio = Word(loaded + 4), audioSize = Word(loaded + 8);
+            uint seek = Word(loaded + 0x9C), entries = Word(loaded + 0x98);
+            int audioStart = _file;
+            // The Xbox patch samples account for this XMA payload in block 5.
+            if (!(audio == 0 && audioSize == 0 || audio == Inline && TakeBuffer(audioSize, 128, block: 5)))
+                return false;
+            int seekStart = _file;
+            if (!(seek == 0 && entries == 0 || seek == Inline && Array(entries, 4, out _, out _)))
+                return false;
+            if (_models != null)
+            {
+                result = new(xboxName, Word(loaded), audio == Inline ? audioSize : null, audio == Inline ? audioStart : null)
+                {
+                    HeaderOffset = loaded, DataSize = audioSize, BufferPointer = audio,
+                    TableOffset = seek == Inline ? seekStart : null, TableCount = entries, TablePointer = seek
+                };
+                if (pointer == Insert)
+                    _models.LoadedSounds[WaWModelReadContext.Block4Pointer(blockStart)] = result;
+            }
+            return true;
+        }
         if (!ReserveAlias(pointer) || !Take(0x28, out int header) || !SoundString(ReferenceWord(header), out string? name))
             return false;
         int data = header + 4;
@@ -1016,7 +968,7 @@ internal ref partial struct WaWPs3AssetReader
             for (int i = 0; i < words.Length; i++) words[i] = Word(table + i * 4);
             result = new WaWLoadedSound(name, Word(header), embeddedBytes, embeddedOffset)
             {
-                DataSize = Word(data), BufferPointer = Word(data + 0x20), TablePointer = Word(data + 0x1C),
+                HeaderOffset = header, DataSize = Word(data), BufferPointer = Word(data + 0x20), TablePointer = Word(data + 0x1C),
                 HeaderWords = [Word(data + 4), Word(data + 8), Word(data + 12), Word(data + 16), Word(data + 20)],
                 Table = System.Array.AsReadOnly(words),
                 TableOffset = table < 0 ? null : table, TableCount = count
@@ -1042,6 +994,9 @@ internal ref partial struct WaWPs3AssetReader
     {
         if (!Take(0x5C, out int header) || !XString(ReferenceWord(header)))
             return false;
+        if (_wiiBlock != null)
+            for (int field = header + 0x34; field <= header + 0x58; field += 4)
+                _wiiBlock.InlineOnly(field);
         ushort frames = HalfWord(header + 0x0E);
         byte boneCount = _zone[header + 0x1D];
         byte notifyCount = _zone[header + 0x1E];
@@ -1071,11 +1026,13 @@ internal ref partial struct WaWPs3AssetReader
                 int item = notifies + 8 * i;
                 notifyInfo[i] = new WaWXAnimNotify(HalfWord(item), BitConverter.UInt32BitsToSingle(Word(item + 4)));
             }
+            var streams = new WaWXAnimStreams(header, bytes, shorts, ints, randomShorts, randomBytes, randomInts, indices, translation, rotation);
             _models.Animation = new WaWXAnim(frames, BitConverter.UInt32BitsToSingle(Word(header + 0x2C)),
                 _zone[header + 0x10] != 0, _zone[header + 0x11] != 0,
                 boneCount, notifyCount, System.Array.AsReadOnly(boneInfo), System.Array.AsReadOnly(notifyInfo))
             {
-                Streams = new WaWXAnimStreams(header, bytes, shorts, ints, randomShorts, randomBytes, randomInts, indices, translation, rotation),
+                Streams = streams,
+                EmptyMotionStreams = boneCount == 0 && WaWXAnim.NoMotionSamples(_zone.Slice(header, 0x5C), streams),
                 UsesBindTranslationOffsets = _zone[header + 0x1F] == 2, AssetType = _zone[header + 0x1F],
                 Frequency = Single(header + 0x30), TrackGroupCounts = System.Array.AsReadOnly(_zone.Slice(header + 0x12, 11).ToArray())
             };
@@ -1101,6 +1058,8 @@ internal ref partial struct WaWPs3AssetReader
         move = turn = default;
         if (!Align(4) || !TakeBlock(8, out int delta))
             return false;
+        _wiiBlock?.InlineOnly(delta);
+        _wiiBlock?.InlineOnly(delta + 4);
         if (Word(delta) != 0)
         {
             if (!Align(4) || !TakeBlock(4, out int translation))
@@ -1118,6 +1077,7 @@ internal ref partial struct WaWPs3AssetReader
                     return false;
                 int width = _zone[translation + 2] == 0 ? 2 : 1;
                 int values = -1;
+                _wiiBlock?.InlineOnly(frames + 24);
                 if (Word(frames + 24) != 0 && !Array(count + 1, 3 * width, out values, out _, width == 2 ? 4 : 1))
                     return false;
                 move = new WaWXAnimRootStream(frames, keys, values, (int)count + 1, width);
@@ -1139,6 +1099,7 @@ internal ref partial struct WaWPs3AssetReader
         if (!TakeBlock(4, out int quaternionFrames) || !TakeBlock((int)(rotations + 1) * indexSize, out int indices))
             return false;
         int samples = -1;
+        _wiiBlock?.InlineOnly(quaternionFrames);
         if (Word(quaternionFrames) != 0 && !Array(rotations + 1, 4, out samples, out _))
             return false;
         turn = new WaWXAnimRootStream(quaternionFrames, indices, samples, (int)rotations + 1, 2);
@@ -1167,7 +1128,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool XString(uint pointer)
     {
-        Streams?.RecordReference(pointer);
+        Streams?.RecordString(pointer, _file);
         if (pointer != Inline)
             return pointer != Insert;
         int length = _zone.Slice(_file, Math.Min(16_384, _zone.Length - _file)).IndexOf((byte)0);
@@ -1194,7 +1155,7 @@ internal ref partial struct WaWPs3AssetReader
 
     private bool Align(int alignment)
     {
-        Streams?.Relocation?.Align(_block, alignment);
+        (Streams?.Relocation ?? _wiiBlock?.Relocation)?.Align(_block, alignment);
         return Allocate((-_block) & (alignment - 1));
     }
 

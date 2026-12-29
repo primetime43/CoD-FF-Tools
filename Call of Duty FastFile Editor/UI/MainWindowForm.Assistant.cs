@@ -17,15 +17,21 @@ public partial class MainWindowForm
     private AssistantAccess ScriptAccess => _openedFastFile?.GameVersionEnum switch
     {
         _ when textEditorControlEx1.IsReadOnly => AssistantAccess.ReadOnly,
-        _ when IsWaWPs3Open => AssistantAccess.Workspace,
-        GameVersion.CoD4 or GameVersion.MW2 or GameVersion.WaW => AssistantAccess.CurrentScript,
+        GameVersion.WaW when UsesWaWPendingEdits => AssistantAccess.Workspace,
+        GameVersion.CoD4 or GameVersion.MW2 => AssistantAccess.CurrentScript,
         _ => AssistantAccess.ReadOnly
     };
+
+    private int? ScriptAllocation(RawFileNode node)
+    {
+        if (_pendingWaWRawSizes.TryGetValue(node, out int size)) return size;
+        return !node.IsCompressed && !CanResizeWaWRawFile(node) ? node.MaxSize : null;
+    }
 
     private void UpdateAssistantToolbar(RawFileNode? node)
     {
         _assistantScript = WaWScriptDocument.IsScript(node?.FileName) ? node : null;
-        // The navigation, diagnostics and provider controls still require the PS3 WaW workspace.
+        // Navigation and diagnostics are available only with an active WaW script.
         foreach (ToolStripItem item in _scriptBar.Items)
             item.Available = item == _assistantButton || _activeScript != null;
         _scriptBar.Visible = _activeScript != null || (_assistantButton != null && _assistantScript != null);
@@ -177,8 +183,7 @@ public partial class MainWindowForm
             nodes.AddRange(_rawFileNodes.Where(n => n != active && WaWScriptDocument.IsScript(n.FileName)));
         ScriptSource Snapshot(RawFileNode node) => new(node.FileName, node.RawFileContent ?? "",
             ReadOnly: access == AssistantAccess.ReadOnly || (node != active && access != AssistantAccess.Workspace),
-            Allocation: access == AssistantAccess.CurrentScript && !node.IsCompressed ? node.MaxSize :
-                _pendingWaWRawSizes.TryGetValue(node, out int size) ? size : null);
+            Allocation: ScriptAllocation(node));
         var originals = nodes.Select(Snapshot).ToArray();
         var sources = originals.ToList();
         if (panel.Scope == AssistantScope.Selection)
@@ -244,13 +249,15 @@ public partial class MainWindowForm
             var node = nodes[change.File];
             if (node.RawFileContent != change.Original)
                 throw new InvalidOperationException($"The contents of {change.Name} changed. Review the changes again.");
+            if (UsesWaWPendingEdits && ScriptAllocation(node) is int limit && utf8.GetByteCount(change.Pending.AsSpan().TrimEnd('\0')) > limit)
+                throw new InvalidDataException($"{change.Name} exceeds its {limit:N0}-byte allocation. Reduce the change or resize the file first.");
             try { originals.Add(change.File, utf8.GetString(node.RawFileBytes)); }
             catch (DecoderFallbackException)
             {
                 throw new InvalidDataException($"Cannot safely edit {change.Name}. Its original bytes contain invalid UTF-8.");
             }
         }
-        if (!IsWaWPs3Open)
+        if (!UsesWaWPendingEdits)
         {
             // Use the same text-change and undo path as typing in the active editor.
             if (ScriptAccess != AssistantAccess.CurrentScript || updates is not [{ File: 0 } change] ||

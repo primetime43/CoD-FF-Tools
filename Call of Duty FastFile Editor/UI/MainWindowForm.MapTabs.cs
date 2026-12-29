@@ -1,7 +1,6 @@
 using Call_of_Duty_FastFile_Editor.Models;
 using Call_of_Duty_FastFile_Editor.UI;
 using FastFileLib;
-using FastFileLib.GameDefinitions;
 
 namespace Call_of_Duty_FastFile_Editor;
 
@@ -31,6 +30,72 @@ public partial class MainWindowForm
         _activateMapTab?.Invoke(page);
     }
 
+    private WaWNavigationGraph? CurrentNavigation(WaWAssetRange game) =>
+        game.Navigation is { } graph && _pendingNavigationEdits.TryGetValue(graph.HeaderOffset, out var pending)
+            ? WaWNavigationLinkEditor.WithEdits(graph, pending.Links) : game.Navigation;
+
+    private WaWPrimaryLight[] CurrentLights(WaWAssetRange common) =>
+        common.PrimaryLights?.Select(light => _pendingLightEdits.TryGetValue(light.RecordOffset, out var bytes)
+            ? WaWPrimaryLightEditor.ReadPatch(bytes, light) : light).ToArray() ?? [];
+
+    private static Dictionary<string, WaWLightDefinition> LightDefinitions(IEnumerable<WaWAssetRange> ranges) =>
+        ranges.Where(r => r.LightDefinition.HasValue && !string.IsNullOrEmpty(r.Name))
+            .GroupBy(r => r.Name!, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First().LightDefinition!.Value, StringComparer.OrdinalIgnoreCase);
+
+    // A common world can be opened without selecting or decoding its graphics world.
+    private Form CreatePrimaryLightViewer(WaWAssetRange asset)
+    {
+        var lights = new WaWLightOverlay(CurrentLights(asset), LightDefinitions(_processResult?.WaWAssetRanges ?? []));
+        var dialog = new Form
+        {
+            Text = $"Primary lights – {asset.Name}", StartPosition = FormStartPosition.CenterParent,
+            Size = new Size(810, 510), MinimumSize = new Size(560, 340)
+        };
+        var list = CreateAssetList(("Slot", 55), ("Type", 110), ("Definition", 235), ("Range", 95), ("Zone offset", 130));
+        list.AccessibleName = "Primary lights";
+        var details = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+            AccessibleName = "Light details", Dock = DockStyle.Bottom, Height = 120 };
+        var edit = new Button { Text = "Edit light…", AutoSize = true, Enabled = false, Visible = CanEditLights(asset.PoolOffset) };
+        var close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+        bar.Controls.AddRange([close, edit]);
+        dialog.Controls.AddRange([list, details, bar]);
+        dialog.CancelButton = close;
+        for (int i = 0; i < lights.Count; i++)
+        {
+            var light = lights[i];
+            list.Items.Add(new ListViewItem([light.Index.ToString(), WaWLightOverlay.TypeName(light.Type),
+                light.DefinitionName ?? (light.DefinitionNamePointer == 0 ? "—" : $"Unresolved (0x{light.DefinitionNamePointer:X8})"),
+                light.HasPosition ? light.Radius.ToString("G") : "—", $"0x{light.RecordOffset:X}"]));
+        }
+        list.SelectedIndexChanged += (_, _) =>
+        {
+            lights.SelectedIndex = list.SelectedIndices.Count == 1 ? list.SelectedIndices[0] : null;
+            details.Text = lights.Details;
+            edit.Enabled = lights.SelectedIndex is int i && lights[i].Type is >= 1 and <= 3;
+        };
+        edit.Click += (_, _) =>
+        {
+            if (lights.SelectedIndex is not int i || !CanEditLights(asset.PoolOffset)) return;
+            using var editor = new WaWLightEditDialog(lights[i], StagePrimaryLight);
+            if (editor.ShowDialog(dialog) != DialogResult.OK) return;
+            lights.Update(i, editor.EditedLight);
+            details.Text = lights.Details;
+            if (lights[i].HasPosition) list.Items[i].SubItems[3].Text = lights[i].Radius.ToString("G");
+            RefreshMapEdits();
+        };
+        list.DoubleClick += (_, _) => edit.PerformClick();
+        dialog.Shown += (_, _) =>
+        {
+            if (list.Items.Count > 0) list.Items[0].Selected = true;
+            else details.Text = "No active primary lights in this map.";
+        };
+        ThemeManager.ApplyTheme(dialog);
+        return dialog;
+    }
+
     private void PrepareMapTabs()
     {
         ClearMapViews();
@@ -38,9 +103,9 @@ public partial class MainWindowForm
         var ranges = _processResult?.WaWAssetRanges ?? [];
         var collisions = ranges.Where(r => r.CollisionMap.HasValue).ToArray();
         var geometry = collisions.Where(r => ShowAssetType("col_map") ||
-            ShowAssetType(r.TypeId == (uint)CoD5AssetTypePS3.col_map_mp ? "col_map_mp" : "col_map_sp")).ToArray();
+            ShowAssetType(ZoneAssetCatalog.TypeName(r.TypeId, GameVersion.WaW, false, _openedFastFile.IsPC, _openedFastFile.IsWii))).ToArray();
         var worlds = ranges.Where(r => ShowAssetType("gfx_map") &&
-            r.GraphicsWorld is { VertexCount: > 0, IndexCount: > 0, Surfaces.Count: > 0 }).ToArray();
+            r.GraphicsWorld is { HasGeometry: true }).ToArray();
         var bodies = ranges.Select(r => (r.Name, Body: r.CollisionMap?.MapEntities ?? r.MapEntities))
             .Where(s => s.Body is { TextLength: > 0 }).DistinctBy(s => s.Body!.Value.HeaderOffset).ToArray();
         bool showEntities = bodies.Length > 0 && (ShowAssetType("map_ents") || geometry.Any(r => r.CollisionMap?.MapEntities != null));
@@ -94,10 +159,13 @@ public partial class MainWindowForm
         {
             var collision = MatchMapAsset(collisions, world.Name);
             string? name = collision.Name ?? world.Name;
-            var game = MatchMapAsset(ranges.Where(r => r.Navigation != null && (!collision.CollisionMap.HasValue ||
-                r.TypeId == (uint)(collision.TypeId == (uint)CoD5AssetTypePS3.col_map_mp
-                    ? CoD5AssetTypePS3.game_map_mp : CoD5AssetTypePS3.game_map_sp))), name);
-            var common = MatchMapAsset(ranges.Where(r => r.PrimaryLights != null), name);
+            string TypeOf(WaWAssetRange asset) => ZoneAssetCatalog.TypeName(asset.TypeId, GameVersion.WaW,
+                _openedFastFile.IsXbox360, _openedFastFile.IsPC, _openedFastFile.IsWii);
+            string? gameType = !collision.CollisionMap.HasValue ? null :
+                TypeOf(collision) == "col_map_mp" ? "game_map_mp" : "game_map_sp";
+            var game = MatchMapAsset(ranges.Where(r => r.Navigation != null && ShowAssetType(TypeOf(r)) &&
+                (gameType == null || TypeOf(r) == gameType)), name);
+            var common = MatchMapAsset(ranges.Where(r => ShowAssetType("com_map") && r.PrimaryLights != null), name);
             var body = collision.CollisionMap?.MapEntities ?? MatchMapAsset(ranges.Where(r => r.MapEntities.HasValue), name).MapEntities;
             return (World: world, Collision: collision.CollisionMap, ClipPool: collision.PoolOffset,
                 Game: game, Common: common, Offset: body?.TextOffset);
@@ -120,14 +188,6 @@ public partial class MainWindowForm
                         () => OpenWorld(world).ShowEntity(entity) : null);
             }
         }
-
-        WaWNavigationGraph? CurrentNavigation(WaWAssetRange game) =>
-            game.Navigation is { } graph && _pendingNavigationEdits.TryGetValue(graph.HeaderOffset, out var pending)
-                ? WaWNavigationLinkEditor.WithEdits(graph, pending.Links) : game.Navigation;
-
-        WaWPrimaryLight[] CurrentLights(WaWAssetRange common) =>
-            common.PrimaryLights?.Select(light => _pendingLightEdits.TryGetValue(light.RecordOffset, out var bytes)
-                ? WaWPrimaryLightEditor.ReadPatch(bytes, light) : light).ToArray() ?? [];
 
         _refreshMapEdits = () =>
         {
@@ -167,6 +227,7 @@ public partial class MainWindowForm
         };
         _openMapAsset = asset =>
         {
+            if (asset.Navigation is { } graph && !graph.Nodes.Any(n => n.HasPosition)) return false;
             int index = Array.FindIndex(maps, m => m.World.PoolOffset == asset.PoolOffset ||
                 m.Game.Navigation != null && m.Game.PoolOffset == asset.PoolOffset ||
                 m.Common.PrimaryLights != null && m.Common.PoolOffset == asset.PoolOffset);
@@ -220,7 +281,7 @@ public partial class MainWindowForm
                         OpenMapPage(collision_Map_AssetTabPage);
                         if (collision_Map_AssetTabPage.Controls[0] is TabControl sections) sections.SelectedIndex = 0;
                         selectGeometry?.Invoke(clip).ShowEntity(entity,
-                            position => StageCollisionEntityMove(source, entity, position));
+                            CanMoveEntities(source) ? position => StageCollisionEntityMove(source, entity, position) : null);
                     };
                 };
             BuildEntitiesTabUI(_entitiesPage, sources.Value, maps.Length > 0, geometry.Length > 0);
@@ -252,23 +313,24 @@ public partial class MainWindowForm
             var pair = maps[index];
             int sourceIndex = Array.FindIndex(sources.Value, s => s.Data.DataStartOffset == pair.Offset);
             var source = sourceIndex >= 0 ? sources.Value[sourceIndex].Data : null;
-            var lightDefinitions = ranges.Where(r => r.LightDefinition.HasValue && r.Name != null)
-                .GroupBy(r => r.Name!, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First().LightDefinition!.Value, StringComparer.OrdinalIgnoreCase);
+            var lightDefinitions = LightDefinitions(ranges);
             var navigation = CurrentNavigation(pair.Game);
             var lights = CurrentLights(pair.Common);
             Dictionary<int, WaWPropPose>? placements = null;
-            if (IsWaWPs3Open && !_pendingPlacements.TryGetValue(pair.World.PoolOffset, out placements))
+            bool canPlace = IsWaWPs3Open || WaWFeatures.Target is Platform.PC or Platform.Wii &&
+                UsesWaWPendingEdits && pair.Collision.HasValue && _assetCatalog.Entries.Any(e =>
+                    e.PoolOffset == pair.World.PoolOffset && e.Editable && e.TypeName == "gfx_map");
+            if (canPlace && !_pendingPlacements.TryGetValue(pair.World.PoolOffset, out placements))
                 _pendingPlacements[pair.World.PoolOffset] = placements = [];
             if (!_removedPlacements.TryGetValue(pair.World.PoolOffset, out var removedProps))
                 _removedPlacements[pair.World.PoolOffset] = removedProps = [];
             bool hasGeometry = pair.Collision.HasValue && geometry.Any(r => r.PoolOffset == pair.ClipPool);
             var next = new WaWGraphicsWorldPreview(WorldName(pair.World), pair.World.GraphicsWorld!, pair.Collision,
-                zone.Data, ranges, source?.Entities ?? [], navigation, lights, lightDefinitions, source != null
+                zone.Data, ranges, source?.Entities ?? [], navigation, lights, lightDefinitions, source != null && CanMoveEntities(source)
                     ? (entity, position) => StageCollisionEntityMove(source, entity, position)
-                    : null, StagePrimaryLight, pair.Game.Navigation is { CanEditLinks: true } graph
+                    : null, CanEditLights(pair.Common.PoolOffset) ? StagePrimaryLight : null, CanEditNavigation(pair.Game) && pair.Game.Navigation is { } graph
                     ? (node, link, removed) => StageNavigationLink(graph, node, link, removed) : null,
-                placements, removedProps, ClipState, hasGeometry && IsWaWPs3Open ? StagePlayerClip : null,
+                placements, removedProps, ClipState, hasGeometry && CanEditPlayerClips(pair.ClipPool) ? StagePlayerClip : null,
                 UpdateWaWSaveState, ProjectPeers().Select(p => (p.File.OpenedFastFileZone.Data, p.Records.WaWAssetRanges)).ToArray())
                 { Dock = DockStyle.Fill };
             (string File, string Text)[] Scripts() => _rawFileNodes.Where(n => n.FileName.EndsWith(".gsc", StringComparison.OrdinalIgnoreCase))

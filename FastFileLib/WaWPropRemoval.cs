@@ -31,6 +31,7 @@ public sealed class WaWPropRemoval
     internal WaWPropRemoval(byte[] zone, IReadOnlyList<WaWAssetRange> ranges, WaWGraphicsWorld world,
         IEnumerable<int> indices, WaWPropCollision? pairs = null)
     {
+        if (world.GeometryOnly) throw new InvalidDataException("This layout only supports fixed-size placement edits.");
         _zone = zone;
         _trace = new WaWBlock4Relocation(new Dictionary<int, byte[]>()) { Removal = this };
         var worlds = ranges.Where(r => r.GraphicsWorld != null).ToArray();

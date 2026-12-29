@@ -69,7 +69,7 @@ public sealed class WaWEffectCurves
         {
             if (!variation && value < 0 || !float.IsFinite(value + Read(_samples, pos + (variation ? -24 : 24))))
                 throw new InvalidDataException("Base sizes must be nonnegative and the resulting size must be finite.");
-            BinaryPrimitives.WriteSingleBigEndian(_samples.AsSpan(pos), value);
+            Write(pos, value);
         }
         else
         {
@@ -87,15 +87,23 @@ public sealed class WaWEffectCurves
                 displacement[i] = (float)(Read(_original, p + 24) + delta);
                 if (!float.IsFinite(displacement[i])) throw new InvalidDataException("Velocity would overflow displacement.");
             }
-            BinaryPrimitives.WriteSingleBigEndian(_samples.AsSpan(pos), value);
+            Write(pos, value);
             for (int i = 1; i < displacement.Length; i++)
-                BinaryPrimitives.WriteSingleBigEndian(_samples.AsSpan(start + i * VelocityStride + 24), displacement[i]);
+                Write(start + i * VelocityStride + 24, displacement[i]);
         }
     }
 
-    private static float Read(byte[] data, int offset) => BinaryPrimitives.ReadSingleBigEndian(data.AsSpan(offset));
+    private float Read(byte[] data, int offset) => Read(data, offset, Preview.LittleEndian);
+    private static float Read(byte[] data, int offset, bool pc) => pc ?
+        BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(offset)) : BinaryPrimitives.ReadSingleBigEndian(data.AsSpan(offset));
 
-    public static IEnumerable<(string Field, string Before, string After)> Compare(byte[] before, byte[] after, int velocityCount)
+    private void Write(int offset, float value)
+    {
+        if (Preview.LittleEndian) BinaryPrimitives.WriteSingleLittleEndian(_samples.AsSpan(offset), value);
+        else BinaryPrimitives.WriteSingleBigEndian(_samples.AsSpan(offset), value);
+    }
+
+    public static IEnumerable<(string Field, string Before, string After)> Compare(byte[] before, byte[] after, int velocityCount, bool littleEndian = false)
     {
         int length = velocityCount * VelocityStride;
         if (velocityCount is < 0 or > 256 || length > before.Length || before.Length != after.Length ||
@@ -116,13 +124,21 @@ public sealed class WaWEffectCurves
                     0 => "RGBA", 12 => "width", 16 => "height", _ => $"field {field}"
                 });
             string Value(byte[] data) => !velocity && field % 24 == 0 ? "#" + Convert.ToHexString(data, i, 4) :
-                Read(data, i).ToString("R");
+                Read(data, i, littleEndian).ToString("R");
             yield return ($"Sample {slot + 1} · {label}", Value(before), Value(after));
         }
     }
 
-    public WaWValueEdit Apply(byte[] zone) =>
-        WaWValueEditor.ApplyBytes(WaWValueKind.EffectCurves, zone, _offset, _samples, (refs, changed) =>
+    public WaWFixedCurveEdit FixedEdit() => new(this);
+
+    internal (WaWAssetRange Asset, int Offset, byte[] Original, byte[] Samples) Snapshot() =>
+        (_asset, _offset, _original, _samples.ToArray());
+
+    public WaWValueEdit Apply(byte[] zone)
+    {
+        if (_asset.Effect!.NativePlatform != Platform.PS3)
+            throw new InvalidDataException("Use fixed-layout saving for this platform.");
+        return WaWValueEditor.ApplyBytes(WaWValueKind.EffectCurves, zone, _offset, _samples, (refs, changed) =>
         {
             var range = refs.AssetRanges.FirstOrDefault(a => a.PoolOffset == _asset.PoolOffset);
             if (!WaWEffectEditor.CanEdit(range) || range.Name != _asset.Name || range.StartOffset != _asset.StartOffset ||
@@ -133,4 +149,5 @@ public sealed class WaWEffectCurves
                 e.VelocityOffset == Preview.VelocityOffset && e.VelocityCount == Preview.VelocityCount &&
                 (changed || zone.AsSpan(_offset, _original.Length).SequenceEqual(_original));
         });
+    }
 }

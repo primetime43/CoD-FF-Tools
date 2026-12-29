@@ -44,6 +44,27 @@ internal ref partial struct WaWPs3AssetReader
         using var frame = Streams?.PushTemporary();
         binding = default;
         int nameIndex = _strings.Count;
+        if (_xbox)
+        {
+            // Xbox reference materials have a 96-byte header. A definition
+            // with technique or texture data needs its own native reader.
+            if (!Take(0x60, out int reference) || Word(reference) != Inline ||
+                _zone.Slice(reference + 4, 0x5C).ContainsAnyExcept((byte)0) ||
+                !AssetName(CoD5AssetTypePS3.material, Inline) || _strings[nameIndex].Length < 2 ||
+                _zone[_strings[nameIndex].FileOffset] != (byte)',')
+                return false;
+            string target = ReadModelString(nameIndex);
+            binding = new WaWModelMaterial(Inline, target) { NamePointer = Inline };
+            if (_models != null)
+            {
+                var details = new WaWMaterialDetails(reference, _file, Inline, target, 0, null,
+                    new(0, 0, []), new(0, 0, []), new(0, 0, []), new(0, 0, 0, 0, 0, 0, 0, 0, 0, []))
+                    { NativePlatform = Platform.Xbox360 };
+                (_materialDetails ??= []).Add(details);
+                binding = binding with { Details = details };
+            }
+            return true;
+        }
         if (!Take(0xD0, out int header))
             return false;
 

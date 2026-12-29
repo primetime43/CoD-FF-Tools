@@ -4,27 +4,43 @@ namespace FastFileLib;
 
 public sealed partial class WaWModelImage
 {
-    internal int ChainSize => checked((int)(Mips[^1].Offset + Mips[^1].Size));
+    internal int ChainSize => Mips.Count == 0 ? 0 : checked((int)(Mips[^1].Offset + Mips[^1].Size));
+
+    internal int ReplacementSize => ChainSize + PaletteBytes;
 
     public bool CanReplace(ReadOnlySpan<byte> zone) =>
+        NativePlatform is Platform.PS3 or Platform.Wii or Platform.PC && External == null &&
         Name?.StartsWith(',') != true && CanDecodeAllLevels(zone) && ChainSize <= FaceStride &&
         FileOffset <= zone.Length - PayloadSize;
 
     internal WaWModelTexture EncodeFace(ReadOnlySpan<int> pixels, Span<byte> chain)
     {
+        int dxt = NativePlatform == Platform.PC ? PcDxt(Format) : Format;
+        var indices = PaletteBytes > 0 ? EncodeGxPalette(pixels, chain[ChainSize..]) : null;
         for (int level = 0; level < Mips.Count; level++)
         {
             var mip = Mips[level];
             if (level != 0)
                 pixels = Reduce(pixels, Mips[level - 1], mip);
             var destination = chain.Slice((int)mip.Offset, (int)mip.Size);
-            if (Format is 0x86 or 0x87 or 0x88)
-                EncodeBlocks(pixels, destination, mip.Width, mip.Height);
+            if (NativePlatform == Platform.Wii)
+                EncodeGx(pixels, destination, mip.Width, mip.Height, indices);
+            else if (dxt is 0x86 or 0x87 or 0x88)
+                EncodeBlocks(pixels, destination, mip.Width, mip.Height, dxt);
+            else if (NativePlatform == Platform.PC)
+                EncodePc(pixels, destination);
             else
                 EncodeTexels(pixels, destination, mip.Width, mip.Height);
         }
         // Preview the actual quantized bytes the game will receive.
-        return new WaWModelTexture([new(Width, Height, DecodeLevel(chain[..BaseMipSize], Mips[0]))]);
+        var encoded = chain[..BaseMipSize];
+        var preview = NativePlatform switch
+        {
+            Platform.PC => DecodePc(encoded, Width, Height, Format),
+            Platform.Wii => DecodeGx(encoded, Width, Height, chain[ChainSize..]),
+            _ => DecodeLevel(encoded, Mips[0])
+        };
+        return new WaWModelTexture([new(Width, Height, preview)]);
     }
 
     // Area weights include the last row and column for odd dimensions. Treat channels
@@ -69,8 +85,7 @@ public sealed partial class WaWModelImage
             if (Format is 0x81 or 0x8B)
             {
                 if (Format == 0x8B) destination[offset++] = (byte)(color >>> 24);
-                int luma = 77 * (color >> 16 & 255) + 150 * (color >> 8 & 255) + 29 * (color & 255);
-                destination[offset] = (byte)((luma + 128) >> 8);
+                destination[offset] = Luminance(color);
             }
             else
             {
@@ -83,25 +98,25 @@ public sealed partial class WaWModelImage
         }
     }
 
-    private void EncodeBlocks(ReadOnlySpan<int> pixels, Span<byte> destination, int width, int height)
+    private static void EncodeBlocks(ReadOnlySpan<int> pixels, Span<byte> destination, int width, int height, int format)
     {
         Span<int> block = stackalloc int[16];
-        int size = Format == 0x86 ? 8 : 16;
+        int size = format == 0x86 ? 8 : 16;
         for (int y = 0; y < height; y += 4)
         for (int x = 0; x < width; x += 4)
         {
             for (int i = 0; i < 16; i++)
                 block[i] = pixels[Math.Min(y + i / 4, height - 1) * width + Math.Min(x + i % 4, width - 1)];
-            if (Format == 0x87)
+            if (format == 0x87)
             {
                 ulong bits = 0;
                 for (int i = 0; i < 16; i++)
                     bits |= (ulong)(((block[i] >>> 24) + 8) / 17) << (4 * i);
                 BinaryPrimitives.WriteUInt64LittleEndian(destination, bits);
             }
-            else if (Format == 0x88)
+            else if (format == 0x88)
                 EncodeAlpha(block, destination);
-            EncodeColors(block, destination.Slice(size - 8, 8));
+            EncodeColors(block, destination.Slice(size - 8, 8), format);
             destination = destination[size..];
         }
     }
@@ -127,14 +142,14 @@ public sealed partial class WaWModelImage
         BinaryPrimitives.WriteUInt64LittleEndian(destination, bits);
     }
 
-    private void EncodeColors(ReadOnlySpan<int> block, Span<byte> destination)
+    private static void EncodeColors(ReadOnlySpan<int> block, Span<byte> destination, int format)
     {
         // Fit a color line between two distant texels. DXT1's transparent
         // selector is reserved only in blocks containing cutout pixels.
         bool cutout = false;
         int start = 0;
         foreach (int c in block)
-            if (Format == 0x86 && (c >>> 24) < 128) cutout = true;
+            if (format is 0x86 or 14 && (c >>> 24) < 128) cutout = true;
             else start = c;
         int end = Farthest(block, start, cutout);
         start = Farthest(block, end, cutout);
@@ -146,7 +161,8 @@ public sealed partial class WaWModelImage
             else second--;
         }
         Span<int> palette = stackalloc int[4];
-        ColorPalette(first, second, palette);
+        if (format == 14) CmprPalette(first, second, palette);
+        else ColorPalette(first, second, palette, format);
         uint selectors = 0;
         for (int i = 0; i < 16; i++)
         {
@@ -160,7 +176,14 @@ public sealed partial class WaWModelImage
                     if (distance < error) (best, error) = (j, distance);
                 }
             }
-            selectors |= (uint)best << (2 * i);
+            selectors |= (uint)best << (format == 14 ? 30 - 2 * i : 2 * i);
+        }
+        if (format == 14)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(destination, first);
+            BinaryPrimitives.WriteUInt16BigEndian(destination[2..], second);
+            BinaryPrimitives.WriteUInt32BigEndian(destination[4..], selectors);
+            return;
         }
         BinaryPrimitives.WriteUInt16LittleEndian(destination, first);
         BinaryPrimitives.WriteUInt16LittleEndian(destination[2..], second);

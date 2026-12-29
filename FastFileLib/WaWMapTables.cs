@@ -4,7 +4,7 @@ using static FastFileLib.WaWGraphicsWorld;
 
 namespace FastFileLib;
 
-/// <summary>A fixed-stride PS3 table. Decode individual rows from the original zone without copying large arrays.</summary>
+/// <summary>A fixed-stride map table. Decode individual rows from the original zone without copying large arrays.</summary>
 public sealed class WaWMapTable<T>
 {
     internal delegate T Decoder(ReadOnlySpan<byte> row);

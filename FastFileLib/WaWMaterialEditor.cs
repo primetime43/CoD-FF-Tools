@@ -13,7 +13,7 @@ public sealed record WaWMaterialEdit(WaWZoneValidation Structure, WaWStringRefer
     public string? NewTarget { get; init; }
 }
 
-/// <summary>Fixed-size changes to verified PS3 material settings, links, samplers and constants.</summary>
+/// <summary>PS3 material editing and compatible assignment choices across verified native layouts.</summary>
 public sealed class WaWMaterialEditor
 {
     private readonly IReadOnlyList<WaWMaterialLink> _links;
@@ -22,13 +22,36 @@ public sealed class WaWMaterialEditor
     private readonly HashSet<int> _sharedValues;
     public IReadOnlyList<WaWAssetRange> Assets { get; }
 
+    internal ZoneAssetCatalog? NativeCatalog { get; }
+    internal WaWMaterialDetails? Definition(int offset) => _materials.GetValueOrDefault(offset);
+
     public WaWMaterialEditor(WaWZoneValidation structure, IReadOnlyList<WaWAssetRange> assets)
+        : this(structure.MaterialLinks, assets) { }
+
+    // Native previews omit some pool entries. Preserve the loader's actual slot numbers.
+    public WaWMaterialEditor(ZoneAssetCatalog catalog, IReadOnlyList<WaWAssetRange> previews)
+        : this(catalog.MaterialLinks, BySlot(catalog, previews), catalog) { }
+
+    private static WaWAssetRange[] BySlot(ZoneAssetCatalog catalog, IReadOnlyList<WaWAssetRange> previews)
     {
+        var ranges = previews.ToDictionary(r => r.PoolOffset);
+        return catalog.Entries.Select(e => ranges.GetValueOrDefault(e.PoolOffset,
+            new WaWAssetRange(e.PoolOffset, e.TypeId ?? 0, e.Body?.StartOffset ?? -1, e.Body?.EndOffset ?? -1)
+            { Name = e.Body?.Name })).ToArray();
+    }
+
+    public string OwnerType(WaWMaterialLink link) => NativeCatalog?.Entries[link.AssetIndex].TypeName ??
+        ((CoD5AssetTypePS3)Assets[link.AssetIndex].TypeId).ToString();
+
+    private WaWMaterialEditor(IReadOnlyList<WaWMaterialLink> links, IReadOnlyList<WaWAssetRange> assets,
+        ZoneAssetCatalog? native = null)
+    {
+        NativeCatalog = native;
         Assets = assets;
-        _links = structure.MaterialLinks;
+        _links = links;
         _materials = assets.SelectMany(a => a.MaterialDetails ?? []).ToDictionary(m => m.Offset);
         _referenced = _links.Where(l => l.IsPacked).Select(l => l.Pointer).ToHashSet();
-        _sharedValues = SharedValues(_materials.Values);
+        _sharedValues = native == null ? SharedValues(_materials.Values) : [];
     }
 
     internal static HashSet<int> SharedValues(IEnumerable<WaWMaterialDetails> materials) =>
@@ -40,7 +63,7 @@ public sealed class WaWMaterialEditor
         CanEditSampler(material, texture, _sharedValues);
 
     internal static bool CanEditSampler(WaWMaterialDetails material, WaWMaterialTexture texture, HashSet<int> shared) =>
-        material.Name is { Length: > 0 } name && name[0] != ',' && material.Textures.Pointer == uint.MaxValue &&
+        material.NativePlatform == Platform.PS3 && material.Name is { Length: > 0 } name && name[0] != ',' && material.Textures.Pointer == uint.MaxValue &&
         !texture.IsWater && texture.SamplerOffset >= material.Offset && texture.SamplerOffset < material.EndOffset &&
         !shared.Contains(texture.SamplerOffset) && Enum.IsDefined(texture.Sampling.Filter) &&
         Enum.IsDefined(texture.Sampling.MipFilter) && material.Textures.Entries.Contains(texture);
@@ -52,7 +75,7 @@ public sealed class WaWMaterialEditor
             throw new InvalidDataException("Select a supported texture and mip filter.");
         var before = Verify(zone);
         var editor = new WaWMaterialEditor(before.Structure, before.References.AssetRanges);
-        if (!editor._materials.TryGetValue(material.Offset, out var current) || current.Name != material.Name ||
+        if (material.NativePlatform != Platform.PS3 || !editor._materials.TryGetValue(material.Offset, out var current) || current.Name != material.Name ||
             !current.Textures.Entries.Any(t => Matches(t, texture.Sampler) && editor.CanEditSampler(current, t)))
             throw new InvalidDataException("This sampler is shared, unsupported or has changed. Reopen the material.");
         byte[] staged = (byte[])zone.Clone();
@@ -74,15 +97,28 @@ public sealed class WaWMaterialEditor
     public string? ReadOnlyReason(WaWMaterialLink link)
     {
         if (!link.IsPacked) return "Inline definition";
+        if ((uint)link.AssetIndex >= Assets.Count) return "Unknown owner";
         if (_referenced.Contains(link.Address)) return "Shared pointer slot";
-        if ((CoD5AssetTypePS3)Assets[link.AssetIndex].TypeId == CoD5AssetTypePS3.font)
+        if (OwnerType(link) == "font")
             return "Font atlas";
-        if (!_materials.TryGetValue(link.MaterialOffset, out var material) || !Local(material))
-            return "Missing local material or TechSet";
+        if (NativeCatalog != null && (!NativeCatalog.HasNativeLayout || Assets[link.AssetIndex].StartOffset > link.FieldOffset ||
+            Assets[link.AssetIndex].EndOffset - 4 < link.FieldOffset))
+            return "Unverified material field";
+        if (!_materials.TryGetValue(link.MaterialOffset, out var material)) return "Missing material";
+        if (material.NativePlatform == Platform.Xbox360)
+        {
+            if (XboxRole(link) == null) return "Only weapon icons and menu item backgrounds can change here";
+            // Require a direct, reversible link. An indirect alias may have other consumers.
+            if (!_links.Any(source => !source.IsPacked && source.Address == link.Pointer &&
+                source.MaterialOffset == link.MaterialOffset && Compatible(link, source)))
+                return "No matching direct reference for this slot";
+            return null;
+        }
+        if (!Local(material)) return "Missing local material or TechSet";
         return null;
     }
 
-    private static bool Local(WaWMaterialDetails material) =>
+    internal static bool Local(WaWMaterialDetails material) =>
         !string.IsNullOrEmpty(material.Name) && material.Name[0] != ',' &&
         !string.IsNullOrEmpty(material.TechniqueSetName) &&
         material.Textures.DeclaredCount == material.Textures.Entries.Count;
@@ -93,25 +129,56 @@ public sealed class WaWMaterialEditor
     internal IEnumerable<(WaWMaterialDetails Material, uint Pointer)> Targets(WaWMaterialLink selected)
     {
         if (ReadOnlyReason(selected) != null) yield break;
-        var current = _materials[selected.MaterialOffset];
         // Only point directly at previously loaded definitions. A chain through another
         // editable field would make subsequent changes to that field affect this one.
         foreach (var link in _links)
         {
             if (link == selected) yield break;
             if (link.IsPacked || link.Address == 0 || link.MaterialOffset == selected.MaterialOffset ||
-                !_materials.TryGetValue(link.MaterialOffset, out var target) || !Local(target))
-                continue;
-            if (string.Equals(current.TechniqueSetName!.TrimStart(','), target.TechniqueSetName!.TrimStart(','),
-                    StringComparison.OrdinalIgnoreCase) &&
-                current.Textures.Entries.Select(t => (t.NameHash, t.Semantic))
-                    .SequenceEqual(target.Textures.Entries.Select(t => (t.NameHash, t.Semantic))))
-                yield return (target, link.Address);
+                !Compatible(selected, link)) continue;
+            yield return (_materials[link.MaterialOffset], link.Address);
         }
     }
 
+    // Xbox patches store names without shader data. Limit choices to fields that
+    // the reader identified as the same UI role. Models and effect visuals need
+    // shader compatibility information which a named reference cannot provide.
+    private (string Owner, uint ItemType)? XboxRole(WaWMaterialLink link)
+    {
+        if ((uint)link.AssetIndex >= Assets.Count || link.FieldOffset < 0) return null;
+        var owner = Assets[link.AssetIndex];
+        if (!owner.IsXbox360) return null;
+        int field = link.FieldOffset - owner.StartOffset;
+        if (owner.WeaponPreview is { } weapon && field is 0x3D8 or 0x3E0 or 0x610 or 0x61C &&
+            weapon.Materials.TryGetValue(field, out var icon) && icon.Details?.Offset == link.MaterialOffset)
+            return ("weapon", 0);
+        if (owner.MenuList is { } menus)
+            foreach (var slot in menus.Slots)
+                if (slot.Menu is { } menu)
+                    foreach (var item in menu.Items)
+                        if (item.Offset == link.FieldOffset - WaWPs3AssetReader.WindowBackground &&
+                            item.Background.Details?.Offset == link.MaterialOffset)
+                            return ("menu item", item.Type);
+        return null;
+    }
+
+    internal bool Compatible(WaWMaterialLink selected, WaWMaterialLink source)
+    {
+        if (!_materials.TryGetValue(selected.MaterialOffset, out var current) ||
+            !_materials.TryGetValue(source.MaterialOffset, out var target) || current.NativePlatform != target.NativePlatform)
+            return false;
+        if (current.NativePlatform == Platform.Xbox360)
+            return current.Name is { Length: > 1 } a && a[0] == ',' && target.Name is { Length: > 1 } b && b[0] == ',' &&
+                XboxRole(selected) is { } role && role == XboxRole(source);
+        return Local(current) && Local(target) &&
+            string.Equals(current.TechniqueSetName!.TrimStart(','), target.TechniqueSetName!.TrimStart(','),
+                StringComparison.OrdinalIgnoreCase) &&
+            current.Textures.Entries.Select(t => (t.NameHash, t.Semantic))
+                .SequenceEqual(target.Textures.Entries.Select(t => (t.NameHash, t.Semantic)));
+    }
+
     public bool CanEdit(WaWMaterialDetails material, WaWMaterialConstant constant) =>
-        material.Name is { Length: > 0 } name && name[0] != ',' && constant.ValueOffset >= 0 &&
+        material.NativePlatform == Platform.PS3 && material.Name is { Length: > 0 } name && name[0] != ',' && constant.ValueOffset >= 0 &&
         !_sharedValues.Contains(constant.ValueOffset) && material.Constants.Entries.Contains(constant);
 
     public static WaWMaterialEdit Reassign(byte[] zone, WaWMaterialLink selected, WaWMaterialDetails target)
@@ -120,7 +187,7 @@ public sealed class WaWMaterialEditor
         var editor = new WaWMaterialEditor(before.Structure, before.References.AssetRanges);
         var expected = before.Structure.MaterialLinks.ToArray();
         int index = Array.IndexOf(expected, selected);
-        if (index < 0)
+        if (index < 0 || target.NativePlatform != Platform.PS3)
             throw new InvalidDataException("The selected assignment changed. Reopen the material.");
         var replacement = editor.Targets(selected).FirstOrDefault(t =>
             t.Material.Offset == target.Offset && t.Material.Name == target.Name);
@@ -140,7 +207,7 @@ public sealed class WaWMaterialEditor
     }
 
     public static bool CanEditSettings(WaWMaterialDetails material) =>
-        material.Name is { Length: > 0 } name && name[0] != ',';
+        material.NativePlatform == Platform.PS3 && material.Name is { Length: > 0 } name && name[0] != ',';
 
     public static WaWMaterialEdit SetSettings(byte[] zone, WaWMaterialDetails material,
         int sortKey, int rows, int columns)
@@ -175,11 +242,10 @@ public sealed class WaWMaterialEditor
     public static WaWMaterialEdit SetConstant(byte[] zone, WaWMaterialDetails material,
         WaWMaterialConstant constant, Vector4 value)
     {
-        for (int i = 0; i < 4; i++)
-            if (!float.IsFinite(value[i])) throw new InvalidDataException("Enter four finite numbers.");
+        if (!WaWMaterialConstant.IsFinite(value)) throw new InvalidDataException("Enter four finite numbers.");
         var before = Verify(zone);
         var editor = new WaWMaterialEditor(before.Structure, before.References.AssetRanges);
-        if (!editor._materials.TryGetValue(material.Offset, out var current) || current.Name != material.Name ||
+        if (material.NativePlatform != Platform.PS3 || !editor._materials.TryGetValue(material.Offset, out var current) || current.Name != material.Name ||
             !editor.CanEdit(current, constant))
             throw new InvalidDataException("This shader constant is shared or has changed. Reopen the material.");
 

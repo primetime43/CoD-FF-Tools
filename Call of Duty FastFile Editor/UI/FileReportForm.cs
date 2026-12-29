@@ -125,7 +125,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 var report = ZoneHeaderInspector.Build(_zoneBytes, _fastFile.GameVersionEnum, _isXbox360, _isPC,
                     _fastFile.IsWii, _fastFile.IsGhostsFile, _zoneBytes.LongLength,
-                    _catalog.Entries.Count, _structure);
+                    _catalog.Entries.Count, _structure, _catalog);
                 var zoneRoot = new TreeNode("Zone (decompressed)")
                 {
                     Tag = BuildZoneSummarySection(report)

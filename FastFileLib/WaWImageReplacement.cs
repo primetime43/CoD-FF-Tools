@@ -1,6 +1,6 @@
 namespace FastFileLib;
 
-/// <summary>One staged PS3 image face, excluding alignment padding.</summary>
+/// <summary>One staged image face, including its mip chain and any local GX palette.</summary>
 public sealed class WaWImageReplacement
 {
     private readonly byte[] _original;
@@ -22,20 +22,34 @@ public sealed class WaWImageReplacement
             throw new InvalidDataException($"This texture requires a {image.Width} × {image.Height} image.");
         _image = image;
         Face = face;
-        _original = zone.Slice(Offset, image.ChainSize).ToArray();
+        _original = zone.Slice(Offset, image.ReplacementSize).ToArray();
         _encoded = _original.ToArray();
         Preview = image.EncodeFace(argb, _encoded);
+    }
+
+    public WaWFixedImageEdit FixedEdit() => new(_image, Face, _original, _encoded);
+
+    /// <summary>Reuse the editor's undo snapshot after Apply has updated the working zone.</summary>
+    public WaWFixedImageEdit StagedEdit(byte[] current)
+    {
+        if (!_encoded.AsSpan().SequenceEqual(current))
+            throw new InvalidDataException("The staged texture does not match the replacement.");
+        return new(_image, Face, current, current);
     }
 
     // Verify the selected face against the live zone before changing any bytes.
     public void Apply(byte[] zone)
     {
+        if (_image.NativePlatform is Platform.PC or Platform.Wii)
+        {
+            var ranges = ZoneAssetCatalog.ReadWaWInlinePreviews(zone, _image.NativePlatform, out var catalog);
+            if (!WaWFixedLayoutSave.Supports(catalog, _image.NativePlatform))
+                throw new InvalidDataException("Image replacement requires a complete asset walk.");
+            WaWFixedImageEdit.Check(zone, zone, _image.NativePlatform, ranges, [FixedEdit()]);
+            return;
+        }
         var current = VerifiedImages(zone).FirstOrDefault(i => i.HeaderOffset == _image.HeaderOffset);
-        if (current == null || !current.CanReplace(zone) || current.Name != _image.Name ||
-            current.Format != _image.Format || current.Pitch != _image.Pitch ||
-            current.FaceCount != _image.FaceCount || current.IsStreamed != _image.IsStreamed ||
-            current.GetMipOffset(0, Face) != Offset || !current.Mips.SequenceEqual(_image.Mips) ||
-            !zone.AsSpan(Offset, Size).SequenceEqual(_original))
+        if (current == null || !FixedEdit().Matches(current, zone, false))
             throw new InvalidDataException("The image or its layout has changed. Reopen the texture before replacing it.");
         _encoded.CopyTo(zone, Offset);
     }

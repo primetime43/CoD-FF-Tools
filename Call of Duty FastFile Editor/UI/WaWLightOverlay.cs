@@ -150,7 +150,7 @@ internal sealed class WaWLightOverlay
     }
 
     private static float Degrees(float cosine) => MathF.Acos(cosine) * (180 / MathF.PI);
-    private static string TypeName(byte type) => type switch
+    internal static string TypeName(byte type) => type switch
     {
         1 => "Directional",
         2 => "Spotlight",

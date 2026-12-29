@@ -1,4 +1,4 @@
-﻿using Call_of_Duty_FastFile_Editor.Services;
+using Call_of_Duty_FastFile_Editor.Services;
 using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.Models
@@ -27,6 +27,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public List<(int Offset, string Text)>? Cells { get; set; }
         public WaWStringTable? WaWTable { get; set; }
         internal int? WaWPool { get; set; }
+        internal bool FixedCellSize { get; set; }
         internal WaWStringTable? PendingTable { get; set; }
         internal WaWStringTable? CurrentTable => PendingTable ?? WaWTable;
         public int CellCount => WaWTable?.Cells.Count ?? Cells?.Count ?? 0;

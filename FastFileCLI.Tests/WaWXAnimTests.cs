@@ -173,6 +173,67 @@ public class WaWXAnimTests
         Assert.Equal(-1f, pose.SampleRoot(300).Rotation!.Value.Z);
     }
 
+    [Theory]
+    [InlineData(Platform.PC)]
+    [InlineData(Platform.Wii)]
+    [InlineData(Platform.Xbox360)]
+    public void EventOnlyClipRequiresACompleteTimelineAndNoMovementSamples(Platform platform)
+    {
+        bool pc = platform == Platform.PC, xbox = platform == Platform.Xbox360;
+        int pool = platform == Platform.Wii ? 56 : 52, header = pool + 8;
+        int body = header + (pc ? 0x58 : 0x5C);
+        var zone = new byte[body + 20];
+        void Word(int offset, uint bits) => FastFileConstants.WriteUInt32(zone, offset, bits, pc);
+        Word(0, (uint)(zone.Length - pool + 16));
+        Word(8, 0xA90);
+        Word(24, 28);
+        Word(pool - 8, 1);
+        Word(pool - 4, uint.MaxValue);
+        Word(pool, xbox ? (uint)FastFileLib.GameDefinitions.CoD5AssetTypeXbox360.xanim :
+            (uint)FastFileLib.GameDefinitions.CoD5AssetTypePC.xanim);
+        Word(pool + 4, uint.MaxValue);
+        Word(header, uint.MaxValue);
+        zone[header + (pc ? 14 : 15)] = 5;
+        zone[header + 0x11] = 1;
+        zone[header + (pc ? 0x1C : 0x1E)] = 1;
+        Word(header + (pc ? 0x28 : 0x2C), BitConverter.SingleToUInt32Bits(30));
+        Word(header + (pc ? 0x2C : 0x30), BitConverter.SingleToUInt32Bits(6));
+        Word(body - 8, uint.MaxValue);
+        Word(body - 4, uint.MaxValue);
+        "lid\0"u8.CopyTo(zone.AsSpan(body));
+        Word(body + 8, BitConverter.SingleToUInt32Bits(1));
+
+        WaWXAnim Read()
+        {
+            if (!xbox) return Assert.Single(ZoneAssetCatalog.ReadWaWInlinePreviews(zone, platform)).Animation!;
+            ZoneAssetCatalog.ReadVerifiedWaWXbox360(zone, out var walk);
+            return Assert.Single(walk.AssetRanges).Animation!;
+        }
+        var clip = Read();
+        Assert.True(clip.IsEventOnly);
+        Assert.Equal(5, Assert.Single(clip.Notifies).Frame(clip.FrameCount));
+        Assert.Null(clip.DecodePose(zone, out _));
+        Assert.False((clip with { NotifyCount = 2 }).IsEventOnly);
+        Assert.False((clip with { Frequency = 0 }).IsEventOnly);
+        Assert.False((clip with { Notifies = [new(1, float.NaN)] }).IsEventOnly);
+        zone[header + 0x12] = 1;
+        Assert.False(Read().IsEventOnly);
+    }
+
+    [Fact]
+    public void AnimationReferenceNeedsOneLocalDefinitionOfTheSameName()
+    {
+        var local = new WaWAssetRange { Name = "walk", Animation = ReadClip(RootZone(3, new byte[16], null)) };
+        var alias = local with { Name = ",walk" };
+        var wrongType = local with { Animation = null };
+        var different = local with { Name = "walk_2" };
+        Assert.Equal(local, WaWXAnim.FindDefinition(",WALK", [alias, wrongType, different, local]));
+        Assert.Null(WaWXAnim.FindDefinition(",walk", [alias, wrongType, different]));
+        Assert.Null(WaWXAnim.FindDefinition(",walk", [local, local]));
+        Assert.Null(WaWXAnim.FindDefinition("walk", [local]));
+        Assert.Null(WaWXAnim.FindDefinition(",,walk", [alias]));
+    }
+
     [Fact]
     public void MissingMotionCannotProduceAValidEmptyPose()
     {

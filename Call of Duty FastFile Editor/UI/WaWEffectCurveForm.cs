@@ -7,7 +7,8 @@ internal sealed class WaWEffectCurveForm : Form
 {
     public WaWValueEdit? Result { get; private set; }
 
-    public WaWEffectCurveForm(byte[] zone, WaWAssetRange asset, int index, WaWEffectMaterials materials)
+    public WaWEffectCurveForm(byte[] zone, WaWAssetRange asset, int index, WaWEffectMaterials materials,
+        Action<WaWFixedCurveEdit>? applyFixed = null)
     {
         var curves = new WaWEffectCurves(zone, asset, index);
         Text = $"Particle curves – {asset.Name} · emitter {index}";
@@ -159,7 +160,8 @@ internal sealed class WaWEffectCurveForm : Form
             try
             {
                 UseWaitCursor = true;
-                Result = curves.Apply(zone);
+                if (applyFixed != null) applyFixed(curves.FixedEdit());
+                else Result = curves.Apply(zone);
                 DialogResult = DialogResult.OK;
             }
             catch (InvalidDataException error)

@@ -6,7 +6,7 @@ namespace FastFileLib;
 /// <summary>Stored dimensions and byte range relative to the start of one face.</summary>
 public readonly record struct WaWImageMip(int Width, int Height, int Depth, long Offset, long Size);
 
-/// <summary>A verified PS3 WaW image descriptor.</summary>
+/// <summary>A WaW image descriptor with platform-specific pixel storage.</summary>
 public sealed partial class WaWModelImage
 {
     internal WaWModelImage(string? name, uint namePointer, int headerOffset, int endOffset, int format,
@@ -20,7 +20,13 @@ public sealed partial class WaWModelImage
         Pitch = pitch;
         IsCubemap = cubemap;
         IsStreamed = streamed;
-        Mips = mips;
+        _mips = mips;
+        if (mips.Count > 0)
+        {
+            Width = mips[0].Width;
+            Height = mips[0].Height;
+            Depth = mips[0].Depth;
+        }
         FaceStride = faceStride;
     }
 
@@ -28,20 +34,21 @@ public sealed partial class WaWModelImage
     internal uint NamePointer { get; }
     public int HeaderOffset { get; }
     public int EndOffset { get; }
-    public int Width => Mips[0].Width;
-    public int Height => Mips[0].Height;
-    public int Depth => Mips[0].Depth;
+    public int Width { get; private init; }
+    public int Height { get; private init; }
+    public int Depth { get; private init; }
     public int Format { get; }
-    public string FormatName => Format switch
+    public string FormatName => NativePlatform != Platform.PS3 ? NativeFormatName : Format switch
     {
         0x81 => "B8", 0x8B => "G8B8", 0x85 => "A8R8G8B8", 0x9E => "D8R8G8B8",
         0x86 => "DXT1", 0x87 => "DXT3", 0x88 => "DXT5", _ => $"0x{Format:X2}"
     };
-    public IReadOnlyList<WaWImageMip> Mips { get; }
-    public int BaseMipSize => (int)Mips[0].Size;
+    private readonly IReadOnlyList<WaWImageMip> _mips;
+    public IReadOnlyList<WaWImageMip> Mips => External?.Levels ?? _mips;
+    public int BaseMipSize => Mips.Count == 0 ? 0 : (int)Mips[0].Size;
     public int FaceCount => IsCubemap ? 6 : 1;
     public int FaceStride { get; }
-    public int PayloadSize => FaceStride * FaceCount;
+    public int PayloadSize => FaceStride * FaceCount + (FileOffset >= 0 ? PaletteBytes : 0);
     public uint Pitch { get; }
     public bool IsCubemap { get; }
     public bool IsStreamed { get; }
@@ -54,31 +61,35 @@ public sealed partial class WaWModelImage
     /// <summary>Decode exactly one stored level on one face, both zero-based.</summary>
     public WaWModelTexture? DecodeMip(ReadOnlySpan<byte> zone, int level, int face = 0)
     {
-        if (DecodePixels(zone, level, face) is not { } pixels)
+        var source = External;
+        if (DecodePixels(zone, level, face, source) is not { } pixels)
             return null;
-        var mip = Mips[level];
+        var mip = (source?.Levels ?? _mips)[level];
         return new WaWModelTexture([new(mip.Width, mip.Height, pixels)]);
     }
 
     public WaWModelTexture? DecodeBaseMip(ReadOnlySpan<byte> zone)
     {
-        if (DecodeBaseMipPixels(zone) is not { } pixels)
+        // A map may still be decoding while the UI changes its texture providers.
+        var source = External;
+        var levels = source?.Levels ?? _mips;
+        if (IsCubemap || DecodePixels(zone, 0, 0, source) is not { } pixels)
             return null;
-        if (Mips.Count == 1)
+        if (levels.Count == 1)
             return new WaWModelTexture(Width, Height, pixels);
 
-        var chain = new WaWModelTexture.Mip[Mips.Count];
+        var chain = new WaWModelTexture.Mip[levels.Count];
         chain[0] = new(Width, Height, pixels);
         for (int i = 1; i < chain.Length; i++)
         {
-            if (DecodePixels(zone, i, 0) is not { } reduced)
+            if (DecodePixels(zone, i, 0, source) is not { } reduced)
                 return null;
-            chain[i] = new(Mips[i].Width, Mips[i].Height, reduced);
+            chain[i] = new(levels[i].Width, levels[i].Height, reduced);
         }
         return new WaWModelTexture(chain);
     }
 
-    internal int[]? DecodeBaseMipPixels(ReadOnlySpan<byte> zone) => IsCubemap ? null : DecodePixels(zone, 0, 0);
+    internal int[]? DecodeBaseMipPixels(ReadOnlySpan<byte> zone) => IsCubemap ? null : DecodePixels(zone, 0, 0, External);
 
     internal bool CanDecodeAllLevels(ReadOnlySpan<byte> zone)
     {
@@ -101,17 +112,27 @@ public sealed partial class WaWModelImage
         if (width is < 1 or > 4096 || height is < 1 or > 4096)
             return false;
 
+        if (NativePlatform != Platform.PS3)
+            return FileOffset <= zone.Length - PayloadSize;
         bool compressed = Format is 0x86 or 0x87 or 0x88;
         return compressed || BytesPerPixel != 0 && (Pitch == 0
             ? BitOperations.IsPow2(width) && BitOperations.IsPow2(height)
             : Pitch == Width * BytesPerPixel);
     }
 
-    private int[]? DecodePixels(ReadOnlySpan<byte> zone, int level, int face)
+    private int[]? DecodePixels(ReadOnlySpan<byte> zone, int level, int face, WaWPcTextureSet.Texture? source)
     {
+        if (source != null)
+        {
+            if (face != 0 || (uint)level >= source.Levels.Count) return null;
+            var stored = source.Levels[level];
+            return DecodePc(source.Bytes.AsSpan((int)stored.Offset, (int)stored.Size), stored.Width, stored.Height, source.Format);
+        }
         if (!CanDecode(zone, level, face)) return null;
         int offset = GetMipOffset(level, face);
         var mip = Mips[level];
+        if (NativePlatform != Platform.PS3)
+            return DecodeNative(zone, offset, mip);
         return DecodeLevel(zone.Slice(offset, (int)mip.Size), mip);
     }
 
@@ -120,7 +141,7 @@ public sealed partial class WaWModelImage
         int width = mip.Width, height = mip.Height;
         var pixels = new int[width * height];
         if (BytesPerPixel == 0)
-            DecodeBlocks(source, pixels, width, height);
+            DecodeBlocks(source, pixels, width, height, Format);
         else
             DecodeTexels(source, pixels, width, height, BytesPerPixel);
         return pixels;
@@ -158,9 +179,9 @@ public sealed partial class WaWModelImage
         return index;
     }
 
-    private void DecodeBlocks(ReadOnlySpan<byte> source, int[] pixels, int width, int height)
+    private static void DecodeBlocks(ReadOnlySpan<byte> source, int[] pixels, int width, int height, int format)
     {
-        int blockSize = Format == 0x86 ? 8 : 16;
+        int blockSize = format == 0x86 ? 8 : 16;
         int offset = 0;
         Span<int> colors = stackalloc int[4];
         Span<int> alphas = stackalloc int[8];
@@ -172,10 +193,10 @@ public sealed partial class WaWModelImage
                 var rgb = block[^8..];
                 ushort first = BinaryPrimitives.ReadUInt16LittleEndian(rgb);
                 ushort second = BinaryPrimitives.ReadUInt16LittleEndian(rgb[2..]);
-                ColorPalette(first, second, colors);
+                ColorPalette(first, second, colors, format);
                 uint selectors = BinaryPrimitives.ReadUInt32LittleEndian(rgb[4..]);
-                ulong alphaBits = Format == 0x86 ? 0 : BinaryPrimitives.ReadUInt64LittleEndian(block);
-                if (Format == 0x88)
+                ulong alphaBits = format == 0x86 ? 0 : BinaryPrimitives.ReadUInt64LittleEndian(block);
+                if (format == 0x88)
                 {
                     AlphaPalette(block[0], block[1], alphas);
                     alphaBits >>= 16;
@@ -187,9 +208,9 @@ public sealed partial class WaWModelImage
                     {
                         int texel = 4 * py + px;
                         int color = colors[(int)(selectors >> (2 * texel) & 3)];
-                        if (Format == 0x87)
+                        if (format == 0x87)
                             color = (color & 0xFFFFFF) | ((int)(alphaBits >> (4 * texel) & 15) * 17 << 24);
-                        else if (Format == 0x88)
+                        else if (format == 0x88)
                             color = (color & 0xFFFFFF) | (alphas[(int)(alphaBits >> (3 * texel) & 7)] << 24);
                         pixels[(y + py) * width + x + px] = color;
                     }
@@ -198,11 +219,11 @@ public sealed partial class WaWModelImage
         }
     }
 
-    private void ColorPalette(ushort first, ushort second, Span<int> colors)
+    private static void ColorPalette(ushort first, ushort second, Span<int> colors, int format)
     {
         colors[0] = From565(first);
         colors[1] = From565(second);
-        bool cutout = Format == 0x86 && first <= second;
+        bool cutout = format == 0x86 && first <= second;
         colors[2] = Mix(colors[0], colors[1], cutout ? 1 : 2, 1);
         colors[3] = cutout ? 0 : Mix(colors[0], colors[1], 1, 2);
     }

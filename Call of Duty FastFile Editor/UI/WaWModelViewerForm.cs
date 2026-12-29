@@ -9,7 +9,7 @@ internal sealed class WaWModelViewerForm : Form
     public WaWModelViewerForm(WaWAssetRange asset, WaWModel model, byte[] zone,
         Action<WaWMaterialDetails, IWin32Window> openMaterial)
     {
-        Text = $"XModel – {asset.Name ?? $"0x{asset.StartOffset:X}"}";
+        Text = $"XModel – {(string.IsNullOrEmpty(asset.Name) ? $"0x{asset.StartOffset:X}" : asset.Name)}";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1050, 730);
         MinimumSize = new Size(650, 420);
@@ -36,7 +36,17 @@ internal sealed class WaWModelViewer : UserControl
         else
             foreach (var lod in lods)
                 lodPicker.Items.Add($"LOD {lod.Index} ({lod.SurfaceCount} surfaces)");
-        lodPicker.SelectedIndex = 0;
+        // Some Wii models store only secondary or lower-detail geometry in the file.
+        int available = 0;
+        if (model.InlinePlatform == Platform.Wii)
+        {
+            available = Array.FindIndex(lods, lod => model.Surfaces.Skip(lod.FirstSurface).Take(lod.SurfaceCount)
+                .Any(surface => surface.DisplayListOffset.HasValue && surface.HasMeshData));
+            if (available < 0)
+                available = Array.FindIndex(lods, lod => model.Surfaces.Skip(lod.FirstSurface).Take(lod.SurfaceCount)
+                    .Any(surface => surface.HasMeshData));
+        }
+        lodPicker.SelectedIndex = Math.Max(0, available);
 
         var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Viewing angle" };
         views.Items.AddRange(["Top (XY)", "Front (XZ)", "Side (YZ)", "Isometric", "Free orbit"]);
@@ -73,8 +83,8 @@ internal sealed class WaWModelViewer : UserControl
             string suffix = lods.Length > 0 ? $"_lod{lod.Index}" : "";
             if (surfacePicker.SelectedIndex > 0)
                 suffix += $"_surface{lod.FirstSurface + surfacePicker.SelectedIndex - 1}";
-            string name = asset.Name?.TrimStart(',') ?? model.AssetName ?? $"XModel_{asset.StartOffset:X}";
-            await ExportAsync(owner, mesh, name, suffix, bones.Length > 0);
+            string name = string.IsNullOrEmpty(asset.Name) ? $"XModel_{asset.StartOffset:X}" : asset.Name.TrimStart(',');
+            await ExportAsync(owner, mesh, name, suffix, bones.Length > 0 && model.InlinePlatform == null);
         };
         lodPicker.ComboBox.SelectionChangeCommitted += (_, _) => UpdateSurfacePicker();
         surfacePicker.ComboBox.SelectionChangeCommitted += (_, _) => LoadPreview();
@@ -92,6 +102,8 @@ internal sealed class WaWModelViewer : UserControl
         var surfacesTab = new TabPage("Surfaces");
         var surfaces = CreateList(("Surface", 65), ("LOD", 45), ("Material", 240), ("Color map", 215),
             ("Vertices", 70), ("Triangles", 75), ("Position offset", 105), ("Index offset", 105));
+        if (model.InlinePlatform == Platform.Wii)
+            surfaces.Columns.Add("Draw commands", 115);
         for (int i = 0; i < model.Surfaces.Count; i++)
         {
             var surface = model.Surfaces[i];
@@ -99,9 +111,11 @@ internal sealed class WaWModelViewer : UserControl
             var material = i < model.Materials.Count ? model.Materials[i] : default;
             surfaces.Items.Add(new ListViewItem([
                 i.ToString(), lod, DisplayMaterial(material), material.ColorImage?.Name ?? "—",
-                surface.VertexCount.ToString("N0"), surface.TriangleCount.ToString("N0"),
+                surface.VertexCount.ToString("N0"), surface.DisplayTriangleCount.ToString("N0"),
                 DisplayOffset(surface.PositionOffset), DisplayOffset(surface.IndexOffset)
             ]));
+            if (model.InlinePlatform == Platform.Wii)
+                surfaces.Items[i].SubItems.Add(DisplayOffset(surface.DisplayListOffset ?? -1));
         }
         surfaces.DoubleClick += (_, _) =>
         {
@@ -126,6 +140,7 @@ internal sealed class WaWModelViewer : UserControl
                 openMaterial(material, FindForm() ?? (IWin32Window)this);
         };
         surfacesTab.Controls.Add(surfaces);
+        surfaceTools.Visible = model.InlinePlatform == null || model.Materials.Any(m => m.Details != null);
         surfacesTab.Controls.Add(surfaceTools);
         WaWMaterialDetails? SelectedMaterial() => surfaces.SelectedIndices.Count == 1 &&
             surfaces.SelectedIndices[0] < model.Materials.Count ? model.Materials[surfaces.SelectedIndices[0]].Details : null;
@@ -146,10 +161,10 @@ internal sealed class WaWModelViewer : UserControl
         }
         bonesTab.Controls.Add(boneList);
         tabs.TabPages.Add(bonesTab);
-        if (model.Surfaces.Count > 0)
+        if (model.InlinePlatform is null or Platform.PC && model.Surfaces.Count > 0)
             tabs.TabPages.Add(VertexTab(model, zone));
-        if (model.BoneCount > 0 || model.Surfaces.Count > 0 || model.CollisionSurfaces.Count > 0 ||
-            model.PhysicsGeometry != null || model.CollisionGeometry != null)
+        if (model.CollisionSurfaces.Count > 0 || model.InlinePlatform == null &&
+            (model.BoneCount > 0 || model.Surfaces.Count > 0 || model.PhysicsGeometry != null || model.CollisionGeometry != null))
             tabs.TabPages.Add(CollisionTab(model, bones));
 
         Controls.Add(tabs);
@@ -182,9 +197,9 @@ internal sealed class WaWModelViewer : UserControl
             var mesh = new WaWModelMesh(model, zone, first, count, decodedImages);
             selection = mesh;
             export.Enabled = mesh.CanExport;
-            export.ToolTipText = mesh.CanExport
-                ? "Save the selected LOD or surface with available textures and skinning."
-                : "Select a surface with complete mesh data. References require the defining FastFile.";
+            export.ToolTipText = !mesh.CanExport
+                ? "Select a surface with complete mesh data. References require the defining FastFile."
+                : "Save the selected LOD or surface with available textures and skinning.";
 
             int viewIndex = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             preview?.Dispose();
@@ -200,7 +215,13 @@ internal sealed class WaWModelViewer : UserControl
 
             counts.Text = model.Surfaces.Count == 0 && model.BoneCount == 0 && asset.Name?.StartsWith(',') == true
                 ? "Asset reference. Open its definition to preview the model."
+                : mesh.SurfaceCount == 0 && model.InlinePlatform != null
+                    ? "No readable mesh for this selection. Check the other levels of detail."
                 : $"{mesh.SurfaceCount} / {count} surfaces  •  {mesh.Indices.Length / 3:N0} triangles  •  {bones.Length} bones";
+            if (model.InlinePlatform != null && mesh.SurfaceCount > 0)
+                counts.Text += model.InlinePlatform == Platform.Wii && model.Surfaces.Skip(first).Take(count)
+                    .Any(s => s.HasMeshData && s.DisplayListOffset == null)
+                    ? "  •  Includes secondary geometry" : "  •  Bind pose";
         }
     }
 

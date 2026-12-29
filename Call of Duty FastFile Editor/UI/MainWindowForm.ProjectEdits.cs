@@ -46,7 +46,7 @@ public partial class MainWindowForm
                 ?? throw new InvalidDataException($"Missing raw file {raw.Name} at 0x{raw.Offset:X}.");
             if (raw.Text != null)
             {
-                if (node.IsImage) throw new InvalidDataException($"Cannot load a text edit for {raw.Name}.");
+                if (node.IsMedia) throw new InvalidDataException($"Cannot load a text edit for {raw.Name}.");
                 edits.Raw.Add(node, raw.Text);
                 node.RawFileContent = raw.Text;
                 node.HasUnsavedChanges = true;

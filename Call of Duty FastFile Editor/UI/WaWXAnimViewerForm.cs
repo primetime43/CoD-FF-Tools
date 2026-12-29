@@ -3,16 +3,25 @@ using Call_of_Duty_FastFile_Editor.IO;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed class WaWXAnimViewerForm : Form
+internal sealed partial class WaWXAnimViewerForm : Form
 {
     public WaWXAnimViewerForm(WaWAssetRange asset, WaWXAnimModelSource current, IReadOnlyList<WaWXAnimModelSource> previous,
         IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource, RecentFiles? dependencyFolders = null)
     {
-        var animation = asset.Animation!;
         Text = $"XAnim – {asset.Name ?? $"0x{asset.StartOffset:X}"}";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(900, 590);
         MinimumSize = new Size(650, 410);
+        if (asset.Name is { Length: > 1 } name && name[0] == ',')
+            ResolveReference(asset, current, previous, recentPaths, rememberSource, dependencyFolders);
+        else
+            ShowClip(asset, current, previous, recentPaths, rememberSource, dependencyFolders);
+    }
+
+    private void ShowClip(WaWAssetRange asset, WaWXAnimModelSource current, IReadOnlyList<WaWXAnimModelSource> previous,
+        IReadOnlyList<string> recentPaths, Action<WaWXAnimModelSource> rememberSource, RecentFiles? dependencyFolders)
+    {
+        var animation = asset.Animation!;
         var header = new Label
         {
             AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(8),
@@ -20,13 +29,7 @@ internal sealed class WaWXAnimViewerForm : Form
                 $" • {(animation.Loops ? "Looping" : "One-shot")}" +
                 $" • Zone offset 0x{asset.StartOffset:X}"
         };
-        var details = new SplitContainer
-        {
-            Dock = DockStyle.Fill, Width = 840, SplitterDistance = 340
-        };
         var markers = CreateList("Event markers", ("Notetrack", 175), ("Frame", 78), ("Time", 80), ("Script ID", 80));
-        details.Panel2.Controls.Add(markers);
-        details.Panel2.Controls.Add(SectionTitle("Event markers", animation.Notifies.Count, animation.NotifyCount));
         foreach (var marker in animation.Notifies)
         {
             double? frame = marker.Frame(animation.FrameCount);
@@ -64,60 +67,94 @@ internal sealed class WaWXAnimViewerForm : Form
                 e.SuppressKeyPress = true;
         };
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
-        var preview = new TabPage("Preview");
-        var playback = new WaWXAnimPlayback(asset.Name ?? "", animation, current, previous, recentPaths, rememberSource, slider,
-            dependencyFolders) { Dock = DockStyle.Fill };
-        preview.Controls.Add(playback);
-        if (animation.BoneCount == 0 && playback.Pose is { HasRootMotion: true } pose)
+        if (animation.IsEventOnly)
         {
-            header.Text += " • Root motion only";
-            var samples = CreateList("Root motion", ("Frame", 54), ("X", 65), ("Y", 65), ("Z", 65), ("Yaw", 65));
-            samples.VirtualMode = true;
-            samples.RetrieveVirtualItem += (_, e) =>
+            header.Text += " • Events only";
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(4) };
+            var play = new Button { Text = "Play", AutoSize = true };
+            bar.Controls.Add(play);
+            bar.Controls.Add(new Label { Text = "This clip has event markers and no bone or root movement.",
+                Anchor = AnchorStyles.Left, AutoSize = true });
+            var stop = WaWXAnimPlayback.AttachClock(this, slider, animation, play);
+            markers.MouseDown += (_, _) => stop();
+            markers.KeyDown += (_, _) => stop();
+            slider.ValueChanged += (_, _) =>
             {
-                var sample = pose.SampleRoot(e.ItemIndex);
-                var p = sample.Translation;
-                string yaw = sample.Rotation is { } q ? $"{Math.IEEERemainder(360 * Math.Atan2(q.Z, q.W) / Math.PI, 360):0.##}°" : "—";
-                e.Item = new ListViewItem([e.ItemIndex.ToString(), p?.X.ToString("0.###") ?? "—",
-                    p?.Y.ToString("0.###") ?? "—", p?.Z.ToString("0.###") ?? "—", yaw]);
+                foreach (ListViewItem row in markers.Items)
+                    row.Selected = row.Tag is WaWXAnimNotify marker &&
+                        Math.Round(marker.NormalizedTime * (double)animation.FrameCount, MidpointRounding.AwayFromZero) == slider.Value;
             };
-            samples.VirtualListSize = animation.FrameCount + 1;
-            samples.ItemActivate += (_, _) =>
-            {
-                if (samples.SelectedIndices.Count != 1) return;
-                slider.Value = samples.SelectedIndices[0];
-                tabs.SelectedTab = preview;
-            };
-            details.Panel1.Controls.Add(samples);
-            details.Panel1.Controls.Add(SectionTitle("Root samples", samples.VirtualListSize, samples.VirtualListSize));
+            Controls.Add(markers);
+            Controls.Add(bar);
         }
         else
         {
-            var bones = CreateList("Bone tracks", ("Track", 55), ("Bone", 175), ("Script ID", 80));
-            for (int i = 0; i < animation.Bones.Count; i++)
-            {
-                var bone = animation.Bones[i];
-                bones.Items.Add(new ListViewItem([i.ToString(), bone.Name ?? "—", bone.ScriptString.ToString()]));
-            }
-            details.Panel1.Controls.Add(bones);
-            details.Panel1.Controls.Add(SectionTitle("Bone tracks", animation.Bones.Count, animation.BoneCount));
+            Controls.Add(CreateTracks());
         }
-        var tracks = new TabPage("Tracks");
-        tracks.Controls.Add(details);
-        tabs.TabPages.Add(preview);
-        tabs.TabPages.Add(tracks);
-        tabs.Deselected += (_, e) =>
-        {
-            if (e.TabPage == preview)
-                playback.StopPlayback();
-        };
-        Controls.Add(tabs);
         Controls.Add(ticks);
         Controls.Add(slider);
         Controls.Add(position);
         Controls.Add(header);
         UpdatePosition();
+
+        TabControl CreateTracks()
+        {
+            var details = new SplitContainer
+            {
+                Dock = DockStyle.Fill, Width = 840, SplitterDistance = 340
+            };
+            details.Panel2.Controls.Add(markers);
+            details.Panel2.Controls.Add(SectionTitle("Event markers", animation.Notifies.Count, animation.NotifyCount));
+            var tabs = new TabControl { Dock = DockStyle.Fill };
+            var preview = new TabPage("Preview");
+            var playback = new WaWXAnimPlayback(asset.Name ?? "", animation, current, previous, recentPaths, rememberSource, slider,
+                dependencyFolders) { Dock = DockStyle.Fill };
+            preview.Controls.Add(playback);
+            if (animation.BoneCount == 0 && playback.Pose is { HasRootMotion: true } pose)
+            {
+                header.Text += " • Root motion only";
+                var samples = CreateList("Root motion", ("Frame", 54), ("X", 65), ("Y", 65), ("Z", 65), ("Yaw", 65));
+                samples.VirtualMode = true;
+                samples.RetrieveVirtualItem += (_, e) =>
+                {
+                    var sample = pose.SampleRoot(e.ItemIndex);
+                    var p = sample.Translation;
+                    string yaw = sample.Rotation is { } q ? $"{Math.IEEERemainder(360 * Math.Atan2(q.Z, q.W) / Math.PI, 360):0.##}°" : "—";
+                    e.Item = new ListViewItem([e.ItemIndex.ToString(), p?.X.ToString("0.###") ?? "—",
+                        p?.Y.ToString("0.###") ?? "—", p?.Z.ToString("0.###") ?? "—", yaw]);
+                };
+                samples.VirtualListSize = animation.FrameCount + 1;
+                samples.ItemActivate += (_, _) =>
+                {
+                    if (samples.SelectedIndices.Count != 1) return;
+                    slider.Value = samples.SelectedIndices[0];
+                    tabs.SelectedTab = preview;
+                };
+                details.Panel1.Controls.Add(samples);
+                details.Panel1.Controls.Add(SectionTitle("Root samples", samples.VirtualListSize, samples.VirtualListSize));
+            }
+            else
+            {
+                var bones = CreateList("Bone tracks", ("Track", 55), ("Bone", 175), ("Script ID", 80));
+                for (int i = 0; i < animation.Bones.Count; i++)
+                {
+                    var bone = animation.Bones[i];
+                    bones.Items.Add(new ListViewItem([i.ToString(), bone.Name ?? "—", bone.ScriptString.ToString()]));
+                }
+                details.Panel1.Controls.Add(bones);
+                details.Panel1.Controls.Add(SectionTitle("Bone tracks", animation.Bones.Count, animation.BoneCount));
+            }
+            var tracks = new TabPage("Tracks");
+            tracks.Controls.Add(details);
+            tabs.TabPages.Add(preview);
+            tabs.TabPages.Add(tracks);
+            tabs.Deselected += (_, e) =>
+            {
+                if (e.TabPage == preview)
+                    playback.StopPlayback();
+            };
+            return tabs;
+        }
 
         void UpdatePosition()
         {

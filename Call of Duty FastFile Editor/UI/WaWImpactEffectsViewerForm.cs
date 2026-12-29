@@ -6,7 +6,8 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 internal sealed class WaWImpactEffectsViewerForm : Form
 {
     public WaWImpactEffectsViewerForm(WaWAssetRange asset, WaWImpactEffects table,
-        IReadOnlyList<WaWAssetRange> assets, WaWSoundPreviewSource soundPreview)
+        IReadOnlyList<WaWAssetRange> assets, WaWSoundPreviewSource soundPreview,
+        Action<WaWMaterialDetails, IWin32Window> openMaterial)
     {
         string name = asset.Name switch
         {
@@ -20,7 +21,7 @@ internal sealed class WaWImpactEffectsViewerForm : Form
         MinimumSize = new Size(635, 390);
         StartPosition = FormStartPosition.CenterParent;
 
-        var definitions = assets.Where(range => range.Effect != null && range.Name?.StartsWith(',') != true)
+        var definitions = assets.Where(range => range.Effect != null)
             .ToDictionary(range => range.StartOffset);
         var rows = new ComboBox
         {
@@ -132,7 +133,7 @@ internal sealed class WaWImpactEffectsViewerForm : Form
         {
             if (TryGetDefinition(out var definition))
             {
-                using var viewer = new WaWEffectViewerForm(definition, assets, soundPreview);
+                using var viewer = new WaWEffectViewerForm(definition, assets, soundPreview, openMaterial: openMaterial);
                 viewer.ShowDialog(this);
             }
         }

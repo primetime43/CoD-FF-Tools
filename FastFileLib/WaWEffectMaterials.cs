@@ -8,14 +8,16 @@ public sealed class WaWEffectMaterials
 
     public static bool NeedsImage(WaWEffectReference reference) =>
         reference.Kind == WaWEffectReferenceKind.Material && reference.Name is { Length: > 0 } &&
-        (reference.Material?.ColorImage ?? reference.Material?.PreviewImage)?.FileOffset is null or < 0;
+        (reference.Material?.ColorImage ?? reference.Material?.PreviewImage)?.HasPixels != true;
 
-    public int Add(WaWEffect effect, byte[] zone, WaWStringReferences source)
+    public int Add(WaWEffect effect, byte[] zone, WaWStringReferences source) => Add(effect, zone, source.AssetRanges);
+
+    public int Add(WaWEffect effect, byte[] zone, IReadOnlyList<WaWAssetRange> ranges)
     {
         var requested = effect.Elements.SelectMany(e => e.References).Where(NeedsImage)
             .Select(r => r.Name!.TrimStart(',')).ToHashSet(StringComparer.OrdinalIgnoreCase);
         int matches = 0;
-        foreach (var asset in source.AssetRanges)
+        foreach (var asset in ranges)
         {
             if (requested.Count == 0) break;
             Include(asset.Material);

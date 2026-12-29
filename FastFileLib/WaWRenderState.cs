@@ -1,6 +1,6 @@
 namespace FastFileLib;
 
-// Numeric fields follow the T4 state masks, after reading both words big-endian.
+// Numeric fields follow the T4 state masks, after reading both words in platform byte order.
 // Leave unassigned values numeric so they remain distinguishable in reports.
 public enum WaWBlendFactor
 {

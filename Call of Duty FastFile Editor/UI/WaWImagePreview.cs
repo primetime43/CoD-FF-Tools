@@ -42,7 +42,7 @@ internal sealed class WaWImagePreview : UserControl
         {
             if (_picture.Image == null || _image == null || FindForm() is not Form owner)
                 return;
-            string stem = WaWMaterialExporter.FileStem(_image.Name, _image.FileOffset);
+            string stem = WaWMaterialExporter.FileStem(_image.Name, _image.ExternalSource == null ? _image.FileOffset : _image.HeaderOffset);
             if (_image.IsCubemap)
                 stem += $"_face{_face.SelectedIndex}";
             if (_level.SelectedIndex > 0 || _image.IsCubemap)
@@ -72,6 +72,11 @@ internal sealed class WaWImagePreview : UserControl
 
     public void ShowImage(WaWModelImage? image, string unavailable = "Image data unavailable")
     {
+        if (image?.UnavailableReason is { } reason)
+        {
+            unavailable = reason;
+            image = null;
+        }
         _image = null;
         _level.Items.Clear();
         _face.Items.Clear();
@@ -139,12 +144,15 @@ internal sealed class WaWImagePreview : UserControl
         string face = image.IsCubemap ? $" · Face {edit.Face} only" : "";
         string conversion = image.Format switch
         {
-            0x81 => "Grayscale, no alpha",
-            0x8B => "Grayscale with alpha",
-            0x9E => "RGB, no alpha",
-            0x86 => "Lossy color, alpha below 128 becomes transparent",
-            0x87 => "Lossy color, 4-bit alpha",
-            0x88 => "Lossy color and alpha",
+            0 => "4-bit grayscale, no alpha",
+            1 or 50 or 0x81 => "Grayscale, no alpha",
+            5 => "RGB5A3, reduced color precision and up to 3 bits of alpha",
+            9 => "Up to 256 RGB5A3 colors shared across all mip levels",
+            3 or 51 or 0x8B => "Grayscale with alpha",
+            22 or 0x9E => "RGB, no alpha",
+            14 or 0x31545844 or 0x86 => "Lossy color, alpha below 128 becomes transparent",
+            0x33545844 or 0x87 => "Lossy color, 4-bit alpha",
+            0x35545844 or 0x88 => "Lossy color and alpha",
             _ => "Full color and alpha"
         };
         using var dialog = new Form
@@ -186,7 +194,8 @@ internal sealed class WaWImagePreview : UserControl
         }
         _picture.Image = WaWTextureBitmap.Create(texture, ignoreAlpha: _ignoreAlpha.Checked);
         _export.Enabled = true;
-        _status.Text = $"{_image.FormatName}  ·  {_image.Mips[level].Size:N0} bytes  ·  Zone offset 0x{offset:X}";
+        string location = _image.ExternalSource is { } source ? $"External (read-only) · {source}" : $"Zone offset 0x{offset:X}";
+        _status.Text = $"{_image.FormatName}  ·  {_image.Mips[level].Size:N0} bytes  ·  {location}";
     }
 
     protected override void Dispose(bool disposing)

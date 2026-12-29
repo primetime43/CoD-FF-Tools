@@ -1,6 +1,6 @@
 namespace FastFileLib;
 
-/// <summary>A PS3 impact table's verified pointer rows, in serialized order.</summary>
+/// <summary>A WaW impact table's verified pointer rows, in serialized order.</summary>
 public sealed record WaWImpactEffects(IReadOnlyList<WaWImpactEffectRow> Rows)
 {
     public uint NamePointer { get; init; }

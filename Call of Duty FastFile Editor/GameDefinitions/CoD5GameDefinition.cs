@@ -118,6 +118,18 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
 
             TechniquePassInfo CreatePass(FastFileLib.WaWTechSetPass pass)
             {
+                if (set.NativePlatform == FastFileLib.Platform.Wii)
+                    return new TechniquePassInfo(pass.FileOffset, "", "", "", 0)
+                    {
+                        WiiResource = DescribePointer(pass.WiiResourcePointer, pass.WiiResourceName)
+                    };
+                if (set.NativePlatform == FastFileLib.Platform.PC)
+                    return new TechniquePassInfo(pass.FileOffset, DescribePointer(pass.DeclarationPointer),
+                        DescribePointer(pass.VertexShaderPointer, pass.VertexShaderName),
+                        DescribePointer(pass.PixelShaderPointer, pass.PixelShaderName), pass.ArgumentCount)
+                    {
+                        ArgumentLayout = $"{pass.PerPrimitiveCount} / {pass.PerObjectCount} / {pass.StableCount}"
+                    };
                 var vertex = sharedTechniques?.ResolveShader(FastFileLib.WaWShaderStage.Vertex,
                     pass.VertexShaderPointer, pass.VertexProgram) ?? pass.VertexProgram;
                 var pixel = sharedTechniques?.ResolveShader(FastFileLib.WaWShaderStage.Pixel,
@@ -160,6 +172,7 @@ namespace Call_of_Duty_FastFile_Editor.GameDefinitions
                 Name = name,
                 ReferencedName = name.Length > 1 && name[0] == ',' ? name[1..] : null,
                 HasSlotDetails = true,
+                NativePlatform = set.NativePlatform,
                 WorldVertFormat = set.WorldVertFormat,
                 ActiveTechniqueCount = techniques.Count(technique => technique.IsPresent),
                 Techniques = techniques,

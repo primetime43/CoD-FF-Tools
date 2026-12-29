@@ -44,6 +44,22 @@ public class ZoneDetectionTests
     }
 
     [Fact]
+    public void RetailPcZoneAllowsNullScriptTableOnlyWithZeroSlotsAndRoomForThePool()
+    {
+        var zone = BuildSyntheticZone(0x34, true, 0x1E4, 0);
+        Array.Clear(zone, 0x24, 8);
+        FastFileConstants.WriteUInt32(zone, 0x2C, 27, true);
+        using var dir = new TempDir();
+        Assert.Equal(GameVersion.WaW, FastFileInfo.DetectGameFromZone(dir.Write("patch.zone", zone)));
+        Assert.Equal(GameVersion.WaW, FastFileInfo.DetectGameFromZoneData(zone));
+        zone[0x24] = 1;
+        Assert.Equal(GameVersion.Unknown, FastFileInfo.DetectGameFromZoneData(zone));
+        zone[0x24] = 0;
+        FastFileConstants.WriteUInt32(zone, 0x2C, 100_000, true);
+        Assert.Equal(GameVersion.Unknown, FastFileInfo.DetectGameFromZoneData(zone));
+    }
+
+    [Fact]
     public void DetectGame_WaWPc_WithNonMagicMemAlloc_ReturnsWaW()
     {
         // 52-byte LE = CoD4/WaW PC. The fallback defaults to WaW since it's the more

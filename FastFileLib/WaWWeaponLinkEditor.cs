@@ -4,7 +4,7 @@ using TypeId = FastFileLib.GameDefinitions.CoD5AssetTypePS3;
 
 namespace FastFileLib;
 
-/// <summary>Changes to populated PS3 WeaponDef links. Never moves an allocation.</summary>
+/// <summary>Binding choices for populated WeaponDef links and the PS3 link writer.</summary>
 public static class WaWWeaponLinkEditor
 {
     private readonly record struct Target(string Name, uint Address, int Header, int Offset);
@@ -24,15 +24,20 @@ public static class WaWWeaponLinkEditor
         Targets(zone, weapon, ranges).ToDictionary(pair => pair.Key,
             pair => pair.Value.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray());
 
-    private static Dictionary<int, Dictionary<string, uint>> Targets(byte[] zone, WaWAssetRange weapon,
+    internal static Dictionary<int, Dictionary<string, uint>> Targets(byte[] zone, WaWAssetRange weapon,
         IReadOnlyList<WaWAssetRange> ranges)
     {
         var result = new Dictionary<int, Dictionary<string, uint>>();
-        if (!WaWWeaponDefinition.CanEdit(weapon)) return result;
+        var platform = weapon.WeaponPlatform;
+        bool fixedLayout = platform is Platform.PC or Platform.Wii or Platform.Xbox360;
+        if (fixedLayout ? weapon.WeaponPreview == null || !WaWWeaponDefinition.IsLocal(weapon.Name)
+            : !WaWWeaponDefinition.CanEdit(weapon)) return result;
         var groups = new Dictionary<(TypeId, int), List<Target>>();
         foreach (var range in ranges)
         {
-            if (range.WeaponPreview is not { } preview) continue;
+            if (range.WeaponPlatform != platform || range.WeaponPreview is not { } preview ||
+                fixedLayout && range.StartOffset > weapon.StartOffset ||
+                fixedLayout && !WaWWeaponDefinition.IsLocal(range.Name)) continue;
             // Only advertise a local definition directly if the game classifies it as an alternate.
             // Other alternate and mounted names come from real bindings in the same role.
             if (WaWWeaponDefinition.CanEdit(range) &&
@@ -58,7 +63,9 @@ public static class WaWWeaponLinkEditor
             if (link.HeaderOffset is not int offset ||
                 !weapon.WeaponPreview.Addresses.TryGetValue(offset, out var storage) ||
                 !groups.TryGetValue((link.Type, Role(link.Type, offset)), out var targets)) continue;
-            uint word = BinaryPrimitives.ReadUInt32BigEndian(header[offset..]);
+            uint word = platform == Platform.PC ? BinaryPrimitives.ReadUInt32LittleEndian(header[offset..])
+                : BinaryPrimitives.ReadUInt32BigEndian(header[offset..]);
+            if (fixedLayout && word >= uint.MaxValue - 1) continue;
             bool inline = word == uint.MaxValue;
             if (inline && (storage.NestedName != 0 || storage.InlineText < 0 || weapon.WeaponPreview.FieldNames[offset] != link.Name))
                 continue;

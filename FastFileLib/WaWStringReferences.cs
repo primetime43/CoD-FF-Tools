@@ -7,6 +7,9 @@ namespace FastFileLib;
 /// <summary>A complete asset body in the packed zone. EndOffset is exclusive.</summary>
 public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int StartOffset, int EndOffset)
 {
+    public bool IsXbox360 { get; internal init; }
+    public bool MatchesType(CoD5AssetTypePS3 type) =>
+        (IsXbox360 ? WaWStringReferences.XboxReaderType(TypeId) : TypeId) == (uint)type;
     internal int? InlineNameOffset { get; init; }
     public WaWCollisionMap? CollisionMap { get; init; }
     public WaWMapEntities? MapEntities { get; init; }
@@ -16,6 +19,7 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWStandaloneShader? Shader { get; init; }
     public WaWLoadedSound? LoadedSound { get; init; }
     public WaWModelMaterial? Material { get; init; }
+    public WaWTechSet? TechniqueSet { get; init; }
     public IReadOnlyList<WaWMaterialDetails>? MaterialDetails { get; init; }
     public WaWModelImage? Image { get; init; }
     /// <summary>Image definitions physically stored in this asset, including nested textures.</summary>
@@ -43,6 +47,8 @@ public readonly record struct WaWAssetRange(int PoolOffset, uint TypeId, int Sta
     public WaWFont? Font { get; init; }
     public WaWXAnim? Animation { get; init; }
     public WaWWeaponPreview? WeaponPreview { get; init; }
+    internal Platform? InlineWeaponPlatform { get; init; }
+    public Platform WeaponPlatform => InlineWeaponPlatform ?? (IsXbox360 ? Platform.Xbox360 : Platform.PS3);
     public string? WeaponDisplayName { get; init; }
     public WaWStringTable? StringTable { get; init; }
     internal WaWWeaponPreviewReferences? WeaponPreviewReferences { get; init; }
@@ -62,14 +68,16 @@ public sealed class WaWStringReferences
     private const int StringBlock = 4;
     private const uint BlockOffsetMask = 0x1FFFFFFF;
     private const uint InlinePointer = uint.MaxValue;
-    private const int MaxStringBytes = 16_384;
+    internal const int MaxStringBytes = 16_384;
     private readonly byte[] _zone;
+    private readonly HashSet<int> _externalStringOffsets;
     private readonly Dictionary<int, (int Offset, int Length)> _strings;
 
-    private WaWStringReferences(byte[] zone, Dictionary<int, (int Offset, int Length)> strings,
+    internal WaWStringReferences(byte[] zone, Dictionary<int, (int Offset, int Length)> strings,
         IReadOnlyDictionary<int, WaWTechSet> techSets, IReadOnlyList<WaWAssetRange> assetRanges,
-        int verifiedAssetCount, int verifiedEndOffset, int verifiedEndBlockOffset)
+        int verifiedAssetCount, int verifiedEndOffset, int verifiedEndBlockOffset, HashSet<int>? external = null)
     {
+        _externalStringOffsets = external ?? [];
         _zone = zone;
         _strings = strings;
         TechSets = techSets;
@@ -83,11 +91,13 @@ public sealed class WaWStringReferences
     public IReadOnlyDictionary<int, WaWTechSet> TechSets { get; }
     /// <summary>Verified ranges in asset-pool order, when requested.</summary>
     public IReadOnlyList<WaWAssetRange> AssetRanges { get; }
+    internal IReadOnlyList<WaWMaterialLink> XboxMaterialLinks { get; private set; } = [];
     public int VerifiedAssetCount { get; }
     /// <summary>The exclusive end of the verified data in the packed zone.</summary>
     public int VerifiedEndOffset { get; }
     /// <summary>The block 4 allocation cursor at that same point.</summary>
     public int VerifiedEndBlockOffset { get; }
+    internal bool UsesPcAssetIds { get; init; }
     internal bool HasLegacyRawAllocation { get; private init; }
     internal bool UsesWholeZoneBlock4 { get; private init; }
     internal WaWStreamedImageSizes? StreamSizes { get; private init; }
@@ -107,6 +117,50 @@ public sealed class WaWStringReferences
 
     internal static WaWStringReferences ReadForValidation(byte[] zone, bool metadata, WaWZoneStreams streams) =>
         CreateCore(zone, false, [], -1, metadata, true, metadata, streams);
+
+    internal static WaWStringReferences InspectForResize(byte[] zone, Platform platform, WaWBlock4Relocation? trace = null)
+    {
+        if (platform == Platform.PS3) return WaWPs3Validator.InspectForResize(zone, trace);
+        if (platform == Platform.Xbox360) return InspectXboxForResize(zone, trace);
+        if (platform is not (Platform.PC or Platform.Wii)) throw new ArgumentOutOfRangeException(nameof(platform));
+        var block = new WaWNativeBlock(zone, platform == Platform.PC, trace);
+        return block.Read() ?? throw new InvalidDataException(block.Failure ?? $"Incomplete {platform} asset stream or block 4 allocation.");
+    }
+
+    internal static WaWStringReferences InspectXboxForResize(byte[] zone, WaWBlock4Relocation? trace = null)
+    {
+        var walk = ReadXbox(zone, trace, out string? failure);
+        if (failure != null) throw new InvalidDataException(failure);
+        return walk;
+    }
+
+    // Xbox uses the same packed block 4 addressing, with its own pool IDs and
+    // resource layouts. A complete file walk alone cannot authorize relocation.
+    internal static WaWStringReferences ReadXbox(byte[] zone, WaWBlock4Relocation? trace, out string? failure, bool collectNamedAssets = false)
+    {
+        var issues = new List<WaWValidationIssue>();
+        uint[] sizes = Enumerable.Range(0, 7).Select(i => ReadWord(zone, 8 + i * 4)).ToArray();
+        var streams = new WaWZoneStreams(sizes, issues, collectMaterials: trace == null) { Relocation = trace, ExternalStringUses = [] };
+        var walk = CreateCore(zone, true, [], -1, false, true, collectNamedAssets, streams);
+        walk.XboxMaterialLinks = streams.Materials;
+        // Table-to-table aliases can be detached by the cell writer. Other
+        // asset types must keep the original string at its allocation.
+        failure = issues.FirstOrDefault()?.Message;
+        foreach (var (pointer, cursor) in streams.ExternalStringUses)
+        {
+            if (!walk.TryResolve(pointer, out int file, out _) || file >= cursor)
+                failure ??= $"Xbox 360 string pointer 0x{pointer:X8} does not reference a loaded string at 0x{cursor:X}.";
+            else
+                walk._externalStringOffsets.Add(file);
+        }
+        if (walk.VerifiedAssetCount != ReadWord(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, true, false)) ||
+            walk.VerifiedEndBlockOffset != sizes[4])
+            failure ??= "Incomplete Xbox 360 asset stream or block 4 allocation.";
+        int header = FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, true, false);
+        if (!WaWZoneAssetList.MatchesPayload(zone, header, walk.VerifiedEndOffset, false))
+            failure ??= "The Xbox 360 payload length or trailing padding does not match the asset stream.";
+        return walk;
+    }
 
     private static WaWStringReferences CreateCore(byte[] zone, bool isXbox360, IReadOnlyList<WaWStringTable> tables,
         int lastLocalizeOffset, bool collectTechSets, bool collectAssetRanges, bool collectNamedAssets, WaWZoneStreams? streams)
@@ -200,7 +254,7 @@ public sealed class WaWStringReferences
     }
 
     // A complete byte range alone says nothing about how much of the body was decoded.
-    internal IEnumerable<ZoneAssetBody> DescribeBodies(bool xbox = false)
+    internal IEnumerable<ZoneAssetBody> DescribeBodies(bool xbox = false, string? relocationFailure = null)
     {
         uint localize = FastFileConstants.GetLocalizeAssetType(GameVersion.WaW, xbox, false);
         uint rawfile = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, xbox, false);
@@ -240,13 +294,26 @@ public sealed class WaWStringReferences
                     uint value = ReadWord(_zone, range.StartOffset);
                     full = value == InlinePointer || TryResolve(value, out _, out _);
                     editable = value == InlinePointer && !sharedText.Contains(range.StartOffset + 8)
+                        && !_externalStringOffsets.Contains(range.StartOffset + 8)
                         && ReadWord(_zone, range.StartOffset + 4) == InlinePointer;
                     if (!editable) detail = full ? "Range verified (shared text or key)" : "Range verified (unresolved text)";
                 }
                 else if (range.StringTable is { } table)
                 {
                     full = table.Cells.All(cell => !cell.IsUnresolved || TryResolve(cell.Pointer, out _, out _));
-                    editable = !xbox && full && table.Cells.Count != 0;
+                    editable = relocationFailure == null && full && table.Cells.Count != 0;
+                    if (relocationFailure != null) detail = $"Read-only table · {relocationFailure}";
+                }
+                else if (xbox && range.MenuList is { } list)
+                {
+                    editable = relocationFailure == null && list.Slots.Any(s => s.Pointer >= uint.MaxValue - 1 &&
+                        s.Menu != null && ReadMenuText(s.Menu.Name) is { Length: > 0 } name && !name.StartsWith(','));
+                    detail = $"{list.DeclaredCount:N0} menu slots";
+                }
+                else if (xbox && WaWEffectEditor.CanEdit(range))
+                {
+                    editable = true;
+                    detail = $"{range.Effect!.Elements.Count:N0} local emitters";
                 }
                 else if (range.SoundDriverGlobals != null)
                 {
@@ -261,17 +328,17 @@ public sealed class WaWStringReferences
                     detail = $"{shader.Stage} program • {shader.Program.ProgramSize:N0} bytes";
                 else if (range.LoadedSound is { } sound)
                     detail = sound.EmbeddedBytes is uint size ? $"{size:N0} audio bytes" : "No inline audio";
-                else
+                else if (!xbox)
                     editable = range.Material?.Details?.Constants.Entries.Any(c =>
                             c.ValueOffset >= 0 && !sharedValues.Contains(c.ValueOffset)) == true ||
-                        !xbox && (WaWValueEditor.CanEdit(range) || WaWEffectEditor.CanEdit(range) ||
+                        WaWValueEditor.CanEdit(range) || WaWEffectEditor.CanEdit(range) ||
                             WaWValueEditor.CanEditTiming(range) || WaWDestructibleEditor.CanEdit(range) ||
                             range.TopLevelPhysics is WaWPhysicsConstraints constraints && WaWValueEditor.CanEditConstraints(constraints) ||
                             TechSets.TryGetValue(index, out var set) && set.Techniques.Any(t =>
                                 t.Passes.Any(p => p.Arguments.Any(a => a.LiteralOffset.HasValue))) ||
                             range.Image?.CanReplace(_zone) == true ||
                             range.TopLevelPhysics is WaWPhysicsPreset preset && WaWValueEditor.CanEdit(preset) ||
-                            range.Material?.Details is { } material && WaWMaterialEditor.CanEditSettings(material)) ||
+                            range.Material?.Details is { } material && WaWMaterialEditor.CanEditSettings(material) ||
                         WaWWeaponDefinition.CanEdit(range) || range.PrimaryLights?.Count > 0 ||
                         range.Navigation?.CanEditLinks == true ||
                         range.MenuList?.Slots.Any(slot => slot.Menu is { Items.Count: > 0 }) == true ||
@@ -286,13 +353,16 @@ public sealed class WaWStringReferences
                 if (detail == "Range verified") detail = "Local content decoded";
             }
             yield return new(range.PoolOffset, range.TypeId, range.StartOffset, range.EndOffset,
-                range.Name, true, full, editable, detail);
+                range.Name, true, full, editable, detail)
+            {
+                CanResizeRawFile = xbox && relocationFailure == null && range.TypeId == rawfile && editable
+            };
         }
     }
 
     public string? ReadPs3LocalizedText(WaWAssetRange asset)
     {
-        if (asset.TypeId != (uint)CoD5AssetTypePS3.localize || asset.StartOffset < 0 ||
+        if (!asset.MatchesType(CoD5AssetTypePS3.localize) || asset.StartOffset < 0 ||
             asset.EndOffset > _zone.Length || asset.EndOffset - asset.StartOffset < 8)
             return null;
         uint pointer = ReadWord(_zone, asset.StartOffset);
@@ -321,6 +391,11 @@ public sealed class WaWStringReferences
         for (int i = 0; i < table.Cells.Count; i++)
         {
             var cell = table.Cells[i];
+            if (cell.StringOffset is int owner && cell.Pointer == InlinePointer && _externalStringOffsets.Contains(owner))
+            {
+                resolved ??= table.Cells.ToArray();
+                resolved[i] = cell with { UsedOutsideTables = true };
+            }
             if (!cell.IsUnresolved || !TryResolve(cell.Pointer, out int offset, out var bytes))
                 continue;
 
@@ -329,6 +404,23 @@ public sealed class WaWStringReferences
         }
         return resolved == null ? table : table with { Cells = resolved };
     }
+
+    // Map only Xbox layouts with an explicit reader. The original pool ID stays on the range.
+    internal static uint XboxReaderType(uint id) => (CoD5AssetTypeXbox360)id switch
+    {
+        CoD5AssetTypeXbox360.localize => (uint)CoD5AssetTypePS3.localize,
+        CoD5AssetTypeXbox360.rawfile => (uint)CoD5AssetTypePS3.rawfile,
+        CoD5AssetTypeXbox360.stringtable => (uint)CoD5AssetTypePS3.stringtable,
+        CoD5AssetTypeXbox360.techset => (uint)CoD5AssetTypePS3.techset,
+        CoD5AssetTypeXbox360.menufile => (uint)CoD5AssetTypePS3.menufile,
+        CoD5AssetTypeXbox360.xanim => (uint)CoD5AssetTypePS3.xanim,
+        CoD5AssetTypeXbox360.xmodel => (uint)CoD5AssetTypePS3.xmodel,
+        CoD5AssetTypeXbox360.fx => (uint)CoD5AssetTypePS3.fx,
+        CoD5AssetTypeXbox360.weapon => (uint)CoD5AssetTypePS3.weapon,
+        CoD5AssetTypeXbox360.sound => (uint)CoD5AssetTypePS3.sound,
+        CoD5AssetTypeXbox360.material => (uint)CoD5AssetTypePS3.material,
+        _ => uint.MaxValue
+    };
 
     private static Dictionary<int, (int Offset, int Length)> MapStrings(byte[] zone, bool isXbox360,
         IReadOnlyList<WaWStringTable> tables, int lastLocalizeOffset, Dictionary<int, WaWTechSet>? techSets,
@@ -367,11 +459,11 @@ public sealed class WaWStringReferences
             tablesByOffset.TryAdd(table.HeaderOffset, table);
             lastAssetOffset = Math.Max(lastAssetOffset, table.HeaderOffset);
         }
-        uint localizeId = FastFileConstants.GetLocalizeAssetType(GameVersion.WaW, isXbox360, isPC: false);
-        uint rawfileId = FastFileConstants.GetRawFileAssetType(GameVersion.WaW, isXbox360, isPC: false);
-        uint stringTableId = isXbox360 ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePS3.stringtable;
+        const uint localizeId = (uint)CoD5AssetTypePS3.localize;
+        const uint rawfileId = (uint)CoD5AssetTypePS3.rawfile;
+        const uint stringTableId = (uint)CoD5AssetTypePS3.stringtable;
         List<(int Index, uint Pointer)>? packedNames = null;
-        var models = context = !isXbox360 && (assetRanges != null || techSets != null)
+        var models = context = (assetRanges != null || techSets != null)
             ? new WaWModelReadContext { Streams = streams } : null;
 
         bool FitsBlock4(int requiredEnd)
@@ -392,11 +484,21 @@ public sealed class WaWStringReferences
             if (models != null)
             {
                 models.ReadFailure = null;
+                models.Effect = null;
                 models.ImageRecords.Clear();
                 models.Image = null;
             }
             int blockStart = blockCursor;
-            uint type = ReadWord(zone, record);
+            uint poolType = ReadWord(zone, record);
+            uint type = isXbox360 ? XboxReaderType(poolType) : poolType;
+            if (isXbox360 && type == uint.MaxValue) break;
+            if (isXbox360 && type != localizeId)
+            {
+                if (start > zone.Length - 4) break;
+                uint name = ReadWord(zone, start);
+                if (name != InlinePointer && ((name - 1) >> 29 != 4 || ((name - 1) & BlockOffsetMask) >= blockSize))
+                    break;
+            }
             streams?.BeginAsset(verifiedAssetCount + 1, (CoD5AssetTypePS3)type);
             using var frame = streams?.PushTemporary();
             uint namePointer = 0;
@@ -421,8 +523,6 @@ public sealed class WaWStringReferences
                     break;
                 uint text = ReadWord(zone, fileCursor);
                 uint key = ReadWord(zone, fileCursor + 4);
-                streams?.RecordReference(text);
-                streams?.RecordReference(key);
                 streams?.Relocation?.Reference(start, text);
                 streams?.Relocation?.Reference(start + 4, key);
                 fileCursor += 8;
@@ -430,6 +530,8 @@ public sealed class WaWStringReferences
                 int keyStart = text == InlinePointer ? ReadStringEnd(zone, textStart) : textStart;
                 if (keyStart < 0)
                     break;
+                streams?.RecordString(text, textStart);
+                streams?.RecordString(key, keyStart);
                 int end = key == InlinePointer ? ReadStringEnd(zone, keyStart) : keyStart;
                 if (end < 0 || end - textStart > blockSize - blockCursor)
                     break;
@@ -494,6 +596,10 @@ public sealed class WaWStringReferences
                 for (int cellIndex = 0; cellIndex < table.Cells.Count; cellIndex++)
                 {
                     var cell = table.Cells[cellIndex];
+                    // Packed XStrings must already exist when this cell loads.
+                    if (isXbox360 && cell.IsUnresolved)
+                        streams?.CheckData(cell.Pointer, table.CellArrayOffset + cellIndex * 4, endBlockOffset,
+                            "table string", 1, alignment: 1, resolved: TryGetStringLocation(strings, cell.Pointer, out _));
                     streams?.RecordReference(cell.Pointer);
                     streams?.Relocation?.Reference(table.CellArrayOffset + cellIndex * 4, cell.Pointer);
                     if (cell.Pointer == InlinePointer && cell.StringOffset is int offset)
@@ -503,13 +609,14 @@ public sealed class WaWStringReferences
                 blockCursor = endBlockOffset;
                 stringTable = table;
             }
-            else if (isXbox360 && type == (uint)CoD5AssetTypeXbox360.techset)
+            else if (isXbox360 && type == (uint)CoD5AssetTypePS3.techset)
             {
                 const int techSetSize = 0xD8;
                 if (!ZoneAssetCatalog.TryReadNamedReference(zone, start, techSetSize, out var name, out int end) ||
                     !FitsBlock4(blockCursor + name.Length + 1))
                     break;
                 assetName = name;
+                inlineNameOffset = start + techSetSize;
                 strings.Add(blockCursor, (start + techSetSize, name.Length));
                 fileCursor = end;
                 blockCursor += name.Length + 1;
@@ -557,7 +664,7 @@ public sealed class WaWStringReferences
                 fileCursor = techSet.EndOffset;
                 blockCursor = techSet.EndBlockOffset;
             }
-            else if (!isXbox360 && WaWPs3AssetReader.TryRead(zone, (CoD5AssetTypePS3)type,
+            else if (WaWPs3AssetReader.TryRead(zone, (CoD5AssetTypePS3)type, isXbox360,
                 fileCursor, blockCursor, (int)blockSize, assetRanges != null, collectNamedAssets && assetRanges != null, models,
                 out int endFile, out int endBlock, out var inlineNames, out menuList, out collisionMap, out mapEntities,
                 out namedAssets, out physicsAssets, out materialDetails))
@@ -630,9 +737,9 @@ public sealed class WaWStringReferences
                         models.MaterialTechSets[slot] = topLevelTechSet;
                     }
                 }
-                assetRanges.Add(new WaWAssetRange(record, type, start, fileCursor)
+                assetRanges.Add(new WaWAssetRange(record, poolType, start, fileCursor)
                 {
-                    Name = assetName, InlineNameOffset = inlineNameOffset,
+                    IsXbox360 = isXbox360, Name = assetName, InlineNameOffset = inlineNameOffset,
                     MenuList = menuList, CollisionMap = collisionMap, MapEntities = mapEntities,
                     StringTable = stringTable,
                     NamedAssets = namedAssets,
@@ -876,13 +983,7 @@ public sealed class WaWStringReferences
                 {
                     assetRanges[i] = range with
                     {
-                        Animation = animation with
-                        {
-                            Bones = Array.AsReadOnly(animation.Bones.Select(bone =>
-                                bone with { Name = ReadScriptString(bone.ScriptString) }).ToArray()),
-                            Notifies = Array.AsReadOnly(animation.Notifies.Select(notify =>
-                                notify with { Name = ReadScriptString(notify.ScriptString) }).ToArray())
-                        }
+                        Animation = animation.ResolveNames(ReadScriptString)
                     };
                 }
             }
@@ -1107,7 +1208,7 @@ public sealed class WaWStringReferences
         }
     }
 
-    private static void ResolveMenuSlots(List<WaWAssetRange> ranges)
+    internal static void ResolveMenuSlots(List<WaWAssetRange> ranges)
     {
         var slots = new Dictionary<int, WaWMenuSlot>();
         foreach (var range in ranges)

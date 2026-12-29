@@ -4,9 +4,9 @@ Notes on the editor's **Menus** tab and the WaW (CoD5) menu layout. See [block f
 
 ## Menus tab
 
-On WaW PS3, the editor reads menu lists, standalone menus, and items from verified asset ranges. It resolves block 4 pointers to verified menu slots, including links between lists. Menu files expand to their window names. The item selector and the layout preview both open the selected item's read-only properties. The preview approximates screen placement from the stored rectangles and alignment fields.
+The WaW editor reads menu lists and items from verified asset ranges on PS3, Xbox 360, PC and Wii. PS3 also supports standalone menus. It resolves block 4 pointers to verified menu slots, including links between lists. Menu files expand to their window names. The item selector and the layout preview both open the selected item's read-only properties. The preview approximates screen placement from the stored rectangles and alignment fields.
 
-Comma-prefixed menu names are references. Select one to preview its definition from the open FastFile or a companion file. **Referenced by** identifies the file containing the link. **Defined in** identifies the file providing the preview, with its path and zone offset below.
+Comma-prefixed menu names are references. Select one to preview its definition from the open FastFile or a companion file for the same platform. **Referenced by** identifies the file containing the link. **Defined in** identifies the file providing the preview, with its path and zone offset below.
 
 The reference stores only a menu name. **Possible source (unverified)** identifies a candidate inferred from the menu path and game mode. The editor skips files it already loaded. For multiplayer, it suggests `common_mp.ff` first for in-game script menus and `ui_mp.ff` for front-end menus. Use **Search Folder…** to check the folder containing those files. **Defined in** shows a filename only after the editor finds a definition with the same menu name, ignoring case.
 
@@ -20,32 +20,37 @@ Shader-backed windows multiply the decoded image by the window's stored foregrou
 
 The PS3 preview uses player one's stored visibility bit (`0x4` at item offset `+0x50`). It reads literals, Boolean settings, and supported variable comparisons in `visibleExp` (`+0x198`), and localizes literal strings from `textExp` (`+0x1A0`). Controller diagrams start at the preset that matches the registered default. Hover previews variable assignments and paired `show` and `hide` commands from the item's focus handlers (`+0x158` and `+0x15C`). Unsupported conditions use stored visibility.
 
-The menu properties grid exposes supported fixed fields, including rectangles and colors, for in-place edits. Counts, item fields, and menu references are read-only. The PS3 viewer gets menu definitions from verified asset ranges. Xbox 360 and PC WaW use the existing layout-specific scanner. MW2 uses its own menu reader.
+Select a local definition and double-click a supported value in the property grid to edit the rectangle, six colors or full-screen flag. Enter four space-separated numbers for a rectangle or color. The color channels range from 0 to 1. Use 0 or 1 for full screen. The editor stages the changes until **Save** or **Save As**. Item fields, scripts, counts and external definitions remain read-only. Multiple slots can share one local definition. Editing it affects every slot that uses it.
 
 ## WaW menu binary layout (CoD5)
 
-Authoritative source: `Menu Asset (WaW)` and `MenuFile Asset` pages on codresearch.dev. Key sizes (PS3/Xbox 360 console first, PC in parentheses when different):
+The table gives serialized sizes in bytes. The PC and Wii values reflect the loader walks through the available samples. Wii field meanings are inferred from those samples. The preview approximates the stored layout and does not run the game scripts.
 
-| Struct | Console | PC | Diff |
-|---|---|---|---|
-| `windowDef_t` | 168 bytes (0xA8) | 156 bytes (0x9C) | `dynamicFlags[4]` vs `[1]` |
-| `menuDef_t`   | 312 bytes (0x138) | 288 bytes (0x120) | windowDef diff + `cursorItem[4]` vs `[1]` |
-| `itemDef_s`   | 472 bytes (0x1D8) | (unverified — IW4 PC has different `textRect`/`cursorPos` slot counts) | — |
-| `rectDef_s`   | 24 bytes (4 floats + 2 ints) | same | identical |
-| `statement_s` | 8 bytes (count + entries ptr) | same | identical |
-| `ItemKeyHandler` | 12 bytes | same | identical |
-| `listBoxDef_s` | 384 bytes | unverified | — |
-| `multiDef_s`   | 392 bytes (32+32 string ptrs, 32 floats, count, strDef) | same | identical |
-| `editFieldDef_s` | 32 bytes | same | identical |
-| `expressionEntry` | 12 bytes (type + 8-byte union) | same | identical |
+| Record | PS3 and Xbox 360 | PC | Wii |
+|---|---:|---:|---:|
+| Window | 0xA8 | 0x9C | 0x5C |
+| Menu including window | 0x138 | 0x120 | 0xC8 |
+| Item including window | 0x1D8 | 0x178 | 0x120 |
+| Rectangle including alignment | 24 | 24 | 20 |
+| List box | 384 | 364 | 160 |
+| Multiple choice | 392 | 392 | 100 |
+| Edit field | 32 | 32 | 32 |
+| Statement | 8 | 8 | 8 |
+| Expression entry or key handler | 12 | 12 | 12 |
 
-PC menuDef field offsets diverge from console after `staticFlags` (0x4C):
-- Console nextTime at 0x60, PC at 0x54 (−12)
-- Console fadeCycle at 0xC8, PC at 0xB0 (−24)
-- Console items at 0x134, PC at 0x11C (−24)
+Offsets below are relative to the start of the specified menu or item. The four rectangle floats start at +4 on every platform. PC uses little-endian words. The consoles use big-endian words. PS3 and Xbox 360 have four dynamic flag and cursor slots, and PC has one of each.
 
-`Cod5MenuDeserializer.Offsets` (nested struct) computes all field offsets from the `isPC` flag using two shift constants (−12 after windowDef, −24 after cursorItem).
+| Field | PS3 and Xbox 360 | PC | Wii |
+|---|---:|---:|---:|
+| Foreground, background, border, outline | 0x64, 0x74, 0x84, 0x94 | 0x58, 0x68, 0x78, 0x88 | 0x48, 0x4C, 0x50, 0x54 |
+| Menu full screen | 0xAC | 0xA0 | 0x60 |
+| Menu item count | 0xB0 | 0xA4 | 0x64 |
+| Menu focus and disabled colors | 0x104, 0x114 | 0xEC, 0xFC | 0xAC, 0xB0 |
+| Menu item array pointer | 0x134 | 0x11C | 0xC4 |
+| Item text pointer | 0x134 | 0xE0 | 0x88 |
+
+Wii stores each color as four RGBA bytes. Edits round to the nearest 1/255. The full-screen flag occupies one byte at +0x60. The next three bytes are preserved. The other platforms use four floats per color and a 32-bit full-screen flag.
 
 ## WaW menu pointer validation
 
-The menu scanner accepts `0` as null and `0xFFFFFFFF` as inline. It also accepts plausible high-bit-set values during its struct-fit check. That check only screens candidates. The high-bit-set value needs field-specific loader evidence before it can be used to resolve a serialized reference.
+[PC and Wii](../FastFileLib/InlineAssetReader.Menus.cs) and [PS3 and Xbox 360](../FastFileLib/WaWPs3AssetReader.cs) follow the declared pointer arrays in loader order. A null slot is empty. Inline menu definitions follow the array. Shared slots resolve by their block 4 addresses. A shared string can name a local definition, as in the Wii `common_mp.ff` scoreboard. A comma-prefixed name still denotes an external definition. The editor keeps unresolved slots in the count and does not search for the next plausible header. See [fixed-layout saves](ZoneFileFormat.md#waw-fixed-layout-saves) for the non-PS3 writer.

@@ -55,21 +55,7 @@ public static partial class AssetRecordProcessor
                     result.Images.Add(ReadWaWImage(zone, range, image));
             else if (range.TypeId == (uint)CoD5AssetTypePS3.image)
                 result.Images.Add(ReadWaWImage(zone, range, null));
-            if (range.MaterialDetails is { } materials)
-                foreach (var material in materials)
-                    result.Materials.Add(new MaterialAsset
-                    {
-                        Name = material.Name ?? "Unnamed",
-                        StartOfFileHeader = material.Offset,
-                        EndOffset = material.EndOffset,
-                        TextureCount = material.Textures.DeclaredCount,
-                        ConstantCount = material.Constants.DeclaredCount,
-                        StateBitsCount = material.States.DeclaredCount,
-                        TechniqueSetName = material.TechniqueSetName ?? "",
-                        AdditionalData = material.Offset == range.StartOffset ? "Asset Pool" : range.Name ?? $"0x{range.StartOffset:X}",
-                        IsStructuredView = true,
-                        WaWDetails = material
-                    });
+            AddMaterials(result, range);
         }
 
         ApplyVerifiedWaWRawFiles(zone, references, result, records);
@@ -79,19 +65,38 @@ public static partial class AssetRecordProcessor
         return result;
     }
 
+    private static void AddMaterials(AssetRecordCollection result, WaWAssetRange range)
+    {
+        if (range.MaterialDetails is { } materials)
+            foreach (var material in materials)
+                result.Materials.Add(new MaterialAsset
+                {
+                    Name = material.Name ?? "Unnamed",
+                    StartOfFileHeader = material.Offset,
+                    EndOffset = material.EndOffset,
+                    TextureCount = material.Textures.DeclaredCount,
+                    ConstantCount = material.Constants.DeclaredCount,
+                    StateBitsCount = material.States.DeclaredCount,
+                    TechniqueSetName = material.TechniqueSetName ?? "",
+                    AdditionalData = material.Offset == range.StartOffset ? "Asset Pool" : range.Name ?? $"0x{range.StartOffset:X}",
+                    IsStructuredView = true,
+                    WaWDetails = material
+                });
+    }
+
     internal static WeaponAsset ReadWaWWeapon(byte[] zone, WaWAssetRange range, WeaponAsset? existing = null)
     {
         var header = WaWWeaponDefinition.Header(zone, range);
         var weapon = existing ?? new WeaponAsset();
-        weapon.InternalName = range.Name ?? string.Empty;
+        weapon.InternalName = WaWWeaponDefinition.DisplayLabel(range);
         weapon.DisplayName = range.WeaponDisplayName ?? string.Empty;
         weapon.StartOffset = range.StartOffset;
         weapon.EndOffset = range.EndOffset;
         weapon.HeaderSize = header.Length;
         weapon.HasVerifiedOffset = true;
-        weapon.AdditionalData = "PS3 WeaponDef";
+        weapon.AdditionalData = range.IsXbox360 ? "Xbox 360 WeaponDef" : $"{range.WeaponPlatform} WeaponDef";
 
-        int Read(int offset) => WaWWeaponDefinition.Field(offset).ReadBits(zone.AsSpan(range.StartOffset));
+        int Read(int offset) => WaWWeaponDefinition.Field(offset).ReadBits(zone.AsSpan(range.StartOffset), range.WeaponPlatform == Platform.PC);
         float Float(int offset) => BitConverter.Int32BitsToSingle(Read(offset));
         weapon.WeapType = (WeaponType)Read(0x144);
         weapon.WeapClass = (WeaponClass)Read(0x148);
@@ -127,15 +132,15 @@ public static partial class AssetRecordProcessor
         {
             WaWImage = data,
             Name = data?.Name ?? (start == range.StartOffset ? range.Name : null) ?? $"Image at 0x{start:X}",
-            MapType = Field32(0),
+            MapType = data?.NativePlatform == Platform.PC ? BinaryPrimitives.ReadInt32LittleEndian(zone.AsSpan(start)) : Field32(0),
             Width = (ushort)(data?.Width ?? Field16(0x24)),
             Height = (ushort)(data?.Height ?? Field16(0x26)),
             Depth = (ushort)(data?.Depth ?? Field16(0x28)),
             DataSize = data?.PayloadSize ?? Field32(0x20),
             DataOffset = data?.FileOffset ?? -1,
-            Category = zone[start + 0x2A],
-            IsStreaming = zone[start + 0x2B] != 0,
-            TextureFormat = (byte)(zone[start + 4] & 0x9F),
+            Category = zone[start + (data?.NativePlatform switch { Platform.PC => 0x1E, Platform.Wii => 0x42, _ => 0x2A })],
+            IsStreaming = data?.IsStreamed ?? zone[start + 0x2B] != 0,
+            TextureFormat = data is { NativePlatform: not Platform.PS3 } ? (byte)data.Format : (byte)(zone[start + 4] & 0x9F),
             StartOffset = start,
             EndOffset = data?.EndOffset ?? range.EndOffset,
             AdditionalData = start == range.StartOffset ? "Asset Pool" : range.Name ?? $"0x{range.StartOffset:X}"

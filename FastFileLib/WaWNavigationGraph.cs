@@ -70,4 +70,4 @@ public sealed record WaWPathTreeNode(int Offset, int RootIndex, int Axis, float 
 }
 
 internal readonly record struct WaWNavigationLayout(int Header, int Nodes, int LinksStart, int LinksEnd,
-    int Visibility, int VisibleBytes, int VisibilityEnd);
+    int Visibility, int VisibleBytes, int VisibilityEnd, bool LittleEndian = false);

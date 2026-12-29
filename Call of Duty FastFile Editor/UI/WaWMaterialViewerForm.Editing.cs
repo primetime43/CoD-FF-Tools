@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using FastFileLib;
-using FastFileLib.GameDefinitions;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
@@ -17,14 +16,31 @@ internal sealed partial class WaWMaterialViewerForm
         public override string ToString() => $"{Material.Name}  ·  0x{Material.Offset:X}";
     }
 
+    private static ListView AssignmentList() =>
+        CreateList("Material assignments", ("Type", 85), ("Used by", 240),
+            ("Slot", 140), ("Zone offset", 95), ("Storage", 110));
+
+    private static void PopulateAssignments(ListView list, WaWMaterialDetails material, WaWMaterialEditor editor)
+    {
+        list.Items.Clear();
+        foreach (var link in editor.Assignments(material.Offset))
+        {
+            var asset = editor.Assets[link.AssetIndex];
+            list.Items.Add(new ListViewItem([editor.OwnerType(link),
+                asset.Name ?? $"Asset #{link.AssetIndex + 1}", SlotName(asset, link), $"0x{link.FieldOffset:X}",
+                Pointer(link.Pointer)]) { Tag = link, ToolTipText = editor.ReadOnlyReason(link) ?? "Packed material link" });
+        }
+    }
+
     private TabPage AssignmentTab(WaWMaterialDetails material, byte[] zone, WaWMaterialEditor editor,
-        Action<WaWMaterialEdit>? applied)
+        Action<WaWMaterialEdit>? applied, Action<WaWFixedMaterialAssignment>? applyAssignment)
     {
         var tab = new TabPage();
-        var list = CreateList("Material assignments", ("Type", 85), ("Used by", 240),
-            ("Slot", 140), ("Zone offset", 95), ("Storage", 110));
+        var list = AssignmentList();
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1000, 500), SplitterDistance = 690 };
         split.Panel1.Controls.Add(list);
+        bool referencesOnly = material.NativePlatform == Platform.Xbox360;
+        split.Panel2Collapsed = referencesOnly;
         var caption = new Label { Dock = DockStyle.Top, Padding = new Padding(6), AutoSize = true };
         split.Panel2.Controls.Add(_replacementPreview);
         split.Panel2.Controls.Add(caption);
@@ -45,9 +61,22 @@ internal sealed partial class WaWMaterialViewerForm
         list.SelectedIndexChanged += (_, _) => SelectLink();
         replace.Click += (_, _) =>
         {
-            if (applied == null || choices.SelectedItem is not Choice target ||
+            if (choices.SelectedItem is not Choice target ||
                 list.SelectedItems.Count != 1 || list.SelectedItems[0].Tag is not WaWMaterialLink link) return;
-            if (TryApply(() => WaWMaterialEditor.Reassign(zone, link, target.Material), applied) is not { } result)
+            if (applyAssignment != null)
+            {
+                try
+                {
+                    applyAssignment(new WaWFixedMaterialAssignment(editor, link, target.Material));
+                    Close(); // The editor refreshed the consuming assets and their previews.
+                }
+                catch (InvalidDataException ex)
+                {
+                    MessageBox.Show(this, ex.Message, "Material assignment", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                return;
+            }
+            if (applied == null || TryApply(() => WaWMaterialEditor.Reassign(zone, link, target.Material), applied) is not { } result)
                 return;
             editor = new WaWMaterialEditor(result.Structure, result.References.AssetRanges);
             Reload();
@@ -58,14 +87,7 @@ internal sealed partial class WaWMaterialViewerForm
 
         void Reload()
         {
-            list.Items.Clear();
-            foreach (var link in editor.Assignments(material.Offset))
-            {
-                var asset = editor.Assets[link.AssetIndex];
-                list.Items.Add(new ListViewItem([((CoD5AssetTypePS3)asset.TypeId).ToString(),
-                    asset.Name ?? $"Asset #{link.AssetIndex + 1}", SlotName(asset, link), $"0x{link.FieldOffset:X}",
-                    Pointer(link.Pointer)]) { Tag = link, ToolTipText = editor.ReadOnlyReason(link) ?? "Packed material link" });
-            }
+            PopulateAssignments(list, material, editor);
             tab.Text = $"Assignments ({list.Items.Count:N0})";
             SelectLink();
         }
@@ -81,7 +103,7 @@ internal sealed partial class WaWMaterialViewerForm
                     "Select an assignment to see compatible materials loaded earlier in this zone.";
                 return;
             }
-            if (applied == null)
+            if (applied == null && applyAssignment == null)
             {
                 status.Text = "Open the Materials tab in a verified zone to edit assignments.";
                 return;
@@ -94,6 +116,14 @@ internal sealed partial class WaWMaterialViewerForm
             choices.Items.AddRange(editor.Replacements(link).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(m => new Choice(m)).ToArray());
             choices.Enabled = choices.Items.Count > 0;
+            if (referencesOnly)
+            {
+                status.Text = !choices.Enabled ? "No earlier reference matches this slot." :
+                    editor.OwnerType(link) == "weapon"
+                        ? "Choose an earlier weapon icon. The icon aspect ratio will stay unchanged."
+                        : "Choose an earlier background from the same menu item type. Only the selected assignment will change.";
+                return;
+            }
             status.Text = choices.Enabled
                 ? "Choose a replacement with the same TechSet and texture slots. Only the selected pointer will change."
                 : "No earlier local material matches this TechSet and texture layout.";
@@ -126,6 +156,8 @@ internal sealed partial class WaWMaterialViewerForm
             if (offset >= 0 && offset < model.Materials.Count * 4)
                 return $"Surface {offset / 4}";
         }
+        if (asset.GraphicsWorld?.MaterialSurfaceIndex(link.FieldOffset) is int surface)
+            return $"World surface {surface}";
         if (asset.Effect != null)
             foreach (var emitter in asset.Effect.Elements)
                 foreach (var reference in emitter.References)
@@ -142,8 +174,8 @@ internal sealed partial class WaWMaterialViewerForm
         new([c.Name, $"0x{c.NameHash:X8}", Format(c.Value.X), Format(c.Value.Y), Format(c.Value.Z), Format(c.Value.W)])
         { Tag = c, ToolTipText = $"Zone offset 0x{c.ValueOffset:X}" };
 
-    private Control ConstantEditor(ListView list, WaWMaterialDetails material, byte[] zone,
-        WaWMaterialEditor editor, Action<WaWMaterialEdit> applied)
+    private Control ConstantEditor(ListView list, Func<WaWMaterialConstant, bool> canEdit,
+        Action<int, WaWMaterialConstant, Vector4> applyValue)
     {
         var panel = new Panel { Dock = DockStyle.Fill };
         var status = new Label { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6),
@@ -170,9 +202,9 @@ internal sealed partial class WaWMaterialViewerForm
                 status.Text = "Select a constant to edit its four components for all uses of this material.";
                 return;
             }
-            apply.Enabled = editor.CanEdit(material, c);
+            apply.Enabled = canEdit(c);
             status.Text = apply.Enabled ? $"Changes to {c.Name} affect all uses of this material." :
-                "Read-only  ·  This constant is shared with another material or has no local definition.";
+                "Read-only  ·  This constant is shared, unresolved or has a non-finite value.";
             for (int i = 0; i < fields.Length; i++)
             {
                 fields[i].Text = Format(c.Value[i]);
@@ -195,23 +227,26 @@ internal sealed partial class WaWMaterialViewerForm
             }
             if (value == c.Value) return;
             int index = list.SelectedIndices[0];
-            if (TryApply(() => WaWMaterialEditor.SetConstant(zone, material, c, value), applied) is not { } result) return;
-            editor = new WaWMaterialEditor(result.Structure, result.References.AssetRanges);
-            material = editor.Assets.SelectMany(a => a.MaterialDetails ?? []).Single(m => m.Offset == material.Offset);
-            list.Items[index] = ConstantRow(material.Constants.Entries[index]);
+            try { applyValue(index, c, value); }
+            catch (InvalidDataException ex)
+            {
+                status.Text = ex.Message;
+                return;
+            }
+            list.Items[index] = ConstantRow(c with { Value = value });
             list.Items[index].Selected = true;
             status.Text = $"Updated {c.Name}. Save the FastFile to keep this change.";
         };
         return panel;
     }
 
-    private Control SamplerEditor(Control split, ListView textures, WaWMaterialDetails material,
-        byte[] zone, WaWMaterialEditor editor, Action<WaWMaterialEdit> applied)
+    private static Control SamplerEditor(Control split, ListView textures, Func<WaWMaterialTexture, bool> canEdit,
+        Func<int, WaWMaterialTexture, WaWSamplerState, WaWMaterialTexture?> update, bool requireFilter = false)
     {
         var panel = new Panel { Dock = DockStyle.Fill };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(4) };
         var filter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Texture filter",
-            DataSource = Enum.GetValues<WaWTextureFilter>(), Width = 126 };
+            DataSource = Enum.GetValues<WaWTextureFilter>().Where(f => !requireFilter || f != WaWTextureFilter.Unspecified).ToArray(), Width = 126 };
         var mip = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Mip filter",
             DataSource = Enum.GetValues<WaWMipFilter>(), Width = 100 };
         var u = new CheckBox { AutoSize = true, Text = "Clamp U" };
@@ -244,7 +279,7 @@ internal sealed partial class WaWMaterialViewerForm
             u.Checked = state.ClampU;
             v.Checked = state.ClampV;
             w.Checked = state.ClampW;
-            if (!editor.CanEditSampler(material, texture))
+            if (!canEdit(texture))
             {
                 status.Text = "Read-only binding. Only private texture tables with known filters can be edited.";
                 return;
@@ -257,11 +292,17 @@ internal sealed partial class WaWMaterialViewerForm
         {
             if (selected is not { } texture) return;
             var row = textures.SelectedItems[0];
-            if (TryApply(() => WaWMaterialEditor.SetSampler(zone, material, texture, Read()), applied) is not { } result)
+            WaWMaterialTexture updated;
+            try
+            {
+                if (update(row.Index, texture, Read()) is not { } result) return;
+                updated = result;
+            }
+            catch (InvalidDataException ex)
+            {
+                status.Text = ex.Message;
                 return;
-            editor = new WaWMaterialEditor(result.Structure, result.References.AssetRanges);
-            material = editor.Assets.SelectMany(a => a.MaterialDetails ?? []).Single(m => m.Offset == material.Offset);
-            var updated = material.Textures.Entries[row.Index];
+            }
             row.Tag = updated;
             selected = updated;
             row.SubItems[3].Text = Sampling(updated.Sampling);

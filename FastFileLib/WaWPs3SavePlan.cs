@@ -56,6 +56,8 @@ public sealed class WaWPs3SavePlan
     {
         if (data.Length != _expected.Length || _removalDigest != null)
             throw new InvalidDataException("Apply placement edits before raw file resizing or removal.");
+        if (world.GraphicsWorld is { GeometryOnly: true })
+            throw new InvalidDataException("Use a native fixed-layout save for this graphics world.");
         var edit = WaWPropPlacementEdit.Create(data, world, index, pose);
         if (!_collisionPairs.TryGetValue(world.PoolOffset, out var pairs))
         {

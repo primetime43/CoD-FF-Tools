@@ -30,7 +30,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 FileName = loc.Name,
                 MaxSize = loc.DataSize,
                 RawFileBytes = loc.Data,
-                RawFileContent = RawFileNode.IsImageFile(loc.Name) ? string.Empty : Encoding.UTF8.GetString(loc.Data),
+                RawFileContent = RawFileNode.IsMediaFile(loc.Name) ? string.Empty : Encoding.UTF8.GetString(loc.Data),
                 RawFileEndPosition = loc.EndOffset,
                 IsCompressed = loc.WasCompressed,
                 CompressedSize = loc.CompressedSize,

@@ -14,6 +14,32 @@ namespace FastFileCLI.Tests;
 /// </summary>
 public class PatchCommandTests
 {
+    [Theory]
+    [InlineData("Xbox360")]
+    [InlineData("PC")]
+    [InlineData("Wii")]
+    public void WaWPatchResizesThroughVerifiedPoolAndHonorsKeepAllocation(string platform)
+    {
+        using var dir = new TempDir();
+        var path = WriteZone(dir, GameVersion.WaW, platform, ("first.gsc", "abc"), ("later.cfg", "tail"));
+        var baseline = File.ReadAllBytes(path);
+        var content = dir.Write("script.txt", "abcdefg"u8.ToArray());
+        Assert.NotEqual(0, CliRunner.Run("patch", path, "first.gsc", content, "--keep-allocation").ExitCode);
+        Assert.Equal(baseline, File.ReadAllBytes(path));
+        var result = CliRunner.Run("patch", path, "first.gsc", content);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(baseline.Length + 4, File.ReadAllBytes(path).Length);
+        File.WriteAllBytes(content, "abc"u8.ToArray());
+        Assert.Equal(0, CliRunner.Run("patch", path, "first.gsc", content, "--keep-allocation").ExitCode);
+        var data = File.ReadAllBytes(path);
+        var catalog = ZoneAssetCatalog.FromZone(data, GameVersion.WaW, platform == "Xbox360", platform == "PC", platform == "Wii");
+        var raw = RawFileScanner.ReadVerified(data, catalog, GameVersion.WaW, platform == "PC", false);
+        Assert.Equal("abc\0\0\0\0"u8.ToArray(), raw[0].Data);
+        Assert.Equal("tail"u8.ToArray(), raw[1].Data);
+        Assert.Equal(0, CliRunner.Run("patch", path, "first.gsc", content).ExitCode);
+        Assert.Equal(baseline, File.ReadAllBytes(path));
+    }
+
     [Fact]
     public void Validator_RejectsTruncatedChecksumEvenWithCorrectFrameLengthAndDecodedBytes()
     {

@@ -12,14 +12,14 @@ public partial class MainWindowForm
         var review = new ToolStripMenuItem("Review changes…") { Enabled = false };
         fileToolStripMenuItem.DropDownItems.Insert(fileToolStripMenuItem.DropDownItems.IndexOf(saveFastFileToolStripMenuItem), review);
         fileToolStripMenuItem.DropDownOpening += (_, _) =>
-            review.Enabled = IsWaWPs3Open && mainTabControl.Visible && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true);
+            review.Enabled = UsesWaWPendingEdits && mainTabControl.Visible && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true);
         review.Click += (_, _) => ReviewChanges();
         InitializeEditHistory();
     }
 
     private void ReviewChanges()
     {
-        if (!IsWaWPs3Open || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave) return;
+        if (!UsesWaWPendingEdits || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave) return;
         try
         {
             var changes = PendingChanges().OrderBy(c => c.Type).ThenBy(c => c.Name).ThenBy(c => c.Offset).ToArray();
@@ -82,9 +82,10 @@ public partial class MainWindowForm
         }
         foreach (var (offset, value) in _pendingWaWValues)
             yield return new(ChangeArea.Value, value.Type, value.Name, offset,
-                () => value.Emitter is { } e ? ChangeComparison.Emitter(e.Before, e.After) :
+                () => value.Sound is { } sound ? ChangeComparison.Sound(WaWSoundMix.Read(value.Original, WaWFeatures.Target!.Value), sound.Mix) :
+                    value.Emitter is { } e ? ChangeComparison.Emitter(e.Before, e.After) :
                     ChangeComparison.Values(offset, value.Original, value.Current, value.Format,
-                    value.Weapon?.Field, value.OldLink, value.NewLink), () =>
+                    value.Weapon?.Field, value.OldLink, value.NewLink, WaWFeatures.Target ?? Platform.PS3), () =>
                 {
                     _pendingWaWValues.Remove(offset);
                     if (value.Weapon.HasValue) _pendingWaWProviders.Remove(value.Weapon.Value);
@@ -149,6 +150,7 @@ public partial class MainWindowForm
                 _originalMenuText[menu] = original;
             }
             var scripts = _scriptProviders.ToArray();
+            parsed.PcTextures = _processResult?.PcTextures;
             BindAssetRecords(parsed);
             _textureRevision++;
             _previousSelectedNode = null;
@@ -180,6 +182,7 @@ public partial class MainWindowForm
         var file = _openedFastFile;
         var zone = file.OpenedFastFileZone.Data;
         var rollback = new Dictionary<int, byte[]>();
+        var changedEffects = new Dictionary<int, WaWAssetRange>();
         foreach (var (offset, target) in targets)
         {
             var current = _pendingWaWValues.GetValueOrDefault(offset);
@@ -202,12 +205,24 @@ public partial class MainWindowForm
                 var asset = _processResult.WaWAssetRanges.First(r => r.PoolOffset == emitter.Pool);
                 int header = asset.StartOffset + WaWEffectEditor.LoopingLifeOffset;
                 rollback.TryAdd(header, zone.AsSpan(header, 4).ToArray());
-                WaWEffectEditor.Apply(zone, asset, target == null ? emitter.Before : emitter.After);
+                var requested = target == null ? emitter.Before : emitter.After;
+                if (IsWaWPs3Open)
+                    WaWEffectEditor.Apply(zone, asset, requested);
+                else
+                {
+                    asset = changedEffects.GetValueOrDefault(emitter.Pool, asset);
+                    var current = asset.Effect!.Elements[requested.Index];
+                    changedEffects[emitter.Pool] = new WaWFixedEmitterEdit(emitter.Pool, current, requested).Apply(zone, asset);
+                }
             }
             var parsed = ParseAssetRecords(file);
             if (!parsed.WaWAssetRanges.Select(ZoneRangeBounds).SequenceEqual(_processResult.WaWAssetRanges.Select(ZoneRangeBounds)) ||
                 parsed.WaWStructure?.Issues.Any(i => i.Severity == WaWValidationSeverity.Error) == true)
                 throw new InvalidDataException("Restoring these values would invalidate the zone. No changes were reverted.");
+            foreach (var (offset, target) in targets)
+                if ((target ?? _pendingWaWValues[offset]).Destructible is { Stage: not null } edit)
+                    WaWDestructibleEditor.ValidateThresholds(
+                        parsed.WaWAssetRanges.FirstOrDefault(a => a.PoolOffset == edit.Pool), edit.Piece);
             return parsed;
         }
         catch

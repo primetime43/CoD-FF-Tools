@@ -11,6 +11,7 @@ public static class WaWNavigationLinkEditor
     // byte count, so a tail of removed records preserves all following allocations.
     internal static WaWNavigationGraph? ReadGraph(ReadOnlySpan<byte> zone, WaWNavigationNode[] nodes, WaWNavigationLayout layout)
     {
+        var reader = new WaWPathReader(zone, layout.LittleEndian);
         int bytes = layout.VisibilityEnd - layout.Visibility - layout.VisibleBytes;
         if (bytes < 0 || bytes % LinkSize != 0)
             return null;
@@ -22,9 +23,9 @@ public static class WaWNavigationLinkEditor
         for (int offset = tail; offset < layout.VisibilityEnd; offset += LinkSize)
         {
             var record = zone.Slice(offset, LinkSize);
-            int node = BinaryPrimitives.ReadUInt16BigEndian(record[8..]);
-            int target = BinaryPrimitives.ReadUInt16BigEndian(record[4..]);
-            float distance = BinaryPrimitives.ReadSingleBigEndian(record);
+            int node = reader.HalfWord(offset + 8);
+            int target = reader.HalfWord(offset + 4);
+            float distance = reader.Single(offset);
             if (record[11] != RemovedLinkTag || node >= nodes.Length || target >= nodes.Length ||
                 !float.IsFinite(distance) || distance < 0)
                 return null;
@@ -38,7 +39,8 @@ public static class WaWNavigationLinkEditor
         foreach (var (node, byIndex) in removed)
         {
             var links = new WaWNavigationLink[nodes[node].Links.Count + byIndex.Count];
-            if (byIndex.Keys.Any(index => index >= links.Length))
+            if (links.Length > ushort.MaxValue || byIndex.Keys.Any(index => index >= links.Length) ||
+                zone.Slice(layout.Nodes + node * 128 + 64, 4).ContainsAnyExcept((byte)0xFF))
                 return null;
             int active = 0;
             for (int i = 0; i < links.Length; i++)
@@ -71,7 +73,13 @@ public static class WaWNavigationLinkEditor
             (uint)key.Link >= graph.Nodes[key.Node].Links.Count))
             throw new InvalidDataException("The selected navigation link is unavailable.");
 
+        var reader = new WaWPathReader(zone, layout.LittleEndian);
         byte[] patch = zone[layout.Header..layout.VisibilityEnd].ToArray();
+        void WriteHalf(int p, ushort value)
+        {
+            if (layout.LittleEndian) BinaryPrimitives.WriteUInt16LittleEndian(patch.AsSpan(p), value);
+            else BinaryPrimitives.WriteUInt16BigEndian(patch.AsSpan(p), value);
+        }
         var removed = new List<(int Node, int Link, int Offset)>();
         int cursor = layout.LinksStart - layout.Header;
         for (int node = 0; node < graph.Nodes.Count; node++)
@@ -82,7 +90,7 @@ public static class WaWNavigationLinkEditor
             {
                 var link = links[index];
                 var record = zone.Slice(link.Offset, LinkSize);
-                if (BinaryPrimitives.ReadUInt16BigEndian(record[4..]) != link.TargetIndex)
+                if (reader.HalfWord(link.Offset + 4) != link.TargetIndex)
                     throw new InvalidDataException("A link has changed since the zone was read.");
                 bool remove = edited.TryGetValue((node, index), out var value) ? value : link.IsRemoved;
                 if (remove)
@@ -98,7 +106,7 @@ public static class WaWNavigationLinkEditor
                 cursor += LinkSize;
                 count++;
             }
-            BinaryPrimitives.WriteUInt16BigEndian(patch.AsSpan(layout.Nodes - layout.Header + node * 0x80 + 0x3E), checked((ushort)count));
+            WriteHalf(layout.Nodes - layout.Header + node * 0x80 + 0x3E, checked((ushort)count));
         }
         var tables = zone[layout.LinksEnd..(layout.Visibility + layout.VisibleBytes)];
         tables.CopyTo(patch.AsSpan(cursor));
@@ -106,14 +114,14 @@ public static class WaWNavigationLinkEditor
         foreach (var (node, index, offset) in removed)
         {
             zone.Slice(offset, 8).CopyTo(patch.AsSpan(cursor));
-            BinaryPrimitives.WriteUInt16BigEndian(patch.AsSpan(cursor + 8), (ushort)node);
+            WriteHalf(cursor + 8, (ushort)node);
             patch[cursor + 10] = (byte)index;
             patch[cursor + 11] = RemovedLinkTag;
             cursor += LinkSize;
         }
         if (cursor != patch.Length)
             throw new InvalidDataException("The navigation edit changed the verified asset size.");
-        BinaryPrimitives.WriteUInt32BigEndian(patch.AsSpan(0x1C), (uint)(layout.VisibleBytes + removed.Count * LinkSize));
+        FastFileConstants.WriteUInt32(patch, 0x1C, (uint)(layout.VisibleBytes + removed.Count * LinkSize), layout.LittleEndian);
         return patch;
     }
 }

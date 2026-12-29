@@ -46,13 +46,8 @@ internal ref partial struct WaWPs3AssetReader
                 !ModelPointer(stage + 0x24, out var extra3))
                 return false;
             if (stages != null)
-                stages[i] = new WaWDestructibleStage(stage, Word(stage), Word(stage + 0x0C), Word(stage + 0x10),
-                    Word(stage + 0x14), Word(stage + 0x18), Word(stage + 0x1C), Word(stage + 0x20), Word(stage + 0x24))
-                {
-                    BreakHealth = Single(stage + 4), Flags = Word(stage + 8),
-                    Model = model, ExtraModels = [extra1, extra2, extra3], BreakEffect = effect?.Name ?? default,
-                    BreakSound = sound, BreakNotify = notify, LoopSound = loop
-                };
+                stages[i] = new WaWNativeFields(_zone, false).Stage(stage, model, effect?.Name ?? default,
+                    sound, notify, loop, extra1, extra2, extra3);
         }
 
         if (!MenuText(ReferenceWord(piece + 0xC8), out var name) ||
@@ -64,15 +59,8 @@ internal ref partial struct WaWPs3AssetReader
 
         if (details != null)
         {
-            details.Add(new WaWDestructiblePiece(piece, name, HalfWord(piece + 0xCC), HalfWord(piece + 0xF4),
-                unchecked((int)Word(piece + 0xE4)), Word(piece + 0xE0), Word(piece + 0xE8), Word(piece + 0xEC),
-                Word(piece + 0xF0), System.Array.AsReadOnly(stages!))
-            {
-                ParentPiece = _zone[piece + 0xCE], ParentDamagePercent = Single(piece + 0xD0),
-                BulletDamageScale = Single(piece + 0xD4), ExplosiveDamageScale = Single(piece + 0xD8),
-                EntityDamageTransfer = Single(piece + 0xDC), DamageSound = damage, BurnSound = burn,
-                BurnEffect = burnEffect?.Name ?? default
-            });
+            details.Add(new WaWNativeFields(_zone, false).Piece(piece, name, stages!, damage,
+                burnEffect?.Name ?? default, burn));
         }
         return true;
     }

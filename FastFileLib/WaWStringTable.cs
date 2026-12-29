@@ -6,6 +6,7 @@ namespace FastFileLib;
 
 public readonly record struct WaWStringTableCell(uint Pointer, int? StringOffset, string? Value)
 {
+    public bool UsedOutsideTables { get; internal init; }
     public bool IsUnresolved => Pointer != 0 && StringOffset == null;
     public string DisplayText => IsUnresolved ? $"[unresolved 0x{Pointer:X8}]" : Value ?? "";
 }
@@ -52,7 +53,7 @@ public static class WaWStringTableReader
     public static bool TryRead(ReadOnlySpan<byte> zone, int offset, [NotNullWhen(true)] out WaWStringTable? table) =>
         TryRead(zone, offset, false, out table);
 
-    internal static bool TryRead(ReadOnlySpan<byte> zone, int offset, bool pc, [NotNullWhen(true)] out WaWStringTable? table)
+    public static bool TryRead(ReadOnlySpan<byte> zone, int offset, bool pc, [NotNullWhen(true)] out WaWStringTable? table)
     {
         table = null;
         if (offset < 0 || offset > zone.Length - HeaderSize)

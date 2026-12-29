@@ -40,6 +40,11 @@ internal sealed class WaWPatch
                         patch.Raw.Add(new(file.Name, file.Data));
                         continue;
                     case "localize":
+                        if (body.LocalizedText is { } text)
+                        {
+                            patch.Localized.Add(new(name, Encoding.Latin1.GetString(zone, text.TextOffset, text.TextLength)));
+                            continue;
+                        }
                         uint pointer = FastFileConstants.ReadUInt32(zone, body.StartOffset, pc);
                         if (pointer == uint.MaxValue)
                         {
@@ -57,7 +62,9 @@ internal sealed class WaWPatch
                         break;
                     case "stringtable" when WaWStringTableReader.TryRead(zone, body.StartOffset, pc, out var table)
                         && table.EndOffset == body.EndOffset && table.Name == name:
-                        if (!pc && !wii && table.Cells.Any(c => c.IsUnresolved))
+                        if (catalog.ResolvedTables.TryGetValue(entry.PoolOffset, out var resolved))
+                            table = resolved;
+                        else if (!pc && !wii && table.Cells.Any(c => c.IsUnresolved))
                             table = References().ResolveTables([table])[0];
                         if (table.Cells.Any(c => c.IsUnresolved)) break;
                         if (table.Cells.Sum(c => c.Value == null ? 0L : c.Value.Length + 1L) > WaWStringTableReader.MaxTextBytes ||

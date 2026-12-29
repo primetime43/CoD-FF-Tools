@@ -18,7 +18,8 @@ public static class WaWPrimaryLightEditor
             float length = direction.Length();
             if (!float.IsFinite(length) || length <= 0)
                 throw new InvalidDataException("Enter a finite, nonzero direction.");
-            direction /= length;
+            // Revalidating a staged unit direction must preserve its exact stored bits.
+            if (MathF.Abs(length - 1) > 1e-6f) direction /= length;
         }
         if (original.Type is 2 or 3 && (!Finite(updated.Origin) || !float.IsFinite(updated.Radius) || updated.Radius <= 0))
             throw new InvalidDataException("Enter a finite position and a positive radius.");
@@ -27,22 +28,33 @@ public static class WaWPrimaryLightEditor
             throw new InvalidDataException("Enter cone half-angles between 0° and 90°, with the inner angle no greater than the outer angle.");
 
         byte[] patch = zone.Slice(original.RecordOffset, 0x48).ToArray();
-        WriteVector(patch, 0x08, updated.Color);
+        void Write(int offset, float value)
+        {
+            if (original.LittleEndian) BinaryPrimitives.WriteSingleLittleEndian(patch.AsSpan(offset), value);
+            else BinaryPrimitives.WriteSingleBigEndian(patch.AsSpan(offset), value);
+        }
+        void Vector(int offset, Vector3 value)
+        {
+            Write(offset, value.X);
+            Write(offset + 4, value.Y);
+            Write(offset + 8, value.Z);
+        }
+        Vector(0x08, updated.Color);
         if (original.Type is 1 or 2)
-            WriteVector(patch, 0x14, direction);
+            Vector(0x14, direction);
         if (original.Type is 2 or 3)
         {
-            WriteVector(patch, 0x20, updated.Origin);
-            Write(patch, 0x2C, updated.Radius);
+            Vector(0x20, updated.Origin);
+            Write(0x2C, updated.Radius);
         }
         if (original.Type == 2)
         {
-            Write(patch, 0x30, updated.OuterCosine);
-            Write(patch, 0x34, updated.InnerCosine);
+            Write(0x30, updated.OuterCosine);
+            Write(0x34, updated.InnerCosine);
             if (updated.OuterCosine != original.OuterCosine)
             {
-                float expanded = BinaryPrimitives.ReadSingleBigEndian(patch.AsSpan(0x38));
-                Write(patch, 0x38, expanded == original.OuterCosine || !float.IsFinite(expanded)
+                float expanded = WaWPrimaryLight.Single(patch.AsSpan(0x38), original.LittleEndian);
+                Write(0x38, expanded == original.OuterCosine || !float.IsFinite(expanded)
                     ? updated.OuterCosine : Math.Min(expanded, updated.OuterCosine));
             }
         }
@@ -51,23 +63,14 @@ public static class WaWPrimaryLightEditor
 
     public static WaWPrimaryLight ReadPatch(ReadOnlySpan<byte> patch, WaWPrimaryLight original) => original with
     {
-        Color = WaWGraphicsWorld.ReadVector(patch[0x08..]),
-        Direction = WaWGraphicsWorld.ReadVector(patch[0x14..]),
-        Origin = WaWGraphicsWorld.ReadVector(patch[0x20..]),
-        Radius = BinaryPrimitives.ReadSingleBigEndian(patch[0x2C..]),
-        OuterCosine = BinaryPrimitives.ReadSingleBigEndian(patch[0x30..]),
-        InnerCosine = BinaryPrimitives.ReadSingleBigEndian(patch[0x34..])
+        Color = WaWCollisionMap.ReadVector(patch[0x08..], original.LittleEndian),
+        Direction = WaWCollisionMap.ReadVector(patch[0x14..], original.LittleEndian),
+        Origin = WaWCollisionMap.ReadVector(patch[0x20..], original.LittleEndian),
+        Radius = WaWPrimaryLight.Single(patch[0x2C..], original.LittleEndian),
+        OuterCosine = WaWPrimaryLight.Single(patch[0x30..], original.LittleEndian),
+        InnerCosine = WaWPrimaryLight.Single(patch[0x34..], original.LittleEndian),
+        ExpandedCosine = WaWPrimaryLight.Single(patch[0x38..], original.LittleEndian)
     };
 
     private static bool Finite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
-
-    private static void WriteVector(byte[] patch, int offset, Vector3 value)
-    {
-        Write(patch, offset, value.X);
-        Write(patch, offset + 4, value.Y);
-        Write(patch, offset + 8, value.Z);
-    }
-
-    private static void Write(byte[] patch, int offset, float value) =>
-        BinaryPrimitives.WriteSingleBigEndian(patch.AsSpan(offset), value);
 }

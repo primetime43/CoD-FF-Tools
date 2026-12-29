@@ -15,12 +15,11 @@ internal sealed record WaWPropCollisionEdit(int Pool, int Index, int Offset, byt
         int offset = c.Offset;
         if (offset < clip.StartOffset || offset > clip.EndOffset - 0x50 ||
             ReadUInt32BigEndian(zone.AsSpan(offset + 4)) != c.ModelPointer ||
-            ReadUInt32BigEndian(zone.AsSpan(draw.InstanceOffset + 0x20)) != c.ModelPointer ||
-            !draw.TryReadTransform(zone, out var before) || !WaWPropCollision.Matches(c, before))
+            ReadUInt32BigEndian(zone.AsSpan(draw.PointerOffset)) != c.ModelPointer ||
+            !draw.TryReadTransform(zone, out var before, out float oldScale) || !WaWPropCollision.Matches(c, before))
             throw new InvalidDataException($"Static collider #{index} no longer matches XModel #{edit.Index}.");
 
         var pose = edit.Pose;
-        float oldScale = ReadSingleBigEndian(zone.AsSpan(draw.InstanceOffset + 0x1C));
         float ratio = pose.Scale / oldScale;
         if (!(ratio > 0) || !float.IsFinite(ratio) || !float.IsFinite(1 / pose.Scale))
             throw new InvalidDataException($"Cannot represent the collision scale for XModel #{edit.Index}.");
@@ -88,7 +87,7 @@ internal sealed record WaWPropCollisionEdit(int Pool, int Index, int Offset, byt
         if (map == null || (uint)Index >= map.Value.StaticModels.Count)
             throw new InvalidDataException($"Missing static collider #{Index} in collision map 0x{Pool:X}.");
         var c = map.Value.StaticModels[Index];
-        if (c.NextInSector != 0 || c.ModelPointer != ReadUInt32BigEndian(zone.AsSpan(draw.InstanceOffset + 0x20)) ||
+        if (c.NextInSector != 0 || c.ModelPointer != ReadUInt32BigEndian(zone.AsSpan(draw.PointerOffset)) ||
             !draw.TryReadTransform(zone, out var transform) || !WaWPropCollision.Matches(c, transform) ||
             !zone.AsSpan(c.Offset + 8, Bytes.Length).SequenceEqual(Bytes))
             throw new InvalidDataException($"Saved static collider #{Index} does not match the XModel placement.");

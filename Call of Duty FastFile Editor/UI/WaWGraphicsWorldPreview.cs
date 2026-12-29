@@ -90,7 +90,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     public WaWGraphicsWorldPreview(string mapName, WaWGraphicsWorld world, WaWCollisionMap? collision, byte[] zone,
         IReadOnlyList<WaWAssetRange> ranges, IReadOnlyList<MapEntity> entities, WaWNavigationGraph? navigation, IReadOnlyList<WaWPrimaryLight> primaryLights,
         IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Action<MapEntity, Vector3>? moveEntity,
-        Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight> editLight,
+        Func<WaWPrimaryLight, WaWPrimaryLight, WaWPrimaryLight>? editLight,
         Func<int, int, bool, WaWNavigationGraph>? editLink,
         Dictionary<int, WaWPropPose>? placements, HashSet<int> removedProps, Func<WaWPlayerClip, WaWClipState> clipState,
         Action<WaWPlayerClip, WaWClipState>? stageClip, Action updateSaveState,
@@ -99,7 +99,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _entities = entities;
         _moveEntity = moveEntity;
         var host = new Panel { Dock = DockStyle.Fill };
-        var inspector = new WaWPropInspector(placements != null);
+        var inspector = new WaWPropInspector(placements != null, !world.GeometryOnly);
         inspector.Dock = DockStyle.Fill;
         Inspectors.Controls.Add(inspector);
         var views = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Viewing angle" };
@@ -174,8 +174,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _entityClass.Enabled = _entityOverlay.Enabled = _entityClass.Items.Count > 1;
         var export = new ToolStripDropDownButton("Export");
         var loadTextures = new ToolStripButton("Load textures…") { Available = false };
-        var saveScene = export.DropDownItems.Add("Full 3D map (.glb)…");
-        saveScene.ToolTipText = "Includes all decoded textures, baked lighting and props, even when hidden.";
+        var saveScene = export.DropDownItems.Add(world.GeometryOnly ? "Decoded map (.glb)…" : "Full 3D map (.glb)…");
+        saveScene.ToolTipText = world.GeometryOnly ? "Includes decoded surfaces and available props, even when hidden. Includes available color textures without baked lighting."
+            : "Includes all decoded textures, baked lighting and props, even when hidden.";
         var savePicture = export.DropDownItems.Add("Shaded view (.png)…");
         savePicture.ToolTipText = "Save the current camera view at full resolution without editor markers.";
         var movement = new FirstPersonMode(() => _preview);
@@ -193,11 +194,22 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         firstPerson.SetGlyph("\uE7B3");
         layers.SetGlyph("\uE81E");
         export.SetGlyph("\uEDE1");
+        int? renderedSurfaces = null;
+        var groups = new ToolStripButton($"Surface groups ({world.SurfaceGroups.Count:N0})…")
+        {
+            Available = world.SurfaceGroups.Count > 0,
+            ToolTipText = "See which world surfaces rendered and which groups have no resolved draw data."
+        };
+        groups.Click += (_, _) =>
+        {
+            using var dialog = SurfaceGroupDialog(world, renderedSurfaces);
+            dialog.ShowDialog(this);
+        };
         var toolbar = new ToolStrip(views, fit, firstPerson, movement, camera, new ToolStripSeparator(), display,
-            layers, new ToolStripSeparator(), export, loadTextures)
+            layers, new ToolStripSeparator(), export, loadTextures, groups)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
-        bool hasCollision = stageClip != null && collision?.Data != null;
-        _playerClips.Available = hasCollision && collision?.BrushCount > 0;
+        bool hasCollision = world.GeometryOnly || stageClip != null && collision?.Data != null;
+        _playerClips.Available = stageClip != null && collision is { BrushCount: > 0 } && hasCollision;
         var mesh = new ToolStripComboBox
         {
             AccessibleName = "Collision overlay", DropDownStyle = ComboBoxStyle.DropDownList,
@@ -207,7 +219,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         int[] amounts = [0, 15, 35, 60, 85];
         foreach (int amount in amounts) mesh.Items.Add(amount == 0 ? "Collision mesh off" : $"Collision {amount}%");
         mesh.SelectedIndex = 0;
-        var brushBounds = new ToolStripCheckBox("Brush bounds") { Available = _playerClips.Available };
+        var brushBounds = new ToolStripCheckBox("Brush bounds") { Available = hasCollision && collision?.BrushCount > 0 };
         var tools = new ToolStrip(new ToolStripLabel("Tools"), _editMode, _playerClips, _showSpawns, _showDoors, mesh, brushBounds,
             overlayDivider, _entityOverlay, _showLights, _showNavigation, _entityClass, _clearMarker, lightPicker,
             editLightButton, linkPicker, linkAction)
@@ -233,6 +245,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         ModelTextureMapping? lightmapMapping = null;
         ModelBakedLighting? modelLighting = null;
         string geometryCounts = "";
+        string walkCoverage = "";
         FirstPersonSettings.ConfigureCamera(camera, settings, UpdateControls, () => _preview?.Focus());
         var loading = new Label
         {
@@ -314,7 +327,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview?.SelectLight(lightPicker.SelectedIndex > 0 ? lightPicker.SelectedIndex - 1 : null);
         editLightButton.Click += (_, _) =>
         {
-            if (lights.SelectedIndex is not int index)
+            if (editLight == null || lights.SelectedIndex is not int index)
                 return;
             using var dialog = new WaWLightEditDialog(lights[index], editLight);
             if (dialog.ShowDialog(this) == DialogResult.OK)
@@ -357,6 +370,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             if (_preview?.InFirstPerson == true)
             {
                 counts.Text = _preview.MouseLook ? "Mouse look" : "First person";
+                if (_preview.FirstPerson?.Walking == true) counts.Text += walkCoverage;
                 camera.Text = $"Camera {settings.Speed}×";
                 controls.Text = (_preview.MouseLook ? "Click or Esc to release" :
                     _playerClips.Checked ? "Click wall  •  Drag handles  •  Right click to look" :
@@ -365,7 +379,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     _preview.MovementHint +
                     (_preview.MouseLook ? "" : _preview.HasSelectedProp ? "  •  Esc clear" : "  •  Esc exit");
                 controls.ToolTipText = _preview.FirstPerson?.Walking == true
-                    ? "Walk tests static collision and player clips. Switch to Fly to cross gaps or change height."
+                    ? world.GeometryOnly
+                        ? "Walk tests terrain, static brushes, player clips and verified model collision. Some objects may be passable."
+                        : "Walk tests static collision and player clips. Switch to Fly to cross gaps or change height."
                     : "Space also moves up and C moves down. Use Camera for sensitivity and flight direction.";
                 return;
             }
@@ -401,7 +417,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 ? "Esc: clear light"
                 : _showNavigation.Checked && routes?.SelectedIndex.HasValue == true
                 ? "Orange arrows: one-way  •  Esc: clear node"
-                : (_entityOverlay.Checked || _selectedEntity.HasValue ? "Drag marker: move entity  •  " : "") +
+                : (_entityOverlay.Checked || _selectedEntity.HasValue ? _moveEntity == null ? "Read-only markers  •  " : "Drag marker: move entity  •  " : "") +
                     "Left drag: pan  •  Right drag: orbit  •  Wheel: zoom";
         }
 
@@ -409,8 +425,10 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         {
             lightPicker.SelectedIndex = lights.SelectedIndex.GetValueOrDefault(-1) + 1;
             lightDetails.Text = _showLights.Checked ? lights.Details : "";
+            if (world.GeometryOnly && lightDetails.Text.Length > 0)
+                lightDetails.Text += Environment.NewLine + "The overlay shows stored light settings. Scene lighting stays unchanged.";
             lightDetails.Visible = lightDetails.Text.Length > 0;
-            editLightButton.Available = _showLights.Checked && lights.SelectedIndex is int index && lights[index].Type is >= 1 and <= 3;
+            editLightButton.Available = editLight != null && _showLights.Checked && lights.SelectedIndex is int index && lights[index].Type is >= 1 and <= 3;
             UpdateControls();
         }
 
@@ -474,6 +492,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             firstPerson.Enabled = display.Mode == SurfaceMode.Shaded && _preview?.HardwareActive == true;
             firstPerson.ToolTipText = firstPerson.Enabled
                 ? _preview?.InFirstPerson == true ? "Return to the previous overview (Esc)"
+                    : collision?.SupportsWalking != true ? "Fly through the scene. The camera passes through player clips and walls."
                     : "Explore from the selected entity or a player spawn. Choose Walk to test collision or Fly to pass through walls."
                 : "First person requires Shaded mode and Direct3D 11.";
         }
@@ -505,10 +524,10 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     var scene = WaWMapScene.Read(world, zone, token, transforms)?.WithImages(zone, ranges, token);
                     foreach (var provider in providers)
                     {
-                        if (scene == null || scene.MissingTextures.Count == 0) break;
+                        if (world.GeometryOnly || scene == null || scene.MissingTextures.Count == 0) break;
                         scene = scene.WithImages(provider.Zone, provider.Ranges, token);
                     }
-                    var extra = scene == null ? null : WaWMapEnvironment.Read(world, scene, zone, ranges, primaryLights, token);
+                    var extra = scene == null || world.GeometryOnly ? null : WaWMapEnvironment.Read(world, scene, zone, ranges, primaryLights, token);
                     return (scene, collision?.ReadDryMeshBounds(zone), extra);
                 }, token);
                 if (token.IsCancellationRequested) return;
@@ -539,6 +558,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         void ShowMap(WaWMapScene data, (Vector3 Min, Vector3 Max)? bounds, WaWMapEnvironment? environment,
             Dictionary<int, Matrix4x4> transforms)
         {
+            renderedSurfaces = data.SurfaceCount;
             water.Available = data.Layers?.Water.Length > 0;
             shadows.Available = environment is { Sun: not null } &&
                 (environment.ShadowIndices.Length > 0 || environment.ShadowCasters.Contains(true));
@@ -561,14 +581,21 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             WaWWalkWorld WalkWorld()
             {
                 if (walkWorld != null) return walkWorld;
-                pairs ??= new WaWPropCollision(zone, ranges, world);
-                return walkWorld = WaWWalkWorld.Read(zone, collision!.Value, pairs, changes, removedProps, clipState);
+                if (!world.GeometryOnly || collision?.StaticModels.Count > 0)
+                    pairs ??= new WaWPropCollision(zone, ranges, world);
+                var map = collision!.Value;
+                walkWorld = WaWWalkWorld.Read(zone, map, pairs, changes, removedProps, clipState);
+                if (world.GeometryOnly && map.StaticModelCount > 0)
+                    walkCoverage = $"  •  Prop collision {walkWorld.DecodedPropCount:N0}/{map.StaticModelCount:N0}";
+                return walkWorld;
             }
             edits.Restore(data, world, zone);
             inspector.ShowRemoved(removedProps, world);
             _preview = new CollisionPreview(edits.Positions, data.AllIndices, [], focusBounds: bounds, interactiveRendering: true)
             { Dock = DockStyle.Fill };
-            _editMode.Available = data.Props.Count > 0;
+            props.Enabled = data.Props.Count > 0;
+            if (!props.Enabled) props.Checked = false;
+            _editMode.Available = props.Enabled && (!world.GeometryOnly || placements != null);
             var gizmo = _preview.Gizmo;
             Lazy<IReadOnlyList<WaWPlayerClip>>? clips = null;
             WaWClipInspector? clipInspector = null;
@@ -582,7 +609,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     return false;
                 }
                 _preview.SetBrushBounds(brushes);
-                clips = _preview.BindPlayerClips(zone, map, clipState);
+                if (_playerClips.Available) clips = _preview.BindPlayerClips(zone, map, clipState);
                 _preview.CollisionLayer = new WaWCollisionLayer(zone, map, points, triangles);
                 return true;
             }
@@ -676,7 +703,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 _preview.Focus();
                 UpdateControls();
             };
-            toolbar.Items.Insert(toolbar.Items.IndexOf(camera) + 1, new WalkInspector(_preview, source =>
+            toolbar.Items.Insert(toolbar.Items.IndexOf(camera) + 1, new WalkInspector(_preview, _editMode.Available, source =>
             {
                 int index = source.Index;
                 if (source.Kind == WaWWalkKind.PlayerClip)
@@ -685,7 +712,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     _playerClips.Checked = true;
                     return clipInspector?.SelectBrush(index) == true;
                 }
-                if (removedProps.Contains(index)) return false;
+                if (!_editMode.Available || removedProps.Contains(index)) return false;
                 foreach (var prop in data.Props)
                 {
                     if (prop.ModelIndex != index) continue;
@@ -780,7 +807,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                                 inspector.ShowCopies(index, copies.Where(i => !removedProps.Contains(i) &&
                                     data.Props.Any(p => p.ModelIndex == i)).ToArray());
                             inspector.SetCollision(collider, collider.HasValue
-                                ? WaWPropRemoval.BlockReason(zone, ranges, world, index, removedProps, pairs)
+                                ? world.GeometryOnly ? null : WaWPropRemoval.BlockReason(zone, ranges, world, index, removedProps, pairs)
                                 : "No matching static collider. Only the visible model will change.");
                         }
                     }
@@ -798,7 +825,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             };
             inspector.RemoveRequested += () =>
             {
-                if (selectedProp is not int index || !removedProps.Add(index)) return;
+                if (world.GeometryOnly || selectedProp is not int index || !removedProps.Add(index)) return;
                 edits.Hide();
                 RefreshRemovals();
             };
@@ -911,7 +938,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     _preview.ExitFirstPerson();
                 else
                     _preview.EnterFirstPerson(new FirstPersonCamera(_selectedEntity?.Entity, _entities, data,
-                        bounds ?? TerrainBounds(data), _preview.RefreshCamera, settings, collision?.Data != null ? WalkWorld : null));
+                        bounds ?? TerrainBounds(data), _preview.RefreshCamera, settings, collision?.SupportsWalking == true ? WalkWorld : null));
                 _preview.Focus();
             };
             ApplyDisplayMode();
@@ -965,7 +992,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             void RefreshMissing()
             {
                 string[] missing = data.MissingNames;
-                loadTextures.Available = missing.Length > 0;
+                loadTextures.Available = !world.GeometryOnly && missing.Length > 0;
                 loadTextures.Text = $"Load textures ({missing.Length} missing)…";
                 loadTextures.ToolTipText = "Choose additional FastFiles for these color images\n" + string.Join("\n", missing);
             }
@@ -974,7 +1001,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             _preview.NavigationSelectionChanged += (_, _) => RefreshNavigationDetails();
             _preview.SetLightOverlay(_showLights.Checked ? lights : null);
             _preview.LightSelectionChanged += (_, _) => RefreshLightDetails();
-            if (_moveEntity != null)
+            if (_entities.Count > 0)
             {
                 _preview.SelectEntityLocation = index => ShowEntity(_visibleEntities[index], center: false);
                 _preview.ActivateEntityMarker = () =>
@@ -1006,7 +1033,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 int triangles = (props.Checked ? data.AllIndices : data.WorldIndices).Length / 3;
                 if (props.Checked && removedProps.Count > 0)
                     triangles -= data.Props.Where(p => removedProps.Contains(p.ModelIndex)).Sum(p => p.TriangleCount);
-                geometryCounts = $"{data.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {triangles:N0} triangles";
+                geometryCounts = world.GeometryOnly
+                    ? $"{data.Textures.Take(triangles).Count(t => t != null):N0} triangles with color maps  •  {data.SurfaceCount:N0}/{world.Surfaces.Count:N0} world surfaces  •  {propCount:N0}/{world.Models.Count:N0} props  •  {triangles:N0} triangles"
+                    : $"{data.SurfaceCount:N0} world surfaces  •  {propCount:N0} props  •  {triangles:N0} triangles";
                 UpdateControls();
             }
         }
@@ -1019,7 +1048,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             string stem = Path.GetFileNameWithoutExtension(mapName);
             using var dialog = new SaveFileDialog
             {
-                Title = asImage ? "Export Shaded View" : "Export Full 3D Map",
+                Title = asImage ? "Export Shaded View" : world.GeometryOnly ? "Export Decoded Map" : "Export Full 3D Map",
                 Filter = asImage ? "PNG image (*.png)|*.png" : "Binary glTF (*.glb)|*.glb",
                 DefaultExt = extension[1..],
                 FileName = string.Concat(stem.Select(c => invalid.Contains(c) ? '_' : c)) + extension
@@ -1044,6 +1073,9 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     }
                     var report = WaWMapGlb.Write(stream, stem, data, sources, WaWTextureBitmap.EncodePng, token);
                     token.ThrowIfCancellationRequested();
+                    if (world.GeometryOnly)
+                        return $"Saved {report.Triangles:N0} triangles from {data.SurfaceCount:N0}/{world.Surfaces.Count:N0} world surfaces " +
+                            $"and {report.Props:N0}/{world.Models.Count:N0} props with {report.Textures:N0} color textures. Baked lighting is unavailable.";
                     return $"{report.Triangles:N0} triangles  •  {report.Props:N0} props\n" +
                         $"{report.Textures:N0} color textures  •  {report.Lightmaps:N0} lightmaps\n" +
                         (data.MissingTextures.Count > 0 ? $"Missing color images · {string.Join(", ", data.MissingNames)}\n" : "") +
@@ -1132,14 +1164,14 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
 
     public bool ShowEntity(MapEntity entity, bool center = true)
     {
-        if (_unavailable || _moveEntity == null || !entity.TryGetOrigin(out var position))
+        if (_unavailable || !entity.TryGetOrigin(out var position))
             return false;
 
         _editMode.Checked = false;
         _playerClips.Checked = false;
         _selectedEntity = (entity, position);
         if (_preview == null) return true; // Center the marker once the map finishes loading.
-        _preview.ShowEntity(position, entity.DisplayName, moved =>
+        _preview.ShowEntity(position, entity.DisplayName, _moveEntity == null ? null : moved =>
         {
             _moveEntity(entity, moved);
             _selectedEntity = (entity, moved);
@@ -1175,6 +1207,50 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             else if (position != selected.Position)
                 ShowEntity(selected.Entity, center: false);
         }
+    }
+
+    private static Form SurfaceGroupDialog(WaWGraphicsWorld world, int? renderedSurfaces)
+    {
+        var dialog = new Form
+        {
+            Text = "Wii surface groups", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(800, 460), MinimizeBox = false, ShowInTaskbar = false
+        };
+        var grid = new DataGridView
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+            RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells,
+            ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText
+        };
+        grid.Columns.Add("Group", "Group name");
+        grid.Columns.Add("Count", "Surfaces");
+        grid.Columns.Add("Size", "Declared bytes");
+        grid.Columns.Add("Ids", "Surface indices");
+        grid.Columns["Ids"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        foreach (var group in world.SurfaceGroups)
+            grid.Rows.Add(group.Name, group.SurfaceCount, group.ByteCount,
+                group.SurfaceIndices.Count == group.SurfaceCount ? string.Join(", ", group.SurfaceIndices) : "Unavailable");
+
+        var coverage = world.WiiSurfaceCoverage();
+        string details = "";
+        if (coverage is { } counts)
+        {
+            string rendered = renderedSurfaces is int n
+                ? $"{n:N0} of {counts.StaticDraws:N0} static surfaces rendered"
+                : $"{counts.StaticDraws:N0} static surfaces with draw data";
+            details = $"{world.Surfaces.Count:N0} world surfaces  •  {rendered}  •  {counts.LocalDraws:N0} local draws need transforms\n" +
+                $"{counts.GroupedWithoutDraw:N0} grouped surfaces without draw data  •  {counts.Unresolved:N0} other unresolved surfaces\n\n";
+        }
+        var summary = new Label
+        {
+            Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8),
+            Text = details + $"{world.SurfaceGroups.Count:N0} groups  •  {world.SurfaceGroups.Sum(g => (long)g.SurfaceCount):N0} surface references  •  Ctrl+C copies selected rows."
+        };
+        dialog.Controls.Add(grid);
+        dialog.Controls.Add(summary);
+        ThemeManager.ApplyTheme(dialog);
+        return dialog;
     }
 
     private bool MatchesEntityClass(MapEntity entity) => _entityClass.SelectedIndex <= 0 ||

@@ -42,7 +42,7 @@ internal sealed class WaWPropInspector : Panel
     public bool Local => _axes.SelectedIndex == 1;
     public float Step => _snap.SelectedItem is int step ? step : 0;
 
-    public WaWPropInspector(bool canSave)
+    public WaWPropInspector(bool canSave, bool canRemove)
     {
         Dock = DockStyle.Right;
         Width = LogicalToDeviceUnits(252);
@@ -132,6 +132,7 @@ internal sealed class WaWPropInspector : Panel
         _reset.Click += (_, _) => ResetRequested?.Invoke();
         if (canSave)
         {
+            _remove.Visible = canRemove;
             _fields.Controls.Add(_remove, 0, _fields.RowCount++);
             _fields.SetColumnSpan(_remove, 2);
             _reason.MaximumSize = new Size(Width - Padding.Horizontal - 10, 0);

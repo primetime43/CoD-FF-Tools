@@ -421,13 +421,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         private static void ParseKeyValueLine(ReadOnlySpan<char> line, MapEntity entity)
         {
-            // Only allocate the two retained strings for each quoted property.
-            if (line.Length < 5 || line[0] != '"' || line[^1] != '"') return;
-            int keyLength = line[1..].IndexOf('"');
-            if (keyLength < 1) return;
-            var value = line[(keyLength + 2)..].TrimStart();
-            if (value.Length < 2 || value[0] != '"' || value[1..^1].Contains('"')) return;
-            entity.Properties[line.Slice(1, keyLength).ToString()] = value[1..^1].ToString();
+            if (WaWMapEntities.TryReadProperty(line, out string key, out string value))
+                entity.Properties[key] = value;
         }
 
         /// <summary>

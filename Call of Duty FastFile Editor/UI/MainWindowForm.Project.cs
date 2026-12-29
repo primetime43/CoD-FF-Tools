@@ -41,7 +41,7 @@ public partial class MainWindowForm
 
     private WaWXAnimModelSource[] CompanionModels() => ProjectPeers().Select(m =>
             new WaWXAnimModelSource(m.File.FfFilePath, m.File.OpenedFastFileZone.Data, m.Records.WaWAssetRanges))
-        .Concat(_animationModelSources.Where(s => !_members.Any(m => SamePath(s.Path, m.File.FfFilePath))))
+        .Concat(_animationModelSources.Where(s => s.Target == WaWFeatures.Target && !_members.Any(m => SamePath(s.Path, m.File.FfFilePath))))
         .ToArray();
 
     private static ProjectMember LoadMember(string path, WaWModFile? edits, IReadOnlyDictionary<string, string> sources)

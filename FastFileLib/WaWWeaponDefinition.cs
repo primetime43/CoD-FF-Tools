@@ -11,7 +11,7 @@ public enum WaWWeaponKind
     Reference, ScriptId, Identifier, Derived, Raw
 }
 
-/// <summary>A fixed field relative to the start of a PS3 WeaponDef.</summary>
+/// <summary>A fixed field relative to the start of a WaW WeaponDef.</summary>
 public sealed record WaWWeaponField(int Offset, string Group, string Name, WaWWeaponKind Kind,
     IReadOnlyList<string>? Options = null)
 {
@@ -19,14 +19,48 @@ public sealed record WaWWeaponField(int Offset, string Group, string Name, WaWWe
     public bool Editable => Kind is WaWWeaponKind.Count or WaWWeaponKind.Signed or WaWWeaponKind.Milliseconds
         or WaWWeaponKind.Float or WaWWeaponKind.Flag or WaWWeaponKind.Choice;
 
-    public int ReadBits(ReadOnlySpan<byte> header) => Size == 2
-        ? BinaryPrimitives.ReadUInt16BigEndian(header[Offset..])
-        : BinaryPrimitives.ReadInt32BigEndian(header[Offset..]);
-
-    public string Format(int bits)
+    public int ReadBits(ReadOnlySpan<byte> header, bool littleEndian = false)
     {
-        if (Options != null && (uint)bits < Options.Count)
-            return Options[bits];
+        var bytes = header[Offset..];
+        if (Size == 2)
+            return littleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(bytes) : BinaryPrimitives.ReadUInt16BigEndian(bytes);
+        return littleEndian ? BinaryPrimitives.ReadInt32LittleEndian(bytes) : BinaryPrimitives.ReadInt32BigEndian(bytes);
+    }
+
+    // These Wii flags use the first byte of the slot. The Xbox samples only
+    // contain zero at these offsets, so their true representation is unknown.
+    private bool ByteFlag => Kind == Flag && Offset is 0x5F0 or 0x5F4 or 0x62C;
+
+    internal bool SupportsFixed(Platform platform) =>
+        Editable && platform is Platform.PC or Platform.Wii or Platform.Xbox360 &&
+        !(platform == Platform.Xbox360 && ByteFlag);
+
+    private int OptionBits(int index, Platform platform) =>
+        platform == Platform.Wii && ByteFlag ? index << 24 : index;
+
+    private int OptionIndex(int bits, Platform platform)
+    {
+        if (platform != Platform.Wii || !ByteFlag) return bits;
+        return (bits & 0xFFFFFF) == 0 ? bits >>> 24 : -1;
+    }
+
+    public bool CanEditFixed(Platform platform, int bits) => SupportsFixed(platform) && Kind switch
+    {
+        Flag or Choice => (uint)OptionIndex(bits, platform) < Options!.Count,
+        Float => float.IsFinite(BitConverter.Int32BitsToSingle(bits)),
+        Signed => true,
+        _ => bits >= 0
+    };
+
+    public string Format(int bits) => Format(bits, Platform.PS3);
+
+    public string Format(int bits, Platform platform)
+    {
+        if (Options != null)
+        {
+            int index = OptionIndex(bits, platform);
+            if ((uint)index < Options.Count) return Options[index];
+        }
         return Kind switch
         {
             WaWWeaponKind.Float or WaWWeaponKind.Derived =>
@@ -40,16 +74,18 @@ public sealed record WaWWeaponField(int Offset, string Group, string Name, WaWWe
         };
     }
 
-    public bool TryEncode(string value, out int bits)
+    public bool TryEncode(string value, out int bits) => TryEncode(value, Platform.PS3, out bits);
+
+    public bool TryEncode(string value, Platform platform, out int bits)
     {
         bits = 0;
-        if (!Editable) return false;
+        if (!Editable || platform != Platform.PS3 && !SupportsFixed(platform)) return false;
         if (Options != null)
         {
             for (int i = 0; i < Options.Count; i++)
                 if (Options[i].Equals(value, StringComparison.OrdinalIgnoreCase))
                 {
-                    bits = i;
+                    bits = OptionBits(i, platform);
                     return true;
                 }
             return false;
@@ -68,26 +104,93 @@ public sealed record WaWWeaponField(int Offset, string Group, string Name, WaWWe
 
 public static class WaWWeaponDefinition
 {
-    public const int HeaderSize = 0x9AC;
+    public const int HeaderSize = 0x9AC, WiiHeaderSize = 0xAE0;
+
     public const int AnimationCount = 35;
     public const int StartingAmmo = 0x3EC, MaxAmmo = 0x404, ClipSize = 0x408;
     public const int Damage = 0x420, MeleeDamage = 0x430, FireTime = 0x448, MinDamage = 0x914;
     public const int Impact = 0x150;
+
+    // The fixed layouts share the T4 scalar prefix. Pointers, lengths, script
+    // IDs, derived words and the additional Wii tail are outside this contract.
+    /// <summary>True for scalar slots on at least one fixed platform. Use the platform overload for permissions.</summary>
+    public static bool SupportsFixedField(int offset) =>
+        ByOffset.TryGetValue(offset, out var field) && field.Editable;
+
+    public static bool SupportsFixedField(int offset, Platform platform) =>
+        ByOffset.TryGetValue(offset, out var field) && field.SupportsFixed(platform);
+
+    public static string DisplayLabel(WaWAssetRange range) => !string.IsNullOrWhiteSpace(range.Name)
+        ? range.Name : range.UnresolvedNamePointer is { } pointer
+            ? $"Unresolved name 0x{pointer:X8}" : $"Weapon at 0x{range.StartOffset:X}";
+
+    public static bool IsLocal(string? name) => !string.IsNullOrWhiteSpace(name) && !name.StartsWith(',');
+
+    internal static void WriteFixed(Span<byte> header, int offset, int bits, Platform platform)
+    {
+        bool pc = platform == Platform.PC;
+        if (!ByOffset.TryGetValue(offset, out var field) || offset > header.Length - 4 ||
+            !field.CanEditFixed(platform, bits) || !field.CanEditFixed(platform, field.ReadBits(header, pc)))
+            throw new InvalidDataException($"Invalid or read-only {platform} weapon field at +0x{offset:X}.");
+        if (pc) BinaryPrimitives.WriteInt32LittleEndian(header[offset..], bits);
+        else BinaryPrimitives.WriteInt32BigEndian(header[offset..], bits);
+    }
+
+    // Only update the live editor buffer here. The fixed-layout saver rechecks
+    // the pool slot and the allowed fields against a fresh walk before committing.
+    public static bool ApplyFixed(byte[] zone, WaWAssetRange range, IReadOnlyDictionary<int, string> changes,
+        WaWWeaponTableEditor? tables = null, IReadOnlyList<WaWAssetRange>? ranges = null)
+    {
+        if (tables != null && tables.Modified.Any(f => !f.Numeric))
+        {
+            WaWFixedWeaponLinkEdit.Apply(zone, range, changes, tables, out _);
+            return true;
+        }
+        return ApplyFixedNumbers(zone, range, changes, tables, ranges);
+    }
+
+    internal static bool ApplyFixedNumbers(byte[] zone, WaWAssetRange range, IReadOnlyDictionary<int, string> changes,
+        WaWWeaponTableEditor? tables, IReadOnlyList<WaWAssetRange>? ranges)
+    {
+        if (range.WeaponPlatform == Platform.PS3 || range.WeaponPreview == null || !IsLocal(range.Name))
+            throw new InvalidDataException("A verified local Xbox 360, PC or Wii weapon is required.");
+        var original = Header(zone, range);
+        byte[] staged = original.ToArray();
+        foreach (var (offset, value) in changes)
+        {
+            if (!ByOffset.TryGetValue(offset, out var field) || !field.TryEncode(value, range.WeaponPlatform, out int bits))
+                throw new InvalidDataException($"Invalid or read-only weapon field at +0x{offset:X}.");
+            WriteFixed(staged, offset, bits, range.WeaponPlatform);
+        }
+        bool headerChanged = !original.SequenceEqual(staged);
+        if (tables is { Count: > 0 })
+            WaWFixedWeaponTableEdit.Check(zone, range.WeaponPlatform, ranges, tables.FixedEdits(range), false);
+        else if (!headerChanged) return false;
+        if (headerChanged) staged.CopyTo(zone, range.StartOffset);
+        return true;
+    }
 
     public static IReadOnlyList<WaWWeaponField> Fields { get; } = BuildFields();
     private static readonly Dictionary<int, WaWWeaponField> ByOffset = Fields.ToDictionary(f => f.Offset);
     public static WaWWeaponField Field(int offset) => ByOffset[offset];
 
     public static bool CanEdit(WaWAssetRange range) =>
-        range.TypeId == (uint)CoD5AssetTypePS3.weapon && range.WeaponPreview != null &&
+        !range.IsXbox360 && range.TypeId == (uint)CoD5AssetTypePS3.weapon && range.WeaponPreview != null &&
         !string.IsNullOrEmpty(range.Name) && !range.Name.StartsWith(',');
 
     public static ReadOnlySpan<byte> Header(ReadOnlySpan<byte> zone, WaWAssetRange range)
     {
-        if (range.TypeId != (uint)CoD5AssetTypePS3.weapon || range.StartOffset < 0 ||
-            range.EndOffset > zone.Length || range.EndOffset - (long)range.StartOffset < HeaderSize)
-            throw new InvalidDataException($"Invalid PS3 weapon range at 0x{range.StartOffset:X}.");
-        return zone.Slice(range.StartOffset, HeaderSize);
+        uint type = range.WeaponPlatform switch
+        {
+            Platform.PC or Platform.Wii => (uint)CoD5AssetTypePC.weapon,
+            Platform.Xbox360 => (uint)CoD5AssetTypeXbox360.weapon,
+            _ => (uint)CoD5AssetTypePS3.weapon
+        };
+        int size = range.WeaponPlatform == Platform.Wii ? WiiHeaderSize : HeaderSize;
+        if (range.TypeId != type || range.StartOffset < 0 || range.EndOffset > zone.Length ||
+            range.EndOffset - (long)range.StartOffset < size)
+            throw new InvalidDataException($"Invalid WaW {range.WeaponPlatform} weapon range at 0x{range.StartOffset:X}.");
+        return zone.Slice(range.StartOffset, size);
     }
 
     // Validate the entire batch before touching the caller's zone. No alignment adjustment,

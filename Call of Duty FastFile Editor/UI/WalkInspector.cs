@@ -10,7 +10,7 @@ internal sealed class WalkInspector : ToolStripSplitButton
     private readonly Func<WaWWalkSource, bool> _select;
     private bool _unavailable;
 
-    public WalkInspector(CollisionPreview view, Func<WaWWalkSource, bool> select)
+    public WalkInspector(CollisionPreview view, bool editableModels, Func<WaWWalkSource, bool> select)
     {
         _view = view;
         _select = select;
@@ -45,7 +45,9 @@ internal sealed class WalkInspector : ToolStripSplitButton
                 Detail($"B   {t.B:F1}");
                 Detail($"C   {t.C:F1}");
             }
-            if (_unavailable)
+            if (source.Kind == WaWWalkKind.XModel && !editableModels)
+                Detail("Read-only model collision");
+            else if (_unavailable)
                 Detail("The matching editor is unavailable for this map.");
             else if (source.Kind is WaWWalkKind.XModel or WaWWalkKind.PlayerClip)
             {

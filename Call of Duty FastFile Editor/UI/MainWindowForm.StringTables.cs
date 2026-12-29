@@ -10,10 +10,12 @@ public partial class MainWindowForm
 
     private Action<int, string?>? TableEditor(StringTable model)
     {
-        if (!IsWaWPs3Open || model.WaWPool is not int pool || model.WaWTable is not { } table ||
+        if (!UsesWaWPendingEdits || model.WaWPool is not int pool || model.WaWTable is not { } table ||
             table.Name.StartsWith(',') || table.Cells.Any(c => c.IsUnresolved) ||
-            _processResult?.WaWStructure is not { } structure ||
-            structure.Issues.Any(issue => issue.Severity != WaWValidationSeverity.Warning)) return null;
+            (IsWaWPs3Open
+                ? _processResult?.WaWStructure is not { } structure ||
+                    structure.Issues.Any(issue => issue.Severity != WaWValidationSeverity.Warning)
+                : !_assetCatalog.Entries.Any(e => e.PoolOffset == pool && e.Editable))) return null;
 
         return (index, value) =>
         {
@@ -22,7 +24,8 @@ public partial class MainWindowForm
             else
             {
                 var edit = new WaWStringTableEdit(pool, index, original, value);
-                WaWStringTableEditor.Validate(table, edit);
+                if (!model.FixedCellSize) WaWStringTableEditor.Validate(table, edit);
+                else WaWFixedLayoutSave.ValidateCell(table, edit);
                 _pendingCells[(pool, index)] = edit;
             }
             RefreshTableEdits();

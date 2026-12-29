@@ -120,7 +120,7 @@ public partial class MainWindowForm
         editToolStripMenuItem.DropDownItems.Insert(0, undo);
         editToolStripMenuItem.DropDownOpening += (_, _) =>
         {
-            undo.Visible = redo.Visible = separator.Visible = IsWaWPs3Open;
+            undo.Visible = redo.Visible = separator.Visible = UsesWaWPendingEdits;
             undo.Enabled = _historyIndex > 0 || _menuPropsGrid?.IsCurrentCellDirty == true;
             redo.Enabled = _historyIndex + 1 < _history.Count;
         };
@@ -148,7 +148,7 @@ public partial class MainWindowForm
 
     private bool HistoryKey(Keys key)
     {
-        if (!IsWaWPs3Open || !mainTabControl.Visible || !mainTabControl.Enabled) return false;
+        if (!UsesWaWPendingEdits || !mainTabControl.Visible || !mainTabControl.Enabled) return false;
         if (key == (Keys.Control | Keys.Z)) MoveHistory(-1);
         else if (key == (Keys.Control | Keys.Y) || key == (Keys.Control | Keys.Shift | Keys.Z)) MoveHistory(1);
         else return false;
@@ -198,7 +198,7 @@ public partial class MainWindowForm
 
     private void MoveHistory(int direction)
     {
-        if (_restoring || !IsWaWPs3Open || _menuPropsGrid?.EndEdit() == false) return;
+        if (_restoring || !UsesWaWPendingEdits || _menuPropsGrid?.EndEdit() == false) return;
         int index = _historyIndex + direction;
         if ((uint)index >= _history.Count) return;
         _typingTarget = null;

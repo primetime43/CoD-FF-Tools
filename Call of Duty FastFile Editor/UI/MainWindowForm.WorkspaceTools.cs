@@ -79,12 +79,12 @@ public partial class MainWindowForm
     private void UpdateWorkspaceTools()
     {
         bool loaded = mainTabControl.Visible;
-        bool staged = loaded && IsWaWPs3Open;
+        bool staged = loaded && UsesWaWPendingEdits;
         _quickSave.Enabled = loaded && saveFastFileToolStripMenuItem.Enabled;
         _quickUndo.Enabled = staged && (_historyIndex > 0 || _menuPropsGrid?.IsCurrentCellDirty == true);
         _quickRedo.Enabled = staged && _historyIndex + 1 < _history.Count;
         var state = _history[_historyIndex];
-        int count = staged ? state.Raw.Count + state.Sizes.Count + state.Localized.Count + state.Menus.Count +
+        int count = staged ? state.Raw.Count + state.Sizes.Count + state.Localized.Count + state.Cells.Count + state.Menus.Count +
             state.Values.Count + state.Clips.Count + state.Entities.Count + state.DoorCosts.Count + state.Links.Count + state.Lights.Count +
             state.Removed.Count + state.Poses.Count : 0;
         string badge = count == 0 ? "" : $"  ({count:N0})";
@@ -109,7 +109,7 @@ public partial class MainWindowForm
             return;
         }
         var rows = count == 0 ? [] : PendingChanges().Select(c => (c.Type, c.Name, c.Offset)).ToArray();
-        _changeHint.Text = loaded && !staged ? "Change review is available for World at War PS3 files." : "No staged changes";
+        _changeHint.Text = loaded && !staged ? "Change review requires a supported World at War zone with verified asset ranges." : "No staged changes";
         _changeRows.Visible = rows.Length > 0;
         _changeHint.Visible = rows.Length == 0;
         if (_displayedChanges.SequenceEqual(rows)) return;

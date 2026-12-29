@@ -59,16 +59,34 @@ internal sealed class TechSetViewerForm : Form
         }
 
         var passTitle = new Label { AutoSize = true, Padding = new Padding(6) };
-        var passes = CreateGrid("Pass", "Vertex declaration", "Vertex shader", "Pixel shader", "Arguments", "File offset");
+        bool wii = definition.NativePlatform == FastFileLib.Platform.Wii;
+        bool pc = definition.NativePlatform == FastFileLib.Platform.PC;
+        var passes = wii
+            ? CreateGrid("Pass", "Resource at +0x08", "File offset")
+            : CreateGrid("Pass", "Vertex declaration", "Vertex shader", "Pixel shader", "Arguments", "File offset");
         passes.AccessibleName = "Rendering passes";
         passes.Columns[0].Width = 55;
-        passes.Columns[1].Width = 135;
-        passes.Columns[2].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-        passes.Columns[3].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-        passes.Columns[4].Width = 80;
-        passes.Columns[5].Width = 100;
+        if (wii)
+        {
+            passes.Columns[1].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            passes.Columns[2].Width = 110;
+        }
+        else
+        {
+            passes.Columns[1].Width = 135;
+            passes.Columns[2].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            passes.Columns[3].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            passes.Columns[4].Width = 80;
+            passes.Columns[5].Width = 100;
+            if (pc)
+            {
+                var counts = new DataGridViewTextBoxColumn { HeaderText = "Primitive / Object / Stable", Width = 165 };
+                passes.Columns.Add(counts);
+            }
+        }
         var passTools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
         var inspect = new Button { Text = "Inspect Pass…", AutoSize = true, Enabled = false };
+        inspect.Visible = !wii && !pc;
         passTools.Controls.AddRange([inspect, passTitle]);
         passes.CurrentCellChanged += (_, _) =>
             inspect.Enabled = passes.CurrentRow?.Tag is TechniquePassInfo { WaWPass: not null };
@@ -91,7 +109,8 @@ internal sealed class TechSetViewerForm : Form
         Controls.Add(BuildLayout(summary, split));
         slots.CurrentCellChanged += (_, _) => DisplayPasses();
         var firstPopulated = slots.Rows.Cast<DataGridViewRow>()
-            .FirstOrDefault(row => row.Tag is TechniqueInfo { IsPresent: true });
+            .FirstOrDefault(row => row.Tag is TechniqueInfo { PassCount: > 0 }) ??
+            slots.Rows.Cast<DataGridViewRow>().FirstOrDefault(row => row.Tag is TechniqueInfo { IsPresent: true });
         if (firstPopulated != null)
             slots.CurrentCell = firstPopulated.Cells[0];
         DisplayPasses();
@@ -110,8 +129,10 @@ internal sealed class TechSetViewerForm : Form
             int number = 0;
             foreach (var pass in technique.Passes)
             {
-                int passRow = passes.Rows.Add(number++, pass.VertexDeclaration, pass.VertexShader, pass.PixelShader,
-                    pass.ArgumentCount, $"0x{pass.Offset:X}");
+                int passRow = wii ? passes.Rows.Add(number++, pass.WiiResource ?? "—", $"0x{pass.Offset:X}") :
+                    passes.Rows.Add(number++, pass.VertexDeclaration, pass.VertexShader, pass.PixelShader,
+                        pass.ArgumentCount, $"0x{pass.Offset:X}");
+                if (pc) passes.Rows[passRow].Cells[6].Value = pass.ArgumentLayout;
                 passes.Rows[passRow].Tag = pass;
             }
             inspect.Enabled = passes.CurrentRow?.Tag is TechniquePassInfo { WaWPass: not null };

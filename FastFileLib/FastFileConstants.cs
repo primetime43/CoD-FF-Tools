@@ -138,9 +138,10 @@ public static class FastFileConstants
     public const int BlockSizeVirtualOffset = 0x14;
     public const int BlockSizeLargeOffset = 0x18;
     public const int BlockSizeCallbackOffset = 0x1C;
-    public const int BlockSizeVertexOffset = 0x20;  // PS3/PC only, not on MW2 Xbox 360 (but present on CoD4/WaW Xbox 360)
+    public const int BlockSizeVertexOffset = 0x20;  // Present on WaW, CoD4 and MW2 PS3/PC
+    public const int WaWWiiCollisionBlockOffset = 0x24; // Wii WaW only. The generic field key is BlockSizeIndex.
 
-    // XAssetList offsets - PS3, CoD4, and WaW (all platforms)
+    // XAssetList offsets - PS3, CoD4, and WaW except Wii
     public const int ScriptStringCountOffset_PS3 = 0x24;
     public const int ScriptStringsPtrOffset_PS3 = 0x28;
     public const int AssetCountOffset_PS3 = 0x2C;

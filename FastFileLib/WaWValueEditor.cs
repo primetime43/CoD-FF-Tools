@@ -28,19 +28,10 @@ public static class WaWValueEditor
         if (!CanEdit(asset) || (uint)index >= asset.Sound!.Aliases.Count)
             throw new InvalidDataException("Select a variant from a local sound alias list.");
         var original = asset.Sound.Aliases[index];
-        var expected = original with
-        {
-            VolumeMin = edit.VolumeMin, VolumeMax = edit.VolumeMax, PitchMin = edit.PitchMin, PitchMax = edit.PitchMax,
-            DistanceMin = edit.DistanceMin, DistanceMax = edit.DistanceMax, Probability = edit.Probability,
-            ReverbSend = edit.ReverbSend
-        };
+        var expected = original.WithMix(edit.Mix);
         if (expected != edit)
             throw new InvalidDataException("Only the selected variant's mix and distance settings can be changed.");
-        Range("Volume", original.VolumeMin, original.VolumeMax, edit.VolumeMin, edit.VolumeMax, 1);
-        Range("Pitch", original.PitchMin, original.PitchMax, edit.PitchMin, edit.PitchMax, float.MaxValue, positive: true);
-        Range("Distance", original.DistanceMin, original.DistanceMax, edit.DistanceMin, edit.DistanceMax, float.MaxValue);
-        Fraction("Probability", original.Probability, edit.Probability);
-        Fraction("Reverb send", original.ReverbSend, edit.ReverbSend);
+        ValidateMix(edit.Mix, original.Mix);
 
         WaWSoundAlias Find(WaWStringReferences refs)
         {
@@ -64,6 +55,16 @@ public static class WaWValueEditor
 
     public static WaWValueEdit SetPreset(byte[] zone, WaWPhysicsPreset original, WaWPhysicsPreset edit)
     {
+        var fields = PresetFields(original, edit);
+        WaWPhysicsPreset Find(WaWStringReferences refs) => refs.AssetRanges
+            .SelectMany(a => a.PhysicsAssets ?? []).OfType<WaWPhysicsPreset>()
+            .FirstOrDefault(p => p.Offset == original.Offset && CanEdit(p))
+            ?? throw new InvalidDataException("The physics preset is no longer available in this zone.");
+        return Apply(WaWValueKind.PhysicsPreset, zone, original.Offset, original, edit, Find, fields);
+    }
+
+    internal static (int Field, float Value)[] PresetFields(WaWPhysicsPreset original, WaWPhysicsPreset edit)
+    {
         if (!CanEdit(original) || edit != (original with
             {
                 Mass = edit.Mass, Bounce = edit.Bounce, Friction = edit.Friction, BulletForceScale = edit.BulletForceScale,
@@ -74,20 +75,14 @@ public static class WaWValueEditor
         if (edit.Mass < 0 || edit.Friction < 0 || edit.Bounce < 0)
             throw new InvalidDataException("Mass, friction and bounce cannot be negative.");
         Fraction("Piece spread", original.PiecesSpreadFraction, edit.PiecesSpreadFraction);
-        WaWPhysicsPreset Find(WaWStringReferences refs) => refs.AssetRanges
-            .SelectMany(a => a.PhysicsAssets ?? []).OfType<WaWPhysicsPreset>()
-            .FirstOrDefault(p => p.Offset == original.Offset && CanEdit(p))
-            ?? throw new InvalidDataException("The physics preset is no longer available in this zone.");
-        return Apply(WaWValueKind.PhysicsPreset, zone, original.Offset, original, edit, Find, (8, edit.Mass), (12, edit.Bounce),
+        return [(8, edit.Mass), (12, edit.Bounce),
             (16, edit.Friction), (20, edit.BulletForceScale), (24, edit.ExplosiveForceScale),
-            (32, edit.PiecesSpreadFraction), (36, edit.PiecesUpwardVelocity), (44, edit.GravityScale));
+            (32, edit.PiecesSpreadFraction), (36, edit.PiecesUpwardVelocity), (44, edit.GravityScale)];
     }
 
     public static bool CanEditTiming(WaWAssetRange asset) =>
-        asset.TypeId == (uint)CoD5AssetTypePS3.xanim && asset.Name is { Length: > 0 } name && name[0] != ',' &&
-        asset.Animation is { FrameCount: > 0, FrameRate: > 0, Frequency: > 0 } clip &&
-        float.IsFinite(clip.FrameRate) && float.IsFinite(clip.Frequency) &&
-        Math.Abs(clip.Frequency - clip.FrameRate / clip.FrameCount) <= clip.Frequency * 1e-5f;
+        !asset.IsXbox360 && asset.TypeId == (uint)CoD5AssetTypePS3.xanim && asset.Name is { Length: > 0 } name && name[0] != ',' &&
+        asset.Animation is { } clip && WaWXAnim.ValidTiming(clip.FrameCount, clip.FrameRate, clip.Frequency);
 
     public static WaWValueEdit SetFrameRate(byte[] zone, WaWAssetRange asset, float rate)
     {
@@ -124,10 +119,6 @@ public static class WaWValueEditor
         static WaWPhysicsConstraint Snapshot(WaWPhysicsConstraint slot) =>
             slot with { Material = new(slot.Material.Pointer, slot.Material.Name) };
         var original = Snapshot(definition.Slots[index]);
-        if (distance != original.Distance && distance < 0 || damping != original.Damping && damping < 0)
-            throw new InvalidDataException("Distance and damping cannot be negative.");
-        if ((minAngle != original.MinimumAngle || maxAngle != original.MaximumAngle) && minAngle > maxAngle)
-            throw new InvalidDataException("Minimum angle cannot exceed maximum angle.");
         var expected = original with
         {
             Distance = distance, Damping = damping, Power = power, SpinScale = spinScale,
@@ -142,7 +133,18 @@ public static class WaWValueEditor
             return Snapshot(current.Slots[index]);
         }
         return Apply(WaWValueKind.PhysicsConstraint, zone, original.Offset, original, expected, Find,
-            (0x68, distance), (0x6C, damping), (0x70, power), (0x80, spinScale), (0x84, minAngle), (0x88, maxAngle));
+            ConstraintFields(original, expected));
+    }
+
+    internal static (int Field, float Value)[] ConstraintFields(WaWPhysicsConstraint original, WaWPhysicsConstraint edit)
+    {
+        if (edit.Distance != original.Distance && edit.Distance < 0 || edit.Damping != original.Damping && edit.Damping < 0)
+            throw new InvalidDataException("Distance and damping cannot be negative.");
+        if ((edit.MinimumAngle != original.MinimumAngle || edit.MaximumAngle != original.MaximumAngle) &&
+            edit.MinimumAngle > edit.MaximumAngle)
+            throw new InvalidDataException("Minimum angle cannot exceed maximum angle.");
+        return [(0x68, edit.Distance), (0x6C, edit.Damping), (0x70, edit.Power),
+            (0x80, edit.SpinScale), (0x84, edit.MinimumAngle), (0x88, edit.MaximumAngle)];
     }
 
     public static WaWValueEdit SetShaderLiteral(byte[] zone, WaWShaderArgument argument, Vector4 value)
@@ -162,13 +164,27 @@ public static class WaWValueEditor
         return Apply(WaWValueKind.Shader, zone, offset, original, value, Find, (0, value.X), (4, value.Y), (8, value.Z), (12, value.W));
     }
 
-    private static void Fraction(string label, float before, float value)
+    internal static void ValidateMix(WaWSoundMix edit, WaWSoundMix? original = null)
+    {
+        if (!float.IsFinite(edit.VolumeMin) || !float.IsFinite(edit.VolumeMax) ||
+            !float.IsFinite(edit.PitchMin) || !float.IsFinite(edit.PitchMax) ||
+            !float.IsFinite(edit.DistanceMin) || !float.IsFinite(edit.DistanceMax) ||
+            !float.IsFinite(edit.Probability) || !float.IsFinite(edit.ReverbSend))
+            throw new InvalidDataException("Enter finite numbers.");
+        Range("Volume", original?.VolumeMin, original?.VolumeMax, edit.VolumeMin, edit.VolumeMax, 1);
+        Range("Pitch", original?.PitchMin, original?.PitchMax, edit.PitchMin, edit.PitchMax, float.MaxValue, positive: true);
+        Range("Distance", original?.DistanceMin, original?.DistanceMax, edit.DistanceMin, edit.DistanceMax, float.MaxValue);
+        Fraction("Probability", original?.Probability, edit.Probability);
+        Fraction("Reverb send", original?.ReverbSend, edit.ReverbSend);
+    }
+
+    private static void Fraction(string label, float? before, float value)
     {
         if (before != value && value is < 0 or > 1)
             throw new InvalidDataException($"{label} must be between 0 and 1.");
     }
 
-    private static void Range(string label, float oldMin, float oldMax, float min, float max, float limit, bool positive = false)
+    private static void Range(string label, float? oldMin, float? oldMax, float min, float max, float limit, bool positive = false)
     {
         if (min == oldMin && max == oldMax) return;
         if (min < 0 || positive && min == 0 || max < min || max > limit)

@@ -10,9 +10,22 @@ public readonly record struct WaWCollisionMaterial(string Name, uint SurfaceFlag
     public bool IsWater => (ContentFlags & 0x20) != 0;
 }
 
-/// <summary>The header and optional entity text of a PS3 WaW map_ents body.</summary>
+/// <summary>The header and optional entity text of a WaW map_ents body.</summary>
 public readonly record struct WaWMapEntities(int HeaderOffset, int TextOffset, int TextLength)
 {
+    public static bool TryReadProperty(ReadOnlySpan<char> line, out string key, out string value)
+    {
+        key = value = "";
+        if (line.Length < 5 || line[0] != '"' || line[^1] != '"') return false;
+        int keyLength = line[1..].IndexOf('"');
+        if (keyLength < 1) return false;
+        var field = line[(keyLength + 2)..].TrimStart();
+        if (field.Length < 2 || field[0] != '"' || field[1..^1].Contains('"')) return false;
+        key = line.Slice(1, keyLength).ToString();
+        value = field[1..^1].ToString();
+        return true;
+    }
+
     public static bool TryReadVector(string? value, out Vector3 vector)
     {
         vector = default;
@@ -73,10 +86,19 @@ public readonly record struct WaWDynamicEntity(uint Type, Quaternion Rotation, V
     ushort BrushModel, ushort PhysicsBrush, uint EffectPointer, uint PiecesPointer, uint PresetPointer,
     uint ConstraintIndices, int Health, Vector3 CenterOfMass, uint Flags, uint Contents, ushort TargetName);
 
-/// <summary>Ranges for the previewable data in a verified PS3 WaW collision map.</summary>
+/// <summary>Ranges for the previewable data in a verified WaW collision map.</summary>
 public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount, int TriangleOffset,
     int TriangleCount, int BrushOffset, int BrushCount, uint StaticModelCount)
 {
+    internal WaWInlineWalk? InlineWalk { get; init; }
+    public bool SupportsWalking => Data != null || InlineWalk != null;
+    internal WaWInlineBrushTables? InlineBrushes { get; init; }
+    internal bool LittleEndian { get; init; }
+    internal ushort Half(ReadOnlySpan<byte> bytes) => LittleEndian
+        ? BinaryPrimitives.ReadUInt16LittleEndian(bytes) : BinaryPrimitives.ReadUInt16BigEndian(bytes);
+    internal uint Word(ReadOnlySpan<byte> bytes) => LittleEndian
+        ? BinaryPrimitives.ReadUInt32LittleEndian(bytes) : BinaryPrimitives.ReadUInt32BigEndian(bytes);
+
     internal int MaterialOffset { get; init; }
     internal uint BrushVertexPointer { get; init; }
     internal uint LeafBrushPointer { get; init; }
@@ -109,7 +131,7 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
             ReadOnlySpan<byte> name = record[..64];
             int terminator = name.IndexOf((byte)0);
             materials[i] = new WaWCollisionMaterial(Encoding.Latin1.GetString(terminator < 0 ? name : name[..terminator]),
-                BinaryPrimitives.ReadUInt32BigEndian(record[64..]), BinaryPrimitives.ReadUInt32BigEndian(record[68..]), offset);
+                Word(record[64..]), Word(record[68..]), offset);
         }
         return materials;
     }
@@ -128,15 +150,15 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
         for (int i = 0; i < TreeCount; i++)
         {
             ReadOnlySpan<byte> tree = zone[(TreeOffset + i * leafStride)..];
-            if (BinaryPrimitives.ReadUInt16BigEndian(tree[0x0E..]) != 0)
+            if (Half(tree[0x0E..]) != 0)
                 continue; // Internal nodes hold a child range. Only leaves point to partitions.
-            int material = BinaryPrimitives.ReadUInt16BigEndian(tree[0x0C..]);
-            uint partition = BinaryPrimitives.ReadUInt32BigEndian(tree[0x1C..]);
+            int material = Half(tree[0x0C..]);
+            uint partition = Word(tree[0x1C..]);
             if (material >= MaterialCount || partition >= (uint)PartitionCount)
                 continue;
 
             ReadOnlySpan<byte> record = zone[(PartitionOffset + (int)partition * partitionStride)..];
-            uint first = BinaryPrimitives.ReadUInt32BigEndian(record[4..]);
+            uint first = Word(record[4..]);
             int count = record[0];
             if (first > (uint)assignments.Length || count > assignments.Length - (int)first)
                 continue;
@@ -190,7 +212,7 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
 
         indices = new ushort[TriangleCount * 3];
         for (int i = 0; i < indices.Length; i++)
-            indices[i] = BinaryPrimitives.ReadUInt16BigEndian(zone[(TriangleOffset + i * 2)..]);
+            indices[i] = Half(zone[(TriangleOffset + i * 2)..]);
 
         brushes = new (Vector3, Vector3)[BrushCount];
         for (int i = 0; i < brushes.Length; i++)
@@ -204,7 +226,16 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
     private static bool InBounds(ReadOnlySpan<byte> zone, int offset, int count, int stride) =>
         count == 0 || (count > 0 && offset >= 0 && offset <= zone.Length && count <= (zone.Length - offset) / stride);
 
-    private static Vector3 ReadVector(ReadOnlySpan<byte> record) => new(
+    internal WaWPlane ReadPlane(ReadOnlySpan<byte> row) => new(ReadVector(row),
+        BitConverter.UInt32BitsToSingle(Word(row[12..])), row[16], row[17]);
+
+    internal WaWBrushSide ReadSide(ReadOnlySpan<byte> row) => new(Word(row), Word(row[4..]),
+        (short)Half(row[8..]), row[10]);
+
+    internal Vector3 ReadVector(ReadOnlySpan<byte> record) => ReadVector(record, LittleEndian);
+    internal static Vector3 ReadVector(ReadOnlySpan<byte> record, bool littleEndian) => littleEndian ? new(
+        BinaryPrimitives.ReadSingleLittleEndian(record), BinaryPrimitives.ReadSingleLittleEndian(record[4..]),
+        BinaryPrimitives.ReadSingleLittleEndian(record[8..])) : new(
         BinaryPrimitives.ReadSingleBigEndian(record), BinaryPrimitives.ReadSingleBigEndian(record[4..]),
         BinaryPrimitives.ReadSingleBigEndian(record[8..]));
 }

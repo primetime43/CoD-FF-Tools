@@ -109,8 +109,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
             return Type switch
             {
                 MenuValueType.String => $"\"{StringValue}\"",
-                MenuValueType.Color => $"{FloatValues[0]:F2} {FloatValues[1]:F2} {FloatValues[2]:F2} {FloatValues[3]:F2}",
-                MenuValueType.Rect => $"{FloatValues[0]:F0} {FloatValues[1]:F0} {FloatValues[2]:F0} {FloatValues[3]:F0}",
+                MenuValueType.Color or MenuValueType.Rect => string.Join(" ", FloatValues.Select(v => v.ToString("R"))),
                 MenuValueType.Float => $"{FloatValues[0]:F2}",
                 MenuValueType.Int => $"{IntValue}",
                 _ => StringValue

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 
 namespace FastFileLib;
@@ -5,6 +6,27 @@ namespace FastFileLib;
 public readonly record struct WaWPrimaryLight(int Index, byte Type, Vector3 Color, Vector3 Direction, Vector3 Origin,
     float Radius, float OuterCosine, float InnerCosine, uint DefinitionNamePointer, string? DefinitionName)
 {
+    internal bool LittleEndian { get; init; }
+
+    internal static WaWPrimaryLight Read(ReadOnlySpan<byte> record, int offset, int index, string? name, bool pc)
+    {
+        var light = new WaWPrimaryLight(index, record[0], default, default, default, 0, 0, 0,
+            Word(record[0x44..], pc), name)
+        {
+            RecordOffset = offset, LittleEndian = pc, CanUseShadowMap = record[1] != 0,
+            Exponent = record[2], Priority = (sbyte)record[3],
+            CullDistance = pc ? BinaryPrimitives.ReadInt16LittleEndian(record[4..])
+                : BinaryPrimitives.ReadInt16BigEndian(record[4..]),
+            RotationLimit = Single(record[0x3C..], pc), TranslationLimit = Single(record[0x40..], pc)
+        };
+        return WaWPrimaryLightEditor.ReadPatch(record, light);
+    }
+
+    private static uint Word(ReadOnlySpan<byte> bytes, bool pc) => pc
+        ? BinaryPrimitives.ReadUInt32LittleEndian(bytes)
+        : BinaryPrimitives.ReadUInt32BigEndian(bytes);
+    internal static float Single(ReadOnlySpan<byte> bytes, bool pc) => BitConverter.UInt32BitsToSingle(Word(bytes, pc));
+
     public int RecordOffset { get; init; } = -1;
     public bool CanUseShadowMap { get; init; }
     public byte Exponent { get; init; }

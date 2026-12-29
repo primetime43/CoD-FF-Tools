@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace FastFileLib;
 
-/// <summary>One selection of WaW PS3 XModel surfaces shared by the preview and GLB export.</summary>
+/// <summary>One selection of WaW XModel surfaces shared by the preview and GLB export.</summary>
 public sealed class WaWModelMesh
 {
     private readonly byte[] _zone;
@@ -36,11 +36,21 @@ public sealed class WaWModelMesh
         for (int i = first; i < first + count; i++)
         {
             var surface = model.Surfaces[i];
-            if (!surface.TryReadMesh(zone, out var vertices, out var triangles))
-                continue;
+            Vector3[] vertices;
+            ushort[] triangles;
+            Vector2[] uv;
+            if (surface.WiiDraw is { } draw)
+            {
+                if (!draw.TryDecode(zone, out vertices, out triangles, out uv)) continue;
+            }
+            else
+            {
+                if (!surface.TryReadMesh(zone, out vertices, out triangles)) continue;
+                surface.TryReadTextureCoordinates(zone, out uv);
+            }
             var material = i < model.Materials.Count ? model.Materials[i] : default;
             WaWModelTexture? texture = null;
-            if (surface.TryReadTextureCoordinates(zone, out var uv))
+            if (uv.Length == vertices.Length)
             {
                 hasUv = true;
                 coordinates.AddRange(uv);
@@ -72,23 +82,28 @@ public sealed class WaWModelMesh
         bool skinned = bones.Length > 0 && _model.RootCount > 0 && bones.All(b =>
             b.Position.HasValue && b.BindRotation.HasValue && (b.Index < _model.RootCount || b.Parent.HasValue));
         var skin = skinned ? new WaWVertexSkin[Positions.Length] : [];
-        var normals = new Vector3[Positions.Length];
+        var normals = _model.InlinePlatform is null or Platform.PC ? new Vector3[Positions.Length] : null;
         int start = 0;
-        for (int i = _first; i < _first + _count; i++)
+        for (int i = _first; (skinned || normals != null) && i < _first + _count; i++)
         {
             var surface = _model.Surfaces[i];
+            int count = surface.VertexCount;
             if (skinned)
             {
-                if (surface.TryReadSkin(_zone, bones.Length, out var weights))
+                if (surface.TryReadSkin(_zone, bones.Length, out var weights) && weights.Length <= skin.Length - start)
+                {
                     weights.CopyTo(skin, start);
+                    count = weights.Length;
+                }
                 else
                     skinned = false;
             }
-            for (int j = 0; j < surface.VertexCount; j++)
+            for (int j = 0; normals != null && j < surface.VertexCount; j++)
                 if (surface.TryReadVertex(_zone, j, out var vertex))
                     normals[start + j] = vertex.Normal;
-            start += surface.VertexCount;
+            start += count;
         }
+        skinned &= start == skin.Length;
 
         var mesh = new WaWXAnimGlbMesh(Positions, skinned ? skin : [], Indices, TextureCoordinates, TriangleTextures, [name])
             { Sections = _sections, Normals = normals };

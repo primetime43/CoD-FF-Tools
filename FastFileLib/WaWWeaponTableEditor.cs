@@ -11,10 +11,12 @@ public sealed record WaWWeaponTableField(int Offset, int Parent, string Group, s
 {
     public bool Numeric => Kind is WaWWeaponTableKind.Accuracy or WaWWeaponTableKind.Flame;
     public int WriteOffset { get; internal init; } = Offset;
+    public int? BindingIndex { get; internal init; }
     public int Size => Kind == WaWWeaponTableKind.ScriptId ? 2 : WriteOffset == Offset ? 4 : Value.Length;
     public IReadOnlyList<string> Choices { get; internal init; } = [];
     public IReadOnlyList<string> Uses { get; internal init; } = [];
-    public bool Editable => Numeric || Choices.Count > 0;
+    internal bool Locked { get; init; }
+    public bool Editable => !Locked && (Numeric || Choices.Count > 0);
 }
 
 /// <summary>One draft per physical slot. A curve or table can have several owners.</summary>
@@ -62,17 +64,17 @@ public sealed class WaWWeaponTableEditor
             {
                 string? sound = table.Sounds.GetValueOrDefault(i);
                 yield return new(table.FileOffset + 460 + 4 * i, parent, group,
-                    "Sound · " + WaWFlameTable.SoundSlots[i], sound == null ? WaWWeaponTableKind.ReadOnly : WaWWeaponTableKind.Sound, sound ?? "—");
+                    "Sound · " + WaWFlameTable.SoundSlots[i], sound == null ? WaWWeaponTableKind.ReadOnly : WaWWeaponTableKind.Sound, sound ?? "—") { BindingIndex = i };
             }
         }
         if (preview.BounceOffset >= 0)
             foreach (var (i, sound) in preview.BounceSounds)
-                yield return new(preview.BounceOffset + 4 * i, 0x270, "Bounce sounds", $"Surface {i}", WaWWeaponTableKind.Sound, sound);
+                yield return new(preview.BounceOffset + 4 * i, 0x270, "Bounce sounds", $"Surface {i}", WaWWeaponTableKind.Sound, sound) { BindingIndex = i };
         foreach (var (offset, name) in preview.FieldNames.OrderBy(pair => pair.Key))
         {
             if (offset is >= 0xE0 and < 0x140)
                 yield return new(asset.StartOffset + offset, offset, "Script strings",
-                    WaWWeaponDefinition.Field(offset).Name, WaWWeaponTableKind.ScriptId, name);
+                    WaWWeaponDefinition.Field(offset).Name, WaWWeaponTableKind.ScriptId, name) { BindingIndex = 0 };
             else if (preview.Materials.ContainsKey(offset))
                 yield return new(asset.StartOffset + offset, offset, "Materials",
                     WaWWeaponDefinition.Field(offset).Name, WaWWeaponTableKind.Material, name);
@@ -80,30 +82,40 @@ public sealed class WaWWeaponTableEditor
     }
 
     public WaWWeaponTableEditor(byte[] zone, WaWAssetRange weapon, IReadOnlyList<WaWAssetRange> ranges,
-        WaWZoneValidation? structure)
+        WaWZoneValidation? structure, bool allowFixedEdits = false)
     {
         Fields = [];
-        if (!WaWWeaponDefinition.CanEdit(weapon)) return;
-        var preview = weapon.WeaponPreview!;
+        bool native = weapon.WeaponPlatform != Platform.PS3;
+        bool pc = weapon.WeaponPlatform == Platform.PC;
+        if (weapon.WeaponPreview is not { } preview || !native && !WaWWeaponDefinition.CanEdit(weapon)) return;
         var rows = Rows(weapon).ToArray();
+        if (rows.Length == 0) return;
+        var locked = new HashSet<int>();
         var uses = rows.Select(r => r.Offset).Distinct().ToDictionary(x => x, _ => new List<string>());
         var sounds = new List<(int Offset, bool Bounce, string Name, uint Pointer)>();
         var scripts = new List<(int Role, string Name, ushort Id)>();
-        foreach (var owner in ranges.Where(WaWWeaponDefinition.CanEdit))
+        foreach (var owner in ranges)
         {
+            if (owner.WeaponPlatform != weapon.WeaponPlatform || owner.WeaponPreview == null ||
+                !native && !WaWWeaponDefinition.CanEdit(owner)) continue;
+            bool local = !native || WaWWeaponDefinition.IsLocal(owner.Name);
             foreach (var row in Rows(owner))
             {
                 if (uses.TryGetValue(row.Offset, out var users))
-                    users.Add($"{owner.Name} · {row.Group}");
+                {
+                    users.Add($"{(native ? WaWWeaponDefinition.DisplayLabel(owner) : owner.Name)} · {row.Group}");
+                    if (native && !WaWFixedWeaponTableEdit.ValidOwner(zone, owner, row.Parent)) locked.Add(row.Offset);
+                }
+                if (!local) continue;
                 if (row.Kind == WaWWeaponTableKind.Sound &&
                     owner.WeaponPreview!.TableSounds.TryGetValue(row.Offset, out var address) &&
-                    BinaryPrimitives.ReadUInt32BigEndian(zone.AsSpan(row.Offset)) == uint.MaxValue)
+                    FastFileConstants.ReadUInt32(zone, row.Offset, pc) == uint.MaxValue)
                     sounds.Add((row.Offset, row.Parent == 0x270, row.Value, address.Pointer));
                 if (row.Kind == WaWWeaponTableKind.ScriptId)
-                    scripts.Add((Role(row.Parent), row.Value, BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(row.Offset))));
+                    scripts.Add((Role(row.Parent), row.Value, (ushort)WaWWeaponDefinition.Field(row.Parent).ReadBits(zone.AsSpan(owner.StartOffset), pc)));
             }
         }
-        var materials = structure == null ? null : new WaWMaterialEditor(structure, ranges);
+        var materials = native || structure == null ? null : new WaWMaterialEditor(structure, ranges);
         var fields = new List<WaWWeaponTableField>();
         foreach (var row in rows)
         {
@@ -122,7 +134,7 @@ public sealed class WaWWeaponTableEditor
             }
             else if (row.Kind == WaWWeaponTableKind.Sound && preview.TableSounds.TryGetValue(row.Offset, out var storage))
             {
-                uint pointer = BinaryPrimitives.ReadUInt32BigEndian(zone.AsSpan(row.Offset));
+                uint pointer = FastFileConstants.ReadUInt32(zone, row.Offset, pc);
                 var candidates = sounds.Where(s => s.Bounce == (row.Parent == 0x270));
                 if (pointer == uint.MaxValue && storage.InlineText >= 0)
                 {
@@ -137,7 +149,20 @@ public sealed class WaWWeaponTableEditor
                 }
             }
             choices.Remove(row.Value);
-            var field = row with { Uses = uses[row.Offset], WriteOffset = write, Choices = choices.Keys.Order().ToArray() };
+            bool readOnly = native && (!allowFixedEdits || uses[row.Offset].Count == 0 || locked.Contains(row.Offset));
+            string value = row.Value;
+            if (native && row.Numeric)
+            {
+                // Show pending changes through every alias, even before a preview refresh.
+                float live = BitConverter.UInt32BitsToSingle(FastFileConstants.ReadUInt32(zone, row.Offset, pc));
+                value = Number(live);
+                readOnly |= !float.IsFinite(live) || !WaWFixedWeaponTableEdit.Supports(weapon.WeaponPlatform, row.Kind);
+            }
+            var field = row with
+            {
+                Uses = uses[row.Offset], WriteOffset = write, Choices = choices.Keys.Order().ToArray(),
+                Locked = readOnly, Value = value
+            };
             fields.Add(field);
             _slots[row.Offset] = field;
             _targets[row.Offset] = choices;
@@ -145,10 +170,31 @@ public sealed class WaWWeaponTableEditor
         Fields = fields;
     }
 
+    internal void WriteBinding(Span<byte> bytes, WaWWeaponTableField field, string value, bool pc)
+    {
+        uint target = _targets[field.Offset][value];
+        if (field.Kind == WaWWeaponTableKind.ScriptId)
+        {
+            if (pc) BinaryPrimitives.WriteUInt16LittleEndian(bytes, checked((ushort)target));
+            else BinaryPrimitives.WriteUInt16BigEndian(bytes, checked((ushort)target));
+        }
+        else if (field.WriteOffset != field.Offset)
+            Encoding.Latin1.GetBytes(value, bytes);
+        else if (pc)
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes, target);
+        else
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, target);
+    }
+
+    internal WaWFixedWeaponTableEdit[] FixedEdits(WaWAssetRange weapon) =>
+        Modified.Where(row => row.Numeric).Select(row => new WaWFixedWeaponTableEdit(weapon.PoolOffset, row.Parent, row.Offset,
+            BitConverter.SingleToUInt32Bits(float.Parse(row.Value, CultureInfo.InvariantCulture)),
+            BitConverter.SingleToUInt32Bits(float.Parse(Value(row.Offset), CultureInfo.InvariantCulture)))).ToArray();
+
     public void Set(int offset, string value)
     {
-        if (!_slots.TryGetValue(offset, out var field))
-            throw new InvalidDataException($"Unknown weapon table field at 0x{offset:X}.");
+        if (!_slots.TryGetValue(offset, out var field) || !field.Editable)
+            throw new InvalidDataException($"Unknown or read-only weapon table field at 0x{offset:X}.");
         if (value == field.Value) { _changes.Remove(offset); return; }
         if (field.Numeric)
         {
@@ -178,12 +224,8 @@ public sealed class WaWWeaponTableEditor
             var bytes = staged.AsSpan(field.WriteOffset, field.Size);
             if (field.Numeric)
                 BinaryPrimitives.WriteSingleBigEndian(bytes, float.Parse(value, CultureInfo.InvariantCulture));
-            else if (field.Kind == WaWWeaponTableKind.ScriptId)
-                BinaryPrimitives.WriteUInt16BigEndian(bytes, checked((ushort)current._targets[offset][value]));
-            else if (field.WriteOffset != offset)
-                Encoding.Latin1.GetBytes(value, bytes);
             else
-                BinaryPrimitives.WriteUInt32BigEndian(bytes, current._targets[offset][value]);
+                current.WriteBinding(bytes, slot, value, false);
             if (offset >= weapon.StartOffset && offset < weapon.StartOffset + WaWWeaponDefinition.HeaderSize)
                 expected.Add(field.Parent, value.TrimStart(','));
         }

@@ -57,9 +57,9 @@ public static class ZoneHeaderInspector
         "Model vertices, world layers, audio buffers and some images."
     ];
 
-    /// <summary>Accepts the result of an existing WaW PS3 asset walk to avoid reading assets twice.</summary>
+    /// <summary>Accepts existing WaW asset walks to avoid reading assets twice in the editor.</summary>
     public static ZoneHeaderReport Build(byte[]? zoneData, GameVersion gv, bool isXbox360, bool isPC,
-        bool isWii, bool isGhosts, long zoneFileLength, int? parsedAssetCount = null, WaWZoneValidation? structure = null)
+        bool isWii, bool isGhosts, long zoneFileLength, int? parsedAssetCount = null, WaWZoneValidation? structure = null, ZoneAssetCatalog? catalog = null)
     {
         var report = new ZoneHeaderReport();
         string game = (isGhosts ? GameVersion.Ghosts : gv) switch
@@ -96,6 +96,15 @@ public static class ZoneHeaderInspector
         uint scripts = Read(list);
         bool wawConsole = gv == GameVersion.WaW && !isPC && !isWii;
         var check = wawConsole && !isXbox360 ? structure ?? WaWPs3Validator.VerifyStructure(zoneData) : null;
+        bool native = gv == GameVersion.WaW && (isPC || isWii || isXbox360);
+        ZoneAssetCatalog? layout = null;
+        if (native && zoneFileLength == zoneData.Length)
+        {
+            catalog ??= ZoneAssetCatalog.FromZone(zoneData, gv, isXbox360, isPC, isWii);
+            var target = isPC ? Platform.PC : isWii ? Platform.Wii : Platform.Xbox360;
+            if (catalog.MatchesNativeHeader(zoneData, target)) layout = catalog;
+        }
+        bool traced = layout?.HasNativeLayout == true;
         report.Headline += $"   ·   {assets:N0} assets   ·   {scripts:N0} script string slots";
 
         void RangeTo(string name, int endOffset)
@@ -126,22 +135,22 @@ public static class ZoneHeaderInspector
         Section("Zone size", 8);
         uint size = Read(0);
         long end = (long)size + list;
-        string meaning = check == null ? "Payload size declared by the zone header." :
+        string meaning = check == null && !traced ? "Payload size declared by the zone header." :
             $"Starts after the {list}-byte XFile header and includes the 16-byte asset list header. End at 0x{end:X}.";
         var sizeIssue = check?.Issues.FirstOrDefault(i => i.Code is "zone-length" or "zone-size-layout" or "zone-size-legacy" or "stream-length");
         var sizeStatus = (Text: "Declared only", Severity: ZoneFieldSeverity.Normal);
         bool padding = false;
         if (size == 0)
             sizeStatus = ("Empty payload", ZoneFieldSeverity.Critical);
-        else if (size > zoneFileLength || (check != null && end > zoneFileLength))
+        else if (size > zoneFileLength || (check != null || native) && end > zoneFileLength)
             sizeStatus = ("Extends beyond the zone", ZoneFieldSeverity.Critical);
         else if (sizeIssue != null)
             sizeStatus = (sizeIssue.Message, Severity(sizeIssue));
-        else if (check is { AssetDataEnd: > 0 } && check.VerifiedAssets == assets)
+        else if (traced || check is { AssetDataEnd: > 0 } && check.VerifiedAssets == assets)
         {
             long extra = zoneFileLength - end;
-            padding = extra > 0 && extra <= FastFileConstants.BlockSize && zoneFileLength == zoneData.Length &&
-                zoneData.Length % FastFileConstants.BlockSize == 0 && !zoneData.AsSpan((int)end).ContainsAnyExcept((byte)0);
+            padding = extra > 0 && (traced || extra <= FastFileConstants.BlockSize && zoneFileLength == zoneData.Length &&
+                zoneData.Length % FastFileConstants.BlockSize == 0 && !zoneData.AsSpan((int)end).ContainsAnyExcept((byte)0));
             sizeStatus = (extra == 0 ? "Matches zone length" : padding ? $"Verified · {extra:N0} B of zero padding" :
                 $"Verified · {extra:N0} trailing bytes", ZoneFieldSeverity.Good);
         }
@@ -159,6 +168,14 @@ public static class ZoneHeaderInspector
             string label = check == null ? key.ToString() : WaWZoneStreams.Purposes[index];
             string description = check == null ? BlockDescriptions[index] : WaWDescriptions[index];
             var (status, severity) = BlockStatus(block, check, index, declared);
+            if (native && (index == 4 || isWii && index == 7))
+            {
+                label = index == 4 ? "Assets and strings" : "Collision";
+                description = index == 4 ? WaWDescriptions[4] :
+                    "Collision arrays including brush sides, vertices, triangle indices and partitions.";
+                if (traced)
+                    (status, severity) = (declared == 0 ? "Unused" : "Matches required size", ZoneFieldSeverity.Good);
+            }
             Add("BlockSize" + key, $"{index}  ·  {label}", offset, Bytes(declared), description, status, severity);
         }
 
@@ -170,6 +187,11 @@ public static class ZoneHeaderInspector
             RangeTo("Script strings", table);
             int dataStart = table + (int)assets * ZoneAssetPool.RecordSize;
             RangeTo("Asset table", dataStart);
+            if (traced)
+            {
+                RangeTo("Asset data", (int)end);
+                RangeTo("Zero padding", zoneData.Length);
+            }
             // Memory allocations are not file ranges. Only split off the delayed streams
             // when the walked asset end and both stream sizes agree with the XFile boundary.
             if (check is { Header: { } header } && check.VerifiedAssets == assets &&
@@ -198,6 +220,8 @@ public static class ZoneHeaderInspector
         else if (check != null)
             countStatus = ($"{check.VerifiedAssets:N0} of {assets:N0} records read",
                 check.VerifiedAssets == assets && check.AssetDataEnd > 0 ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Warning);
+        else if (traced)
+            countStatus = ($"{assets:N0} of {assets:N0} records read", ZoneFieldSeverity.Good);
         else if (parsedAssetCount is int parsed)
             countStatus = (parsed == assets ? "Matches asset pool" : $"Pool contains {parsed:N0} records",
                 parsed == assets ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Warning);
@@ -209,6 +233,17 @@ public static class ZoneHeaderInspector
         AddPointer("AssetsPtr", "Asset table", assetCountOffset + 4, assets, "asset table");
 
         Summarize(report, check);
+        if (layout?.NativeLayoutIssue is { } issue && report.OverallSeverity == ZoneFieldSeverity.Normal)
+        {
+            report.Health = $"Memory layout unverified. {issue}";
+            report.OverallSeverity = ZoneFieldSeverity.Warning;
+        }
+        if (traced && report.OverallSeverity == ZoneFieldSeverity.Normal)
+        {
+            string blocks = isWii ? "Blocks 4 and 7 checked" : "Block 4 checked";
+            report.Health = $"Zone size verified   ·   {blocks}   ·   {assets:N0} asset records read";
+            report.OverallSeverity = ZoneFieldSeverity.Good;
+        }
         return report;
 
         void AddPointer(string key, string label, int offset, uint count, string tableName)

@@ -41,7 +41,7 @@ internal sealed class WaWWeaponBrowser : UserControl
         IReadOnlyList<WaWXAnimModelSource> previous, IReadOnlyList<string> recent, RecentFiles? folders,
         Action<WaWXAnimModelSource> remember, Action<WaWMaterialDetails, IWin32Window> openMaterial)
     {
-        _sources = previous.Prepend(current).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToList();
+        _sources = previous.Where(s => s.Target == current.Target).Prepend(current).DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToList();
         _recent = recent;
         _folders = folders;
         _remember = remember;
@@ -63,7 +63,7 @@ internal sealed class WaWWeaponBrowser : UserControl
         };
         _add.Click += async (_, _) =>
         {
-            using var dialog = new OpenFileDialog { Filter = "WaW PS3 FastFiles and zones|*.ff;*.zone" };
+            using var dialog = new OpenFileDialog { Filter = current.Filter };
             if (dialog.ShowDialog(this) == DialogResult.OK) await LoadSource(dialog.FileName);
         };
         Disposed += (_, _) => _search?.Cancel();
@@ -129,9 +129,17 @@ internal sealed class WaWWeaponBrowser : UserControl
             var model = source.Models.FirstOrDefault(m => Named(m.Name) && m.Asset.Surfaces.Count > 0);
             return model == null ? null : new(source, new WaWAssetRange { Name = model.Name }, model.Asset);
         }
+        if (link.Type == TypeId.material && source.FindMaterial(link.Name) is { } material)
+            return new(source, default, Material: material);
         foreach (var entry in source.Ranges)
         {
-            if ((uint)link.Type == entry.TypeId && Named(entry.Name) &&
+            bool matches = source.Target is Platform.PC or Platform.Wii
+                ? link.Type == TypeId.fx && entry.Effect != null ||
+                  link.Type == TypeId.weapon && entry.WeaponPreview != null ||
+                  link.Type == TypeId.xanim && entry.Animation != null ||
+                  link.Type == TypeId.sound && entry.Sound is { Aliases.Count: > 0 }
+                : entry.MatchesType(link.Type);
+            if (matches && Named(entry.Name) &&
                 (link.Type != TypeId.material || entry.Material?.Details != null))
                 return new(source, entry, Material: entry.Material?.Details);
         }
@@ -152,7 +160,7 @@ internal sealed class WaWWeaponBrowser : UserControl
         while (_host.Controls.Count > 0) _host.Controls[0].Dispose();
         _open.Visible = false;
         _find.Visible = false;
-        _status.Text = $"Previewing {_weapon.Asset.Name}   ·   {Path.GetFileName(_weapon.Source.Path)}";
+        _status.Text = $"Previewing {WaWWeaponDefinition.DisplayLabel(_weapon.Asset)}   ·   {Path.GetFileName(_weapon.Source.Path)}";
         if (Selected is not { } link)
         {
             Message("No named asset links in this definition.");
@@ -215,7 +223,7 @@ internal sealed class WaWWeaponBrowser : UserControl
             Material(source, target.Material, this);
             return;
         }
-        var sound = new WaWSoundPreviewSource(source.Zone, source.Path);
+        var sound = new WaWSoundPreviewSource(source.Zone, source.Path, source.Target);
         using Form? dialog = target.Asset.Sound != null ? new WaWSoundViewerForm(target.Asset, sound) :
             target.Asset.Effect != null ? new WaWEffectViewerForm(target.Asset, source.Ranges, sound) : null;
         dialog?.ShowDialog(this);
@@ -234,7 +242,7 @@ internal sealed class WaWWeaponBrowser : UserControl
             var asset = CoD5GameDefinition.CreateTechSetAsset(source.Zone, set, null);
             using var tech = new TechSetViewerForm(asset, null, source.Zone, details);
             tech.ShowDialog(window);
-        });
+        }, source.MaterialAssignments);
         viewer.ShowDialog(owner);
     }
 
@@ -255,7 +263,7 @@ internal sealed class WaWWeaponBrowser : UserControl
                 search.Token.ThrowIfCancellationRequested();
                 if (_sources.Any(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase))) continue;
                 _status.Text = $"Checking {Path.GetFileName(path)}…";
-                var (source, error) = await Task.Run(() => WaWXAnimModelSource.TryRead(path), search.Token);
+                var (source, error) = await Task.Run(() => WaWXAnimModelSource.TryRead(path, _original.Source.Target), search.Token);
                 search.Token.ThrowIfCancellationRequested();
                 if (source == null)
                 {

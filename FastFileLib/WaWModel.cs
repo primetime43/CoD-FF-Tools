@@ -4,10 +4,21 @@ using System.Text;
 
 namespace FastFileLib;
 
-/// <summary>File ranges for a verified PS3 WaW model surface.</summary>
+/// <summary>File ranges for a WaW model surface, including platform-specific draw streams when present.</summary>
 public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount, int PositionOffset, int IndexOffset,
     int SecondaryVertexOffset)
 {
+    internal bool LittleEndian { get; init; }
+    internal WaWWiiDraw? WiiDraw { get; init; }
+    public bool HasMeshData => WiiDraw?.HasArrays ??
+        (VertexCount > 0 && TriangleCount > 0 && PositionOffset >= 0 && IndexOffset >= 0);
+    public int? DisplayListOffset => WiiDraw?.Offset;
+    public int DisplayTriangleCount => WiiDraw?.TriangleCount ?? TriangleCount;
+    internal bool Interleaved { get; init; }
+    private int VertexStride => Interleaved ? 32 : 16;
+    private bool HasAttributes(ReadOnlySpan<byte> zone) => Interleaved
+        ? WaWModel.Contains(zone, PositionOffset, VertexCount, 32) && SecondaryVertexOffset == PositionOffset + 16
+        : WaWModel.Contains(zone, SecondaryVertexOffset, VertexCount, 16);
     internal WaWModelSkin? Skin { get; init; }
     public byte TileMode { get; init; }
     public byte Flags { get; init; }
@@ -17,40 +28,82 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
     public bool TryReadVertex(ReadOnlySpan<byte> zone, int index, out WaWModelVertex vertex)
     {
         vertex = default;
-        if ((uint)index >= (uint)VertexCount || !WaWModel.Contains(zone, PositionOffset, VertexCount, 16) ||
-            !WaWModel.Contains(zone, SecondaryVertexOffset, VertexCount, 16))
+        if ((uint)index >= (uint)VertexCount || !WaWModel.Contains(zone, PositionOffset, VertexCount, VertexStride) ||
+            !HasAttributes(zone))
             return false;
-        var pos = zone[(PositionOffset + 16 * index)..];
-        var attributes = zone[(SecondaryVertexOffset + 16 * index)..];
+        var pos = zone[(PositionOffset + VertexStride * index)..];
+        var attributes = zone[(SecondaryVertexOffset + VertexStride * index)..];
+        if (LittleEndian)
+        {
+            var point = new Vector3(ReadFloat(pos), ReadFloat(pos[4..]), ReadFloat(pos[8..]));
+            var uv = ReadUv(attributes);
+            if (!float.IsFinite(point.LengthSquared()) || !float.IsFinite(uv.LengthSquared())) return false;
+            vertex = new(point, BinaryPrimitives.ReadUInt32LittleEndian(pos[12..]),
+                BinaryPrimitives.ReadUInt32LittleEndian(attributes), uv,
+                PcDirection(attributes[8..]), PcDirection(attributes[12..]));
+            return true;
+        }
         vertex = new(WaWGraphicsWorld.ReadVector(pos), BinaryPrimitives.ReadUInt32BigEndian(pos[12..]),
             BinaryPrimitives.ReadUInt32BigEndian(attributes), ReadUv(attributes),
             WaWGraphicsWorld.ReadPackedDirection(attributes[8..]), WaWGraphicsWorld.ReadPackedDirection(attributes[12..]));
         return true;
     }
 
-    private static Vector2 ReadUv(ReadOnlySpan<byte> attributes) => new(
-        (float)BinaryPrimitives.ReadHalfBigEndian(attributes[4..]), (float)BinaryPrimitives.ReadHalfBigEndian(attributes[6..]));
+    private static Vector3 PcDirection(ReadOnlySpan<byte> bytes) =>
+        new Vector3(bytes[0] - 127, bytes[1] - 127, bytes[2] - 127) * ((bytes[3] + 192) / 32385f);
+
+    // U occupies the high half of the packed word on both platforms.
+    private Vector2 ReadUv(ReadOnlySpan<byte> attributes) => LittleEndian
+        ? new((float)BinaryPrimitives.ReadHalfLittleEndian(attributes[6..]), (float)BinaryPrimitives.ReadHalfLittleEndian(attributes[4..]))
+        : new((float)BinaryPrimitives.ReadHalfBigEndian(attributes[4..]), (float)BinaryPrimitives.ReadHalfBigEndian(attributes[6..]));
 
     public bool TryReadSkin(ReadOnlySpan<byte> zone, int boneCount, out WaWVertexSkin[] weights)
     {
         weights = [];
-        return Skin is { } skin && skin.TryRead(zone, VertexCount, boneCount, out weights);
+        WaWVertexSkin[] source;
+        if (WiiDraw is { Skin: { } program } draw)
+        {
+            if (!program.TryRead(zone, draw.Position.Count, boneCount, out source)) return false;
+        }
+        else if (Skin is not { } skin || !skin.TryRead(zone, VertexCount, boneCount, out source))
+            return false;
+        if (WiiDraw == null)
+        {
+            weights = source;
+            return true;
+        }
+
+        // GX commands can split or reorder positions at normal, color and UV seams.
+        var order = new List<int>();
+        if (!WiiDraw.TryDecode(zone, out _, out _, out _, order)) return false;
+        if (WiiDraw.Position.Count == source.Length)
+        {
+            if (WiiDraw.Skin != null && order.Any(i => source[i].Weights.X == 0)) return false;
+            weights = order.Select(index => source[index]).ToArray();
+        }
+        else if (source.All(weight => weight == source[0]))
+            weights = Enumerable.Repeat(source[0], order.Count).ToArray();
+        else
+            return false;
+        return true;
     }
+
     public bool TryReadMesh(ReadOnlySpan<byte> zone, out Vector3[] vertices, out ushort[] indices)
     {
         vertices = [];
         indices = [];
-        if (VertexCount <= 0 || TriangleCount <= 0 || !WaWModel.Contains(zone, PositionOffset, VertexCount, 16) ||
+        if (WiiDraw != null) return WiiDraw.TryDecode(zone, out vertices, out indices, out _);
+        if (VertexCount <= 0 || TriangleCount <= 0 || !WaWModel.Contains(zone, PositionOffset, VertexCount, VertexStride) ||
             !WaWModel.Contains(zone, IndexOffset, TriangleCount, 6))
             return false;
 
         var positions = new Vector3[VertexCount];
         for (int i = 0; i < positions.Length; i++)
         {
-            var vertex = zone[(PositionOffset + 16 * i)..];
-            float x = BinaryPrimitives.ReadSingleBigEndian(vertex);
-            float y = BinaryPrimitives.ReadSingleBigEndian(vertex[4..]);
-            float z = BinaryPrimitives.ReadSingleBigEndian(vertex[8..]);
+            var vertex = zone[(PositionOffset + VertexStride * i)..];
+            float x = ReadFloat(vertex);
+            float y = ReadFloat(vertex[4..]);
+            float z = ReadFloat(vertex[8..]);
             if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
                 return false;
             positions[i] = new Vector3(x, y, z);
@@ -59,7 +112,8 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
         var triangles = new ushort[3 * TriangleCount];
         for (int i = 0; i < triangles.Length; i++)
         {
-            ushort index = BinaryPrimitives.ReadUInt16BigEndian(zone[(IndexOffset + 2 * i)..]);
+            var field = zone[(IndexOffset + 2 * i)..];
+            ushort index = LittleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(field) : BinaryPrimitives.ReadUInt16BigEndian(field);
             if (index >= VertexCount)
                 return false;
             triangles[i] = index;
@@ -70,15 +124,19 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
         return true;
     }
 
+    private float ReadFloat(ReadOnlySpan<byte> bytes) => LittleEndian
+        ? BinaryPrimitives.ReadSingleLittleEndian(bytes) : BinaryPrimitives.ReadSingleBigEndian(bytes);
+
     public bool TryReadTextureCoordinates(ReadOnlySpan<byte> zone, out Vector2[] coordinates)
     {
         coordinates = [];
-        if (!WaWModel.Contains(zone, SecondaryVertexOffset, VertexCount, 16))
+        if (WiiDraw != null) return WiiDraw.TryDecode(zone, out _, out _, out coordinates);
+        if (!HasAttributes(zone))
             return false;
         var result = new Vector2[VertexCount];
         for (int i = 0; i < result.Length; i++)
         {
-            var uv = ReadUv(zone[(SecondaryVertexOffset + 16 * i)..]);
+            var uv = ReadUv(zone[(SecondaryVertexOffset + VertexStride * i)..]);
             if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y))
                 return false;
             result[i] = uv;
@@ -117,7 +175,7 @@ public readonly record struct WaWModelBone(int Index, int? Parent, ushort? Scrip
     };
 }
 
-/// <summary>Preview metadata captured while reading a PS3 WaW XModel in asset-pool order.</summary>
+/// <summary>Preview metadata captured while reading a WaW XModel in asset-pool order.</summary>
 public sealed class WaWModel
 {
     internal WaWModel(int boneCount, int rootCount, int boneNames, int parents, int bonePose, WaWModelSurface[] surfaces,
@@ -133,6 +191,8 @@ public sealed class WaWModel
         Lods = lods.AsReadOnly();
     }
 
+    public Platform? InlinePlatform { get; internal init; }
+    internal bool IsXbox360 { get; init; }
     public int BoneCount { get; }
     public int RootCount { get; }
     public byte LodRampType { get; internal init; }
@@ -146,16 +206,17 @@ public sealed class WaWModel
     public uint ConstraintsPointer { get; internal init; }
     public string? AssetName { get; internal set; }
     internal uint AssetNamePointer { get; init; }
-    internal int BoneNameOffset { get; }
-    internal int ParentOffset { get; }
-    internal int BonePoseOffset { get; }
+    internal int BoneNameOffset { get; set; }
+    internal int ParentOffset { get; set; }
+    internal int BonePoseOffset { get; set; }
     internal int RotationOffset { get; init; } = -1;
     internal int TranslationOffset { get; init; } = -1;
-    internal int ClassificationOffset { get; init; } = -1;
+    internal int ClassificationOffset { get; set; } = -1;
     internal int BoneInfoOffset { get; init; } = -1;
     public WaWModelBounds Bounds { get; internal init; }
     public float Radius { get; internal init; }
     public int CollisionLod { get; internal init; }
+    internal WaWModelLod? DedicatedCollisionLod { get; init; }
     public uint Contents { get; internal init; }
     public IReadOnlyList<WaWModelCollisionSurface> CollisionSurfaces { get; internal init; } = [];
     public WaWGeometryList? PhysicsGeometry { get; internal init; }
@@ -167,12 +228,16 @@ public sealed class WaWModel
 
     public WaWModelBone[] ReadBones(byte[] zone)
     {
-        WaWZoneAssetList.TryReadScriptStrings(zone, false, out _, out _, out var scriptStrings);
+        ZoneAssetPool.TryReadScriptStrings(zone, GameVersion.WaW, IsXbox360, InlinePlatform == Platform.PC,
+            InlinePlatform == Platform.Wii, out _, out _, out var scriptStrings);
         return ReadBones(zone, scriptStrings);
     }
 
     public WaWModelBone[] ReadBones(byte[] zone, IReadOnlyList<WaWScriptString> scriptStrings)
     {
+        bool pc = InlinePlatform == Platform.PC;
+        float Scalar(ReadOnlySpan<byte> bytes) => pc ? BinaryPrimitives.ReadSingleLittleEndian(bytes)
+            : BinaryPrimitives.ReadSingleBigEndian(bytes);
         bool hasNames = Contains(zone, BoneNameOffset, BoneCount, 2);
         bool hasParents = Contains(zone, ParentOffset, BoneCount - RootCount, 1);
         bool hasPose = Contains(zone, BonePoseOffset, BoneCount, 0x20);
@@ -183,7 +248,8 @@ public sealed class WaWModel
         var bones = new WaWModelBone[BoneCount];
         for (int i = 0; i < BoneCount; i++)
         {
-            ushort? id = hasNames ? BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(BoneNameOffset + 2 * i)) : null;
+            ushort? id = !hasNames ? null : pc ? BinaryPrimitives.ReadUInt16LittleEndian(zone.AsSpan(BoneNameOffset + 2 * i))
+                : BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(BoneNameOffset + 2 * i));
             string? name = null;
             if (id is ushort slot && slot < scriptStrings.Count && scriptStrings[slot] is { Offset: int offset } text)
                 name = Encoding.Latin1.GetString(zone, offset, text.Length);
@@ -200,15 +266,15 @@ public sealed class WaWModel
             if (hasPose)
             {
                 var pose = zone.AsSpan(BonePoseOffset + i * 0x20, 0x20);
-                var q = new Quaternion(BinaryPrimitives.ReadSingleBigEndian(pose), BinaryPrimitives.ReadSingleBigEndian(pose[4..]),
-                    BinaryPrimitives.ReadSingleBigEndian(pose[8..]), BinaryPrimitives.ReadSingleBigEndian(pose[12..]));
+                var q = new Quaternion(Scalar(pose), Scalar(pose[4..]),
+                    Scalar(pose[8..]), Scalar(pose[12..]));
                 float magnitude = q.LengthSquared();
                 if (float.IsFinite(magnitude) && magnitude > 0)
                     orientation = Quaternion.Normalize(q);
                 var translation = pose[0x10..];
-                float x = BinaryPrimitives.ReadSingleBigEndian(translation);
-                float y = BinaryPrimitives.ReadSingleBigEndian(translation[4..]);
-                float z = BinaryPrimitives.ReadSingleBigEndian(translation[8..]);
+                float x = Scalar(translation);
+                float y = Scalar(translation[4..]);
+                float z = Scalar(translation[8..]);
                 if (float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z))
                     position = new Vector3(x, y, z);
             }
@@ -235,7 +301,7 @@ public sealed class WaWModel
     }
 
     internal static bool Contains(ReadOnlySpan<byte> zone, int offset, int count, int stride) =>
-        offset >= 0 && offset <= zone.Length && count >= 0 && count <= (zone.Length - offset) / stride;
+        offset >= 0 && offset <= zone.Length && count >= 0 && stride > 0 && count <= (zone.Length - offset) / stride;
 }
 
 internal enum WaWModelBufferKind

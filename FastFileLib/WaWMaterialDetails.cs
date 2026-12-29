@@ -7,12 +7,16 @@ public sealed record WaWMaterialTable<T>(uint Pointer, int DeclaredCount, IReadO
 public readonly record struct WaWMaterialTexture(uint NameHash, byte NameStart, byte NameEnd, byte Sampler,
     byte Semantic, byte MatureContent, uint ResourcePointer, string? ImageName, WaWModelImage? Image)
 {
+    public Platform NativePlatform { get; init; } = Platform.PS3;
     public bool IsWater => Semantic == 11;
     public int SamplerOffset { get; init; } = -1;
     internal uint ImageNamePointer { get; init; }
     public WaWSamplerState Sampling => new(Sampler);
 
-    public string Role => Semantic switch
+    public string Role => NativePlatform == Platform.Wii ? Semantic switch
+    {
+        0 => "2D", 3 when NameHash == 0xA0AB1041 => "Color map", _ => $"Semantic {Semantic}"
+    } : Semantic switch
     {
         0 => "2D",
         1 => "Function",
@@ -33,10 +37,19 @@ public readonly record struct WaWMaterialLink(int AssetIndex, int FieldOffset, u
 public readonly record struct WaWMaterialConstant(uint NameHash, string Name, Vector4 Value)
 {
     public int ValueOffset { get; init; } = -1;
+
+    internal static Vector4 ReadValue(byte[] zone, int offset, bool pc)
+    {
+        float Component(int i) => BitConverter.UInt32BitsToSingle(FastFileConstants.ReadUInt32(zone, offset + i, pc));
+        return new(Component(0), Component(4), Component(8), Component(12));
+    }
+
+    public static bool IsFinite(Vector4 v) =>
+        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z) && float.IsFinite(v.W);
 }
 public readonly record struct WaWMaterialState(uint Pointer, WaWMaterialStateWords? Words);
 
-/// <summary>Verified PS3 material tables from a standalone or embedded material body.</summary>
+/// <summary>Verified WaW material tables from a standalone or embedded material body.</summary>
 public sealed class WaWMaterialDetails
 {
     internal WaWMaterialDetails(int offset, int endOffset, uint namePointer, string? name, uint techniqueSetPointer, WaWTechSet? techniqueSet,
@@ -55,8 +68,9 @@ public sealed class WaWMaterialDetails
         Settings = settings;
     }
 
+    public Platform NativePlatform { get; internal init; } = Platform.PS3;
     public int Offset { get; }
-    public WaWMaterialSettings Settings { get; }
+    public WaWMaterialSettings Settings { get; internal set; }
     public int EndOffset { get; }
     internal uint NamePointer { get; }
     public string? Name { get; internal set; }

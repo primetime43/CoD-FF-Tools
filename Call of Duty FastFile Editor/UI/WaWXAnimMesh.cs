@@ -62,14 +62,24 @@ internal sealed class WaWXAnimMesh : IDisposable
             WaWModel model = part.Model;
             byte[] zone = part.Zone;
             int start = part.BoneStart;
-            var lod = model.Lods.Count == 0 ? new WaWModelLod(0, 0, 0, model.Surfaces.Count) : model.Lods[0];
             var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
+            var lod = model.Lods.Count == 0 ? new WaWModelLod(0, 0, 0, model.Surfaces.Count) : model.Lods[0];
+            if (model.InlinePlatform == Platform.Wii)
+            {
+                foreach (var candidate in model.Lods)
+                {
+                    if (!model.Surfaces.Skip(candidate.FirstSurface).Take(candidate.SurfaceCount).Any(s =>
+                        s.TryReadMesh(zone, out _, out _) && s.TryReadSkin(zone, model.BoneCount, out _))) continue;
+                    lod = candidate;
+                    break;
+                }
+            }
             total += lod.SurfaceCount;
             for (int i = lod.FirstSurface; i < lod.FirstSurface + lod.SurfaceCount; i++)
             {
                 var surface = model.Surfaces[i];
                 if (!surface.TryReadMesh(zone, out var positions, out var triangles) ||
-                    !surface.TryReadSkin(zone, model.BoneCount, out var influences))
+                    !surface.TryReadSkin(zone, model.BoneCount, out var influences) || influences.Length != positions.Length)
                     continue;
                 int first = vertices.Count;
                 foreach (var position in positions)

@@ -129,7 +129,7 @@ public partial class MainWindowForm
     {
         var report = ZoneHeaderInspector.Build(zone.Data, _openedFastFile.GameVersionEnum,
             _openedFastFile.IsXbox360, _openedFastFile.IsPC, _openedFastFile.IsWii, _openedFastFile.IsGhostsFile,
-            zone.Data.LongLength, zone.ZoneFileAssets?.ZoneAssetRecords?.Count, _processResult?.WaWStructure);
+            zone.Data.LongLength, zone.ZoneFileAssets?.ZoneAssetRecords?.Count, _processResult?.WaWStructure, _assetCatalog);
 
         ClearZoneHeader();
         zoneHeaderSummaryLabel.Text = report.Headline;

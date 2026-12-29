@@ -15,9 +15,23 @@ public partial class MainWindowForm
     private sealed record DoorEdit(MapEntsData Source, WaWZombieDoor Door, int Cost);
     private readonly Dictionary<(int Offset, string Target), DoorEdit> _pendingDoorCosts = [];
 
-    private bool HasPendingMapEdits => _pendingDoorCosts.Count > 0 || _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 ||
-        _pendingNavigationEdits.Count > 0 || _pendingPlacements.Values.Any(edits => edits.Count != 0) ||
-        _removedPlacements.Values.Any(indices => indices.Count != 0) || _pendingClips.Count != 0;
+    private bool HasPendingMapEdits => _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 || _pendingClips.Count > 0 ||
+        _pendingNavigationEdits.Count > 0 || _pendingPlacements.Values.Any(edits => edits.Count != 0) || HasOtherMapEdits;
+    private bool HasOtherMapEdits => _pendingDoorCosts.Count > 0 ||
+        _removedPlacements.Values.Any(indices => indices.Count != 0);
+
+    private bool CanEditPlayerClips(int pool) => IsWaWPs3Open ||
+        WaWFeatures.Target is Platform.PC or Platform.Wii && UsesWaWPendingEdits &&
+        _assetCatalog.Entries.Any(e => e.PoolOffset == pool && e.Editable && e.Body?.HasPlayerClips == true);
+
+    private WaWFixedClipEdit FixedClipEdit(WaWPlayerClip brush, WaWClipState state)
+    {
+        var owner = _assetCatalog.Entries.FirstOrDefault(e => e.Body is { HasPlayerClips: true } body &&
+            brush.Offset >= body.StartOffset && brush.Offset < body.EndOffset);
+        if (owner == null || !owner.Editable)
+            throw new InvalidDataException($"Brush #{brush.Index} is no longer editable.");
+        return new(owner.PoolOffset, brush, state);
+    }
 
     private void ClearPendingMapEdits()
     {
@@ -28,6 +42,31 @@ public partial class MainWindowForm
         _removedPlacements.Clear();
         _pendingClips.Clear();
         _pendingNavigationEdits.Clear();
+    }
+
+    private ZoneAssetEntry? FixedEntityOwner(MapEntsData source) =>
+        WaWFeatures.Target is Platform.PC or Platform.Wii && UsesWaWPendingEdits
+            ? _assetCatalog.Entries.FirstOrDefault(e => e.Editable && e.Body?.InlineEntities is { } body &&
+                body.HeaderOffset + 8 == source.SizeOffset && body.TextOffset == source.DataStartOffset &&
+                body.TextLength == source.DataSize)
+            : null;
+
+    private bool CanMoveEntities(MapEntsData source) => IsWaWPs3Open || FixedEntityOwner(source) != null;
+
+    private WaWFixedEntityEdit FixedEntityEdit(MapEntsData source, IReadOnlyDictionary<int, string> positions)
+    {
+        var owner = FixedEntityOwner(source) ?? throw new InvalidDataException("This entity text is read-only.");
+        return new(owner.PoolOffset, owner.Body!.InlineEntities!.Value, source.RawText, positions);
+    }
+
+    private void EditEntityOrigin(MapEntsData source, MapEntity entity)
+    {
+        if (!CanMoveEntities(source) || !entity.TryGetOrigin(out var point)) return;
+        using var dialog = new WaWValueEditDialog($"Move entity – {entity.DisplayName}",
+            "Set the world position. All moves must fit the existing entity text allocation.",
+            [("X", point.X), ("Y", point.Y), ("Z", point.Z)],
+            values => StageCollisionEntityMove(source, entity, new(values[0], values[1], values[2])));
+        if (dialog.ShowDialog(this) == DialogResult.OK) RefreshMapEdits();
     }
 
     private static byte[] PatchEntities(byte[] zone, MapEntsData source, IReadOnlyDictionary<int, string> positions,
@@ -108,7 +147,7 @@ public partial class MainWindowForm
         {
             var original = ranges.SelectMany(a => a.PrimaryLights ?? []).First(l => l.RecordOffset == offset);
             var current = WaWPrimaryLightEditor.ReadPatch(patch, original);
-            yield return new(ChangeArea.Map, "Light", $"#{original.Index}  {original.DefinitionName}", offset,
+            yield return new(ChangeArea.Map, "Light", $"#{original.Index}  {original.DefinitionName ?? WaWLightOverlay.TypeName(original.Type)}", offset,
                 () => ChangeComparison.Different(
                     ("Color", original.Color, current.Color), ("Direction", original.Direction, current.Direction),
                     ("Position", original.Origin, current.Origin), ("Radius", original.Radius, current.Radius),
@@ -161,6 +200,10 @@ public partial class MainWindowForm
         UpdateWaWSaveState();
     }
 
+    private bool CanEditLights(int pool) => IsWaWPs3Open ||
+        WaWFeatures.Target is Platform.PC or Platform.Wii && UsesWaWPendingEdits &&
+        _assetCatalog.Entries.Any(e => e.PoolOffset == pool && e.TypeName == "com_map" && e.Editable);
+
     private WaWPrimaryLight StagePrimaryLight(WaWPrimaryLight light, WaWPrimaryLight updated)
     {
         var zone = _openedFastFile.OpenedFastFileZone.Data;
@@ -176,6 +219,10 @@ public partial class MainWindowForm
         UpdateWaWSaveState();
         return WaWPrimaryLightEditor.ReadPatch(patch, light);
     }
+
+    private bool CanEditNavigation(WaWAssetRange asset) => asset.Navigation is { CanEditLinks: true } &&
+        (IsWaWPs3Open || WaWFeatures.Target is Platform.PC or Platform.Wii && UsesWaWPendingEdits &&
+            _assetCatalog.Entries.Any(e => e.PoolOffset == asset.PoolOffset && e.Editable));
 
     private WaWNavigationGraph StageNavigationLink(WaWNavigationGraph graph, int node, int link, bool removed)
     {

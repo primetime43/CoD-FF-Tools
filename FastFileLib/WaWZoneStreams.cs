@@ -5,7 +5,7 @@ namespace FastFileLib;
 /// <summary>RequiredBytes is the peak allocation for block 0 and the end cursor for the other blocks.</summary>
 public sealed record WaWBlockUsage(int Index, string Purpose, uint DeclaredBytes, long RequiredBytes, bool Complete);
 
-/// <summary>Tracks PS3 allocations during the asset walk without allocating the declared memory.</summary>
+/// <summary>Tracks console allocations during the asset walk without allocating the declared memory.</summary>
 internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issues, bool collectMaterials = false)
 {
     internal static IReadOnlyList<string> Purposes { get; } =
@@ -21,6 +21,17 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
     private readonly List<(int File, int End, int Block)> _ranges = [];
     private readonly HashSet<uint> _sharedAddresses = [];
     internal WaWBlock4Relocation? Relocation { get; init; }
+
+    // The first use in loader order is sufficient to reject forward references.
+    // Table cells are checked separately because they can be detached on edit.
+    internal Dictionary<uint, int>? ExternalStringUses { get; init; }
+
+    internal void RecordString(uint pointer, int cursor)
+    {
+        RecordReference(pointer);
+        if (pointer is > 0 and < uint.MaxValue)
+            ExternalStringUses?.TryAdd(pointer, cursor);
+    }
 
     public void RecordReference(uint pointer)
     {

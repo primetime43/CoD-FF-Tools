@@ -63,7 +63,7 @@ public sealed class RawFileLocation
 /// </summary>
 public static class RawFileScanner
 {
-    internal const int MaxRawFileSize = 10_000_000;
+    public const int MaxRawFileSize = 10_000_000;
 
     public static IReadOnlyList<RawFileLocation> ReadForRebuild(byte[] zone, FastFileInfo info, ZoneAssetCatalog catalog)
     {
@@ -256,7 +256,11 @@ public static class RawFileScanner
     /// it's faster than the bulk pattern scan and avoids false positives from
     /// rawfile-extension byte sequences embedded in other asset blobs.
     /// </summary>
-    public static RawFileLocation? TryParseAt(byte[] zoneData, int headerOffset, GameVersion gameVersion, bool isPC)
+    public static RawFileLocation? TryParseAt(byte[] zoneData, int headerOffset, GameVersion gameVersion, bool isPC) =>
+        TryParseAt(zoneData, headerOffset, gameVersion, isPC, includeData: true);
+
+    internal static RawFileLocation? TryParseAt(byte[] zoneData, int headerOffset, GameVersion gameVersion, bool isPC,
+        bool includeData)
     {
         if (zoneData is null) throw new ArgumentNullException(nameof(zoneData));
         if (gameVersion is not (GameVersion.CoD4 or GameVersion.WaW or GameVersion.MW2) ||
@@ -299,7 +303,8 @@ public static class RawFileScanner
         var loc = gameVersion == GameVersion.MW2
             ? TryParseMw2Header(zoneData, markerEnd, nameStart, nameEnd, isPC, headerOffset)
             : TryParseStandardHeader(zoneData, markerEnd, nameStart, nameEnd, isPC,
-                allowEmpty: true);
+                allowEmpty: true, binkVideo: gameVersion == GameVersion.WaW && isPC &&
+                    name.EndsWith(".bik", StringComparison.OrdinalIgnoreCase), includeData: includeData);
 
         if (loc is null || (!loc.WasCompressed && (loc.DataSize >= zoneData.Length - loc.DataOffset ||
             zoneData[loc.DataOffset + loc.DataSize] != 0))) return null;
@@ -329,7 +334,7 @@ public static class RawFileScanner
     /// little-endian (including the rawfile size); console is big-endian.
     /// </summary>
     private static RawFileLocation? TryParseStandardHeader(byte[] data, int markerEnd, int nameStart, int nameEnd,
-        bool isPC, bool allowEmpty = false)
+        bool isPC, bool allowEmpty = false, bool binkVideo = false, bool includeData = true)
     {
         int sizeOffset = markerEnd - 7;
         int headerStart = sizeOffset - 4;
@@ -339,14 +344,15 @@ public static class RawFileScanner
         if (!IsFfMarker(data, headerStart)) return null;
 
         int size = isPC ? ReadInt32LittleEndian(data, sizeOffset) : ReadInt32BigEndian(data, sizeOffset);
-        if (size < 0 || size > MaxRawFileSize || (size == 0 && !allowEmpty)) return null;
+        if (size < 0 || size > MaxRawFileSize && !binkVideo || (size == 0 && !allowEmpty)) return null;
 
         int dataOffset = nameEnd + 1;
         if (size > data.Length - dataOffset) return null;
+        if (size > MaxRawFileSize && (!data.AsSpan(dataOffset, 3).SequenceEqual("BIK"u8) ||
+            ReadInt32LittleEndian(data, dataOffset + 4) != size - 8)) return null;
         if (size == 0 && (dataOffset >= data.Length || data[dataOffset] != 0)) return null;
 
-        byte[] payload = new byte[size];
-        Buffer.BlockCopy(data, dataOffset, payload, 0, size);
+        byte[] payload = includeData ? data.AsSpan(dataOffset, size).ToArray() : [];
 
         return new RawFileLocation
         {

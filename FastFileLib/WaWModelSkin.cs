@@ -4,13 +4,16 @@ using System.Numerics;
 namespace FastFileLib;
 
 internal readonly record struct WaWModelSkin(int BlendOffset, ushort One, ushort Two, ushort Three, ushort Four,
-    int RigidOffset, int RigidCount)
+    int RigidOffset, int RigidCount, bool LittleEndian = false)
 {
     internal const int BoneStride = 64;
 
     public bool TryRead(ReadOnlySpan<byte> zone, int vertices, int bones, out WaWVertexSkin[] weights)
     {
         const int rigidStride = 12;
+        bool pc = LittleEndian;
+        ushort Half(ReadOnlySpan<byte> data) => pc ? BinaryPrimitives.ReadUInt16LittleEndian(data) :
+            BinaryPrimitives.ReadUInt16BigEndian(data);
         weights = [];
         if (vertices <= 0 || bones <= 0)
             return false;
@@ -23,7 +26,7 @@ internal readonly record struct WaWModelSkin(int BlendOffset, ushort One, ushort
             for (int i = 0; i < RigidCount; i++)
             {
                 var record = zone[(RigidOffset + i * rigidStride)..];
-                int bone = ReadBone(record), count = BinaryPrimitives.ReadUInt16BigEndian(record[2..]);
+                int bone = ReadBone(record), count = Half(record[2..]);
                 if (bone < 0 || count > vertices - vertex)
                     return false;
                 result.AsSpan(vertex, count).Fill(new WaWVertexSkin(bone, 0, 0, 0, Vector4.UnitX));
@@ -61,7 +64,7 @@ internal readonly record struct WaWModelSkin(int BlendOffset, ushort One, ushort
                     joints[j] = bone;
                     if (j == 0)
                         continue;
-                    ushort value = BinaryPrimitives.ReadUInt16BigEndian(blend[(word++ * 2)..]);
+                    ushort value = Half(blend[(word++ * 2)..]);
                     remaining -= value;
                     factors[j] = value / (float)ushort.MaxValue;
                 }
@@ -76,7 +79,7 @@ internal readonly record struct WaWModelSkin(int BlendOffset, ushort One, ushort
 
         int ReadBone(ReadOnlySpan<byte> entry)
         {
-            ushort offset = BinaryPrimitives.ReadUInt16BigEndian(entry);
+            ushort offset = Half(entry);
             return offset % BoneStride == 0 && offset / BoneStride < bones ? offset / BoneStride : -1;
         }
     }

@@ -16,6 +16,9 @@ internal sealed class WaWWeaponEditorForm : Form
 
     private readonly byte[] _zone;
     private readonly WaWAssetRange _range;
+    private readonly bool _fixedLayout;
+    private readonly bool _canApply;
+    private bool InlineWeapon => _range.WeaponPlatform is Platform.PC or Platform.Wii;
     private readonly Dictionary<int, string> _changes = [];
     public IEnumerable<int> ChangedFields => _changes.Keys;
     private readonly HashSet<int> _linkedOffsets;
@@ -24,6 +27,8 @@ internal sealed class WaWWeaponEditorForm : Form
     private readonly Dictionary<(int Field, string Name), WaWWeaponProvider> _companions = [];
     public IReadOnlyDictionary<int, string?> ChangedLinkSources => _changes.Where(p => _linkedOffsets.Contains(p.Key))
         .ToDictionary(p => p.Key, p => _companions.GetValueOrDefault((p.Key, p.Value))?.SourcePath);
+    public IReadOnlyList<WaWAssetRange>? UpdatedFixedRanges { get; private set; }
+    public ZoneAssetCatalog? UpdatedCatalog { get; private set; }
     public WaWStringReferences? UpdatedReferences { get; private set; }
     public WaWZoneValidation? UpdatedStructure { get; private set; }
     public WaWWeaponTableEditor Tables { get; }
@@ -41,15 +46,18 @@ internal sealed class WaWWeaponEditorForm : Form
     };
 
     public WaWWeaponEditorForm(byte[] zone, WaWAssetRange range, bool advanced, Func<WaWWeaponBrowser> createBrowser,
-        IReadOnlyList<WaWAssetRange> ranges, WaWZoneValidation? structure)
+        IReadOnlyList<WaWAssetRange> ranges, WaWZoneValidation? structure, bool allowFixedEdits = false)
     {
         _zone = zone;
         _range = range;
-        Tables = new(zone, range, ranges, structure);
+        _fixedLayout = range.WeaponPlatform != Platform.PS3;
+        _canApply = _fixedLayout ? allowFixedEdits && WaWWeaponDefinition.IsLocal(range.Name) : WaWWeaponDefinition.CanEdit(range);
+        Tables = new(zone, range, ranges, structure, _canApply);
         _linkChoices = new(WaWWeaponLinkEditor.Choices(zone, range, ranges));
         _linkedOffsets = range.WeaponPreview!.Links().Where(link => link.HeaderOffset.HasValue)
             .Select(link => link.HeaderOffset!.Value).ToHashSet();
-        Text = $"Weapon  •  {range.Name}  •  World at War PS3";
+        string platform = range.IsXbox360 ? "Xbox 360" : range.WeaponPlatform.ToString();
+        Text = $"Weapon  •  {WaWWeaponDefinition.DisplayLabel(range)}  •  World at War {platform}" + (_canApply ? "" : "  •  Read-only");
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(830, 450);
         Size = new Size(1100, 720);
@@ -98,6 +106,12 @@ internal sealed class WaWWeaponEditorForm : Form
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var reset = new Button { AutoSize = true, Text = "Reset field" };
         var cancel = new Button { AutoSize = true, Text = "Cancel", DialogResult = DialogResult.Cancel, CausesValidation = false };
+        if (_fixedLayout) add.Visible = false;
+        if (!_canApply)
+        {
+            reset.Visible = _apply.Visible = false;
+            cancel.Text = "Close";
+        }
         footer.Controls.Add(_status);
         footer.Controls.Add(reset);
         footer.Controls.Add(_apply);
@@ -105,7 +119,7 @@ internal sealed class WaWWeaponEditorForm : Form
         Controls.Add(footer);
         tabs.SelectedIndexChanged += (_, _) =>
         {
-            reset.Visible = tabs.SelectedTab == definition;
+            reset.Visible = _canApply && tabs.SelectedTab == definition;
             UpdateStatus();
         };
         CancelButton = cancel;
@@ -127,7 +141,8 @@ internal sealed class WaWWeaponEditorForm : Form
         }
 
         _groups.Items.AddRange(["Overview", "All fields", "Modified", "Reassign links"]);
-        foreach (string group in WaWWeaponDefinition.Fields.Select(f => f.Group).Distinct().Order())
+        if (_fixedLayout && _linkChoices.Count == 0) _groups.Items[3] = "Links";
+        foreach (string group in VisibleFields().Select(f => f.Group).Distinct().Order())
             _groups.Items.Add(group);
         _groups.SelectedIndex = advanced ? 1 : 0;
         _groups.SelectedIndexChanged += (_, _) =>
@@ -161,19 +176,31 @@ internal sealed class WaWWeaponEditorForm : Form
         };
         _apply.Click += (_, _) =>
         {
-            if (!_grid.EndEdit() || _changes.Count + Tables.Count == 0) return;
+            if (!_canApply || !_grid.EndEdit() || _changes.Count + Tables.Count == 0) return;
             try
             {
-                if (Tables.Count > 0 || _changes.Keys.Any(_linkChoices.ContainsKey))
+                var shared = Tables.Modified.Where(f => f.Uses.Count > 1).SelectMany(f => f.Uses).Distinct().ToArray();
+                if (shared.Length > 0 && MessageBox.Show(this,
+                    "These edits affect shared data. Apply to all listed bindings?\r\n\r\n" + string.Join("\r\n", shared),
+                    "Shared weapon data", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                PreviousValues.Clear();
+                foreach (var field in Tables.Modified)
+                    PreviousValues.Add(field.Offset, _zone.AsSpan(field.WriteOffset, field.Size).ToArray());
+                if (_fixedLayout)
                 {
-                    var shared = Tables.Modified.Where(f => f.Uses.Count > 1).SelectMany(f => f.Uses).Distinct().ToArray();
-                    if (shared.Length > 0 && MessageBox.Show(this,
-                        "These edits affect shared data. Apply to all listed bindings?\r\n\r\n" + string.Join("\r\n", shared),
-                        "Shared weapon data", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                        MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                    PreviousValues.Clear();
-                    foreach (var field in Tables.Modified)
-                        PreviousValues.Add(field.Offset, _zone.AsSpan(field.WriteOffset, field.Size).ToArray());
+                    if (_changes.Keys.Any(_linkChoices.ContainsKey) || Tables.Modified.Any(f => !f.Numeric))
+                    {
+                        UseWaitCursor = true;
+                        UpdatedFixedRanges = WaWFixedWeaponLinkEdit.Apply(_zone, _range, _changes, Tables, out var catalog);
+                        UpdatedCatalog = catalog;
+                        DialogResult = DialogResult.OK;
+                    }
+                    else if (WaWWeaponDefinition.ApplyFixed(_zone, _range, _changes, Tables, ranges))
+                        DialogResult = DialogResult.OK;
+                }
+                else if (Tables.Count > 0 || _changes.Keys.Any(_linkChoices.ContainsKey))
+                {
                     UseWaitCursor = true;
                     var sources = _changes.Where(p => _companions.ContainsKey((p.Key, p.Value)))
                         .ToDictionary(p => p.Key, p => _companions[(p.Key, p.Value)]);
@@ -237,28 +264,33 @@ internal sealed class WaWWeaponEditorForm : Form
 
     private ReadOnlySpan<byte> Header => WaWWeaponDefinition.Header(_zone, _range);
 
+    private IEnumerable<WaWWeaponField> VisibleFields() => WaWWeaponDefinition.Fields.Where(f =>
+        !InlineWeapon || f.Editable || f.Offset is 0 or 4 or 8 || _range.WeaponPreview!.FieldNames.ContainsKey(f.Offset));
+
+    private int Read(WaWWeaponField field) => field.ReadBits(Header, _range.WeaponPlatform == Platform.PC);
+
     private void Populate()
     {
         _grid.EndEdit();
         _grid.SuspendLayout();
         _grid.Rows.Clear();
         string query = _search.Text.Trim();
-        var fields = WaWWeaponDefinition.Fields.AsEnumerable();
+        var fields = VisibleFields();
         if (query.Length == 0)
             fields = _groups.SelectedIndex switch
             {
-                0 => Overview.Select(WaWWeaponDefinition.Field),
+                0 => InlineWeapon ? fields.Where(f => Overview.Contains(f.Offset)) : Overview.Select(WaWWeaponDefinition.Field),
                 1 => fields,
                 2 => fields.Where(f => _changes.ContainsKey(f.Offset)),
                 3 => fields.Where(f => _linkedOffsets.Contains(f.Offset)),
                 _ => fields.Where(f => f.Group == _groups.Text)
             };
-        string? readOnlyReason = WaWWeaponDefinition.CanEdit(_range) ? null : "External weapon reference";
+        string? readOnlyReason = _canApply ? null : "Read-only file or external weapon reference";
         var rows = new List<DataGridViewRow>();
         foreach (var field in fields)
         {
-            int bits = field.ReadBits(Header);
-            string original = field.Format(bits);
+            int bits = Read(field);
+            string original = field.Format(bits, _range.WeaponPlatform);
             string offset = $"+0x{field.Offset:X3}";
             bool linked = _linkedOffsets.Contains(field.Offset);
             var name = _range.WeaponPreview!.FieldNames.GetValueOrDefault(field.Offset);
@@ -268,7 +300,9 @@ internal sealed class WaWWeaponEditorForm : Form
 
             bool known = field.Options == null || (uint)bits < field.Options.Count;
             var targets = _linkChoices.GetValueOrDefault(field.Offset);
-            bool editable = (field.Editable && known || targets != null) && readOnlyReason == null;
+            bool editable = _canApply && (_fixedLayout
+                ? field.CanEditFixed(_range.WeaponPlatform, bits) || targets != null
+                : field.Editable && known || targets != null);
             string format = field.Kind switch
             {
                 WaWWeaponKind.Milliseconds => "ms",
@@ -302,9 +336,15 @@ internal sealed class WaWWeaponEditorForm : Form
             cell.ReadOnly = !editable;
             cell.ToolTipText = $"Zone 0x{_range.StartOffset + field.Offset:X}  •  {field.Size} bytes  •  " +
                 (editable ? "Edit this value" : readOnlyReason ?? $"Read-only  •  {original}");
+            if (_fixedLayout && _canApply && field.Editable && !editable)
+                cell.ToolTipText += WaWWeaponDefinition.SupportsFixedField(field.Offset, _range.WeaponPlatform)
+                    ? "  •  Unexpected stored value"
+                    : "  •  Flag encoding unconfirmed for this platform";
             if (linked)
             {
-                string reason = readOnlyReason ?? (targets != null ? "Companion choices show the file the game must load" :
+                string reason = _fixedLayout ? editable ? "Choose an earlier binding. Check animation and model compatibility in game" :
+                    readOnlyReason ?? "Only packed links with compatible earlier bindings can be changed" :
+                    readOnlyReason ?? (targets != null ? "Companion choices show the file the game must load" :
                     bits is -1 or -2 ? "Shared or embedded data is locked. Add a companion for equal-length names" :
                     "No compatible target available at this slot");
                 cell.Style.ForeColor = editable ? ThemeManager.Accent : ThemeManager.Muted;
@@ -312,7 +352,8 @@ internal sealed class WaWWeaponEditorForm : Form
                 row.Cells[OriginalColumn].ToolTipText = $"{name}  •  {raw}";
             }
             else if (!editable) cell.Style.ForeColor = ThemeManager.Muted;
-            if (field.Kind == WaWWeaponKind.ScriptId || _range.WeaponPreview.Materials.ContainsKey(field.Offset))
+            if (field.Kind == WaWWeaponKind.ScriptId && name != null ||
+                !_fixedLayout && _range.WeaponPreview.Materials.ContainsKey(field.Offset))
                 cell.ToolTipText += " See Bindings for available replacements.";
             if (_changes.ContainsKey(field.Offset)) cell.Style.BackColor = ThemeManager.WarningBackground;
             rows.Add(row);
@@ -333,9 +374,9 @@ internal sealed class WaWWeaponEditorForm : Form
         if (_linkChoices.ContainsKey(field.Offset))
             unchanged = value == row.Cells[OriginalColumn].Value?.ToString();
         else if (!field.Editable) return;
-        else if (!field.TryEncode(value, out int bits))
+        else if (!field.TryEncode(value, _range.WeaponPlatform, out int bits))
         {
-            cell.Value = _changes.GetValueOrDefault(field.Offset) ?? field.Format(field.ReadBits(Header));
+            cell.Value = _changes.GetValueOrDefault(field.Offset) ?? field.Format(Read(field), _range.WeaponPlatform);
             string expected = field.Kind switch
             {
                 WaWWeaponKind.Float => "a finite number using a decimal point",
@@ -345,7 +386,7 @@ internal sealed class WaWWeaponEditorForm : Form
             MessageBox.Show(this, $"Enter {expected} for {field.Name}. The previous value was kept.", "Invalid value");
             return;
         }
-        else unchanged = bits == field.ReadBits(Header);
+        else unchanged = bits == Read(field);
         if (unchanged) _changes.Remove(field.Offset);
         else _changes[field.Offset] = value;
         cell.Style.BackColor = _changes.ContainsKey(field.Offset) ? ThemeManager.WarningBackground : Color.Empty;
@@ -355,6 +396,12 @@ internal sealed class WaWWeaponEditorForm : Form
     private void UpdateStatus()
     {
         _apply.Enabled = _changes.Count + Tables.Count > 0;
+        if (_fixedLayout)
+        {
+            _status.Text = !_canApply ? "Read-only. Editing requires a complete file and a resolved local weapon name." :
+                $"{_grid.Rows.Count} fields  •  {_changes.Count + Tables.Count} modified  •  Gray values are read-only. Apply, then use File > Save.";
+            return;
+        }
         if (Tables.Count > 0)
         {
             _status.Text = $"{_changes.Count} definition edits   •   {Tables.Count} table or binding edits   •   Apply, then use File > Save.";

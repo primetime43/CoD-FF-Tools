@@ -20,7 +20,9 @@ public partial class AssetSelectionDialog : Form
             (uint)Services.AssetRecordProcessor.GetAssetTypeValue(fastFile, record), fastFile.GameVersionEnum,
             fastFile.IsXbox360, fastFile.IsPC, fastFile.IsWii), StringComparer.OrdinalIgnoreCase).ToArray();
         var choices = new List<AssetChoice>();
-        bool wawPs3 = fastFile.IsCod5File && fastFile.Platform == "PS3";
+        var capabilities = WaWEditorCapabilities.For(fastFile);
+        var embedded = new[] { "physpreset", "physconstraints", "material", "image" }
+            .Where(capabilities.HasViewer).ToArray();
         if (fastFile.IsGhostsFile)
         {
             int rawCount = groups.Where(group => GhostsRawFileTypes.Contains(group.Key, StringComparer.OrdinalIgnoreCase))
@@ -35,18 +37,13 @@ public partial class AssetSelectionDialog : Form
             if (fastFile.IsGhostsFile && GhostsRawFileTypes.Contains(type))
                 continue;
 
-            bool hasViewer = definition.IsSupportedAssetTypeName(type) ||
-                wawPs3 && type is ("fx" or "impactfx" or "sound" or "snddriverglobals" or "xmodel" or "menu" or "map_ents" or "physpreset" or "physconstraints" or "font" or "image"
-                    or "xmodelpieces" or "loaded_sound" or "packindex" or "vertexshader" or "pixelshader" or "gfx_map");
+            bool hasViewer = fastFile.IsCod5File ? capabilities.HasViewer(type) : definition.IsSupportedAssetTypeName(type);
             choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], group.Count(),
                 hasViewer ? "Viewer" : "Asset list"));
         }
-        if (wawPs3)
-        {
-            foreach (string type in new[] { "physpreset", "physconstraints", "material", "image" })
-                if (!groups.Any(group => string.Equals(group.Key, type, StringComparison.OrdinalIgnoreCase)))
-                    choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], null, "Viewer"));
-        }
+        foreach (string type in embedded)
+            if (!groups.Any(group => string.Equals(group.Key, type, StringComparison.OrdinalIgnoreCase)))
+                choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], null, "Viewer"));
         if (tagCount > 0)
             choices.Add(new AssetChoice("Script Strings", ["tags"], tagCount, "Viewer"));
 
@@ -55,7 +52,7 @@ public partial class AssetSelectionDialog : Form
         {
             var item = new ListViewItem(choice.Label) { Tag = choice, ToolTipText = string.Join(", ", choice.Types) };
             item.SubItems.Add(choice.Count?.ToString("N0") ?? "—");
-            if (wawPs3 && choice.Types[0] is ("physpreset" or "physconstraints" or "material" or "image"))
+            if (embedded.Contains(choice.Types[0]))
                 item.ToolTipText = "Includes inline definitions found while parsing asset bodies.";
             item.SubItems.Add(choice.View);
             assetListView.Items.Add(item);

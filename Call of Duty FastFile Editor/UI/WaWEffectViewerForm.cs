@@ -28,13 +28,16 @@ internal sealed class WaWEffectViewerForm : Form
     private readonly Button _curves = new() { Text = "Edit curves…", AutoSize = true };
     private readonly Button _locate = new() { Text = "Find definition…", AutoSize = true };
     private readonly Func<WaWAssetRange, WaWEffectElement, WaWAssetRange>? _apply;
+    private readonly Action<WaWMaterialDetails, IWin32Window>? _openMaterial;
     private bool _loading;
 
     public WaWEffectViewerForm(WaWAssetRange asset, IEnumerable<WaWAssetRange> assets, WaWSoundPreviewSource preview,
-        Func<WaWAssetRange, WaWEffectElement, WaWAssetRange>? apply = null, Action<WaWValueEdit>? record = null)
+        Func<WaWAssetRange, WaWEffectElement, WaWAssetRange>? apply = null, Action<WaWValueEdit>? record = null,
+        Action<WaWFixedCurveEdit>? applyFixed = null, Action<WaWMaterialDetails, IWin32Window>? openMaterial = null)
     {
         _preview = preview;
         _apply = apply;
+        _openMaterial = openMaterial;
         var sounds = new List<WaWAssetRange>();
         foreach (var entry in assets)
         {
@@ -65,7 +68,7 @@ internal sealed class WaWEffectViewerForm : Form
             Height = 330, SplitterDistance = 160, Panel1MinSize = 60, Panel2MinSize = 80 };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
         bar.Controls.AddRange([_edit, _curves, _solo, _locate, _sourceInfo]);
-        _curves.Visible = record != null;
+        _curves.Visible = record != null || applyFixed != null;
         details.Panel1.Controls.Add(_emitters);
         details.Panel1.Controls.Add(bar);
         _details = new WaWEffectDetails(WithHeader(_referenceSummary, _open, _references));
@@ -88,12 +91,17 @@ internal sealed class WaWEffectViewerForm : Form
         _locate.Click += async (_, _) => await LoadCompanion();
         _curves.Click += (_, _) =>
         {
-            if (record == null || _emitters.CurrentRow?.Tag is not WaWEffectElement element) return;
+            if (record == null && applyFixed == null || _emitters.CurrentRow?.Tag is not WaWEffectElement element) return;
             try
             {
-                using var editor = new WaWEffectCurveForm(_preview.Zone, _current, element.Index, _materials);
-                if (editor.ShowDialog(this) != DialogResult.OK || editor.Result is not { } edit) return;
-                record(edit);
+                using var editor = new WaWEffectCurveForm(_preview.Zone, _current, element.Index, _materials, applyFixed);
+                if (editor.ShowDialog(this) != DialogResult.OK) return;
+                if (editor.Result is not { } edit)
+                {
+                    DisplayEffect(_current, element.Index);
+                    return;
+                }
+                record!(edit);
                 var updated = edit.References.AssetRanges.Single(a => a.PoolOffset == _current.PoolOffset);
                 _definitions[updated.Name!] = updated;
                 DisplayEffect(updated, element.Index);
@@ -171,8 +179,8 @@ internal sealed class WaWEffectViewerForm : Form
         {
             int row = _emitters.Rows.Add(element.Index, element.Group == WaWEffectElementGroup.OneShot ? "One-shot" : element.Group.ToString(),
                 VisualType(element.Type), FormatRange(element.Delay), FormatRange(element.Lifetime),
-                element.LoopInterval, element.Group == WaWEffectElementGroup.OneShot
-                    ? FormatRange(new(element.SpawnCount, element.SpawnVariation)) : element.RepeatCount?.ToString(),
+                element.LoopInterval?.ToString() ?? "—", element.Group == WaWEffectElementGroup.OneShot
+                    ? FormatRange(new(element.SpawnCount, element.SpawnVariation)) : element.RepeatCount?.ToString() ?? "—",
                 element.VisualCount, $"0x{element.Flags:X8}", $"0x{element.Offset:X}");
             _emitters.Rows[row].Tag = element;
         }
@@ -196,29 +204,30 @@ internal sealed class WaWEffectViewerForm : Form
     private async Task LoadCompanion()
     {
         bool missing = _current.Name?.StartsWith(',') == true;
-        using var dialog = new OpenFileDialog { Title = missing ? "Choose a WaW PS3 file containing this effect" :
-            "Choose a WaW PS3 file containing the missing materials",
-            Filter = "WaW PS3 FastFiles and zones|*.ff;*.zone" };
+        var target = _current.Effect!.NativePlatform;
+        string needed = missing ? "this effect" : "the missing materials";
+        using var dialog = new OpenFileDialog { Title = $"Choose a WaW {target} file containing {needed}",
+            Filter = target == Platform.PS3 ? "WaW PS3 FastFiles and zones|*.ff;*.zone" : $"WaW {target} FastFiles|*.ff" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         string path = dialog.FileName, name = _current.Name?.TrimStart(',') ?? "";
         Enabled = false;
         UseWaitCursor = true;
         try
         {
-            var (zone, references) = await Task.Run(() => WaWEffectEditor.ReadCompanion(path));
+            var (zone, ranges) = await Task.Run(() => WaWEffectEditor.ReadCompanion(path, target));
             if (IsDisposed) return;
             if (!missing)
             {
-                int count = _materials.Add(_current.Effect!, zone, references);
+                int count = _materials.Add(_current.Effect!, zone, ranges);
                 _sourceInfo.Text = $"{count} matching materials in {Path.GetFileName(path)}";
                 ShowPreview();
                 return;
             }
-            var match = references.AssetRanges.FirstOrDefault(r => r.Effect != null &&
+            var match = ranges.FirstOrDefault(r => r.Effect != null &&
                 string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
             if (match.Effect == null)
                 throw new InvalidDataException($"{Path.GetFileName(path)} does not define '{name}'.");
-            using var viewer = new WaWEffectViewerForm(match, references.AssetRanges, new WaWSoundPreviewSource(zone, path));
+            using var viewer = new WaWEffectViewerForm(match, ranges, new WaWSoundPreviewSource(zone, path, target));
             viewer.Text += $"  •  {Path.GetFileName(path)} (read-only)";
             viewer.ShowDialog(this);
         }
@@ -248,7 +257,8 @@ internal sealed class WaWEffectViewerForm : Form
             : $"References for emitter {element.Index}";
         foreach (var reference in element.References)
         {
-            string name = reference.Name?.TrimStart(',') ?? (reference.Pointer == 0 ? "Empty" : "Name unresolved");
+            string name = !string.IsNullOrEmpty(reference.Name) ? reference.Name.TrimStart(',') :
+                reference.Pointer == 0 ? "Empty" : "Name unresolved";
             string kind = reference.Kind == WaWEffectReferenceKind.SoundAlias ? "Sound alias" : reference.Kind.ToString();
             int row = _references.Rows.Add(reference.Slot, kind, name, $"0x{reference.Pointer:X8}", $"0x{reference.Offset:X}");
             _references.Rows[row].Tag = reference;
@@ -260,10 +270,16 @@ internal sealed class WaWEffectViewerForm : Form
 
     private void UpdateOpenButton()
     {
-        var target = SelectedTarget();
-        bool sound = _references.CurrentRow?.Tag is WaWEffectReference { Kind: WaWEffectReferenceKind.SoundAlias };
-        _open.Text = sound ? "Open Sound" : "Open Effect";
-        _open.Enabled = target.HasValue;
+        var selected = _references.CurrentRow?.Tag as WaWEffectReference?;
+        _open.Text = selected?.Kind switch
+        {
+            WaWEffectReferenceKind.Model => "Open XModel",
+            WaWEffectReferenceKind.Material => "Open Material",
+            WaWEffectReferenceKind.SoundAlias => "Open Sound",
+            _ => "Open Effect"
+        };
+        _open.Enabled = SelectedTarget().HasValue || _openMaterial != null &&
+            (selected?.Material?.Details != null || selected is { Model: not null, Name.Length: > 0 });
     }
 
     private WaWAssetRange? SelectedTarget()
@@ -278,6 +294,21 @@ internal sealed class WaWEffectViewerForm : Form
 
     private void OpenTarget()
     {
+        // Use only bindings from the active document. Donor texture offsets belong to another zone.
+        if (_openMaterial != null && _references.CurrentRow?.Tag is WaWEffectReference binding)
+        {
+            if (binding.Material?.Details is { } material)
+            {
+                _openMaterial(material, this);
+                return;
+            }
+            if (binding.Model is { } model && binding.Name is { Length: > 0 } name)
+            {
+                using var viewer = new WaWModelViewerForm(_current with { Name = name }, model, _preview.Zone, _openMaterial);
+                viewer.ShowDialog(this);
+                return;
+            }
+        }
         if (SelectedTarget() is not { } target)
             return;
         if (target.Sound != null && _references.CurrentRow?.Tag is WaWEffectReference sound)

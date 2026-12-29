@@ -66,7 +66,7 @@ public partial class MainWindowForm
 
     private bool ReviewDvar(RawFileNode node, WaWDvarUse use, string value)
     {
-        if (!IsWaWPs3Open || !_rawFileNodes.Contains(node)) throw new InvalidOperationException("Reopen the current assignment.");
+        if (!UsesWaWPendingEdits || !_rawFileNodes.Contains(node)) throw new InvalidOperationException("Reopen the current assignment.");
         string text = node.RawFileContent;
         string pending = WaWDvars.Replace(text, use, value);
         if (_pendingWaWRawSizes.TryGetValue(node, out int size) && Encoding.UTF8.GetByteCount(pending.TrimEnd('\0')) > size)
@@ -77,7 +77,7 @@ public partial class MainWindowForm
         using var review = new ScriptReviewForm(edits, $"{use.Name}  ·  {use.Kind}  ·  {node.FileName}  ·  Line {use.Line}\r\n" +
             "Only this assignment will change. Apply stages the edit in Changes. Use Save As to create a test copy.");
         if (review.ShowDialog(this) != DialogResult.OK) return false;
-        if (!IsWaWPs3Open || !_rawFileNodes.Contains(node)) throw new InvalidOperationException("The open file changed.");
+        if (!UsesWaWPendingEdits || !_rawFileNodes.Contains(node)) throw new InvalidOperationException("The open file changed.");
         ApplyScriptUpdates([node], edits);
         return true;
     }

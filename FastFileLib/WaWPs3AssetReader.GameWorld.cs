@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace FastFileLib;
 
 internal ref partial struct WaWPs3AssetReader
@@ -32,35 +30,9 @@ internal ref partial struct WaWPs3AssetReader
                 if (_models == null)
                     continue;
 
-                var links = new List<WaWNavigationLink>(firstLink >= 0 ? count : 0);
-                if (firstLink >= 0)
-                    for (int link = firstLink; link < firstLink + count * linkSize; link += linkSize)
-                    {
-                        int target = HalfWord(link + 4);
-                        float distance = BinaryPrimitives.ReadSingleBigEndian(_zone[link..]);
-                        if (target < nodeCount && float.IsFinite(distance) && distance >= 0)
-                            links.Add(new WaWNavigationLink(target, distance, _zone[link + 7] != 0)
-                            {
-                                Offset = link, DisconnectCount = _zone[link + 6], BadPlaceCounts = Word(link + 8)
-                            });
-                    }
-                editable &= links.Count == count && (Word(node + 0x40) is 0 or Inline);
-                nodes[(node - firstNode) / nodeSize] = new WaWNavigationNode(ModelVector(node + 0x14), Word(node), links.AsReadOnly())
-                {
-                    SpawnFlags = HalfWord(node + 4), TargetName = HalfWord(node + 6), LinkName = HalfWord(node + 8),
-                    Noteworthy = HalfWord(node + 10), Target = HalfWord(node + 12), AnimationScript = HalfWord(node + 14),
-                    AnimationFunction = (int)Word(node + 16), Angle = Single(node + 0x20),
-                    Forward = new(Single(node + 0x24), Single(node + 0x28)), Radius = Single(node + 0x2C),
-                    MinUseDistanceSquared = Single(node + 0x30), OverlapFirst = (short)HalfWord(node + 0x34),
-                    OverlapSecond = (short)HalfWord(node + 0x36), ChainId = (short)HalfWord(node + 0x38),
-                    ChainDepth = (short)HalfWord(node + 0x3A), ChainParent = (short)HalfWord(node + 0x3C),
-                    DeclaredLinks = (ushort)count,
-                    State = new(Word(node + 0x44), (int)Word(node + 0x48), (int)Word(node + 0x4C),
-                        (int)Word(node + 0x50), (int)Word(node + 0x54), (int)Word(node + 0x58),
-                        (short)HalfWord(node + 0x5C), (short)HalfWord(node + 0x5E), (short)HalfWord(node + 0x60),
-                        (short)HalfWord(node + 0x62), (int)Word(node + 0x64), Word(node + 0x68), Word(node + 0x6C),
-                        Word(node + 0x70), Single(node + 0x74), Single(node + 0x78), Single(node + 0x7C))
-                };
+                var decoded = new WaWPathReader(_zone, false).ReadNode(node, firstLink, nodeCount);
+                editable &= decoded.Links.Count == count && Word(node + 0x40) is 0 or Inline;
+                nodes[(node - firstNode) / nodeSize] = decoded;
             }
         }
         int linksEnd = _file;

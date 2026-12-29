@@ -7,7 +7,17 @@ public enum AssetParseLevel { Unsupported, Partial, Full }
 
 /// <summary>Evidence from a parser for one specific pool slot. EndOffset is exclusive.</summary>
 public sealed record ZoneAssetBody(int PoolOffset, uint TypeId, int StartOffset, int EndOffset, string? Name,
-    bool Verified = false, bool Full = false, bool Editable = false, string? Detail = null);
+    bool Verified = false, bool Full = false, bool Editable = false, string? Detail = null)
+{
+    public bool CanResizeRawFile { get; internal init; }
+    public bool HasPlayerClips { get; internal init; }
+    internal bool HasPackedTextures { get; init; }
+    internal bool HasLocalSamplers { get; init; }
+    internal bool HasLocalSettings { get; init; }
+    internal bool HasPackedConstants { get; init; }
+    public WaWLocalizedText? LocalizedText { get; internal init; }
+    public WaWMapEntities? InlineEntities { get; internal init; }
+}
 
 public sealed record ZoneAssetEntry(int Index, int PoolOffset, uint? TypeId, string TypeName,
     AssetRecordOrder? Order, ZoneAssetBody? Body, string Detail)
@@ -60,11 +70,42 @@ public sealed class ZoneAssetCatalog
     public IReadOnlyList<ZoneAssetEntry> Entries { get; }
     public IReadOnlyList<AssetCoverage> ByType { get; }
     public AssetCoverage Total { get; }
+    private readonly HashSet<int> _resizableRawFiles;
+    public bool CanResizeRawFile(int header) => _resizableRawFiles.Contains(header);
+    public bool HasResizableRawFiles => _resizableRawFiles.Count != 0;
 
-    private ZoneAssetCatalog(ZoneAssetEntry[] entries)
+    public IReadOnlyDictionary<int, WaWStringTable> ResolvedTables { get; }
+    /// <summary>Load-ordered material slots from a complete native Xbox 360, PC or Wii walk.</summary>
+    public IReadOnlyList<WaWMaterialLink> MaterialLinks { get; private set; } = [];
+    public WaWAssetDependencies? Dependencies { get; private set; }
+    public WaWStringReferences? MenuReferences { get; private set; }
+    private sealed record LayoutCheck(WeakReference<byte[]> Source, Platform Platform, byte[] Header, string? Issue);
+    private LayoutCheck? _layout;
+    /// <summary>A complete WaW Xbox 360, PC or Wii allocation walk. Individual assets can still be read-only.</summary>
+    public bool HasNativeLayout => _layout is { Issue: null };
+    internal string? NativeLayoutIssue => _layout?.Issue;
+
+    // The editor already walked this buffer on load. Never transfer that result
+    // to another document or retain a large zone solely for a header report.
+    internal bool MatchesNativeHeader(byte[] zone, Platform platform) =>
+        _layout is { } check && check.Platform == platform &&
+        check.Source.TryGetTarget(out var source) && ReferenceEquals(source, zone) &&
+        zone.AsSpan(0, check.Header.Length).SequenceEqual(check.Header);
+
+    private void RecordLayout(byte[] zone, Platform platform, string? issue)
     {
+        int size = FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, platform == Platform.Xbox360,
+            platform == Platform.PC, platform == Platform.Wii);
+        _layout = new(new(zone), platform, zone[..size], issue);
+    }
+
+    private ZoneAssetCatalog(ZoneAssetEntry[] entries, Dictionary<int, WaWStringTable>? nativeTables = null)
+    {
+        ResolvedTables = (nativeTables ?? []).AsReadOnly();
         Entries = Array.AsReadOnly(entries);
         Total = AssetCoverage.Count("All assets", entries);
+        _resizableRawFiles = entries.Where(e => e.Editable && e.Body!.CanResizeRawFile)
+            .Select(e => e.Body!.StartOffset).ToHashSet();
         ByType = Array.AsReadOnly(entries.GroupBy(e => e.TypeName).OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => AssetCoverage.Count(g.Key, g)).ToArray());
     }
@@ -81,7 +122,12 @@ public sealed class ZoneAssetCatalog
     }
 
     public static ZoneAssetCatalog Read(byte[] zone, int start, int count, GameVersion game,
-        bool isXbox360 = false, bool isPC = false, bool isWii = false, IEnumerable<ZoneAssetBody>? bodies = null)
+        bool isXbox360 = false, bool isPC = false, bool isWii = false, IEnumerable<ZoneAssetBody>? bodies = null) =>
+        Read(zone, start, count, game, isXbox360, isPC, isWii, bodies, null);
+
+    private static ZoneAssetCatalog Read(byte[] zone, int start, int count, GameVersion game,
+        bool isXbox360, bool isPC, bool isWii, IEnumerable<ZoneAssetBody>? bodies, List<WaWAssetRange>? previews, bool collectDependencies = false,
+        InlineAssetReader? previewReader = null, WaWNativeBlock? previewTrace = null)
     {
         if (start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / ZoneAssetPool.RecordSize)
             return Empty;
@@ -142,9 +188,70 @@ public sealed class ZoneAssetCatalog
             Path.GetExtension(name).Length == 0 && RawFileScanner.ReadBody(zone, footer, game, isPC) is { DataSize: 0 })
         {
             const string detail = "Zone footer (empty raw file)";
-            entries[^1] = last with { IsZoneFooter = true, Detail = detail, Body = footer with { Editable = false, Detail = detail } };
+            entries[^1] = last with { IsZoneFooter = true, Detail = detail, Body = footer with { Editable = false, CanResizeRawFile = false, Detail = detail } };
         }
-        return new(entries);
+        Dictionary<int, WaWStringTable>? nativeTables = null;
+        WaWNativeBlock? trace = null;
+        if (game == GameVersion.WaW && (isPC || isWii || isXbox360))
+        {
+            if (!isXbox360 && entries.All(e => e.Verified && WaWNativeBlock.Supported(e.TypeName, isPC)))
+            {
+                trace = previewTrace ?? new WaWNativeBlock(zone, isPC, null) { CollectNames = collectDependencies };
+                nativeTables = trace.ResolveCatalog(entries, previews);
+                if (nativeTables != null && trace.SharedArrays != null)
+                {
+                    previewReader?.ResolveMeshArrays(trace.SharedArrays);
+                    if (previews != null) previewReader?.ResolveWeapons(previews, trace);
+                }
+            }
+            ApplyFixedLayoutPermissions(entries, zone, isPC, isXbox360, nativeTables);
+        }
+        var catalog = new ZoneAssetCatalog(entries, nativeTables) { MenuReferences = trace?.MenuReferences, Dependencies = trace?.Dependencies };
+        if (nativeTables != null && trace != null && previews != null)
+            catalog.MaterialLinks = trace.MaterialLinks;
+        if (nativeTables != null || trace?.Failure != null)
+            catalog.RecordLayout(zone, isPC ? Platform.PC : Platform.Wii, trace?.Failure);
+        return catalog;
+    }
+
+    private static void ApplyFixedLayoutPermissions(ZoneAssetEntry[] entries, byte[] zone, bool pc, bool xbox,
+        Dictionary<int, WaWStringTable>? nativeTables)
+    {
+        bool complete = entries.All(e => e.Verified);
+        // An unresolved alias can target an earlier inline value across different asset types.
+        bool unknownAliases = !xbox && nativeTables == null && entries.Any(e =>
+            e.TypeName is "stringtable" or "localize" && e.Level != AssetParseLevel.Full);
+        var platform = pc ? Platform.PC : xbox ? Platform.Xbox360 : Platform.Wii;
+        // A packed list may point at another list's alias array. Shared audio descriptors
+        // are safe because a mix edit touches only the owning array, never the audio.
+        bool sharedSoundArray = entries.Any(e => e.TypeName == "sound" && e.Body is { } sound &&
+            sound.EndOffset - sound.StartOffset >= 12 &&
+            FastFileConstants.ReadUInt32(zone, sound.StartOffset + 4, pc) is not (0 or uint.MaxValue));
+        bool sharedTextures = entries.Any(e => e.Body?.HasPackedTextures == true);
+        bool sharedConstants = entries.Any(e => e.Body?.HasPackedConstants == true);
+        int rawTail = complete && !xbox && nativeTables == null ? WaWRawFileResize.FirstInlineTail(entries, zone, pc) : entries.Length;
+        var writableTables = xbox ? null : nativeTables ?? WaWFixedLayoutSave.InlineTables(entries, zone, pc);
+        foreach (var entry in entries)
+        {
+            if (entry.Body is not { } body) continue;
+            bool editable = complete && entry.TypeName switch
+            {
+                "menufile" => body.Editable && (xbox || nativeTables != null),
+                "stringtable" => xbox ? body.Editable && body.Full : writableTables!.ContainsKey(entry.PoolOffset),
+                "xanim" => (!xbox || FastFileConstants.ReadUInt32(zone, FastFileConstants.BlockSizeLargeOffset, pc) != 0) &&
+                    WaWFixedAnimationEdit.TryRead(zone, body, platform, out _),
+                "material" => body.HasLocalSettings || !sharedTextures && body.HasLocalSamplers || !sharedConstants && body.Editable,
+                "sound" => !sharedSoundArray && WaWFixedSoundEdit.TryLocate(zone, body, platform, 0, out _),
+                "weapon" => WaWWeaponDefinition.IsLocal(body.Name) &&
+                    body.EndOffset - body.StartOffset >= (xbox || pc ? WaWWeaponDefinition.HeaderSize : WaWWeaponDefinition.WiiHeaderSize),
+                "localize" => body.Editable && !unknownAliases && body.LocalizedText?.IsShared != true,
+                _ => body.Editable
+            };
+            bool resize = editable && entry.TypeName == "rawfile" && (xbox ? body.CanResizeRawFile :
+                entry.Index >= rawTail || nativeTables != null && !body.Name!.EndsWith(".bik", StringComparison.OrdinalIgnoreCase));
+            if (editable != body.Editable || resize != body.CanResizeRawFile)
+                entries[entry.Index] = entry with { Body = body with { Editable = editable, CanResizeRawFile = resize } };
+        }
     }
 
     public static ZoneAssetCatalog FromZone(byte[] zone, FastFileInfo info) =>
@@ -169,27 +276,36 @@ public sealed class ZoneAssetCatalog
         type == FastFileConstants.GetRawFileAssetType(GameVersion.MW2, xbox, false) &&
         ZoneAssetPool.IsEndMarker(zone, start + count * ZoneAssetPool.RecordSize);
 
+    public static IReadOnlyList<WaWAssetRange> ReadWaWInlinePreviews(byte[] zone, Platform platform) =>
+        ReadWaWInlinePreviews(zone, platform, out _);
+
+    public static IReadOnlyList<WaWAssetRange> ReadWaWInlinePreviews(byte[] zone, Platform platform, out ZoneAssetCatalog catalog,
+        bool collectDependencies = false)
+    {
+        if (platform is not (Platform.PC or Platform.Wii))
+            throw new ArgumentOutOfRangeException(nameof(platform));
+        bool pc = platform == Platform.PC;
+        if (!ZoneAssetPool.TryLocate(zone, GameVersion.WaW, false, pc, !pc, out _, out int pool))
+            throw new InvalidDataException("Invalid asset table.");
+        int header = FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, false, pc, !pc);
+        int count = (int)FastFileConstants.ReadUInt32(zone, header - 8, pc);
+        var previews = new List<WaWAssetRange>();
+        catalog = FromTable(zone, pool, count, GameVersion.WaW, false, pc, !pc, inlineModels: previews,
+            collectDependencies: collectDependencies);
+        return previews;
+    }
+
     /// <summary>Build a catalog for a located table, reusing the editor's IW4 walk if available.</summary>
     public static ZoneAssetCatalog FromTable(byte[] zone, int start, int count, GameVersion game,
-        bool xbox, bool pc, bool wii, Iw4.Iw4ZoneReadResult? iw4 = null)
+        bool xbox, bool pc, bool wii, Iw4.Iw4ZoneReadResult? iw4 = null, ICollection<WaWAssetRange>? inlineModels = null,
+        bool collectDependencies = false)
     {
         if (start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / ZoneAssetPool.RecordSize)
             return Empty;
         if (game == GameVersion.WaW && !xbox && !pc && !wii)
             return WaWPs3Validator.VerifyStructure(zone, out _).Catalog;
         if (game == GameVersion.WaW && xbox)
-        {
-            var references = WaWStringReferences.Create(zone, true, [], collectAssetRanges: true);
-            if (references.VerifiedAssetCount > 0)
-            {
-                var prefix = references.DescribeBodies(xbox).ToArray();
-                if (prefix.Length > 0 && prefix.Length <= count &&
-                    prefix[0].PoolOffset == start && prefix[0].StartOffset == start + count * ZoneAssetPool.RecordSize &&
-                    prefix[^1].PoolOffset == start + (prefix.Length - 1) * ZoneAssetPool.RecordSize)
-                    return Read(zone, start, count, game, xbox, bodies: prefix.Concat(
-                        ReadInlinePrefix(zone, start, count, game, xbox, pc, wii, prefix.Length, prefix[^1].EndOffset)));
-            }
-        }
+            return ReadWaWXbox360(zone, start, count, out _, collectDependencies);
         if (game == GameVersion.Ghosts)
             return Read(zone, start, count, game, bodies: GhostsZoneLayout.ReadBodies(zone, start, count));
         if (game == GameVersion.MW2 && !xbox && !pc && !HasExtendedMw2Header(zone, start, count, xbox))
@@ -199,7 +315,29 @@ public sealed class ZoneAssetCatalog
                 return Read(zone, start, count, game, bodies: Iw4Bodies(zone, iw4));
             return Read(zone, start, count, game);
         }
-        return Read(zone, start, count, game, xbox, pc, wii, ReadInlinePrefix(zone, start, count, game, xbox, pc, wii));
+        if (game == GameVersion.WaW && (wii || pc && (inlineModels != null || collectDependencies)))
+        {
+            // Wii light definitions precede the graphics record that supplies the name address.
+            List<WaWAssetRange>? previews = inlineModels == null ? null : [];
+            var reader = new InlineAssetReader(zone, game, pc, wii, previews != null);
+            WaWNativeBlock? trace = null;
+            if (previews != null)
+            {
+                trace = new WaWNativeBlock(zone, pc, null) { CollectNames = collectDependencies };
+                trace.PreparePreviews(reader, start, count);
+            }
+            var bodies = ReadInlinePrefix(zone, start, count, game, xbox, pc, wii, previews, reader).ToList();
+            if (wii) reader.ResolveLightNames(bodies, previews);
+            var catalog = Read(zone, start, count, game, xbox, pc, wii, bodies, previews, collectDependencies,
+                previews != null ? reader : null, trace);
+            if (previews != null)
+            {
+                if (wii) reader.ResolveFontMaterials(previews);
+                foreach (var range in previews) inlineModels!.Add(range);
+            }
+            return catalog;
+        }
+        return Read(zone, start, count, game, xbox, pc, wii, ReadInlinePrefix(zone, start, count, game, xbox, pc, wii, inlineModels));
     }
 
     private static IEnumerable<ZoneAssetBody> Iw4Bodies(byte[] zone, Iw4.Iw4ZoneReadResult walk)
@@ -241,17 +379,65 @@ public sealed class ZoneAssetCatalog
         }
     }
 
+    /// <summary>Read a complete Xbox 360 source for companion assets or export. Reject partial and legacy walks.</summary>
+    public static ZoneAssetCatalog ReadVerifiedWaWXbox360(byte[] zone, out WaWStringReferences references,
+        bool collectDependencies = false)
+    {
+        int header = FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, true, false);
+        if (zone.Length < header || !ZoneAssetPool.TryLocate(zone, GameVersion.WaW, true, false, false, out _, out int pool))
+            throw new InvalidDataException("Invalid Xbox 360 asset table.");
+        int count = (int)FastFileConstants.ReadUInt32BigEndian(zone, header - 8);
+        var catalog = ReadWaWXbox360(zone, pool, count, out var walk, collectDependencies);
+        if (!catalog.HasNativeLayout || walk == null)
+            throw new InvalidDataException(catalog.NativeLayoutIssue ?? "Incomplete Xbox 360 asset walk.");
+        references = walk;
+        return catalog;
+    }
+
+    public static ZoneAssetCatalog ReadWaWXbox360(byte[] zone, int start, int count, out WaWStringReferences? references,
+        bool collectDependencies = false)
+    {
+        references = null;
+        if (zone.Length < FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, true, false) ||
+            start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / ZoneAssetPool.RecordSize)
+            return Empty;
+        var walk = WaWStringReferences.ReadXbox(zone, null, out string? failure, collectDependencies);
+        var ranges = walk.AssetRanges;
+        if (ranges.Count > 0 && ranges.Count <= count && ranges[0].PoolOffset == start &&
+            ranges[0].StartOffset == start + count * ZoneAssetPool.RecordSize &&
+            ranges[^1].PoolOffset == start + (ranges.Count - 1) * ZoneAssetPool.RecordSize)
+        {
+            references = walk;
+            var catalog = Read(zone, start, count, GameVersion.WaW, true, bodies: walk.DescribeBodies(true, failure));
+            catalog.RecordLayout(zone, Platform.Xbox360, failure);
+            if (failure == null) catalog.MaterialLinks = walk.XboxMaterialLinks;
+            if (collectDependencies && failure == null) catalog.Dependencies = WaWAssetDependencies.Read(walk);
+            if (walk.AssetRanges.Any(a => a.MenuList != null)) catalog.MenuReferences = walk;
+            return catalog;
+        }
+        // A failed body or allocation check is final. Only legacy zones with no
+        // block allocation can use the inline-only reader.
+        return Read(zone, start, count, GameVersion.WaW, true,
+            bodies: zone.Length >= FastFileConstants.BlockSizeLargeOffset + 4 &&
+                FastFileConstants.ReadUInt32BigEndian(zone, FastFileConstants.BlockSizeLargeOffset) == 0
+                ? ReadInlinePrefix(zone, start, count, GameVersion.WaW, true, false, false) : null);
+    }
+
     // Legacy readers can establish the next offset only while the inline sequence is intact.
     // Never advance past an unknown body or assign scanner hits by their order within a type.
-    private static IEnumerable<ZoneAssetBody> ReadInlinePrefix(byte[] zone, int start, int count, GameVersion game,
-        bool xbox, bool pc, bool wii, int first = 0, int? firstOffset = null)
+    internal static IEnumerable<ZoneAssetBody> ReadInlinePrefix(byte[] zone, int start, int count, GameVersion game,
+        bool xbox, bool pc, bool wii, ICollection<WaWAssetRange>? inlineModels = null, InlineAssetReader? reader = null)
     {
-        var reader = new InlineAssetReader(zone, game, pc, wii);
-        int cursor = firstOffset ?? start + count * ZoneAssetPool.RecordSize;
-        for (int i = first; i < count; i++)
+        reader ??= new InlineAssetReader(zone, game, pc, wii, inlineModels != null);
+        int header = FastFileConstants.GetZoneHeaderSize(game, xbox, pc, wii);
+        WaWModelReadContext? consolePreviews = wii && inlineModels != null ? new() : null;
+        WaWScriptString[]? slots = null;
+        int tableBlockOffset = (start - header + 3) & ~3;
+        int cursor = start + count * ZoneAssetPool.RecordSize;
+        for (int i = 0; i < count; i++)
         {
             int pool = start + i * ZoneAssetPool.RecordSize;
-            if (!ZoneAssetPool.TryReadRecord(zone, pool, pc, out uint type, out _))
+            if (!ZoneAssetPool.TryReadRecord(zone, pool, pc, out uint type, out var order))
             {
                 // MW2 can store snddriverglobals as a non-inline slot with no serialized body.
                 if (game == GameVersion.MW2 && ZoneAssetPool.TryReadSlot(zone, pool, game, xbox, pc, out _, out _))
@@ -261,17 +447,34 @@ public sealed class ZoneAssetCatalog
             int body = cursor;
             string name;
             string label = TypeName(type, game, xbox, pc, wii);
+            bool packedConstants = false, packedTextures = false, hasClips = false;
+            WaWMapEntities? entities = null;
             switch (label)
             {
+                case "rawfile" when reader.TryReadSharedRawFile(body, out cursor):
+                    yield return new(pool, type, body, cursor, "", true, Detail: "Range verified (shared name)");
+                    continue;
                 case "rawfile":
-                    var raw = RawFileScanner.TryParseAt(zone, cursor, game, pc);
+                    var raw = RawFileScanner.TryParseAt(zone, cursor, game, pc, includeData: false);
                     if (raw == null || raw.HeaderOffset != cursor || (raw.HeaderSize == 20 && i != 0)) yield break;
                     name = raw.Name;
                     cursor = raw.EndOffset;
                     break;
+                case "stringtable" when game == GameVersion.WaW:
+                    if (!WaWStringTableReader.TryRead(zone, body, pc, out var table)) yield break;
+                    cursor = table.EndOffset;
+                    bool resolved = !table.Cells.Any(cell => cell.IsUnresolved);
+                    yield return new(pool, type, body, cursor, table.Name, true, resolved,
+                        Detail: resolved ? "String table decoded" : "Range verified (shared cells)");
+                    continue;
+                case "xanim" when game == GameVersion.WaW && wii:
                 case "xanim" or "fx" when game == GameVersion.WaW && xbox:
-                    if (!WaWPs3AssetReader.TryReadXboxBody(zone, body, label == "fx", out name, out cursor)) yield break;
+                    if (!WaWPs3AssetReader.TryReadConsoleBody(zone, body, xbox, label == "fx", out name, out cursor, consolePreviews, reader.Block)) yield break;
                     break;
+                case "material" when game == GameVersion.WaW && xbox:
+                    if (!TryReadNamedReference(zone, body, 0x60, out name, out cursor)) yield break;
+                    yield return new(pool, type, body, cursor, name, true, Detail: "Named material reference");
+                    continue;
                 case "techset" when game == GameVersion.WaW && xbox:
                     if (!TryReadNamedReference(zone, body, 0xD8, out name, out cursor)) yield break;
                     break;
@@ -285,12 +488,55 @@ public sealed class ZoneAssetCatalog
                     if (!(game == GameVersion.MW2 && pc || game == GameVersion.WaW ||
                         game == GameVersion.CoD4 && xbox) || !reader.TryRead(label, body, out name, out cursor))
                         yield break;
+                    packedConstants = reader.HasPackedConstants;
+                    packedTextures = reader.HasPackedTextures;
+                    entities = reader.PreviewEntities;
+                    hasClips = reader.PreviewCollision is { } map && WaWPlayerClip.HasClips(zone, map);
                     break;
+            }
+            if (inlineModels != null)
+            {
+                var range = new WaWAssetRange(pool, type, body, cursor) { Name = name };
+                if (label == "xanim" && (consolePreviews?.Animation ?? reader.PreviewAnimation) is { } clip)
+                {
+                    if (slots == null)
+                        ZoneAssetPool.TryReadScriptStrings(zone, game, xbox, pc, wii, out _, out _, out slots);
+                    string? Resolve(ushort id) => id < slots.Length && slots[id] is { Offset: int offset } text
+                        ? Encoding.Latin1.GetString(zone, offset, text.Length) : null;
+                    inlineModels.Add(range with { Animation = clip.ResolveNames(Resolve) });
+                }
+                else if (label is not ("rawfile" or "localize" or "xanim") && reader.HasPreview)
+                {
+                    var preview = reader.WithPreview(range, label);
+                    inlineModels.Add(preview);
+                    // A packed alias can address a preceding pool pointer word in block 4.
+                    int slot = tableBlockOffset + (pool - start) + (order == AssetRecordOrder.TypeFirst ? 4 : 0);
+                    if (start >= header && (uint)slot < 0x20000000)
+                        reader.RememberSlot(WaWModelReadContext.Block4Pointer(slot), preview);
+                }
             }
             bool decoded = label == "rawfile" || label == "localize" && ZoneAssetPool.IsEndMarker(zone, body);
             string detail = label == "localize" && !decoded ? "Range verified (shared string)" :
                 name.Length == 0 ? "Range verified (shared name)" : "Inline body read";
-            yield return new(pool, type, body, cursor, name, true, decoded, decoded, detail);
+            bool editable = decoded || hasClips || label == "com_map" && reader.HasPrimaryLights ||
+                label is ("game_map_sp" or "game_map_mp") && reader.HasNavigationLinks ||
+                (pc || wii) && name.Length > 0 && name[0] != ',' &&
+                    (label == "physpreset" || wii && label == "destructibledef" &&
+                        FastFileConstants.ReadUInt32BigEndian(zone, body + 8) > 0 ||
+                     wii && label == "physconstraints" &&
+                        FastFileConstants.ReadUInt32BigEndian(zone, body + 4) > 0) ||
+                label == "fx" && !xbox && reader.HasLocalEmitters ||
+                label == "image" && reader.HasLocalImage ||
+                label == "gfx_map" && reader.HasPlacements ||
+                label == "material" && reader.HasLocalConstants ||
+                entities is { } textBody && WaWFixedEntityEdit.CanEdit(zone, textBody);
+            yield return new(pool, type, body, cursor, name, true, decoded, editable, detail)
+            {
+                HasPackedConstants = packedConstants, HasPackedTextures = packedTextures,
+                HasLocalSamplers = label == "material" && reader.HasLocalSamplers,
+                HasLocalSettings = label == "material" && reader.HasLocalSettings,
+                InlineEntities = entities, HasPlayerClips = hasClips
+            };
         }
     }
 

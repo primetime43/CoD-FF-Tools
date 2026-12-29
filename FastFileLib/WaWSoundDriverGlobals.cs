@@ -4,7 +4,7 @@ using System.Text;
 
 namespace FastFileLib;
 
-/// <summary>PS3 WaW sound driver settings in serialized slot order, including unnamed presets.</summary>
+/// <summary>PS3 and Wii WaW sound driver settings in serialized slot order, including unnamed presets.</summary>
 public sealed record WaWSoundDriverGlobals(
     IReadOnlyList<WaWReverbPatch> ReverbPatches,
     IReadOnlyList<WaWSoundBus> Buses,

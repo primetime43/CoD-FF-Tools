@@ -88,17 +88,19 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         private readonly byte[] _data;
         private readonly bool _isBigEndian;
         private readonly bool _isPC;
+        private readonly bool _isWii;
         private int _pos;
 
-        public int WindowDefSize => _isPC ? PcWindowDefSize : ConsoleWindowDefSize;
-        public int MenuDefSize   => _isPC ? PcMenuDefSize   : ConsoleMenuDefSize;
+        public int WindowDefSize => _isWii ? 0x5C : _isPC ? PcWindowDefSize : ConsoleWindowDefSize;
+        public int MenuDefSize   => _isWii ? 0xC8 : _isPC ? PcMenuDefSize   : ConsoleMenuDefSize;
 
-        public Cod5MenuDeserializer(byte[] zoneData, int startOffset, bool isBigEndian, bool isPC = false)
+        public Cod5MenuDeserializer(byte[] zoneData, int startOffset, bool isBigEndian, bool isPC = false, bool isWii = false)
         {
             _data = zoneData;
             _pos = startOffset;
             _isBigEndian = isBigEndian;
             _isPC = isPC;
+            _isWii = isWii;
         }
 
         /// <summary>
@@ -326,41 +328,61 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             // === windowDef_t ===
             // Fields that are at the same offset on both platforms (everything up through staticFlags).
             menu.Window.Rect       = ReadRect(menuStart + 0x04);
-            menu.Window.RectClient = ReadRect(menuStart + 0x1C);
-            menu.Window.Style          = ReadI32(menuStart + 0x38);
-            menu.Window.Border         = ReadI32(menuStart + 0x3C);
-            menu.Window.OwnerDraw      = ReadI32(menuStart + 0x40);
-            menu.Window.OwnerDrawFlags = ReadI32(menuStart + 0x44);
-            menu.Window.BorderSize     = ReadF32(menuStart + 0x48);
-            menu.Window.StaticFlags    = ReadI32(menuStart + 0x4C);
-            // dynamicFlags is [1] on PC, [4] on console — pad the array on PC for consistency.
-            menu.Window.DynamicFlags   = _isPC
-                ? new[] { ReadI32(menuStart + 0x50), 0, 0, 0 }
-                : new[] { ReadI32(menuStart + 0x50), ReadI32(menuStart + 0x54),
-                          ReadI32(menuStart + 0x58), ReadI32(menuStart + 0x5C) };
-            menu.Window.NextTime       = ReadI32(menuStart + o.NextTime);
-            menu.Window.ForeColor      = ReadColor(menuStart + o.ForeColor);
-            menu.Window.BackColor      = ReadColor(menuStart + o.BackColor);
-            menu.Window.BorderColor    = ReadColor(menuStart + o.BorderColor);
-            menu.Window.OutlineColor   = ReadColor(menuStart + o.OutlineColor);
+            if (_isWii)
+            {
+                menu.Window.RectClient = ReadRect(menuStart + 0x18);
+                menu.Window.Style = _data[menuStart + 0x30];
+                menu.Window.Border = _data[menuStart + 0x31];
+                menu.Window.BorderSize = ReadF32(menuStart + 0x38);
+                menu.Window.StaticFlags = ReadI32(menuStart + 0x3C);
+                menu.Window.DynamicFlags = [ReadI32(menuStart + 0x40), 0, 0, 0];
+                menu.Window.ForeColor = ReadColor(menuStart + 0x48);
+                menu.Window.BackColor = ReadColor(menuStart + 0x4C);
+                menu.Window.BorderColor = ReadColor(menuStart + 0x50);
+                menu.Window.OutlineColor = ReadColor(menuStart + 0x54);
+                menu.Fullscreen = _data[menuStart + 0x60];
+                menu.ItemCount = ReadI32(menuStart + 0x64);
+                menu.FocusColor = ReadColor(menuStart + 0xAC);
+                menu.Window.DisableColor = ReadColor(menuStart + 0xB0);
+            }
+            else
+            {
+                menu.Window.RectClient = ReadRect(menuStart + 0x1C);
+                menu.Window.Style          = ReadI32(menuStart + 0x38);
+                menu.Window.Border         = ReadI32(menuStart + 0x3C);
+                menu.Window.OwnerDraw      = ReadI32(menuStart + 0x40);
+                menu.Window.OwnerDrawFlags = ReadI32(menuStart + 0x44);
+                menu.Window.BorderSize     = ReadF32(menuStart + 0x48);
+                menu.Window.StaticFlags    = ReadI32(menuStart + 0x4C);
+                // dynamicFlags is [1] on PC, [4] on console — pad the array on PC for consistency.
+                menu.Window.DynamicFlags   = _isPC
+                    ? new[] { ReadI32(menuStart + 0x50), 0, 0, 0 }
+                    : new[] { ReadI32(menuStart + 0x50), ReadI32(menuStart + 0x54),
+                              ReadI32(menuStart + 0x58), ReadI32(menuStart + 0x5C) };
+                menu.Window.NextTime       = ReadI32(menuStart + o.NextTime);
+                menu.Window.ForeColor      = ReadColor(menuStart + o.ForeColor);
+                menu.Window.BackColor      = ReadColor(menuStart + o.BackColor);
+                menu.Window.BorderColor    = ReadColor(menuStart + o.BorderColor);
+                menu.Window.OutlineColor   = ReadColor(menuStart + o.OutlineColor);
 
-            // === menuDef_t-specific fields ===
-            menu.Fullscreen   = ReadI32(menuStart + o.FullScreen);
-            menu.ItemCount    = ReadI32(menuStart + o.ItemCount);
-            menu.FontIndex    = ReadI32(menuStart + o.FontIndex);
-            menu.CursorItems  = _isPC
-                ? new[] { ReadI32(menuStart + o.CursorItem), 0, 0, 0 }
-                : new[] { ReadI32(menuStart + o.CursorItem),     ReadI32(menuStart + o.CursorItem + 4),
-                          ReadI32(menuStart + o.CursorItem + 8), ReadI32(menuStart + o.CursorItem + 12) };
-            menu.FadeCycle    = ReadI32(menuStart + o.FadeCycle);
-            menu.FadeClamp    = ReadF32(menuStart + o.FadeClamp);
-            menu.FadeAmount   = ReadF32(menuStart + o.FadeAmount);
-            menu.FadeInAmount = ReadF32(menuStart + o.FadeInAmount);
-            menu.BlurRadius   = ReadF32(menuStart + o.BlurRadius);
-            menu.ImageTrack          = ReadI32(menuStart + o.ImageTrack);
-            menu.FocusColor          = ReadColor(menuStart + o.FocusColor);
-            menu.Window.DisableColor = ReadColor(menuStart + o.DisableColor);
+                // === menuDef_t-specific fields ===
+                menu.Fullscreen   = ReadI32(menuStart + o.FullScreen);
+                menu.ItemCount    = ReadI32(menuStart + o.ItemCount);
+                menu.FontIndex    = ReadI32(menuStart + o.FontIndex);
+                menu.CursorItems  = _isPC
+                    ? new[] { ReadI32(menuStart + o.CursorItem), 0, 0, 0 }
+                    : new[] { ReadI32(menuStart + o.CursorItem),     ReadI32(menuStart + o.CursorItem + 4),
+                              ReadI32(menuStart + o.CursorItem + 8), ReadI32(menuStart + o.CursorItem + 12) };
+                menu.FadeCycle    = ReadI32(menuStart + o.FadeCycle);
+                menu.FadeClamp    = ReadF32(menuStart + o.FadeClamp);
+                menu.FadeAmount   = ReadF32(menuStart + o.FadeAmount);
+                menu.FadeInAmount = ReadF32(menuStart + o.FadeInAmount);
+                menu.BlurRadius   = ReadF32(menuStart + o.BlurRadius);
+                menu.ImageTrack          = ReadI32(menuStart + o.ImageTrack);
+                menu.FocusColor          = ReadColor(menuStart + o.FocusColor);
+                menu.Window.DisableColor = ReadColor(menuStart + o.DisableColor);
 
+            }
             int binaryEnd = menuStart + MenuDefSize;
             _pos = binaryEnd;
 
@@ -415,20 +437,20 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                             (actions.Length == 0 && escapeClosesMenu && text.Equals("@PLATFORM_BACK", StringComparison.OrdinalIgnoreCase)),
                         WaWCanShowOnFocus = item.CanShowOnFocus,
                         WaWVisibilityConditions = ReadVisibilityConditions(item, resolver),
-                        Type = ReadI32(item.Offset + 0x108),
-                        TextAlignMode = ReadI32(item.Offset + 0x118),
-                        TextAlignX = ReadF32(item.Offset + 0x11C),
-                        TextAlignY = ReadF32(item.Offset + 0x120),
+                        Type = (int)item.Type,
+                        TextAlignMode = _isWii ? _data[item.Offset + 0x74] : ReadI32(item.Offset + (_isPC ? 0xC4 : 0x118)),
+                        TextAlignX = ReadF32(item.Offset + (_isWii ? 0x78 : _isPC ? 0xC8 : 0x11C)),
+                        TextAlignY = ReadF32(item.Offset + (_isWii ? 0x7C : _isPC ? 0xCC : 0x120)),
                         Text = text,
                         Window = new WindowDef
                         {
                             Name = resolver.ReadMenuText(item.Name) ?? string.Empty,
                             Rect = ReadRect(item.Offset + 0x04),
-                            RectClient = ReadRect(item.Offset + 0x1C),
-                            Style = ReadI32(item.Offset + 0x38),
-                            Border = ReadI32(item.Offset + 0x3C),
-                            BorderSize = ReadF32(item.Offset + 0x48),
-                            ForeColor = ReadColor(item.Offset + o.ForeColor),
+                            RectClient = ReadRect(item.Offset + (_isWii ? 0x18 : 0x1C)),
+                            Style = _isWii ? _data[item.Offset + 0x30] : ReadI32(item.Offset + 0x38),
+                            Border = _isWii ? _data[item.Offset + 0x31] : ReadI32(item.Offset + 0x3C),
+                            BorderSize = ReadF32(item.Offset + (_isWii ? 0x38 : 0x48)),
+                            ForeColor = ReadColor(item.Offset + (_isWii ? 0x48 : o.ForeColor)),
                             WaWBackground = item.Background
                         }
                     });
@@ -463,6 +485,13 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             menu.EditableValues.Add(MenuValue.CreateColor("focusColor",   menu.FocusColor,          menuStart + o.FocusColor));
             menu.EditableValues.Add(MenuValue.CreateColor("disableColor", menu.Window.DisableColor, menuStart + o.DisableColor));
             menu.EditableValues.Add(MenuValue.CreateInt("fullScreen", menu.Fullscreen, menuStart + o.FullScreen));
+            if (_isWii)
+                foreach (var value in menu.EditableValues)
+                {
+                    var layout = WaWFixedMenuEdit.Layout(Platform.Wii, value.Name);
+                    value.Offset = menuStart + layout.Offset;
+                    value.Size = layout.Size;
+                }
 
             menu.EndOffset = _pos;
             Debug.WriteLine($"[Cod5MenuDeserializer] menu[{menuIndex}] @ 0x{menuStart:X}..0x{_pos:X} name='{menu.Window.Name}' itemCount={menu.ItemCount}");
@@ -492,12 +521,14 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 Y = ReadF32(offset + 4),
                 W = ReadF32(offset + 8),
                 H = ReadF32(offset + 12),
-                HorzAlign = (byte)(ReadI32(offset + 16) & 0xFF),
-                VertAlign = (byte)(ReadI32(offset + 20) & 0xFF),
+                HorzAlign = _isWii ? _data[offset + 16] : (byte)(ReadI32(offset + 16) & 0xFF),
+                VertAlign = _isWii ? _data[offset + 17] : (byte)(ReadI32(offset + 20) & 0xFF),
             };
         }
 
-        private float[] ReadColor(int offset) => new[] {
+        private float[] ReadColor(int offset) => _isWii
+            ? [_data[offset] / 255f, _data[offset + 1] / 255f, _data[offset + 2] / 255f, _data[offset + 3] / 255f]
+            : new[] {
             ReadF32(offset + 0), ReadF32(offset + 4), ReadF32(offset + 8), ReadF32(offset + 12)
         };
 

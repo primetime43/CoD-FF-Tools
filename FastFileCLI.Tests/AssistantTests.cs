@@ -24,14 +24,31 @@ public sealed class AssistantTests
         Assert.Equal("helper() { return 2; }", reply.Updates[1].Pending);
     }
 
-    [Fact]
-    public void ChecksScriptReferencesAcrossProposedChanges()
+    [Theory]
+    [InlineData("PS3")]
+    [InlineData("Xbox 360")]
+    [InlineData("PC")]
+    [InlineData("Wii")]
+    public void ChecksScriptReferencesAcrossProposedChanges(string platform)
     {
         var caller = Active with { Text = @"main() { maps\helper::helper(); }" };
-        var project = new ScriptProject([caller, Other], GameVersion.WaW, "PS3");
+        var project = new ScriptProject([caller, Other], GameVersion.WaW, platform);
         Assert.Throws<InvalidDataException>(() => project.Propose("", [new(1, "helper()", "renamed()")]));
         var reply = project.Propose("", [new(1, "helper()", "renamed()"), new(0, "helper()", "renamed()")]);
         Assert.Equal(2, reply.Updates.Count);
+    }
+
+    [Fact]
+    public void WorkspaceChecksEachScriptsUtf8BudgetBeforeReturningABatch()
+    {
+        var fixedScript = Other with { Allocation = Other.Text.Length, Text = Other.Text + "\0\0" };
+        var project = new ScriptProject([Active, fixedScript], GameVersion.WaW, "PC");
+        var grow = new ScriptEdit(0, "= 1", "= 123");
+        var error = Assert.Throws<InvalidDataException>(() => project.Propose("", [grow, new(1, "1", "é")]));
+        Assert.Contains(Other.Name, error.Message);
+        var reply = project.Propose("", [grow, new(1, "1", "2")]);
+        Assert.Equal(2, reply.Updates.Count);
+        Assert.Equal(fixedScript.Text.Replace("1", "2"), reply.Updates[1].Pending);
     }
 
     [Theory]

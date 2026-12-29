@@ -4,7 +4,8 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed partial class WaWMaterialViewerForm
 {
-    private Control RenderStates(WaWMaterialDetails material, byte[] zone, Action<WaWMaterialEdit>? applied)
+    private Control RenderStates(WaWMaterialDetails material, byte[] zone, Action<WaWMaterialEdit>? applied,
+        Action<int, int, int>? applySettings)
     {
         var settings = material.Settings;
         var states = CreateList("Render states", ("State", 50), ("Technique slots", 225), ("Cull", 65),
@@ -62,7 +63,7 @@ internal sealed partial class WaWMaterialViewerForm
             string slotNames = string.Join(", ", slots);
             states.Items.Add(new ListViewItem([index.ToString(), slotNames, bits?.Cull.ToString() ?? "—",
                 bits?.DepthTest.ToString() ?? "—", bits == null ? "—" : bits.Value.WriteDepth ? "Yes" : "No",
-                bits?.ColorBlend.Operation.ToString() ?? "—", Pointer(state.Pointer),
+                bits?.ColorBlend.Operation.ToString() ?? "—", material.NativePlatform == Platform.PS3 ? Pointer(state.Pointer) : "Inline",
                 bits is { } w ? $"0x{w.Word0:X8}" : "—", bits is { } b ? $"0x{b.Word1:X8}" : "—"])
                 { Tag = state, ToolTipText = $"Technique slots  {slotNames}" });
         }
@@ -72,7 +73,7 @@ internal sealed partial class WaWMaterialViewerForm
             Orientation = Orientation.Horizontal, Dock = DockStyle.Fill, Size = new Size(960, 490), SplitterDistance = 160
         };
         split.Panel1.Controls.Add(states);
-        if (applied != null && WaWMaterialEditor.CanEditSettings(material))
+        if (applySettings != null || applied != null && WaWMaterialEditor.CanEditSettings(material))
         {
             var button = new Button { Text = "Edit sort key and atlas…", AutoSize = true };
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
@@ -81,14 +82,21 @@ internal sealed partial class WaWMaterialViewerForm
             button.Click += (_, _) =>
             {
                 using var dialog = new WaWValueEditDialog($"Rendering – {material.Name}",
-                    "Use whole numbers from 0 to 255. Set both atlas dimensions to zero for no atlas. All uses of this material will change.",
+                    (applySettings != null ? "Use a sort key from 0 to 63 and atlas dimensions from 0 to 255." :
+                        "Use whole numbers from 0 to 255.") + " Set both atlas dimensions to zero for no atlas. All uses of this material will change.",
                     [("Sort key", settings.SortKey), ("Atlas rows", settings.AtlasRows), ("Atlas columns", settings.AtlasColumns)],
                     values =>
                     {
                         if (values.Any(v => v != MathF.Truncate(v) || v < 0 || v > 255))
                             throw new InvalidDataException("Enter whole numbers from 0 to 255.");
+                        if (applySettings != null)
+                        {
+                            applySettings((int)values[0], (int)values[1], (int)values[2]);
+                            settings = material.Settings;
+                            return;
+                        }
                         var result = WaWMaterialEditor.SetSettings(zone, material, (int)values[0], (int)values[1], (int)values[2]);
-                        applied(result);
+                        applied!(result);
                         material = result.References.AssetRanges.SelectMany(r => r.MaterialDetails ?? [])
                             .First(m => m.Offset == material.Offset);
                         settings = material.Settings;

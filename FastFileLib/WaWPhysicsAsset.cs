@@ -4,7 +4,10 @@ namespace FastFileLib;
 
 public readonly record struct WaWPhysicsText(uint Pointer, string? Value);
 
-public abstract record WaWPhysicsAsset(int Offset, WaWPhysicsText Name);
+public abstract record WaWPhysicsAsset(int Offset, WaWPhysicsText Name)
+{
+    public Platform NativePlatform { get; init; } = Platform.PS3;
+}
 
 public sealed record WaWPhysicsPreset(int Offset, WaWPhysicsText Name, int Type, float Mass, float Bounce,
     float Friction, float BulletForceScale, float ExplosiveForceScale, WaWPhysicsText SoundAliasPrefix,

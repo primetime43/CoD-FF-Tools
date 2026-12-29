@@ -45,7 +45,7 @@ public partial class MainWindowForm
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
         _menuPreview.ResolveNamedTexture = name => _menuDependencies?.FindNamedTexture(name);
-        _menuPreview.ResolveButtonGlyph = code => _menuDependencies?.FindButtonGlyph(code);
+        _menuPreview.ResolveButtonGlyph = code => WaWFeatures.Ps3Layout ? _menuDependencies?.FindButtonGlyph(code) : null;
         _menuPreview.ResolvePreviewFont = () => _menuPreviewFont.SelectedIndex > 0 && _menuPreviewFont.SelectedItem is string name
             ? _menuDependencies?.FindFont(name)
             : null;
@@ -62,7 +62,7 @@ public partial class MainWindowForm
         {
             using var dialog = new FolderBrowserDialog
             {
-                Description = "Choose a folder containing WaW PS3 FastFiles",
+                Description = "Choose a folder containing WaW FastFiles for the same platform",
                 UseDescriptionForTitle = true,
                 SelectedPath = _waWDependencyFolders.Paths.FirstOrDefault() ??
                     Path.GetDirectoryName(_openedFastFile?.FfFilePath) ?? ""
@@ -79,7 +79,7 @@ public partial class MainWindowForm
         };
     }
 
-    private bool IsWaWPs3MenuPreview => _openedFastFile is { IsCod5File: true, Platform: "PS3" };
+    private bool IsWaWMenuPreview => WaWFeatures.Target.HasValue;
 
     private void ResetMenuDependencies()
     {
@@ -123,7 +123,7 @@ public partial class MainWindowForm
 
     private void ActivatePreviewMenuItem(ItemDef item)
     {
-        if (!IsWaWPs3MenuPreview)
+        if (!IsWaWMenuPreview)
             return;
         if (item.WaWBackAction)
         {
@@ -196,19 +196,20 @@ public partial class MainWindowForm
     private void UpdateMenuDependencyVisibility()
     {
         if (_menuDependencyToolbar != null)
-            _menuDependencyToolbar.Visible = IsWaWPs3MenuPreview;
+            _menuDependencyToolbar.Visible = IsWaWMenuPreview;
         if (_menuPreview != null)
-            _menuPreview.ShowLayoutGuides = !IsWaWPs3MenuPreview || _menuLayoutGuides?.Checked == true;
+            _menuPreview.ShowLayoutGuides = !IsWaWMenuPreview || _menuLayoutGuides?.Checked == true;
     }
 
     private async Task SearchMenuDependencies(string? folder = null)
     {
-        if (!IsWaWPs3MenuPreview || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone ||
+        if (WaWFeatures.Target is not { } target || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone ||
             _menuDependencySearch != null || folder == null && _menuDependenciesSearched)
             return;
         string active = _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
         var dependencies = _menuDependencies ??= new WaWMenuDependencies(active, zone);
         var edits = _localizedEntries?.ToArray();
+        var records = _processResult;
         var recent = _recentFiles.Paths.ToArray();
         string[] folders = folder == null ? _waWDependencyFolders.Paths.ToArray() : [folder];
         using var search = new CancellationTokenSource();
@@ -219,14 +220,14 @@ public partial class MainWindowForm
         try
         {
             if (dependencies.ActiveSource == null)
-                dependencies.Add(await Task.Run(() => new WaWMenuDependencies.Source(active, zone, edits), search.Token));
+                dependencies.Add(await Task.Run(() => new WaWMenuDependencies.Source(active, zone, edits, target, records), search.Token));
 
             foreach (var peer in ProjectPeers().ToArray())
             {
                 string path = peer.File.FfFilePath;
-                if (dependencies.LoadedPaths.Contains(path)) continue;
+                if (WaWEditorCapabilities.For(peer.File).Target != target || dependencies.LoadedPaths.Contains(path)) continue;
                 var source = await Task.Run(() => ReadSource(path,
-                    peer.File.OpenedFastFileZone.Data, peer.Records.LocalizedEntries), search.Token);
+                    peer.File.OpenedFastFileZone.Data, peer.Records.LocalizedEntries, peer.Records), search.Token);
                 search.Token.ThrowIfCancellationRequested();
                 if (source != null) dependencies.Add(source);
             }
@@ -241,7 +242,7 @@ public partial class MainWindowForm
                     continue;
                 var source = await Task.Run(() =>
                 {
-                    var (bytes, _) = WaWDependencyFiles.TryReadPs3Zone(path);
+                    var (bytes, _) = WaWDependencyFiles.TryReadZone(path, target);
                     return bytes == null ? null : ReadSource(path, bytes, null);
                 }, search.Token);
                 search.Token.ThrowIfCancellationRequested();
@@ -249,9 +250,10 @@ public partial class MainWindowForm
                     dependencies.Add(source);
             }
 
-            static WaWMenuDependencies.Source? ReadSource(string path, byte[] data, IReadOnlyList<LocalizedEntry>? localized)
+            WaWMenuDependencies.Source? ReadSource(string path, byte[] data, IReadOnlyList<LocalizedEntry>? localized,
+                AssetRecordCollection? loaded = null)
             {
-                try { return new WaWMenuDependencies.Source(path, data, localized); }
+                try { return new WaWMenuDependencies.Source(path, data, localized, target, loaded); }
                 catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
                 {
                     FastFileLib.Logging.LogService.Error("Menus", $"{Path.GetFileName(path)} — {ex.Message}");
@@ -333,7 +335,7 @@ public partial class MainWindowForm
 
     private bool? GetWaWMenuMode()
     {
-        if (!IsWaWPs3MenuPreview)
+        if (!IsWaWMenuPreview)
             return null;
         var file = _openedFastFile!;
         string archive = MenuArchiveName(_menuDefinitionSource?.Path ??
@@ -355,10 +357,10 @@ public partial class MainWindowForm
             ? $"Missing {name}" : name);
     }
 
-    private string ActiveMenuPath => _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
+    private string ActiveWaWPath => _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
 
-    private string[] SuggestedMenuFiles() => IsWaWPs3MenuPreview && _menuDependencySearch == null
-        ? WaWDependencyFiles.SuggestMenuFiles(ActiveMenuPath, _selectedMenuList?.Name, _menuDependencies?.LoadedPaths ?? [])
+    private string[] SuggestedMenuFiles() => IsWaWMenuPreview && _menuDependencySearch == null
+        ? WaWDependencyFiles.SuggestMenuFiles(ActiveWaWPath, _selectedMenuList?.Name, _menuDependencies?.LoadedPaths ?? [])
         : [];
 
     private static string MenuSourceLabel(int count) =>
@@ -366,13 +368,13 @@ public partial class MainWindowForm
 
     private string MissingMenuMessage(string name)
     {
-        if (!IsWaWPs3MenuPreview) return $"Missing menu definition: {name}";
+        if (!IsWaWMenuPreview) return $"Missing menu definition: {name}";
         if (_menuDependencySearch != null) return $"Looking for {name}…";
         var suggestions = SuggestedMenuFiles();
         string next = suggestions.Length > 0
             ? $"{MenuSourceLabel(suggestions.Length)}  •  {string.Join(", ", suggestions)}\n" +
               "Suggested from the menu path and game mode. Use Search Folder… to check for a match."
-            : "Use Search Folder… to check another folder of WaW PS3 FastFiles.";
+            : "Use Search Folder… to check another folder of WaW FastFiles for the same platform.";
         return $"Menu definition missing for {name}\n\n{next}\nThe reference stores the menu name only.";
     }
 

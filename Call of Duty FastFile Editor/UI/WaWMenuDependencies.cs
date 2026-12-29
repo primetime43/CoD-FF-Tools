@@ -1,7 +1,6 @@
 using Call_of_Duty_FastFile_Editor.Models;
 using Call_of_Duty_FastFile_Editor.ZoneParsers;
 using FastFileLib;
-using FastFileLib.GameDefinitions;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
@@ -16,25 +15,52 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
         public Dictionary<string, WaWModelMaterial> Materials { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, WaWFont> Fonts { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public Source(string path, byte[] zone, IReadOnlyList<LocalizedEntry>? edits = null)
+        public Source(string path, byte[] zone, IReadOnlyList<LocalizedEntry>? edits = null,
+            Platform target = Platform.PS3, AssetRecordCollection? loaded = null)
         {
             Path = path;
             Zone = zone;
-            var ranges = WaWStringReferences.Create(zone, false, [], collectAssetRanges: true);
-            var reader = new Cod5MenuDeserializer(zone, 0, isBigEndian: true);
+            WaWStringReferences? ranges;
+            IReadOnlyList<WaWAssetRange> assets;
+            bool pc = target == Platform.PC;
+            if (target is Platform.PC or Platform.Wii)
+            {
+                ZoneAssetCatalog catalog;
+                if (loaded != null)
+                {
+                    catalog = loaded.Catalog;
+                    assets = loaded.WaWAssetRanges;
+                }
+                else
+                    assets = ZoneAssetCatalog.ReadWaWInlinePreviews(zone, target, out catalog);
+                ranges = catalog.MenuReferences;
+                foreach (var entry in catalog.Entries)
+                    if (entry.Body is { LocalizedText: { } value, Name: { Length: > 0 } key })
+                        Text.TryAdd(key, System.Text.Encoding.Latin1.GetString(zone, value.TextOffset, value.TextLength));
+            }
+            else
+            {
+                if (target == Platform.Xbox360 && loaded == null)
+                    ZoneAssetCatalog.ReadVerifiedWaWXbox360(zone, out ranges);
+                else
+                    ranges = loaded?.Catalog.MenuReferences ??
+                        WaWStringReferences.Create(zone, target == Platform.Xbox360, [], collectAssetRanges: true);
+                assets = ranges.AssetRanges;
+            }
+            var reader = new Cod5MenuDeserializer(zone, 0, !pc, pc, target == Platform.Wii);
             var seen = new HashSet<int>();
-            foreach (var asset in ranges.AssetRanges)
+            foreach (var asset in assets)
             {
                 if (asset.Name is { Length: > 0 } name)
                 {
-                    if (asset.TypeId == (uint)CoD5AssetTypePS3.localize && ranges.ReadPs3LocalizedText(asset) is { } text)
+                    if (target is Platform.PS3 or Platform.Xbox360 && ranges?.ReadPs3LocalizedText(asset) is { } text)
                         Text.TryAdd(name, text);
                     if (asset.Material is { } material && Image(material) != null)
                         Materials.TryAdd(name.TrimStart(','), material);
                     if (name[0] != ',' && asset.Font is { Glyphs.Count: > 0 } font && Image(font.Material) != null)
                         Fonts.TryAdd(name, font);
                 }
-                if (asset.MenuList is not { } menuList)
+                if (ranges == null || asset.MenuList is not { } menuList)
                     continue;
                 foreach (var slot in menuList.Slots)
                 {

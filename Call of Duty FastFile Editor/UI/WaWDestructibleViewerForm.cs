@@ -6,7 +6,8 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 internal sealed class WaWDestructibleViewerForm : Form
 {
     public WaWDestructibleViewerForm(WaWAssetRange asset, byte[] zone, IReadOnlyList<WaWAssetRange> assets,
-        Action<WaWMaterialDetails, IWin32Window> openMaterial, Action<WaWValueEdit>? record)
+        Action<WaWMaterialDetails, IWin32Window> openMaterial, Action<WaWValueEdit>? record,
+        Func<WaWFixedDestructibleEdit, WaWAssetRange>? applyFixed)
     {
         var definition = asset.Destructible!;
         Text = $"Destructible – {asset.Name?.TrimStart(',') ?? "Unnamed"}";
@@ -14,11 +15,12 @@ internal sealed class WaWDestructibleViewerForm : Form
         MinimumSize = new Size(880, 540);
         StartPosition = FormStartPosition.CenterParent;
 
-        WaWZoneAssetList.TryReadScriptStrings(zone, false, out _, out _, out var scriptStrings);
+        ZoneAssetPool.TryReadScriptStrings(zone, GameVersion.WaW, false, false, definition.NativePlatform == Platform.Wii,
+            out _, out _, out var scriptStrings);
         var pieces = CreateList("Pieces", ("Piece", 60), ("Name", 140), ("Health", 70), ("Tag +0xCC", 155),
             ("Tag +0xF4", 155), ("Constraints", 95), ("Sound", 90), ("Effect", 90), ("Secondary sound", 110));
         var stages = CreateList("Stages", ("Stage", 54), ("Break at", 80), ("Model", 220), ("Effect", 100), ("Sound", 100),
-            ("Text +0x14", 100), ("Text +0x18", 100), ("Extra model 1", 100), ("Extra model 2", 100),
+            ("Break notify", 120), ("Loop sound", 120), ("Extra model 1", 100), ("Extra model 2", 100),
             ("Extra model 3", 100), ("Zone offset", 105));
         string pieceCount = definition.Pieces.Count == definition.DeclaredPieceCount
             ? definition.Pieces.Count == 1 ? "1 piece" : $"{definition.Pieces.Count:N0} pieces"
@@ -41,7 +43,7 @@ internal sealed class WaWDestructibleViewerForm : Form
         var picker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top,
             AccessibleName = "Preview model", DropDownWidth = 530 };
         var models = new List<(WaWModel? Model, uint Pointer)>();
-        bool editable = record != null && WaWDestructibleEditor.CanEdit(asset);
+        bool editable = (record != null || applyFixed != null) && WaWDestructibleEditor.CanEdit(asset);
         var health = new NumericUpDown { Minimum = int.MinValue, Maximum = int.MaxValue, Width = 100,
             AccessibleName = "Base health" };
         var apply = new Button { Text = "Apply health", AutoSize = true };
@@ -72,7 +74,8 @@ internal sealed class WaWDestructibleViewerForm : Form
                 : Pointer(piece.Name.Pointer);
             pieces.Items.Add(new ListViewItem([(i + 1).ToString(), name, piece.BaseHealth.ToString(),
                 TagName(piece.TagId), TagName(piece.SecondaryTagId), Pointer(piece.ConstraintsPointer),
-                Pointer(piece.PrimarySoundPointer), Pointer(piece.EffectPointer), Pointer(piece.SecondarySoundPointer)])
+                LabelFor(piece.DamageSound, piece.PrimarySoundPointer), LabelFor(piece.BurnEffect, piece.EffectPointer),
+                LabelFor(piece.BurnSound, piece.SecondarySoundPointer)])
                 { ToolTipText = $"Zone offset 0x{piece.Offset:X}" });
         }
 
@@ -83,10 +86,20 @@ internal sealed class WaWDestructibleViewerForm : Form
             int i = PieceIndex();
             apply.Enabled = i >= 0 && health.Value != definition.Pieces[i].BaseHealth;
         }
-        void Commit(WaWValueEdit edit)
+        void Commit(int piece, int? stage = null, float fraction = 0)
         {
-            record!(edit);
-            asset = edit.References.AssetRanges.Single(r => r.PoolOffset == asset.PoolOffset);
+            if (applyFixed != null)
+                asset = applyFixed(stage is int index
+                    ? WaWFixedDestructibleEdit.BreakHealth(asset, piece, index, fraction)
+                    : WaWFixedDestructibleEdit.BaseHealth(asset, piece, (int)health.Value));
+            else
+            {
+                var edit = stage is int slot
+                    ? WaWDestructibleEditor.SetBreakHealth(zone, asset, piece, slot, fraction)
+                    : WaWDestructibleEditor.SetBaseHealth(zone, asset, piece, (int)health.Value);
+                record!(edit);
+                asset = edit.References.AssetRanges.Single(r => r.PoolOffset == asset.PoolOffset);
+            }
             definition = asset.Destructible!;
             int i = PieceIndex();
             pieces.Items[i].SubItems[2].Text = definition.Pieces[i].BaseHealth.ToString();
@@ -105,7 +118,7 @@ internal sealed class WaWDestructibleViewerForm : Form
             try
             {
                 UseWaitCursor = true;
-                Commit(WaWDestructibleEditor.SetBaseHealth(zone, asset, PieceIndex(), (int)health.Value));
+                Commit(PieceIndex());
             }
             catch (InvalidDataException error)
             {
@@ -120,7 +133,7 @@ internal sealed class WaWDestructibleViewerForm : Form
             using var dialog = new WaWValueEditDialog($"Piece {i + 1} · Stage {j + 1}",
                 "Use a fraction of base health, e.g. 0.5 for half. Keep thresholds in descending order.",
                 [("Break at", definition.Pieces[i].Stages[j].BreakHealth)],
-                values => Commit(WaWDestructibleEditor.SetBreakHealth(zone, asset, i, j, values[0])));
+                values => Commit(i, j, values[0]));
             dialog.ShowDialog(this);
         };
         picker.SelectedIndexChanged += (_, _) => Preview();
@@ -158,9 +171,12 @@ internal sealed class WaWDestructibleViewerForm : Form
             {
                 var stage = piece.Stages[i];
                 stages.Items.Add(new ListViewItem([(i + 1).ToString(), stage.BreakHealth.ToString("R"),
-                    stage.Model?.AssetName ?? Pointer(stage.ModelPointer), Pointer(stage.EffectPointer),
-                    Pointer(stage.SoundPointer), Pointer(stage.TextPointer), Pointer(stage.SecondaryTextPointer),
-                    Pointer(stage.ExtraModel1Pointer), Pointer(stage.ExtraModel2Pointer), Pointer(stage.ExtraModel3Pointer),
+                    stage.Model?.AssetName ?? Pointer(stage.ModelPointer), LabelFor(stage.BreakEffect, stage.EffectPointer),
+                    LabelFor(stage.BreakSound, stage.SoundPointer), LabelFor(stage.BreakNotify, stage.TextPointer),
+                    LabelFor(stage.LoopSound, stage.SecondaryTextPointer),
+                    stage.ExtraModels.ElementAtOrDefault(0)?.AssetName ?? Pointer(stage.ExtraModel1Pointer),
+                    stage.ExtraModels.ElementAtOrDefault(1)?.AssetName ?? Pointer(stage.ExtraModel2Pointer),
+                    stage.ExtraModels.ElementAtOrDefault(2)?.AssetName ?? Pointer(stage.ExtraModel3Pointer),
                     $"0x{stage.Offset:X}"]));
             }
             if (stages.Items.Count > 0) stages.Items[0].Selected = true;
@@ -209,6 +225,10 @@ internal sealed class WaWDestructibleViewerForm : Form
                         $"No local mesh for {model?.AssetName?.TrimStart(',') ?? Pointer(pointer)}." });
             ThemeManager.ApplyTheme(host);
         }
+
+        string LabelFor(WaWMenuText text, uint pointer) => text.InlineOffset >= 0 && text.InlineLength > 0
+            ? Encoding.Latin1.GetString(zone, text.InlineOffset, text.InlineLength)
+            : Pointer(pointer);
 
         string TagName(ushort id) => id < scriptStrings.Length && scriptStrings[id] is { Offset: int offset, Length: > 0 } value
             ? $"{Encoding.Latin1.GetString(zone, offset, value.Length)} ({id})"

@@ -10,6 +10,12 @@ internal static class ChangeComparison
         fields.Where(f => !Equals(f.Original, f.Pending))
             .Select(f => new ChangeDetail(f.Field, f.Original.ToString()!, f.Pending.ToString()!));
 
+    public static IEnumerable<ChangeDetail> Sound(WaWSoundMix a, WaWSoundMix b) => Different(
+        ("Volume min", a.VolumeMin, b.VolumeMin), ("Volume max", a.VolumeMax, b.VolumeMax),
+        ("Pitch min", a.PitchMin, b.PitchMin), ("Pitch max", a.PitchMax, b.PitchMax),
+        ("Distance min", a.DistanceMin, b.DistanceMin), ("Distance max", a.DistanceMax, b.DistanceMax),
+        ("Probability", a.Probability, b.Probability), ("Reverb send", a.ReverbSend, b.ReverbSend));
+
     public static IEnumerable<ChangeDetail> Emitter(WaWEffectElement a, WaWEffectElement b) => Different(
         ("Spawn count", a.SpawnCount, b.SpawnCount), ("Spawn variation", a.SpawnVariation, b.SpawnVariation),
         ("Loop interval (ms)", a.LoopInterval ?? 0, b.LoopInterval ?? 0), ("Repeat count", a.RepeatCount ?? 0, b.RepeatCount ?? 0),
@@ -43,8 +49,9 @@ internal static class ChangeComparison
     }
 
     public static IEnumerable<ChangeDetail> Values(int offset, byte[] old, byte[] current, string format,
-        int? weapon, string? oldLink, string? newLink)
+        int? weapon, string? oldLink, string? newLink, Platform platform)
     {
+        bool littleEndian = platform == Platform.PC;
         if (format is "Weapon number" or "Weapon binding")
         {
             yield return new(format == "Weapon number" ? "Value" : "Binding", oldLink ?? "—", newLink ?? "—");
@@ -53,13 +60,14 @@ internal static class ChangeComparison
         if (weapon.HasValue)
         {
             var field = WaWWeaponDefinition.Field(weapon.Value);
-            string Display(byte[] value, string? link) => link ?? field.Format(BinaryPrimitives.ReadInt32BigEndian(value));
+            string Display(byte[] value, string? link) =>
+                link ?? field.Format((int)FastFileConstants.ReadUInt32(value, 0, littleEndian), platform);
             yield return new(field.Name, Display(old, oldLink), Display(current, newLink));
             yield break;
         }
         if (format.StartsWith("Curves/", StringComparison.Ordinal) && int.TryParse(format.AsSpan(7), out int velocities))
         {
-            foreach (var change in WaWEffectCurves.Compare(old, current, velocities))
+            foreach (var change in WaWEffectCurves.Compare(old, current, velocities, littleEndian))
                 yield return new(change.Field, change.Before, change.After);
             yield break;
         }
@@ -96,7 +104,7 @@ internal static class ChangeComparison
                 "", "", "Probability", "", "", "", "", "", "", "", "", "", "Reverb send"],
             "Physics preset" => ["Mass", "Bounce", "Friction", "Bullet force", "Explosive force", "", "Piece spread",
                 "Upward velocity", "", "Gravity scale"],
-            "Animation" => ["Frame rate", "Frequency"],
+            "Animation" or "PC animation" => ["Frame rate", "Frequency"],
             "BaseHealth" => ["Base health"],
             "BreakHealth" => ["Break threshold"],
             "Physics constraint" => ["Distance", "Damping", "Power", "", "", "", "Spin scale", "Minimum angle", "Maximum angle"],
@@ -104,20 +112,24 @@ internal static class ChangeComparison
             "Rect" => ["X", "Y", "Width", "Height"],
             "Material" when old.Length == 3 => ["Sort key", "Rows", "Columns"],
             "Material" when old.Length == 4 => ["Link"],
-            "Shader" or "Material" => ["X", "Y", "Z", "W"],
+            "Shader" or "Material" or "PC material" => ["X", "Y", "Z", "W"],
             _ => []
         };
-        int step = old.Length % 4 == 0 ? 4 : 1;
+        bool packedColor = format == "Color" && old.Length == 4;
+        int step = !packedColor && old.Length % 4 == 0 ? 4 : 1;
         for (int i = 0; i < old.Length; i += step)
         {
             if (old.AsSpan(i, step).SequenceEqual(current.AsSpan(i, step))) continue;
             string label = labels.ElementAtOrDefault(i / step) ?? "";
             if (label.Length == 0) label = $"0x{offset + i:X}";
-            string Value(byte[] data) => step == 1 ? data[i].ToString() : format switch
+            string Value(byte[] data) => packedColor ? (data[i] / 255f).ToString("R") : step == 1 ? data[i].ToString() : format switch
             {
+                "Int" when littleEndian => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(i)).ToString(),
                 "Int" or "BaseHealth" => BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(i)).ToString(),
                 "Asset" => $"0x{Convert.ToHexString(data, i, step)}",
-                "Material" when data.Length == 4 => $"0x{Convert.ToHexString(data)}",
+                "Material" when data.Length == 4 => $"0x{(littleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(data) : BinaryPrimitives.ReadUInt32BigEndian(data)):X8}",
+                "Rect" or "Color" or "Physics preset" when littleEndian => BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(i)).ToString("R"),
+                "PC animation" or "PC material" => BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(i)).ToString("R"),
                 _ => BinaryPrimitives.ReadSingleBigEndian(data.AsSpan(i)).ToString("R")
             };
             yield return new(label, Value(old), Value(current));

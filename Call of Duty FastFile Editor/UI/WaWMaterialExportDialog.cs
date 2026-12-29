@@ -6,7 +6,8 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal static class WaWMaterialExportDialog
 {
-    public static async Task ExportAsync(Form owner, byte[] zone, WaWMaterialDetails[] selection, string? source = null)
+    public static async Task ExportAsync(Form owner, byte[] zone, WaWMaterialDetails[] selection, string? source = null,
+        WaWPcTextureSet? external = null)
     {
         if (selection.Length == 0) return;
         string stem = selection.Length == 1
@@ -14,7 +15,8 @@ internal static class WaWMaterialExportDialog
             : $"{Path.GetFileNameWithoutExtension(source)}-materials";
         using var dialog = new SaveFileDialog
         {
-            Title = "Export materials with settings, packed data and available textures",
+            Title = selection[0].NativePlatform == Platform.Xbox360
+                ? "Export material references and assignments" : "Export materials with settings, packed data and available textures",
             Filter = "Material archive (*.zip)|*.zip", DefaultExt = "zip", FileName = stem + ".zip"
         };
         if (dialog.ShowDialog(owner) != DialogResult.OK) return;
@@ -26,7 +28,7 @@ internal static class WaWMaterialExportDialog
         owner.Enabled = false;
         try
         {
-            var result = await Task.Run(() => SaveArchive(path, zone, offsets));
+            var result = await Task.Run(() => SaveArchive(path, zone, offsets, selection[0].NativePlatform, external));
             message = $"Exported {result.Materials:N0} material records and {result.Pngs:N0} PNGs to {path}.";
             if (result.UnresolvedReferences > 0)
                 message += $"\nReferences without a unique local definition: {result.UnresolvedReferences:N0}.";
@@ -52,8 +54,9 @@ internal static class WaWMaterialExportDialog
                 success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
-    internal static WaWMaterialExporter.Result SaveArchive(string path, byte[] zone, int[] offsets) =>
-        AssetExportFile.Save(path, ".zip", stream => WaWMaterialExporter.Write(stream, zone, offsets, WaWTextureBitmap.EncodePng));
+    internal static WaWMaterialExporter.Result SaveArchive(string path, byte[] zone, int[] offsets, Platform platform = Platform.PS3,
+        WaWPcTextureSet? external = null) =>
+        AssetExportFile.Save(path, ".zip", stream => WaWMaterialExporter.Write(stream, zone, offsets, WaWTextureBitmap.EncodePng, platform, external));
 
     public static void ExportTexture(Form owner, Image preview, string fileName)
     {

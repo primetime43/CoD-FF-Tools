@@ -54,7 +54,8 @@ internal sealed class WaWFontViewerForm : Form
         layers.Items.AddRange(["Main atlas", "Glow atlas"]);
         var atlasStatus = new Label { AutoSize = true, Margin = new Padding(8, 7, 0, 0) };
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(4) };
-        toolbar.Controls.AddRange([layers, atlasStatus]);
+        var load = new Button { Text = "Load atlas…", AutoSize = true };
+        toolbar.Controls.AddRange([layers, load, atlasStatus]);
         split.Panel2.Controls.Add(atlasView);
         split.Panel2.Controls.Add(sampleView);
         split.Panel2.Controls.Add(missing);
@@ -70,17 +71,46 @@ internal sealed class WaWFontViewerForm : Form
 
         glyphs.SelectedIndexChanged += (_, _) => atlasView.Invalidate();
         sample.TextChanged += (_, _) => RefreshSample();
-        layers.SelectedIndexChanged += (_, _) =>
+        var donors = new Dictionary<int, (WaWModelMaterial Material, byte[] Bytes, string File)>();
+        load.Click += async (_, _) =>
+        {
+            using var picker = new OpenFileDialog { Title = $"Choose a WaW {font.NativePlatform} atlas source",
+                Filter = "FastFiles|*.ff" };
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            string path = picker.FileName;
+            int layer = layers.SelectedIndex;
+            load.Enabled = false;
+            try
+            {
+                var (bytes, assets) = await Task.Run(() => WaWDependencyFiles.ReadCompanion(path, font.NativePlatform));
+                if (IsDisposed) return;
+                if (font.FindAtlas(layer == 1, assets) is not { } match)
+                    throw new InvalidDataException("The file has no unique matching atlas with local pixels.");
+                donors[layer] = (match, bytes, Path.GetFileName(path));
+                ShowAtlas();
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                if (!IsDisposed) MessageBox.Show(this, error.Message, "Font atlas", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            finally { if (!IsDisposed) load.Enabled = true; }
+        };
+        layers.SelectedIndexChanged += (_, _) => ShowAtlas();
+        void ShowAtlas()
         {
             _atlas?.Dispose();
             var material = layers.SelectedIndex == 1 ? font.GlowMaterial : font.Material;
-            _atlas = WaWFontAtlas.Load(font, material, zone);
+            bool external = donors.TryGetValue(layers.SelectedIndex, out var donor);
+            if (external) material = donor.Material;
+            _atlas = WaWFontAtlas.Load(font, material, external ? donor.Bytes : zone);
+            load.Visible = _atlas == null && !string.IsNullOrEmpty(material.Name);
             atlasStatus.Text = _atlas is { } loaded
                 ? $"{loaded.Bitmap.Width} × {loaded.Bitmap.Height}  •  {material.Name ?? "Unnamed material"}"
                 : material.Name is { } name ? $"Atlas unavailable  •  {name}" : "Atlas unavailable";
+            if (external) atlasStatus.Text += $"  •  {donor.File}";
             atlasView.Invalidate();
             RefreshSample();
-        };
+        }
         atlasView.Paint += (_, e) =>
         {
             if (_atlas is not { } atlas)

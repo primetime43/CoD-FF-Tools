@@ -247,6 +247,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     var cell = CellAt(e.RowIndex, e.ColumnIndex);
                     if (cell.IsUnresolved)
                         e.ToolTipText = $"Unresolved shared reference 0x{cell.Pointer:X8}";
+                    else if (cell.UsedOutsideTables)
+                        e.ToolTipText = "Read-only · Another asset uses this text.";
+                    else if (_edit != null && _stringTable.FixedCellSize && string.IsNullOrEmpty(cell.Value))
+                        e.ToolTipText = "Read-only · This cell has no allocated text bytes.";
                     else if (_edit != null)
                     {
                         var original = _stringTable.WaWTable!.Cells[(e.RowIndex + firstVisibleWaWRow) * columnCount + e.ColumnIndex];
@@ -382,6 +386,16 @@ namespace Call_of_Duty_FastFile_Editor.UI
             int index = row * table.ColumnCount + cell.ColumnIndex;
             string? original = _stringTable.WaWTable!.Cells[index].Value;
             string? current = table.Cells[index].Value;
+            if (table.Cells[index].UsedOutsideTables)
+            {
+                MessageBox.Show(this, "Another asset uses this cell's text. Editing it would change that asset.", "Read-only cell");
+                return;
+            }
+            if (_stringTable.FixedCellSize && string.IsNullOrEmpty(original))
+            {
+                MessageBox.Show(this, "This cell has no allocated text bytes.", "Read-only cell");
+                return;
+            }
             using var dialog = new Form
             {
                 Text = $"Edit cell  ·  {table.Name}  ·  Row {row}, Col {cell.ColumnIndex}",
@@ -399,7 +413,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var revert = new Button { Text = "Revert cell", AutoSize = true, Enabled = current != original };
             footer.Controls.AddRange([cancel, apply, revert]);
             dialog.Controls.Add(input);
-            dialog.Controls.Add(new Label { Dock = DockStyle.Top, Height = 25, Text = "New value (Latin-1)", TextAlign = ContentAlignment.MiddleLeft });
+            dialog.Controls.Add(new Label { Dock = DockStyle.Top, Height = 25, Text = _stringTable.FixedCellSize ? $"New value (exactly {original!.Length} Latin-1 characters)" : "New value (Latin-1)", TextAlign = ContentAlignment.MiddleLeft });
             dialog.Controls.Add(previous);
             dialog.Controls.Add(new Label { Dock = DockStyle.Top, Height = 22, Text = "Original value" });
             dialog.Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 30, TextAlign = ContentAlignment.MiddleLeft,

@@ -16,7 +16,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
     {
         public RawFileImageViewerForm(RawFileNode node)
         {
-            Text = $"Image Preview — {node.FileName}";
+            Text = node.IsImage ? $"Image Preview — {node.FileName}" : $"Bink video — {node.FileName}";
             Size = new Size(900, 700);
             StartPosition = FormStartPosition.CenterParent;
             MinimumSize = new Size(400, 300);
@@ -76,7 +76,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
             Controls.Add(bottomPanel);
             Controls.Add(_infoLabel);
 
-            LoadImage();
+            if (node.IsImage)
+                LoadImage();
+            else
+            {
+                _infoLabel.Text = $"{node.FileName}   ·   Bink video   ·   {node.RawFileBytes?.Length:N0} bytes";
+                _statusLabel.Text = "Use Save As to export the original video.";
+                _saveButton.Enabled = true;
+            }
         }
 
         private void LoadImage()
@@ -126,9 +133,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             using var dlg = new SaveFileDialog
             {
-                Title = "Save Image",
+                Title = _node.IsImage ? "Save Image" : "Save Video",
                 FileName = Path.GetFileName(_node.FileName),
-                Filter = "Original Bytes|*.*|PNG|*.png|JPEG|*.jpg|Bitmap|*.bmp|GIF|*.gif",
+                Filter = _node.IsImage ? "Original Bytes|*.*|PNG|*.png|JPEG|*.jpg|Bitmap|*.bmp|GIF|*.gif" : "Bink video|*.bik",
                 DefaultExt = Path.GetExtension(_node.FileName)?.TrimStart('.') ?? "png",
             };
             if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
@@ -159,7 +166,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to save image: {ex.Message}", "Save Error",
+                MessageBox.Show($"Failed to save file: {ex.Message}", "Save Error",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }

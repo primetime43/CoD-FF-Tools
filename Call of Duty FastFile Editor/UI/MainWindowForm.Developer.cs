@@ -24,7 +24,7 @@ public partial class MainWindowForm
     private void PopulateDiscoveries()
     {
         ClearDiscoveries();
-        if (!IsWaWPs3Open) return;
+        if (!UsesWaWPendingEdits) return;
         PopulateDvars();
         if (!ShowAssetType("rawfile") || _rawFileNodes == null) return;
         var nodes = _rawFileNodes.Where(n => WaWDeveloperContent.Supports(n.FileName)).ToArray();
@@ -41,7 +41,7 @@ public partial class MainWindowForm
             {
                 OpenWorkspacePage(rawFilesPage);
                 SelectScript(node, item.Offset, item.Length);
-            }, () => _mapTargets?.Invoke() ?? [], eggs ? null : ReviewSoloMenu);
+            }, () => _mapTargets?.Invoke() ?? [], eggs || !IsWaWPs3Open ? null : ReviewSoloMenu);
             page.Controls.Add(view);
             mainTabControl.TabPages.Insert(mainTabControl.TabPages.IndexOf(assetPoolTabPage), page);
             ThemeManager.ApplyTheme(page);

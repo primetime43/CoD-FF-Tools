@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Windows.Forms;
 
@@ -33,6 +33,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 Text = "Resize Raw File";
                 lblInstruction.Text = "Enter a new allocation in bytes. Shrinking removes trailing zero padding.";
                 nudNewSize.Minimum = 0;
+                nudNewSize.Maximum = FastFileLib.RawFileScanner.MaxRawFileSize;
                 nudNewSize.Value = CurrentFileSize;
             }
             else

@@ -1,4 +1,4 @@
-﻿using Call_of_Duty_FastFile_Editor.Services;
+using Call_of_Duty_FastFile_Editor.Services;
 using System;
 using System.Net;
 using System.Text;
@@ -22,11 +22,14 @@ namespace Call_of_Duty_FastFile_Editor.Models
         };
 
         public bool IsImage => IsImageFile(FileName);
+        public bool IsMedia => IsMediaFile(FileName);
+        public static bool IsMediaFile(string? name) => IsImageFile(name) ||
+            name?.EndsWith(".bik", StringComparison.OrdinalIgnoreCase) == true;
         public static bool IsImageFile(string? name) =>
             !string.IsNullOrEmpty(name) && ImageExtensions.Contains(Path.GetExtension(name));
 
         // Only text edits are re-encoded by the save path. Unedited bytes may not be valid UTF-8.
-        private bool HasTextEdit => HasUnsavedChanges && !IsImage;
+        private bool HasTextEdit => HasUnsavedChanges && !IsMedia;
         public int ContentByteCount => HasTextEdit
             ? Encoding.UTF8.GetByteCount(RawFileContent ?? string.Empty)
             : RawFileBytes?.Length ?? 0;
@@ -41,7 +44,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
             // WaW permits shrinking through zero padding only. Preserve binary images verbatim.
             if (HasTextEdit)
                 return Encoding.UTF8.GetByteCount((RawFileContent ?? string.Empty).AsSpan().TrimEnd('\0')) <= size;
-            return size >= RawFileBytes.Length || (!IsImage && RawFileBytes.AsSpan(size).IndexOfAnyExcept((byte)0) < 0);
+            return size >= RawFileBytes.Length || (!IsMedia && RawFileBytes.AsSpan(size).IndexOfAnyExcept((byte)0) < 0);
         }
 
         public RawFileNode() { }

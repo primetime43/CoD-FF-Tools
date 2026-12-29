@@ -198,7 +198,13 @@ public partial class MainWindowForm
         _sources.DropDownItems.Add(new ToolStripSeparator());
         _sources.DropDownItems.Add("Add reference FastFiles…", null, async (_, _) =>
         {
-            using var dialog = new OpenFileDialog { Multiselect = true, Filter = "WaW PS3 FastFiles and zones|*.ff;*.zone" };
+            if (WaWFeatures.Target is not { } target) return;
+            using var dialog = new OpenFileDialog
+            {
+                Multiselect = true,
+                Filter = target == Platform.PS3 ? "WaW PS3 FastFiles and zones|*.ff;*.zone" :
+                    $"WaW {_openedFastFile.Platform} FastFiles|*.ff"
+            };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             var file = _openedFastFile;
             _sources.Enabled = false;
@@ -210,7 +216,7 @@ public partial class MainWindowForm
                     if (_members.Any(p => SamePath(p.File.FfFilePath, path))) continue;
                     try
                     {
-                        var scripts = await Task.Run(() => WaWScriptDocument.ReadProvider(path));
+                        var scripts = await Task.Run(() => WaWScriptDocument.ReadProvider(path, target));
                         if (IsDisposed || file != _openedFastFile) return;
                         if (scripts.Length == 0) failures.Add($"{Path.GetFileName(path)} contains no GSC or CSC scripts.");
                         else _scriptProviders[path] = scripts;

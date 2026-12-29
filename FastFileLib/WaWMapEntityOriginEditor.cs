@@ -42,6 +42,12 @@ public static partial class WaWMapEntityOriginEditor
         int excess = text.Length - original.Length;
         if (excess > 0)
         {
+            // Reuse padding from shorter moves saved earlier before compacting any field separators.
+            while (excess > 0 && text[^1] == ' ')
+            {
+                text.Length--;
+                excess--;
+            }
             // Adjacent quoted tokens have the same boundaries with or without a space between them.
             var separators = QuotedTokenSeparator().Matches(text.ToString());
             for (int i = separators.Count - 1; i >= 0 && excess > 0; i--)
@@ -52,7 +58,7 @@ public static partial class WaWMapEntityOriginEditor
                 excess -= remove;
             }
             if (excess > 0)
-                throw new InvalidDataException("The changes exceed the available entity text space.");
+                throw new InvalidDataException($"The changes need {excess:N0} more bytes than the entity text can hold. Use shorter values or revert another edit.");
         }
 
         text.Append(' ', original.Length - text.Length).Append('\0');

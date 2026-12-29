@@ -22,6 +22,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <summary>The target of a serialized asset-name reference, when present.</summary>
         public string? ReferencedName { get; set; }
 
+        public FastFileLib.Platform? NativePlatform { get; set; }
         public bool HasSlotDetails { get; set; }
 
         /// <summary>
@@ -129,6 +130,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public sealed record TechniquePassInfo(int Offset, string VertexDeclaration, string VertexShader,
         string PixelShader, int ArgumentCount)
     {
+        public string? WiiResource { get; init; }
+        public string? ArgumentLayout { get; init; }
         public FastFileLib.WaWTechSetPass? WaWPass { get; init; }
         public FastFileLib.WaWShaderProgram? VertexProgram { get; init; }
         public FastFileLib.WaWShaderProgram? PixelProgram { get; init; }

@@ -56,8 +56,45 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 !FastFileLib.ZoneAssetCatalog.HasExtendedMw2Header(zone.Data, zone.AssetPoolStartOffset, records.Count, false))
                 walk = new FastFileLib.Iw4.Iw4ZoneReader(zone.Data).Read();
 
-            result.Catalog = FastFileLib.ZoneAssetCatalog.FromTable(zone.Data, zone.AssetPoolStartOffset,
-                records.Count, file.GameVersionEnum, file.IsXbox360, file.IsPC, file.IsWii, walk);
+            List<FastFileLib.WaWAssetRange>? previews = file.IsCod5File && (file.IsWii || file.IsPC) ? [] : null;
+            FastFileLib.WaWStringReferences? xbox = null;
+            result.Catalog = file.IsCod5File && file.IsXbox360
+                ? FastFileLib.ZoneAssetCatalog.ReadWaWXbox360(zone.Data, zone.AssetPoolStartOffset, records.Count, out xbox, collectDependencies: true)
+                : FastFileLib.ZoneAssetCatalog.FromTable(zone.Data, zone.AssetPoolStartOffset,
+                    records.Count, file.GameVersionEnum, file.IsXbox360, file.IsPC, file.IsWii, walk, previews,
+                    collectDependencies: file.IsCod5File);
+            result.WaWDependencies = result.Catalog.Dependencies;
+            if (previews != null)
+            {
+                result.WaWAssetRanges = previews;
+                foreach (var range in previews)
+                {
+                    if (range.TechniqueSet is { } set)
+                        result.TechSets.Add(CoD5GameDefinition.CreateTechSetAsset(zone.Data, set));
+                    AddMaterials(result, range);
+                    foreach (var image in range.Images ?? [])
+                        result.Images.Add(ReadWaWImage(zone.Data, range, image));
+                }
+            }
+            if (xbox != null)
+            {
+                result.WaWAssetRanges = xbox.AssetRanges;
+                result.WaWVerifiedEndOffset = xbox.VerifiedEndOffset;
+                result.WaWVerifiedEndBlockOffset = xbox.VerifiedEndBlockOffset;
+                foreach (var range in xbox.AssetRanges)
+                {
+                    AddMaterials(result, range);
+                    if (range.MatchesType(CoD5AssetTypePS3.techset) && range.Name is { Length: > 1 } name && name[0] == ',')
+                        result.TechSets.Add(new TechSetAsset
+                        {
+                            Name = name, ReferencedName = name[1..], NativePlatform = FastFileLib.Platform.Xbox360,
+                            StartOffset = range.StartOffset, EndOffset = range.EndOffset, Techniques = []
+                        });
+                }
+            }
+            foreach (var range in result.WaWAssetRanges)
+                if (range.WeaponPreview != null)
+                    result.Weapons.Add(ReadWaWWeapon(zone.Data, range));
             if (file.IsGhostsFile)
             {
                 result.RawFileNodes = GhostsAssetWalker.ReadFiles(zone.Data, result.Catalog);
@@ -80,18 +117,34 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 record.AssetRecordEndOffset = body.EndOffset;
                 record.Size = body.EndOffset - body.StartOffset;
                 record.AdditionalData = entry.Detail;
-                if (file.IsCod5File && file.IsXbox360 && entry.TypeName == "stringtable" &&
-                    FastFileLib.WaWStringTableReader.TryRead(zone.Data, body.StartOffset, out var table) &&
+                if (file.IsCod5File && entry.TypeName == "stringtable" &&
+                    FastFileLib.WaWStringTableReader.TryRead(zone.Data, body.StartOffset, file.IsPC, out var table) &&
                     table.EndOffset == body.EndOffset)
-                    result.StringTables.Add(StringTable.FromWaW(table));
+                {
+                    var resolved = result.Catalog.ResolvedTables.GetValueOrDefault(entry.PoolOffset);
+                    var model = StringTable.FromWaW(resolved ?? table);
+                    model.WaWPool = entry.PoolOffset;
+                    model.FixedCellSize = !file.IsXbox360 && resolved == null;
+                    result.StringTables.Add(model);
+                }
                 if (walk == null && entry.TypeName == "localize" && body.Full)
                 {
-                    // The inline layout uses two all-ones pointers in either byte order.
-                    var (localized, _) = CoD5GameDefinition.TryParseLocalizeAtOffset(zone.Data, body.StartOffset, body.EndOffset);
+                    var localized = body.LocalizedText is { } text
+                        ? new LocalizedEntry
+                        {
+                            Key = body.Name!,
+                            TextBytes = zone.Data.AsSpan(text.TextOffset, text.TextLength).ToArray(),
+                            StartOfFileHeader = body.StartOffset, EndOfFileHeader = body.EndOffset,
+                            KeyStartOffset = text.KeyOffset, SharedTextPointer = text.TextPointer,
+                            SharedTextOffset = text.TextPointer.HasValue ? text.TextOffset : null,
+                            IsSharedTextSource = text.IsShared && !text.TextPointer.HasValue
+                        }
+                        : CoD5GameDefinition.TryParseLocalizeAtOffset(zone.Data, body.StartOffset, body.EndOffset).entry;
                     if (localized != null)
                     {
                         localized.StartOfFileData = body.StartOffset + 8;
                         localized.EndOfFileData = body.EndOffset;
+                        localized.LayoutReadOnly = file.IsCod5File && !entry.Editable && body.LocalizedText?.IsShared != true;
                         localized.AdditionalData = entry.Detail;
                         result.LocalizedEntries.Add(localized);
                         record.Content = localized.DisplayText;
@@ -99,8 +152,12 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 }
                 records[entry.Index] = record;
             }
+            if (xbox != null)
+                ApplyVerifiedWaWMenus(zone.Data, xbox, result, records);
+            else if (result.Catalog.MenuReferences is { } menus)
+                ApplyVerifiedWaWMenus(zone.Data, menus, result, records, file.IsPC, file.IsWii);
             if (file.IsCod5File && file.IsXbox360)
-                ResolveWaWSharedText(zone.Data, true, result, records);
+                ResolveWaWSharedText(zone.Data, true, result, records, xbox);
             return result;
         }
 
@@ -109,7 +166,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
         {
             var tables = result.StringTables.Select(table => table.WaWTable!).ToArray();
             bool hasSharedLocalize = result.LocalizedEntries.Any(entry => entry.SharedTextPointer.HasValue);
-            if (!hasSharedLocalize && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
+            if (!hasSharedLocalize && !(isXbox360 && tables.Length != 0) && !tables.Any(table => table.Cells.Any(cell => cell.IsUnresolved)))
                 return;
 
             int lastLocalizeOffset = hasSharedLocalize ? result.LocalizedEntries.Max(entry => entry.StartOfFileHeader) : -1;
@@ -178,18 +235,20 @@ namespace Call_of_Duty_FastFile_Editor.Services
         }
 
         private static void ApplyVerifiedWaWMenus(byte[] zoneData, FastFileLib.WaWStringReferences resolver,
-            AssetRecordCollection result, List<ZoneAssetRecord> records)
+            AssetRecordCollection result, List<ZoneAssetRecord> records, bool pc = false, bool wii = false)
         {
             var menus = new List<MenuList>();
             var modelsByOffset = new Dictionary<int, MenuDef>();
-            var reader = new Cod5MenuDeserializer(zoneData, 0, isBigEndian: true);
-            for (int i = 0; i < resolver.AssetRanges.Count && i < records.Count; i++)
+            var reader = new Cod5MenuDeserializer(zoneData, 0, isBigEndian: !pc, isPC: pc, isWii: wii);
+            var ranges = pc || wii ? result.WaWAssetRanges : resolver.AssetRanges;
+            var indexes = result.Catalog.Entries.ToDictionary(e => e.PoolOffset, e => e.Index);
+            foreach (var range in ranges)
             {
-                var range = resolver.AssetRanges[i];
-                var record = records[i];
-                if (range.MenuList == null || record.AssetPoolRecordOffset != range.PoolOffset ||
-                    (uint)record.AssetType_COD5 != range.TypeId)
+                if (range.MenuList == null || !indexes.TryGetValue(range.PoolOffset, out int i) ||
+                    i >= records.Count || result.Catalog.Entries[i].TypeId != range.TypeId)
                     continue;
+                var record = records[i];
+                if (record.AssetPoolRecordOffset != range.PoolOffset) continue;
 
                 var list = ReadWaWMenuList(range, resolver, reader, modelsByOffset);
                 menus.Add(list);
