@@ -380,6 +380,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _projectionDirty = true;
         }
         public WaWClipInspector? Clips { get; private set; }
+        public WaWSpawnInspector? Spawns { get; set; }
 
         public void SetClips(WaWClipInspector? inspector)
         {
@@ -419,17 +420,20 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
         public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity, bool center = true)
         {
-            if (center) ExitFirstPerson();
+            if (center) CenterOn(position);
             FinishEntityDrag(commit: false);
             _entityMarker = (position, name);
             _moveEntity = moveEntity;
-            if (center)
-            {
-                Vector3 projected = Project(position);
-                _center = Plane(projected);
-                _pivotDepth = projected.Z;
-                _pan = Vector2.Zero;
-            }
+            Invalidate();
+        }
+
+        public void CenterOn(Vector3 position)
+        {
+            ExitFirstPerson();
+            Vector3 projected = Project(position);
+            _center = Plane(projected);
+            _pivotDepth = projected.Z;
+            _pan = Vector2.Zero;
             Invalidate();
         }
 
@@ -918,6 +922,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
 
             CollisionLayer?.Draw(e.Graphics, Camera(interactive));
+            Spawns?.Draw(e.Graphics, Camera(false), DpiScale);
             if (HasSelectedProp && PropCollision.Length > 0)
                 PropCollisionOverlay.Draw(e.Graphics, Camera(false), PropCollision, DpiScale);
             if (HasSelectedProp && !MouseLook) Gizmo.Draw(e.Graphics, Camera(false), DpiScale, Font);
@@ -1059,6 +1064,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             if (_dragButton == MouseButtons.None && (e.Button is MouseButtons.Left or MouseButtons.Right))
             {
                 Focus();
+                if (e.Button == MouseButtons.Left && (InFirstPerson || !HitEntityMarker(e.Location)) &&
+                    Spawns?.Pick(e.Location, Camera(false), DpiScale) == true) return;
                 if (e.Button == MouseButtons.Left && (Clips?.BeginDrag(e.Location) == true ||
                     PropScene != null && (HasSelectedProp && Gizmo.Begin(e.Location, Camera(false), DpiScale) ||
                      !Gizmo.Rotate && PickProp(e.Location, PropScene()))))

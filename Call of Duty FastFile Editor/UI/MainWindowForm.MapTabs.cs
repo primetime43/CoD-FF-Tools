@@ -267,6 +267,15 @@ public partial class MainWindowForm
                 placements, removedProps, ClipState, hasGeometry && IsWaWPs3Open ? StagePlayerClip : null,
                 UpdateWaWSaveState, ProjectPeers().Select(p => (p.File.OpenedFastFileZone.Data, p.Records.WaWAssetRanges)).ToArray())
                 { Dock = DockStyle.Fill };
+            if (IsWaWPs3Open && source != null && source.Entities.Any(e => WaWZombieSpawns.IsSpawn(e.Properties)))
+                next.EnableSpawns(() => _rawFileNodes.Where(n => n.FileName.EndsWith(".gsc", StringComparison.OrdinalIgnoreCase))
+                    .Select(n => (n.FileName, n.RawFileContent)).ToArray(), (file, offset) =>
+                {
+                    var node = _rawFileNodes.FirstOrDefault(n => n.FileName == file);
+                    if (node == null || !mainTabControl.TabPages.Contains(rawFilesPage)) return;
+                    OpenWorkspacePage(rawFilesPage);
+                    SelectScript(node, offset, 0);
+                });
             if (showEntities && source != null)
                 next.EntityActivated += entity => SelectMapEntity(sourceIndex, entity);
             selected = index;

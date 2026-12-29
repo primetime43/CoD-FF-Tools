@@ -10,6 +10,19 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly IReadOnlyList<MapEntity> _entities;
     private readonly Action<MapEntity, Vector3>? _moveEntity;
     private readonly ToolStripCheckBox _entityOverlay = new("Entities");
+    private readonly ToolStripCheckBox _showSpawns = new("Zombie spawns")
+    {
+        Available = false, ToolTipText = "Inspect zombie spawn points, zone bounds and activation rules."
+    };
+    private Func<(string File, string Text)[]>? _spawnScripts;
+    private Action<string, int>? _openSpawnScript;
+
+    public void EnableSpawns(Func<(string File, string Text)[]> scripts, Action<string, int> open)
+    {
+        _spawnScripts = scripts;
+        _openSpawnScript = open;
+        _showSpawns.Available = true;
+    }
     private readonly ToolStripCheckBox _editMode = new("Edit props")
     {
         ToolTipText = "Drag a prop across surfaces or drag an arrow along one axis."
@@ -48,12 +61,13 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
     private readonly ToolStripCheckBox _showNavigation = new("Navigation") { ToolTipText = "Show AI path nodes and links" };
     public event Action<MapEntity>? EntityActivated;
     public Panel Inspectors { get; } = new() { Dock = DockStyle.Fill, Visible = false };
-    public bool HasInspector => _editMode.Checked || _playerClips.Checked;
+    public bool HasInspector => _editMode.Checked || _playerClips.Checked || _showSpawns.Checked;
     public event Action? InspectorChanged;
 
     public void ShowOverlay(bool navigation, bool lights)
     {
         if (!navigation && !lights) return;
+        _showSpawns.Checked = false;
         _editMode.Checked = false;
         _playerClips.Checked = false;
         _preview?.ExitFirstPerson();
@@ -182,7 +196,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         foreach (int amount in amounts) mesh.Items.Add(amount == 0 ? "Collision mesh off" : $"Collision {amount}%");
         mesh.SelectedIndex = 0;
         var brushBounds = new ToolStripCheckBox("Brush bounds") { Available = _playerClips.Available };
-        var tools = new ToolStrip(new ToolStripLabel("Tools"), _editMode, _playerClips, mesh, brushBounds,
+        var tools = new ToolStrip(new ToolStripLabel("Tools"), _editMode, _playerClips, _showSpawns, mesh, brushBounds,
             overlayDivider, _entityOverlay, _showLights, _showNavigation, _entityClass, _clearMarker, lightPicker,
             editLightButton, linkPicker, linkAction)
         {
@@ -255,7 +269,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         _waterTimer.Tick += (_, _) => ApplyEffects();
         _showNavigation.CheckedChanged += (_, _) =>
         {
-            if (_showNavigation.Checked) _playerClips.Checked = _editMode.Checked = false;
+            if (_showNavigation.Checked) _showSpawns.Checked = _playerClips.Checked = _editMode.Checked = false;
             _preview?.SetNavigationOverlay(_showNavigation.Checked ? routes : null);
             RefreshNavigationDetails();
         };
@@ -279,7 +293,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         _showLights.CheckedChanged += (_, _) =>
         {
-            if (_showLights.Checked) _playerClips.Checked = _editMode.Checked = false;
+            if (_showLights.Checked) _showSpawns.Checked = _playerClips.Checked = _editMode.Checked = false;
             _preview?.SetLightOverlay(_showLights.Checked ? lights : null);
             lightPicker.Available = _showLights.Checked;
             RefreshLightDetails();
@@ -305,7 +319,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         };
         _entityOverlay.CheckedChanged += (_, _) =>
         {
-            if (_entityOverlay.Checked) _playerClips.Checked = _editMode.Checked = false;
+            if (_entityOverlay.Checked) _showSpawns.Checked = _playerClips.Checked = _editMode.Checked = false;
             _entityClass.Available = _entityOverlay.Checked;
             RefreshEntities();
         };
@@ -343,6 +357,12 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 return;
             }
             controls.ToolTipText = "";
+            if (_showSpawns.Checked)
+            {
+                counts.Text = "Zombie spawns";
+                controls.Text = "Click a marker for its zone  •  Double-click a rule to open its source  •  Use Move to edit an origin";
+                return;
+            }
             if (_playerClips.Checked)
             {
                 counts.Text = "Player clips";
@@ -561,12 +581,37 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 _preview.ShowBrushes(brushBounds.Checked);
                 _preview.Focus();
             };
+            WaWSpawnInspector? spawns = null;
+            _showSpawns.CheckedChanged += (_, _) =>
+            {
+                _preview.SuspendCamera();
+                ClearEntity();
+                if (_showSpawns.Checked)
+                {
+                    _playerClips.Checked = _editMode.Checked = _showLights.Checked = _showNavigation.Checked = _entityOverlay.Checked = false;
+                    if (spawns == null)
+                    {
+                        spawns = new WaWSpawnInspector(_entities, collision, zone, _spawnScripts!, _openSpawnScript!,
+                            _preview.CenterOn, e => ShowEntity(e), ClearEntity, _preview.Invalidate) { Dock = DockStyle.Fill };
+                        Inspectors.Controls.Add(spawns);
+                        ThemeManager.ApplyTheme(spawns);
+                    }
+                    spawns.BringToFront();
+                    spawns.Reload();
+                }
+                if (spawns != null) spawns.Visible = _showSpawns.Checked;
+                _preview.Spawns = _showSpawns.Checked ? spawns : null;
+                InspectorChanged?.Invoke();
+                UpdateControls();
+                _preview.Invalidate();
+            };
             _playerClips.CheckedChanged += (_, _) =>
             {
                 _preview.SuspendCamera();
                 if (_playerClips.Checked)
                 {
                     if (!PrepareCollision()) { _playerClips.Checked = false; return; }
+                    _showSpawns.Checked = false;
                     _editMode.Checked = _showLights.Checked = _showNavigation.Checked = _entityOverlay.Checked = false;
                     ClearEntity();
                     if (clipInspector == null)
@@ -651,6 +696,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             {
                 if (_editMode.Checked)
                 {
+                    _showSpawns.Checked = false;
                     _playerClips.Checked = false;
                     props.Checked = true;
                     _showLights.Checked = _showNavigation.Checked = _entityOverlay.Checked = false;
@@ -1062,6 +1108,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         if (_preview == null)
             return;
         _refreshBrushes?.Invoke();
+        _preview.Spawns?.Reload();
         _visibleEntities.Clear();
         var positions = new List<Vector3>();
         if (_entityOverlay.Checked)
