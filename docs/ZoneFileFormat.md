@@ -536,6 +536,10 @@ Perk prices use the named cases in the vending function. Where Juggernog directl
 
 The editor checks the source again before editing, applies replacements in descending position order and reparses each changed script before presenting a combined review. Saving uses the existing pending raw-file path. These checks do not execute the retail VM.
 
+The editor also enables `WaWZombieGameplay.Inspect` with `includeAssignments: true`. **Level variables**, **Level arrays** and **Local arrays** list direct assignments such as `level.teleport_cost = 1500` and `level.open_chest_location[0] = "chest1"`. Scripts with these assignments alone can open the **Gameplay variables** page. Each row edits one literal in one statement. A later write may reset it during play. Existing specialized controls retain ownership of their linked edits and helper overrides.
+
+The reader accepts literal integers, decimals, booleans and plain strings. Paths can include nested fields and fixed integer or string keys. Computed values, variable indices, compound updates and loop headers are excluded from editing. The reference list follows direct paths across loaded scripts of the same kind (GSC or CSC) and scopes local arrays to their file and function. Dynamic indices, aliases and execution order remain unresolved.
+
 #### Zombies weapons, box draws and power-ups
 
 The gameplay category list comes from parsed calls, function bodies and map entities in the opened WaW PS3 file. A base map and its patch can contain different versions of the same script. Review the version the game will load. This editor does not combine their contents.

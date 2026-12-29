@@ -2,7 +2,11 @@ using System.Globalization;
 
 namespace FastFileLib;
 
-public sealed record WaWZombieUse(string File, string Function, string Variable, string Access, int Offset, int Line, string Source);
+public sealed record WaWZombieUse(string File, string Function, string Variable, string Access, int Offset, int Line, string Source)
+{
+    public string? ReferenceId { get; init; }
+    public int Length { get; init; } = Variable.Length;
+}
 
 public sealed record WaWZombieScript(IReadOnlyList<WaWZombieSetting> Settings, IReadOnlyList<WaWZombieUse> Uses,
     bool Invalid = false);
@@ -15,20 +19,23 @@ public static partial class WaWZombieGameplay
             new WaWScriptDocument(file, text).Reader.Calls.Any(c => c.Arguments.HasValue &&
                 !c.Method && TracksCall(c.Function)));
 
-    public static WaWZombieScript Inspect(string file, string text, WaWStringTable? table = null)
+    public static WaWZombieScript Inspect(string file, string text, WaWStringTable? table = null, bool includeAssignments = false)
     {
         bool specialized = Script(file) is Mode or Perks or Weapons or Powerups;
-        if (!Supports(file) || !specialized && !HasCalls(text) &&
+        if (!Supports(file) || !specialized && !HasCalls(text) && !(includeAssignments && MayHaveAssignments(text)) &&
             !text.Contains("zombie_vars", StringComparison.OrdinalIgnoreCase)) return new([], []);
 
         var doc = new WaWScriptDocument(file, text, null, collectDvars: false, collectZombies: true);
         if (doc.Reader.Diagnostics.Count != 0) return new([], [], Invalid: true);
         var settings = new List<WaWZombieSetting>();
         var uses = new List<WaWZombieUse>();
+        var discovered = new List<WaWZombieSetting>();
         int ordinal = 0;
         foreach (var function in doc.Functions)
         {
             var tokens = doc.Reader.FunctionTokens(function);
+            if (includeAssignments)
+                Discover(doc, file, function, tokens, uses, discovered);
             string Token(int n) => (uint)n < tokens.Length ? tokens[n].Text : "";
             void Use(string variable, string access, int at) =>
                 uses.Add(new(file, function.Name, variable, access, at, doc.LineAt(at), doc.LineText(at)));
@@ -46,17 +53,25 @@ public static partial class WaWZombieGameplay
                 if (!token.Equals("level", StringComparison.OrdinalIgnoreCase) || Token(i - 1) == "." ||
                     Token(i + 1) != "." || !Token(i + 2).Equals("zombie_vars", StringComparison.OrdinalIgnoreCase) ||
                     Token(i + 3) != "[" || !PlainString(Token(i + 4)) || Token(i + 5) != "]") continue;
-                string access = Token(i + 6) switch
-                {
-                    "=" => "Write",
-                    "+=" or "-=" or "*=" or "/=" or "%=" or "|=" or "&=" or "^=" or "++" or "--" => "Read + write",
-                    _ => "Read"
-                };
-                Use(Token(i + 4)[1..^1], access, tokens[i + 4].Offset + 1);
+                Use(Token(i + 4)[1..^1], Access(Token(i + 6)), tokens[i + 4].Offset + 1);
             }
         }
         if (specialized) settings.AddRange(Specialized(doc, file));
         ReadEquipment(doc, file, settings, table);
+        if (discovered.Count > 0)
+        {
+            // A dedicated editor can constrain a value or coordinate several writes. Never offer a second edit there.
+            var owned = settings.SelectMany(s => new[] { s.Edit, s.Linked, s.RefreshTimer, s.ResetTimer })
+                .Where(t => t != null).Select(t => t!.Offset).ToHashSet();
+            // Newly inserted helper overrides must not renumber unrelated writes during verification.
+            var occurrences = new Dictionary<string, int>();
+            foreach (var row in discovered)
+            {
+                if (owned.Contains(row.Offset)) continue;
+                int index = occurrences[row.Key] = occurrences.GetValueOrDefault(row.Key) + 1;
+                settings.Add(row with { Declaration = index });
+            }
+        }
         return new(settings, uses);
     }
 

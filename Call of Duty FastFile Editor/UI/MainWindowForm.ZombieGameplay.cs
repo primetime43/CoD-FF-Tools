@@ -10,7 +10,8 @@ public partial class MainWindowForm
 {
     private void PopulateZombieGameplay(RawFileNode[] scripts)
     {
-        if (!scripts.Any(n => WaWZombieGameplay.HasSettings(n.FileName, n.RawFileContent))) return;
+        bool zombies = scripts.Any(n => WaWZombieGameplay.HasSettings(n.FileName, n.RawFileContent));
+        if (!zombies && !scripts.Any(n => WaWZombieGameplay.HasAssignments(n.FileName, n.RawFileContent))) return;
         // These tables include packed cell references resolved by the asset reader.
         var tables = _stringTables.Select(a => a.WaWTable)
             .Where(t => t?.Name.Equals("mp/zombiemode.csv", StringComparison.OrdinalIgnoreCase) == true).ToArray();
@@ -20,8 +21,8 @@ public partial class MainWindowForm
             OpenWorkspacePage(rawFilesPage);
             SelectScript(node, offset, length);
         }, changes => ReviewGameplay(changes, table));
-        if (_wallSources != null) view.EnableWallBuys(() => OpenWallBuys(view));
-        _gameplayPage = new TabPage("Zombies Gameplay Editor") { Name = "zombieGameplay" };
+        if (zombies && _wallSources != null) view.EnableWallBuys(() => OpenWallBuys(view));
+        _gameplayPage = new TabPage(zombies ? "Zombies Gameplay Editor" : "Gameplay variables") { Name = "zombieGameplay" };
         _gameplayPage.Controls.Add(view);
         mainTabControl.TabPages.Insert(mainTabControl.TabPages.IndexOf(assetPoolTabPage), _gameplayPage);
         ThemeManager.ApplyTheme(_gameplayPage);
@@ -73,10 +74,13 @@ public partial class MainWindowForm
             nodes.Add(node);
         }
         string summary = $"{changes.Count} gameplay settings in {nodes.Count} scripts. Apply stages the reviewed files in Changes. Use Save As for a test copy." +
+            (changes.Keys.Any(s => s.AssignmentFunction != null) ?
+                "\r\nEach script assignment changes only the selected line. Other writes can reset the value during play." : "") +
             "\r\nA patch can replace a base script. Script defaults may be overridden by other files. Price prompts may still display stock amounts." +
             (changes.Keys.Any(s => s.Group is "Box pool" or "Box limits") ?
                 "\r\nKeep enough choices for a full team. Held weapons and other runtime limits can leave a small pool empty." : "") +
-            "\r\n" + string.Join("  ·  ", changes.Select(c => $"{c.Key.Group} / {c.Key.Label} → {c.Value}"));
+            "\r\n" + string.Join("  ·  ", changes.Select(c => c.Key.AssignmentFunction is { } fn ?
+                $"{c.Key.Label} in {fn}() at line {c.Key.Line} → {c.Value}" : $"{c.Key.Group} / {c.Key.Label} → {c.Value}"));
         using var review = new ScriptReviewForm(edits, summary);
         if (review.ShowDialog(this) != DialogResult.OK) return false;
         if (!IsWaWPs3Open || !nodes.All(_rawFileNodes.Contains)) throw new InvalidOperationException("The open file changed.");

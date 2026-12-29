@@ -18,7 +18,7 @@ internal sealed class WaWZombieGameplayView : UserControl
     private readonly Label _status = new() { AutoSize = true, Padding = new Padding(6, 7, 0, 0) };
     private readonly TextBox _details = new() { Dock = DockStyle.Bottom, ReadOnly = true, Multiline = true,
         Height = 108, ScrollBars = ScrollBars.Vertical };
-    private readonly TextBox _filter = new() { Width = 200, PlaceholderText = "Find a setting or script" };
+    private readonly TextBox _filter = new() { Width = 216, PlaceholderText = "Find a setting, function or script" };
     private readonly ComboBox _category = new() { Width = 155, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Gameplay category" };
     private readonly Button _walls = new() { Text = "Wall buys…", AutoSize = true, Visible = false };
     private string[] _weapons = [];
@@ -59,7 +59,7 @@ internal sealed class WaWZombieGameplayView : UserControl
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoScroll = true, WrapContents = false, Height = 40 };
         tools.Controls.AddRange([_category, _filter, _walls, _review, _clear, _open, _status]);
         var help = new Label { Dock = DockStyle.Top, Height = 32, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
-            Text = "Edit New value, then review and apply drafts before saving. Each row changes one occurrence in this FastFile." };
+            Text = "Edit New value, then review your drafts. Level variables and arrays show individual assignments, including runtime resets." };
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
             Size = new Size(1100, 620), SplitterDistance = 455 };
         var lower = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1100, 160), SplitterDistance = 470 };
@@ -108,12 +108,13 @@ internal sealed class WaWZombieGameplayView : UserControl
         _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex != 4) _open.PerformClick(); };
         _open.Click += (_, _) =>
         {
-            if (Selected is { } s) open(_files.Single(n => n.FileName == s.File), s.Offset, s.Value?.Length ?? 0);
+            if (Selected is { } s) open(_files.Single(n => n.FileName == s.File), s.Offset,
+                (s.Value?.Length ?? 0) + (s.AssignmentFunction != null && s.Kind == WaWZombieValueKind.Text ? 2 : 0));
         };
         _uses.ItemActivate += (_, _) =>
         {
             if (_uses.SelectedItems.Count == 1 && _uses.SelectedItems[0].Tag is WaWZombieUse use)
-                open(_files.Single(n => n.FileName == use.File), use.Offset, use.Variable.Length);
+                open(_files.Single(n => n.FileName == use.File), use.Offset, use.Length);
         };
         _clear.Click += (_, _) =>
         {
@@ -181,9 +182,9 @@ internal sealed class WaWZombieGameplayView : UserControl
                 .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var scripts = await Task.Run(() => names.Select((file, i) =>
                 duplicates.Contains(file) || revision != Volatile.Read(ref _revision)
-                    ? new WaWZombieScript([], [], true) : WaWZombieGameplay.Inspect(file, texts[i], _table)).ToArray());
+                    ? new WaWZombieScript([], [], true) : WaWZombieGameplay.Inspect(file, texts[i], _table, includeAssignments: true)).ToArray());
             if (IsDisposed || Disposing || revision != _revision) return;
-            _index = scripts.SelectMany(s => s.Uses).ToLookup(u => u.Variable);
+            _index = scripts.SelectMany(s => s.Uses).ToLookup(u => u.ReferenceId ?? u.Variable);
             var all = scripts.SelectMany(s => s.Settings).ToArray();
             _weapons = WaWZombieGameplay.StartingWeapons(all);
             _settings = WaWZombieGameplay.ForMap(all);
@@ -194,14 +195,15 @@ internal sealed class WaWZombieGameplayView : UserControl
             _category.SelectedIndex = category == null ? 0 : Math.Max(0, _category.Items.IndexOf(category));
             _grid.Rows.Clear();
             DataGridViewRow? previous = null;
-            foreach (var group in _settings.GroupBy(s => s.Group))
+            foreach (var group in _settings.GroupBy(s => s.Group).OrderBy(g => g.First().AssignmentFunction != null))
             foreach (var setting in group)
             {
                 var (value, origin) = Current(setting);
                 var row = _grid.Rows[_grid.Rows.Add(setting.Group, setting.Label, value == "" ? "\"\"" : value, origin,
                     null, setting.Kind.ToString(), $"{Path.GetFileName(setting.File)}  ·  {setting.Line}")];
                 row.Tag = setting;
-                row.Cells[1].ToolTipText = setting.Key;
+                row.Cells[1].ToolTipText = setting.AssignmentFunction == null ? setting.Key : setting.Label;
+                row.Cells[3].ToolTipText = origin;
                 if (!setting.Editable)
                 {
                     row.Cells[4].ReadOnly = true;
@@ -262,7 +264,8 @@ internal sealed class WaWZombieGameplayView : UserControl
         foreach (DataGridViewRow row in _grid.Rows)
             if (row.Tag is WaWZombieSetting s)
                 row.Visible = (_category.SelectedIndex <= 0 || s.Group == _category.Text) &&
-                    (Matches(s.Key) || Matches(s.Label) || Matches(s.Group) || Matches(s.File));
+                    (Matches(s.Key) || Matches(s.Label) || Matches(s.Group) || Matches(s.File) ||
+                     s.AssignmentFunction is { } function && Matches(function));
         if (_grid.CurrentRow is not { Visible: true } && _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => r.Visible) is { } first)
             _grid.CurrentCell = first.Cells[1];
         Status();
@@ -282,10 +285,12 @@ internal sealed class WaWZombieGameplayView : UserControl
         }
         if (s.Variable != null && _index != null)
         {
-            foreach (var use in _index[s.Variable])
+            var references = _index[s.ReferenceId ?? s.Variable];
+            foreach (var use in references)
                 _uses.Items.Add(new ListViewItem(new[] { use.Access, Path.GetFileName(use.File), use.Line.ToString(), use.Function, use.Source })
                     { Tag = use, ToolTipText = $"{use.File}\n{use.Source}" });
-            _usageTitle.Text = $"{_uses.Items.Count} references in this file  ·  Double-click to open";
+            int writes = references.Count(u => u.Access != "Read");
+            _usageTitle.Text = $"References {_uses.Items.Count}  ·  Writes and declarations {writes}  ·  Double-click to open";
         }
         else if (s.Weapon != null)
         {

@@ -51,6 +51,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     internal bool CollectDvars { get; init; }
     internal bool CollectZombies { get; init; }
     internal Dictionary<int, List<(int Start, int End)>>? ZombieArguments { get; private set; }
+    internal Dictionary<int, (int Start, int End)>? Assignments { get; private set; }
     internal Dictionary<int, List<(int Start, int End)>> DvarArguments { get; } = [];
     internal Dictionary<int, string> EmptyDvarGuards { get; } = [];
     internal List<(string Label, int Offset, int Body, int End, int Switch)> StringCases { get; } = [];
@@ -315,7 +316,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 Next();
                 break;
             default:
-                Operation();
+                Operation(statement: true);
                 Expect(";");
                 break;
         }
@@ -422,7 +423,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         return exits != null;
     }
 
-    private void Operation()
+    private void Operation(bool statement = false)
     {
         int start = _token.Start;
         var kind = Operand(out var local);
@@ -432,8 +433,11 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         if (_token.Text != "=") ReadLocal(local);
         if (assign)
         {
+            bool capture = statement && CollectZombies && _token.Text == "=";
             Next();
+            int value = _token.Start;
             Expression();
+            if (capture) (Assignments ??= [])[start] = (value, _previous.Start + _previous.Text.Length);
             // The right side must see the old value, even for an implicit array creation.
             if (local is Token variable && !IsBuiltinValue(variable.Text)) Declare(variable);
         }

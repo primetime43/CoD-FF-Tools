@@ -20,6 +20,8 @@ public sealed record WaWZombieSetting(string File, string Key, string Group, str
     public WaWZombieValueKind Kind { get; init; } = Whole ? WaWZombieValueKind.Integer : WaWZombieValueKind.Decimal;
     public int Declaration { get; init; }
     public string? Variable { get; init; }
+    public string? AssignmentFunction { get; init; }
+    public string? ReferenceId { get; init; }
     public string? Divisor { get; init; }
     public bool PinsValue => Edit?.Length == 0 && Fallback;
 }
@@ -214,7 +216,8 @@ public static partial class WaWZombieGameplay
     {
         if (changes.Count == 0) return text;
         string file = changes.Keys.First().File;
-        var current = Inspect(file, text, table).Settings;
+        bool discover = changes.Keys.Any(s => s.AssignmentFunction != null);
+        var current = Inspect(file, text, table, discover).Settings;
         ValidatePools(current, changes);
         var replacements = new Dictionary<WaWZombieSetting.Target, string>();
         foreach (var (setting, value) in changes)
@@ -235,10 +238,11 @@ public static partial class WaWZombieGameplay
             if (first.NewBoxFilter) replacement = WrapBoxFilter(replacement);
             text = text.Remove(first.Offset, first.Length).Insert(first.Offset, replacement);
         }
-        var updated = Inspect(file, text, table).Settings;
+        var updated = Inspect(file, text, table, discover).Settings;
         foreach (var (setting, value) in changes)
         {
-            var after = updated.SingleOrDefault(s => s.Key == setting.Key && s.Declaration == setting.Declaration);
+            var after = updated.SingleOrDefault(s => s.Key == setting.Key && s.Declaration == setting.Declaration &&
+                s.AssignmentFunction == setting.AssignmentFunction);
             string expected = setting.Kind == WaWZombieValueKind.Text ? value : replacements[setting.Edit!];
             if (after == null || !after.Editable || after.Value != expected || setting.PinsValue && after.Fallback ||
                 new[] { after.Linked, after.RefreshTimer, after.ResetTimer }.Any(other =>
