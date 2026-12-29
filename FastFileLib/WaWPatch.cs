@@ -1,0 +1,103 @@
+using System.Text;
+using FastFileLib.Models;
+
+namespace FastFileLib;
+
+/// <summary>Portable WaW definitions. No platform pointers or platform-specific bodies are copied.</summary>
+internal sealed class WaWPatch
+{
+    internal List<RawFile> Raw { get; } = [];
+    internal List<LocalizedEntry> Localized { get; } = [];
+    internal List<WaWStringTable> Tables { get; } = [];
+    internal List<string> Skipped { get; } = [];
+    internal string? Footer { get; private set; }
+
+    internal static WaWPatch Read(byte[] zone, ZoneAssetCatalog catalog, bool pc, bool wii, bool xbox,
+        WaWStringReferences? strings = null)
+    {
+        if (catalog.Entries.Count == 0 || catalog.Entries.Any(e => !e.TypeId.HasValue))
+            throw new InvalidDataException("No raw files could be verified. The asset table is empty or unreadable.");
+
+        var patch = new WaWPatch();
+        WaWStringReferences References() => strings ??= WaWStringReferences.Create(zone, xbox, [], collectAssetRanges: true);
+        var otherAssets = new List<string>();
+        foreach (var entry in catalog.Entries)
+        {
+            if (entry.IsZoneFooter)
+            {
+                patch.Footer = entry.Body!.Name;
+                continue;
+            }
+            bool portable = entry.TypeName is "rawfile" or "localize" or "stringtable";
+            string reason = entry.IsReference ? "external reference" : portable ? "unresolved data" : "platform-specific";
+            if (entry.Body is not { Verified: true, Name: { Length: > 0 } name } body)
+                reason = "unverified";
+            else if (!entry.IsReference && portable)
+            {
+                switch (entry.TypeName)
+                {
+                    case "rawfile" when RawFileScanner.ReadBody(zone, body, GameVersion.WaW, pc) is { } file:
+                        patch.Raw.Add(new(file.Name, file.Data));
+                        continue;
+                    case "localize":
+                        uint pointer = FastFileConstants.ReadUInt32(zone, body.StartOffset, pc);
+                        if (pointer == uint.MaxValue)
+                        {
+                            int start = body.StartOffset + 8;
+                            int end = Array.IndexOf(zone, (byte)0, start, body.EndOffset - start);
+                            if (end < 0) break;
+                            patch.Localized.Add(new(name, Encoding.Latin1.GetString(zone, start, end - start)));
+                            continue;
+                        }
+                        if (!pc && !wii && References().TryResolve(pointer, out _, out var value))
+                        {
+                            patch.Localized.Add(new(name, Encoding.Latin1.GetString(value.Span)));
+                            continue;
+                        }
+                        break;
+                    case "stringtable" when WaWStringTableReader.TryRead(zone, body.StartOffset, pc, out var table)
+                        && table.EndOffset == body.EndOffset && table.Name == name:
+                        if (!pc && !wii && table.Cells.Any(c => c.IsUnresolved))
+                            table = References().ResolveTables([table])[0];
+                        if (table.Cells.Any(c => c.IsUnresolved)) break;
+                        if (table.Cells.Sum(c => c.Value == null ? 0L : c.Value.Length + 1L) > WaWStringTableReader.MaxTextBytes ||
+                            table.Cells.Any(c => c.Value?.Length >= WaWStringTableReader.MaxStringBytes))
+                        {
+                            reason = "expanded text exceeds table limits";
+                            break;
+                        }
+                        patch.Tables.Add(table);
+                        continue;
+                }
+            }
+            // Show missing scripts and text before the often much larger list of other assets.
+            var omissions = portable ? patch.Skipped : otherAssets;
+            omissions.Add($"{entry.TypeName} · {reason} · #{entry.Index + 1} {entry.Body?.Name}".TrimEnd());
+        }
+        patch.Skipped.AddRange(otherAssets);
+        return patch;
+    }
+
+    internal void Verify(byte[] zone, Platform target, string name)
+    {
+        bool pc = target == Platform.PC, xbox = target == Platform.Xbox360, wii = target == Platform.Wii;
+        var validation = target == Platform.PS3 ? WaWPs3Validator.VerifyStructure(zone) : null;
+        if (validation?.Issues.FirstOrDefault(i => i.Severity != WaWValidationSeverity.Warning) is { } issue)
+            throw new InvalidDataException($"PS3 patch validation failed · {issue.Message}");
+        var catalog = validation?.Catalog ?? ZoneAssetCatalog.FromZone(zone, GameVersion.WaW, xbox, pc, wii);
+        var saved = Read(zone, catalog, pc, wii, xbox);
+        if (saved.Footer != name || saved.Skipped.Count != 0 ||
+            saved.Raw.Count != Raw.Count || saved.Localized.Count != Localized.Count || saved.Tables.Count != Tables.Count)
+            throw new InvalidDataException("The target reader could not verify the patch asset list and footer.");
+        foreach (var (a, b) in Raw.Zip(saved.Raw))
+            if (a.Name != b.Name || !a.Data.AsSpan().SequenceEqual(b.Data))
+                throw new InvalidDataException($"Raw file changed during conversion · {a.Name}");
+        foreach (var (a, b) in Localized.Zip(saved.Localized))
+            if (a.Reference != b.Reference || a.Value != b.Value)
+                throw new InvalidDataException($"Localized text changed during conversion · {a.Reference}");
+        foreach (var (a, b) in Tables.Zip(saved.Tables))
+            if (a.Name != b.Name || a.RowCount != b.RowCount || a.ColumnCount != b.ColumnCount ||
+                !a.Cells.Select(c => c.Value).SequenceEqual(b.Cells.Select(c => c.Value)))
+                throw new InvalidDataException($"String table changed during conversion · {a.Name}");
+    }
+}

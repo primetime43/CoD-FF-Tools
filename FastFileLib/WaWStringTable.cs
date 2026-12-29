@@ -10,7 +10,7 @@ public readonly record struct WaWStringTableCell(uint Pointer, int? StringOffset
     public string DisplayText => IsUnresolved ? $"[unresolved 0x{Pointer:X8}]" : Value ?? "";
 }
 
-/// <summary>One console WaW StringTable with an inline name and cell array.</summary>
+/// <summary>One WaW StringTable with an inline name and cell array.</summary>
 public sealed record WaWStringTable(string Name, int RowCount, int ColumnCount, int HeaderOffset,
     int CellArrayOffset, int StringDataOffset, int EndOffset, IReadOnlyList<WaWStringTableCell> Cells)
 {
@@ -49,17 +49,20 @@ public static class WaWStringTableReader
     internal const int MaxStringBytes = 16_384;
     internal const int MaxTextBytes = 8 * 1024 * 1024;
 
-    public static bool TryRead(ReadOnlySpan<byte> zone, int offset, [NotNullWhen(true)] out WaWStringTable? table)
+    public static bool TryRead(ReadOnlySpan<byte> zone, int offset, [NotNullWhen(true)] out WaWStringTable? table) =>
+        TryRead(zone, offset, false, out table);
+
+    internal static bool TryRead(ReadOnlySpan<byte> zone, int offset, bool pc, [NotNullWhen(true)] out WaWStringTable? table)
     {
         table = null;
         if (offset < 0 || offset > zone.Length - HeaderSize)
             return false;
 
-        if (ReadWord(zone, offset) != InlinePointer || ReadWord(zone, offset + 0x0C) != InlinePointer)
+        if (ReadWord(zone, offset, pc) != InlinePointer || ReadWord(zone, offset + 0x0C, pc) != InlinePointer)
             return false;
 
-        uint columns = ReadWord(zone, offset + 0x04);
-        uint rows = ReadWord(zone, offset + 0x08);
+        uint columns = ReadWord(zone, offset + 0x04, pc);
+        uint rows = ReadWord(zone, offset + 0x08, pc);
         if ((columns == 0) != (rows == 0) || columns > MaxColumns || (ulong)rows * columns > MaxCells)
             return false;
 
@@ -86,7 +89,7 @@ public static class WaWStringTableReader
         var cells = new WaWStringTableCell[cellCount];
         for (int i = 0; i < cells.Length; i++)
         {
-            uint pointer = ReadWord(zone, arrayOffset + i * sizeof(uint));
+            uint pointer = ReadWord(zone, arrayOffset + i * sizeof(uint), pc);
             if (pointer != InlinePointer)
             {
                 cells[i] = new WaWStringTableCell(pointer, null, null);
@@ -126,6 +129,6 @@ public static class WaWStringTableReader
         return null;
     }
 
-    private static uint ReadWord(ReadOnlySpan<byte> zone, int offset) =>
-        BinaryPrimitives.ReadUInt32BigEndian(zone[offset..]);
+    private static uint ReadWord(ReadOnlySpan<byte> zone, int offset, bool pc) =>
+        pc ? BinaryPrimitives.ReadUInt32LittleEndian(zone[offset..]) : BinaryPrimitives.ReadUInt32BigEndian(zone[offset..]);
 }

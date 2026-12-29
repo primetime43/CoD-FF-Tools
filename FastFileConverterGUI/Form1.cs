@@ -135,7 +135,7 @@ public partial class Form1 : Form
         _zoneNameTextBox = new TextBox { Dock = DockStyle.Fill };
         var zoneNameNote = new Label
         {
-            Text = "Auto-detected from filename. Change if needed (e.g., patch_mp, common_mp, patch).",
+            Text = "Leave blank to use the WaW zone footer or filename. To override, enter a name such as patch_mp.",
             AutoSize = true,
             ForeColor = Color.Gray,
             Font = new Font(this.Font.FontFamily, 8)
@@ -259,13 +259,12 @@ public partial class Form1 : Form
         this.DragDrop += Form1_DragDrop;
 
         Log("FastFile Platform Converter ready.");
-        Log("Supports: CoD4, WaW, MW2 (PS3, Xbox 360, PC)");
+        Log("World at War and CoD4 · PS3, Xbox 360, PC and Wii");
+        Log("Modern Warfare 2 · PS3, Xbox 360 and PC");
         Log("");
-        Log("How it works:");
-        Log("  - Select a mod FF to convert (e.g., Xbox 360 patch_mp.ff)");
-        Log("  - Extracts raw files (.gsc, .cfg, etc.) from the mod");
-        Log("  - Builds a fresh PS3-compatible zone with correct headers");
-        Log("  - Compresses to PS3 FastFile format");
+        Log("WaW patches carry raw files, localized text and resolved string tables.");
+        Log("You can review omitted assets before writing a partial patch.");
+        Log("Scripts are copied unchanged. Platform-specific calls may need editing.");
         Log("");
         Log("Drag and drop a .ff file or click Browse to begin.");
     }
@@ -276,7 +275,8 @@ public partial class Form1 : Form
         bool hasOutput = !string.IsNullOrEmpty(_outputPathTextBox.Text);
         bool hasAnalysis = _currentAnalysis?.IsValid == true;
 
-        _convertButton.Enabled = hasInput && hasOutput && hasAnalysis;
+        bool supported = _targetPlatformCombo.SelectedItem as string != "Wii" || _currentAnalysis?.CanConvertToWii == true;
+        _convertButton.Enabled = hasInput && hasOutput && hasAnalysis && supported;
     }
 
     private void Form1_DragEnter(object? sender, DragEventArgs e)
@@ -329,7 +329,8 @@ public partial class Form1 : Form
         _outputPathTextBox.Text = Path.Combine(dir, $"{name}_converted_{targetPlatform}.ff");
 
         // Auto-detect zone name from filename
-        _zoneNameTextBox.Text = FastFileInfo.GetZoneNameFromPath(path);
+        _zoneNameTextBox.Clear();
+        _zoneNameTextBox.PlaceholderText = $"Automatic · filename suggests {FastFileInfo.GetZoneNameFromPath(path)}";
 
         // Auto-analyze (calls UpdateConvertButtonState which needs output path)
         AnalyzeFile(path);
@@ -371,7 +372,7 @@ public partial class Form1 : Form
                 }
 
                 UpdateConvertButtonState();
-                LogSuccess("  File is valid and can be converted.");
+                LogSuccess("  Header recognized. Conversion checks the asset data.");
             }
             else
             {
@@ -401,6 +402,9 @@ public partial class Form1 : Form
             string name = Path.GetFileNameWithoutExtension(_inputPathTextBox.Text);
             string targetPlatform = _targetPlatformCombo.SelectedItem?.ToString()?.Replace(" ", "") ?? "PS3";
             _outputPathTextBox.Text = Path.Combine(dir, $"{name}_converted_{targetPlatform}.ff");
+            UpdateConvertButtonState();
+            if (_currentAnalysis?.CanConvertToWii == false && targetPlatform == "Wii")
+                LogWarning("Wii output is available for WaW and CoD4.");
         }
     }
 
@@ -451,6 +455,12 @@ public partial class Form1 : Form
             _ => Platform.PS3
         };
 
+        string input = _inputPathTextBox.Text;
+        string output = _outputPathTextBox.Text;
+        string zoneName = _zoneNameTextBox.Text.Trim();
+        if (File.Exists(output) && MessageBox.Show(this, $"Replace {output}?", "Confirm replacement",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
         SetUIEnabled(false);
         _progressBar.Visible = true;
 
@@ -462,42 +472,34 @@ public partial class Form1 : Form
         {
             ConversionResult result;
 
-            // Pick the conversion mode by what the target needs:
-            //   In-place patch (Convert): preserves ALL assets, but only works when source and
-            //     target share byte order AND header layout. In practice that's the PS3↔Xbox 360
-            //     case (both big-endian, same 52-byte WaW/CoD4 layout). Convert() throws a clear
-            //     error for cross-endianness (→ PC) or cross-layout (→ Wii / MW2 PC) so we don't
-            //     route those here.
-            //   Rebuild (ConvertUsingBaseZone): builds a fresh zone in the target's byte order +
-            //     layout from the extracted raw files. Required for PC and Wii targets (and PS3,
-            //     historically). Drops non-rawfile/localize assets — fine for script mod patches.
-            var srcInfo = FastFileInfo.FromFile(_inputPathTextBox.Text);
-            bool sourceIsLE = srcInfo.IsPC;
-            bool targetIsLE = targetPlatform == Platform.PC;
-            bool needsRebuild =
-                targetPlatform == Platform.PS3 ||
-                targetPlatform == Platform.PC ||
-                targetPlatform == Platform.Wii ||
-                sourceIsLE != targetIsLE;   // any cross-endianness case
-
-            if (needsRebuild)
+            if (_currentAnalysis?.GameVersion == GameVersion.WaW)
             {
-                string zoneName = _zoneNameTextBox.Text.Trim();
-                Log($"  Zone name: {zoneName}");
-                Log("  Mode: rebuild (ConvertUsingBaseZone) — preserves rawfiles/localization");
-                result = await Task.Run(() =>
-                    FastFileConverter.ConvertUsingBaseZone(_inputPathTextBox.Text, "", _outputPathTextBox.Text, zoneName, targetPlatform));
+                Log("Building a portable WaW patch and checking each converted asset…");
+                result = await Task.Run(() => FastFileConverter.ConvertPatch(input, output, targetPlatform, zoneName,
+                    preview => (bool)Invoke(() => ReviewPatch(preview))));
+            }
+            else if (targetPlatform != Platform.Xbox360 || _currentAnalysis?.DetectedPlatform is "PC" or "Wii")
+            {
+                Log("Rebuilding raw files and localization only.");
+                result = await Task.Run(() => FastFileConverter.ConvertUsingBaseZone(input, "", output, zoneName, targetPlatform));
             }
             else
             {
-                Log("  Mode: in-place patch (Convert) — preserves all assets");
-                result = await Task.Run(() =>
-                    FastFileConverter.Convert(_inputPathTextBox.Text, _outputPathTextBox.Text, targetPlatform));
+                Log("Patching the zone header and asset IDs.");
+                result = await Task.Run(() => FastFileConverter.Convert(input, output, targetPlatform));
             }
 
+            if (result.Cancelled)
+            {
+                LogWarning(result.Message);
+                return;
+            }
             if (result.Success)
             {
-                LogSuccess($"Conversion successful!");
+                bool partial = result.SkippedFiles.Count > 0;
+                string title = partial ? "Partial patch created" : "Conversion complete";
+                if (partial) LogWarning(title);
+                else LogSuccess(title);
                 Log($"  Source: {result.SourcePlatform}");
                 Log($"  Target: {result.TargetPlatform}");
                 Log($"  Game: {result.GameVersion}");
@@ -505,10 +507,7 @@ public partial class Form1 : Form
                 Log($"  Original size: {FastFileInfo.FormatFileSize(result.OriginalSize)}");
                 Log($"  Converted size: {FastFileInfo.FormatFileSize(result.ConvertedSize)}");
 
-                if (result.ReplacedFiles.Count > 0)
-                {
-                    LogSuccess($"  Included {result.ReplacedFiles.Count} raw files in new zone");
-                }
+                if (result.ReplacedFiles.Count > 0) LogSuccess(Included(result));
 
                 foreach (var warning in result.Warnings)
                 {
@@ -518,14 +517,16 @@ public partial class Form1 : Form
                 Log($"  Output: {_outputPathTextBox.Text}");
 
                 MessageBox.Show(
-                    $"Conversion successful!\n\n" +
+                    $"{title}\n\n" +
                     $"Source: {result.SourcePlatform}\n" +
                     $"Target: {result.TargetPlatform}\n" +
-                    $"Raw files: {result.ReplacedFiles.Count}\n" +
+                    (result.ReplacedFiles.Count > 0 ? Included(result) + "\n" : "") +
+                    (partial ? $"{result.SkippedFiles.Count} records omitted. See the conversion log.\n" : "") +
+                    (result.GameVersion == GameVersion.WaW ? "Unsigned output. In-game loading is untested.\n" : "") +
                     $"Size: {FastFileInfo.FormatFileSize(result.OriginalSize)} -> {FastFileInfo.FormatFileSize(result.ConvertedSize)}",
-                    "Conversion Complete",
+                    title,
                     MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                    partial ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
             }
             else
             {
@@ -547,6 +548,39 @@ public partial class Form1 : Form
         }
     }
 
+    private static string Included(ConversionResult result) =>
+        $"{result.RawFileCount:N0} raw files · {result.LocalizedCount:N0} localized strings · {result.StringTableCount:N0} string tables";
+
+    private bool ReviewPatch(ConversionResult preview)
+    {
+        var omitted = preview.SkippedFiles;
+        LogWarning($"Omitted from this build · {omitted.Count:N0} records");
+        _logTextBox.AppendText(string.Join(Environment.NewLine, omitted) + Environment.NewLine);
+        using var dialog = new Form
+        {
+            Text = "Review partial WaW patch", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(680, 440), MinimumSize = new Size(560, 380),
+            Padding = new Padding(14), MinimizeBox = false, ShowInTaskbar = false
+        };
+        var summary = new Label
+        {
+            Dock = DockStyle.Top, Height = 86,
+            Text = $"Included · {Included(preview)}\n\n" +
+                $"The {omitted.Count:N0} records below will be left out. Missing scripts or assets can prevent the patch from working."
+        };
+        var list = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true, IntegralHeight = false };
+        list.Items.AddRange(omitted.ToArray());
+        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Bottom,
+            Height = 42, Padding = new Padding(0, 8, 0, 0) };
+        var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var build = new Button { Text = "Build partial patch", AutoSize = true, DialogResult = DialogResult.OK };
+        buttons.Controls.AddRange([cancel, build]);
+        dialog.Controls.AddRange([list, summary, buttons]);
+        dialog.CancelButton = cancel;
+        dialog.AcceptButton = cancel;
+        return dialog.ShowDialog(this) == DialogResult.OK;
+    }
+
     private void SetUIEnabled(bool enabled)
     {
         _browseInputButton.Enabled = enabled;
@@ -554,6 +588,9 @@ public partial class Form1 : Form
         _convertButton.Enabled = enabled;
         _analyzeButton.Enabled = enabled;
         _targetPlatformCombo.Enabled = enabled;
+        _zoneNameTextBox.Enabled = enabled;
+        AllowDrop = enabled;
+        if (enabled) UpdateConvertButtonState();
     }
 
     private void Log(string message)

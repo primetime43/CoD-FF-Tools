@@ -81,6 +81,17 @@ public class WaWUnsignedUpdateTests
         Assert.Equal(zone, File.ReadAllBytes(output));
     }
 
+    [Fact]
+    public void PatchConverter_PreservesSingleStreamOnXboxRebuild()
+    {
+        using var dir = new TempDir();
+        string input = dir.Write("update.ff", BuildUpdate(BuildZone()));
+        string output = Path.Combine(dir.Path, "converted.ff");
+        var result = FastFileConverter.ConvertPatch(input, output, Platform.Xbox360);
+        Assert.True(result.Success, result.Message);
+        Assert.True(FastFileInfo.FromFile(output).IsWaWXbox360SingleStream);
+    }
+
     private static byte[] BuildZone() => new ZoneBuilder(GameVersion.WaW, "update", "Xbox360")
         .AddRawFile(new RawFile("playlists.info", "// synthetic update\n"u8.ToArray()))
         .Build();

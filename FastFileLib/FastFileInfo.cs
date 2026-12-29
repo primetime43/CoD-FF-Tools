@@ -835,6 +835,11 @@ public class FastFileInfo
     public static string GetZoneNameFromPath(string filePath)
     {
         string filename = Path.GetFileNameWithoutExtension(filePath);
+        // Browsers suffix duplicate downloads, for example "patch_mp (1).ff".
+        int copy = filename.LastIndexOf(" (", StringComparison.Ordinal);
+        if (copy > 0 && filename.EndsWith(')') && filename.Length > copy + 3 &&
+            filename.AsSpan(copy + 2, filename.Length - copy - 3).IndexOfAnyExceptInRange('0', '9') < 0)
+            filename = filename[..copy];
 
         // Known zone name suffixes
         string[] knownZoneNames = {
@@ -844,9 +849,8 @@ public class FastFileInfo
 
         foreach (var zoneName in knownZoneNames)
         {
-            if (filename.EndsWith(zoneName, StringComparison.OrdinalIgnoreCase))
-                return zoneName;
-            if (filename.EndsWith("_" + zoneName, StringComparison.OrdinalIgnoreCase))
+            if (filename.EndsWith(zoneName, StringComparison.OrdinalIgnoreCase) ||
+                filename.StartsWith(zoneName + " - ", StringComparison.OrdinalIgnoreCase))
                 return zoneName;
         }
 

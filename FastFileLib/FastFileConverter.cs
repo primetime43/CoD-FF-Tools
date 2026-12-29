@@ -32,6 +32,10 @@ public class ConversionResult
     public List<string> Warnings { get; set; } = new();
     public List<string> ReplacedFiles { get; set; } = new();
     public List<string> SkippedFiles { get; set; } = new();
+    public int RawFileCount { get; internal set; }
+    public int LocalizedCount { get; internal set; }
+    public int StringTableCount { get; internal set; }
+    public bool Cancelled { get; internal set; }
 }
 
 /// <summary>
@@ -128,12 +132,8 @@ public static class FastFileConverter
     }
 
     /// <summary>
-    /// Converts a mod FastFile by extracting its rawfiles + localize entries and building a
-    /// fresh zone for <paramref name="targetPlatform"/> via <see cref="ZoneBuilder"/>. This is
-    /// the "rebuild from scratch" path — it drops every non-rawfile/localize asset (xmodels,
-    /// materials, menus, weapons, sounds), which is fine for script-only mod patches but wrong
-    /// for content zones. ZoneBuilder is platform-aware so the output uses the right header
-    /// layout + endianness + asset type IDs for the chosen target.
+    /// Rebuilds a portable patch. WaW also carries resolved string tables and refuses
+    /// omissions by default. Use ConvertPatch to review a partial conversion.
     /// </summary>
     /// <param name="sourceModPath">Path to the source mod FastFile (any platform)</param>
     /// <param name="basePs3ZonePath">Not used — kept for API compatibility</param>
@@ -146,7 +146,13 @@ public static class FastFileConverter
         string basePs3ZonePath,
         string outputPath,
         string? zoneName = null,
-        Platform targetPlatform = Platform.PS3)
+        Platform targetPlatform = Platform.PS3) =>
+        ConvertPatch(sourceModPath, outputPath, targetPlatform, zoneName);
+
+    /// <summary>Build a patch for the selected platform. WaW omissions require explicit
+    /// acceptance after the source walk and before any output is written.</summary>
+    public static ConversionResult ConvertPatch(string sourceModPath, string outputPath, Platform targetPlatform,
+        string? zoneName = null, Func<ConversionResult, bool>? confirmOmissions = null)
     {
         var result = new ConversionResult();
         result.TargetPlatform = targetPlatform.ToString();
@@ -156,6 +162,9 @@ public static class FastFileConverter
             // Validate inputs
             if (!File.Exists(sourceModPath))
                 throw new FileNotFoundException($"Source mod file not found: {sourceModPath}");
+            if (string.Equals(Path.GetFullPath(sourceModPath), Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Choose a different file for the converted patch.");
+            if (!Enum.IsDefined(targetPlatform)) throw new ArgumentOutOfRangeException(nameof(targetPlatform));
 
             // Read source mod info
             var sourceInfo = FastFileInfo.FromFile(sourceModPath);
@@ -163,10 +172,13 @@ public static class FastFileConverter
             result.WasSignedFile = sourceInfo.IsSigned;
             result.SourcePlatform = DetectPlatform(sourceInfo);
             result.OriginalSize = new FileInfo(sourceModPath).Length;
+            if (sourceInfo.GameVersion is not (GameVersion.WaW or GameVersion.CoD4 or GameVersion.MW2) ||
+                (targetPlatform == Platform.Wii && sourceInfo.GameVersion == GameVersion.MW2))
+                throw new InvalidOperationException($"Unsupported patch target for {sourceInfo.GameName} on {targetPlatform}.");
 
             if (sourceInfo.IsSigned)
             {
-                result.Warnings.Add("Source file is signed (Xbox 360 MP). Extracting from unsigned portion.");
+                result.Warnings.Add("The source is signed. The rebuilt patch is unsigned.");
             }
 
             // Create temp files
@@ -183,18 +195,41 @@ public static class FastFileConverter
                 // Step 2: Extract raw files and localized strings from source mod zone
                 result.Warnings.Add("Extracting raw files from source mod...");
                 byte[] sourceZoneData = File.ReadAllBytes(tempSourceZonePath);
-                var catalog = ZoneAssetCatalog.FromZone(sourceZoneData, sourceInfo);
-                var rawFiles = RawFileScanner.ReadForRebuild(sourceZoneData, sourceInfo, catalog)
+                WaWStringReferences? references = null;
+                var catalog = sourceInfo.GameVersion == GameVersion.WaW && sourceInfo.Platform == "PS3"
+                    ? WaWPs3Validator.VerifyStructure(sourceZoneData, out references).Catalog
+                    : ZoneAssetCatalog.FromZone(sourceZoneData, sourceInfo);
+                var patch = sourceInfo.GameVersion == GameVersion.WaW
+                    ? WaWPatch.Read(sourceZoneData, catalog, sourceInfo.IsPC, sourceInfo.IsWii, sourceInfo.Platform == "Xbox 360", references)
+                    : null;
+                var rawFiles = patch?.Raw ?? RawFileScanner.ReadForRebuild(sourceZoneData, sourceInfo, catalog)
                     .Select(loc => new RawFile(loc.Name, loc.Data)).ToList();
-                result.Warnings.Add($"Found {rawFiles.Count} raw files in source mod.");
-
-                var localizedEntries = ExtractLocalizedEntriesFromZone(sourceZoneData, catalog);
-                if (localizedEntries.Count > 0)
-                    result.Warnings.Add($"Found {localizedEntries.Count} localized strings in source mod.");
-
-                if (rawFiles.Count == 0 && localizedEntries.Count == 0)
+                var localizedEntries = patch?.Localized ?? ExtractLocalizedEntriesFromZone(sourceZoneData, catalog);
+                var tables = patch?.Tables ?? [];
+                result.RawFileCount = rawFiles.Count;
+                result.LocalizedCount = localizedEntries.Count;
+                result.StringTableCount = tables.Count;
+                result.ReplacedFiles = rawFiles.Select(f => f.Name)
+                    .Concat(localizedEntries.Select(e => $"localize:{e.Reference}"))
+                    .Concat(tables.Select(t => $"stringtable:{t.Name}")).ToList();
+                if (patch != null) result.SkippedFiles.AddRange(patch.Skipped);
+                if (result.ReplacedFiles.Count == 0)
                 {
-                    throw new InvalidOperationException("No raw files or localized strings found in source mod. Cannot convert.");
+                    string stop = catalog.Entries.FirstOrDefault(e => !e.Verified) is { } first
+                        ? $" The first unverified record is #{first.Index + 1} ({first.TypeName})." : "";
+                    throw new InvalidOperationException("No raw files, localized strings or string tables could be verified for conversion." + stop);
+                }
+                if (result.SkippedFiles.Count != 0)
+                {
+                    if (confirmOmissions == null)
+                        throw new InvalidDataException($"Cannot convert {result.SkippedFiles.Count} records. First omission · {result.SkippedFiles[0]}");
+                    if (!confirmOmissions(result))
+                    {
+                        result.Cancelled = true;
+                        result.Message = "Conversion cancelled. No output was written.";
+                        return result;
+                    }
+                    result.Warnings.Add($"Partial patch · {result.SkippedFiles.Count} records omitted.");
                 }
 
                 // Step 3: Build a fresh zone for the target platform using ZoneBuilder.
@@ -202,19 +237,17 @@ public static class FastFileConverter
                 result.Warnings.Add($"Building fresh {targetPlatformStr} zone with extracted assets...");
                 string effectiveZoneName = !string.IsNullOrWhiteSpace(zoneName)
                     ? zoneName
-                    : GetZoneNameFromPath(sourceModPath);
+                    : patch?.Footer ?? FastFileInfo.GetZoneNameFromPath(sourceModPath);
+                if (patch != null && (!RawFileScanner.IsSerializedName(effectiveZoneName) ||
+                    Path.HasExtension(effectiveZoneName) || effectiveZoneName.StartsWith(',')))
+                    throw new InvalidDataException("Enter a printable ASCII zone name without an extension, such as patch_mp.");
                 result.Warnings.Add($"Using zone name: {effectiveZoneName}");
                 var zoneBuilder = new ZoneBuilder(result.GameVersion, effectiveZoneName, targetPlatformStr);
                 zoneBuilder.AddRawFiles(rawFiles);
                 zoneBuilder.AddLocalizedEntries(localizedEntries);
+                foreach (var table in tables) zoneBuilder.AddStringTable(table);
 
-                // PC and Wii use per-zone MemAlloc values, not the console magic constants. When the
-                // rebuild is SAME-platform (e.g. re-packing a PC zone as PC), the source zone's values
-                // are valid target values, so preserve them verbatim — same as the editor's IncreaseSize
-                // path and the in-place Convert() path. We deliberately do NOT preserve cross-platform
-                // (e.g. PS3 -> PC): the source carries console magic (0x10B0 etc.) which isn't a valid
-                // PC/Wii per-zone value, and MW2 PC additionally requires vertex=0 — so cross-platform
-                // falls back to ZoneBuilder's platform defaults, which already special-case those.
+                // Only carry allocation hints across a same-platform PC or Wii rebuild.
                 bool samePlatformPcWii =
                     (targetPlatform == Platform.PC && sourceInfo.IsPC) ||
                     (targetPlatform == Platform.Wii && sourceInfo.IsWii);
@@ -228,25 +261,29 @@ public static class FastFileConverter
                     if (memTemp.HasValue) zoneBuilder.WithBlockSizeTemp(memTemp);
                     if (memVertex.HasValue) zoneBuilder.WithBlockSizeVertex(memVertex);
                 }
-
-                byte[] newZone = zoneBuilder.Build();
-
-                result.Warnings.Add($"Built new zone with {rawFiles.Count} raw files + {localizedEntries.Count} localized strings ({newZone.Length} bytes).");
+                else if (patch != null && targetPlatform is Platform.PC or Platform.Wii)
+                {
+                    // Portable patches contain no vertex streams. Match the allocation
+                    // seen in raw-only PC and Wii zones instead of copying PS3 constants.
+                    zoneBuilder.WithBlockSizeTemp(0x1c).WithBlockSizeVertex(0);
+                }
+                bool xboxUpdate = sourceInfo.IsWaWXbox360SingleStream && targetPlatform == Platform.Xbox360;
+                bool singleStream = patch != null && (targetPlatform is Platform.PC or Platform.Wii || xboxUpdate);
+                byte[] newZone = zoneBuilder.Build(padToBlock: !singleStream);
+                patch?.Verify(newZone, targetPlatform, effectiveZoneName);
+                result.Warnings.Add($"Built {rawFiles.Count} raw files, {localizedEntries.Count} localized strings and {tables.Count} string tables.");
 
                 File.WriteAllBytes(tempNewZonePath, newZone);
 
-                result.ReplacedFiles = rawFiles.Select(f => f.Name)
-                    .Concat(localizedEntries.Select(e => $"localize:{e.Reference}"))
-                    .ToList();
-
                 // Step 4: Compress new zone to the target's FastFile format.
                 result.Warnings.Add($"Compressing to {targetPlatformStr} FastFile...");
-                CompressForPlatform(tempNewZonePath, outputPath, result.GameVersion, targetPlatform);
+                FastFileSaveService.Save(tempNewZonePath, outputPath, result.GameVersion, targetPlatformStr,
+                    originalFfPath: xboxUpdate ? sourceModPath : null);
 
                 result.ConvertedSize = new FileInfo(outputPath).Length;
                 result.Success = true;
                 result.Message = $"Successfully converted {Path.GetFileName(sourceModPath)}. " +
-                                $"Built fresh {targetPlatformStr} zone with {rawFiles.Count} raw files.";
+                                $"Built {targetPlatformStr} patch with {result.ReplacedFiles.Count} assets, omitted {result.SkippedFiles.Count}.";
             }
             finally
             {
@@ -303,6 +340,7 @@ public static class FastFileConverter
             analysis.CanConvertToPS3 = true;
             analysis.CanConvertToXbox360 = true;
             analysis.CanConvertToPC = info.GameVersion != GameVersion.Unknown;
+            analysis.CanConvertToWii = info.GameVersion is GameVersion.WaW or GameVersion.CoD4;
 
             // Add notes
             if (info.IsSigned)
@@ -310,16 +348,14 @@ public static class FastFileConverter
                 analysis.Notes.Add("Signed Xbox 360 MP file - will be converted to unsigned");
             }
 
-            if (analysis.DetectedPlatform == "PC")
-            {
-                analysis.Notes.Add("PC files use little-endian - console conversion may have issues with complex assets");
-            }
+            if (info.GameVersion == GameVersion.WaW)
+                analysis.Notes.Add("WaW patch conversion rebuilds raw files, localized text and resolved string tables. Output is unsigned.");
 
             // Check for unsupported versions
-            if (info.GameVersion == GameVersion.Unknown)
+            if (info.GameVersion is not (GameVersion.WaW or GameVersion.CoD4 or GameVersion.MW2))
             {
                 analysis.IsValid = false;
-                analysis.Notes.Add($"Unknown game version: 0x{info.Version:X}");
+                analysis.Notes.Add($"Unsupported game version 0x{info.Version:X}");
                 analysis.CanConvertToPS3 = false;
                 analysis.CanConvertToXbox360 = false;
                 analysis.CanConvertToPC = false;
@@ -708,58 +744,6 @@ public static class FastFileConverter
         _ => "PS3"
     };
 
-    /// <summary>
-    /// Extracts the zone name from a file path.
-    /// Handles common naming patterns like "xbox modname patch_mp.ff" -> "patch_mp"
-    /// </summary>
-    private static string GetZoneNameFromPath(string filePath)
-    {
-        // Get filename without extension
-        string filename = Path.GetFileNameWithoutExtension(filePath);
-
-        // Known zone name suffixes that appear at the end of mod filenames
-        string[] knownZoneNames = {
-            "patch_mp", "patch", "common_mp", "common", "code_post_gfx_mp", "code_post_gfx",
-            "localized_common_mp", "localized_code_post_gfx_mp", "ui_mp", "ui"
-        };
-
-        // Check if filename ends with a known zone name (case-insensitive)
-        foreach (var zoneName in knownZoneNames)
-        {
-            if (filename.EndsWith(zoneName, StringComparison.OrdinalIgnoreCase))
-            {
-                return zoneName;
-            }
-            // Also check with underscore prefix (e.g., "modname_patch_mp")
-            if (filename.EndsWith("_" + zoneName, StringComparison.OrdinalIgnoreCase))
-            {
-                return zoneName;
-            }
-        }
-
-        // Check if filename contains a known zone name with space before it
-        foreach (var zoneName in knownZoneNames)
-        {
-            int idx = filename.IndexOf(" " + zoneName, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                return zoneName;
-            }
-        }
-
-        // Fallback: clean up the filename and use it as zone name
-        // Remove common prefixes like "xbox ", "ps3 ", "converted_", etc.
-        string cleaned = filename
-            .Replace("xbox ", "", StringComparison.OrdinalIgnoreCase)
-            .Replace("ps3 ", "", StringComparison.OrdinalIgnoreCase)
-            .Replace("xbox_", "", StringComparison.OrdinalIgnoreCase)
-            .Replace("ps3_", "", StringComparison.OrdinalIgnoreCase)
-            .Replace("_converted", "", StringComparison.OrdinalIgnoreCase)
-            .Replace("converted_", "", StringComparison.OrdinalIgnoreCase)
-            .Trim();
-
-        return string.IsNullOrEmpty(cleaned) ? filename : cleaned;
-    }
 }
 
 /// <summary>
@@ -777,5 +761,6 @@ public class FastFileAnalysis
     public bool CanConvertToPS3 { get; set; }
     public bool CanConvertToXbox360 { get; set; }
     public bool CanConvertToPC { get; set; }
+    public bool CanConvertToWii { get; set; }
     public List<string> Notes { get; set; } = new();
 }

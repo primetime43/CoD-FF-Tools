@@ -303,9 +303,17 @@ Each localized string entry:
 
 On WaW PS3 and Xbox 360, the first word is the text pointer and the second is the key pointer. For an inline key, a packed text pointer consumes no string bytes before the key. The editor uses the block 4 map below to display and export the shared text. Shared entries and known inline sources are read-only in the Localize tab. Unresolved values show their pointer and are skipped in Localize export.
 
+## WaW patch rebuilds
+
+[WaWPatch](../FastFileLib/WaWPatch.cs) reads only catalogued bodies with verified boundaries. [ZoneBuilder](../FastFileLib/ZoneBuilder.cs) writes the target asset table, raw files, localized strings, optional string tables and one empty rawfile containing the zone name. The new script-string list is empty. The target reader checks the footer, asset counts, raw payloads, localized names and values, and table dimensions and cell values before compression. PS3 additionally runs the structural validator.
+
+The WaW payload size includes the 16-byte XAssetList. The declared end is `ZoneSize + 0x28` on Wii and `ZoneSize + 0x24` on PS3, Xbox 360 and PC. PC and Wii patch outputs use a null pointer for the empty script-string list and end at the footer. Xbox 360 updates rebuilt for Xbox 360 retain their original single-stream framing. Fresh unsigned Xbox 360 and PS3 outputs use block framing.
+
+The block 4 calculation counts eight bytes per pool record, rawfile names and buffers, localized strings and the footer name and empty buffer. Rawfile and localization headers use temporary memory. String table headers and pointer arrays begin at four-byte-aligned block addresses. This alignment adds no serialized bytes. PC and Wii rebuilds keep same-platform temporary and vertex allocations. Cross-platform builds use the raw-only sample values of `0x1C` and zero respectively. Those values are an inference for portable patches with tables and localization.
+
 ## WaW String Tables
 
-PS3 type `0x23` and Xbox 360 type `0x22` use a 16-byte big-endian StringTable header.
+PS3 type `0x23`, Xbox 360 type `0x22` and Wii type `0x21` use a 16-byte big-endian StringTable header. PC uses type `0x21` with little-endian fields and cell pointers.
 
 | Header offset | Field |
 |---------------|-------|

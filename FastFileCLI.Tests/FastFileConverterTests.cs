@@ -16,6 +16,86 @@ namespace FastFileCLI.Tests;
 /// </summary>
 public class FastFileConverterTests
 {
+    public static IEnumerable<object[]> WaWPlatformPairs() =>
+        from source in Enum.GetValues<Platform>()
+        from target in Enum.GetValues<Platform>()
+        select new object[] { source, target };
+
+    [Theory]
+    [MemberData(nameof(WaWPlatformPairs))]
+    public void WaWPatch_ReopensWithTargetLayoutAndOriginalContent(Platform source, Platform target)
+    {
+        using var dir = new TempDir();
+        byte[] binary = [0, 255, 1, 0, 128];
+        byte[] original = new ZoneBuilder(GameVersion.WaW, "patch_mp", source.ToString())
+            .AddRawFile(new RawFile("maps/mp/start.gsc", "main() { }"u8.ToArray()))
+            .AddRawFile(new RawFile("data", binary))
+            .AddLocalizedEntry(new("LABEL", "Café"))
+            .Build();
+        string input = Path.Combine(dir.Path, "renamed.ff");
+        string output = Path.Combine(dir.Path, "rebuilt.ff");
+        FastFileSaveService.Save(dir.Write("source.zone", original), input, GameVersion.WaW, source.ToString());
+        Assert.True(FastFileConverter.Analyze(input).CanConvertToWii);
+        var result = FastFileConverter.ConvertPatch(input, output, target);
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(result.SkippedFiles);
+        Assert.Equal(2, result.RawFileCount);
+        Assert.Equal(1, result.LocalizedCount);
+        var info = FastFileInfo.FromFile(output);
+        Assert.Equal(target == Platform.Xbox360 ? "Xbox 360" : target.ToString(), info.Platform);
+        string path = Path.Combine(dir.Path, "result.zone");
+        FastFileProcessor.Decompress(output, path);
+        var zone = File.ReadAllBytes(path);
+        bool pc = target == Platform.PC;
+        int header = target == Platform.Wii ? 56 : 52;
+        uint Word(int offset) => pc ? BinaryPrimitives.ReadUInt32LittleEndian(zone.AsSpan(offset))
+            : BinaryPrimitives.ReadUInt32BigEndian(zone.AsSpan(offset));
+        Assert.Equal(4u, Word(header - 8));
+        Assert.Equal(target switch { Platform.PS3 => 0x22u, Platform.Xbox360 => 0x21u, _ => 0x20u }, Word(header));
+        Assert.Equal(Word(header) - 9, Word(header + 16));
+        var catalog = ZoneAssetCatalog.FromZone(zone, info);
+        Assert.Equal("patch_mp", catalog.Entries[^1].Body!.Name);
+        Assert.True(catalog.Entries[^1].IsZoneFooter);
+        int end = catalog.Entries[^1].Body!.EndOffset;
+        if (target is Platform.PC or Platform.Wii)
+        {
+            Assert.Equal(zone.Length, end);
+            Assert.Equal(0u, Word(header - 12));
+        }
+        Assert.Equal((uint)(end - header + 16), Word(0));
+        Assert.Equal((uint)(end - header - 3 * 12 - 8), Word(0x18));
+        Assert.Equal(binary, RawFileScanner.ReadForRebuild(zone, info, catalog)[1].Data);
+        Assert.Contains("Café\0LABEL\0", Encoding.Latin1.GetString(zone));
+    }
+
+    [Fact]
+    public void WaWPatch_OmissionsRequireReviewAndNeverOverwriteOnRefusal()
+    {
+        using var dir = new TempDir();
+        byte[] zone = new ZoneBuilder(GameVersion.WaW, "patch_mp", "Xbox360")
+            .AddRawFile(new RawFile("main.gsc", "main(){}"u8.ToArray())).Build();
+        // Replace the footer type with an unsupported body after the valid script.
+        BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x34 + 8), 0x04);
+        string input = dir.Write("patch_mp (1).ff", FfBuilder.BuildWaWXbox360Signed(zone));
+        string output = dir.Write("out.ff", [123]);
+        var refused = FastFileConverter.ConvertPatch(input, output, Platform.Wii);
+        Assert.False(refused.Success);
+        Assert.Single(refused.SkippedFiles);
+        Assert.Equal(new byte[] { 123 }, File.ReadAllBytes(output));
+        var cancelled = FastFileConverter.ConvertPatch(input, output, Platform.Wii, confirmOmissions: _ => false);
+        Assert.True(cancelled.Cancelled);
+        Assert.Equal(new byte[] { 123 }, File.ReadAllBytes(output));
+        var result = FastFileConverter.ConvertPatch(input, output, Platform.Wii,
+            confirmOmissions: review => review.RawFileCount == 1 && review.SkippedFiles.Count == 1);
+        Assert.True(result.Success, result.Message);
+        Assert.True(result.WasSignedFile);
+        Assert.False(FastFileInfo.FromFile(output).IsSigned);
+        Assert.Equal("patch_mp", FastFileInfo.GetZoneNameFromPath(input));
+        Assert.Equal("patch_mp", FastFileInfo.GetZoneNameFromPath("patch_mp - Custom Xbox 360.ff"));
+        Assert.False(FastFileConverter.ConvertPatch(input, input, Platform.PC).Success);
+        Assert.True(FastFileInfo.FromFile(input).IsSigned);
+    }
+
     [Fact]
     public void ConvertUsingBaseZone_PreservesLocalizedStrings()
     {

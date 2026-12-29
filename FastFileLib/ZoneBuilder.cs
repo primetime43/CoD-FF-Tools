@@ -6,8 +6,8 @@ using FastFileLib.Models;
 namespace FastFileLib;
 
 /// <summary>
-/// Builds a zone file from raw files and localized entries.
-/// The zone structure is: [Header] + [AssetTable] + [RawFiles] + [Localized] + [Footer] + [Padding]
+/// Builds a zone file from raw files, localized entries and optional WaW string tables.
+/// [Header] + [AssetTable] + [RawFiles] + [Localized] + [StringTables] + [Footer] + [Padding]
 ///
 /// Header layout depends on game + platform. We support:
 ///   - 48 bytes (MW2 Xbox 360): no BlockSizeVertex slot, asset table @ 0x30
@@ -26,6 +26,7 @@ public class ZoneBuilder
     private readonly GameVersion _gameVersion;
     private readonly List<RawFile> _rawFiles;
     private readonly List<LocalizedEntry> _localizedEntries;
+    private readonly List<WaWStringTable> _tables = [];
     private readonly string _zoneName;
     private readonly bool _isPC;
     private readonly bool _isXbox360;
@@ -92,6 +93,13 @@ public class ZoneBuilder
         return this;
     }
 
+    internal void AddStringTable(WaWStringTable table)
+    {
+        if (_gameVersion != GameVersion.WaW || table.Cells.Any(c => c.IsUnresolved))
+            throw new InvalidDataException("A resolved WaW string table is required.");
+        _tables.Add(table);
+    }
+
     /// <summary>
     /// Overrides the zone header's BlockSizeTemp (MemAlloc1) at offset 0x08. Pass
     /// the value read from a loaded source zone to preserve its runtime allocation
@@ -139,23 +147,24 @@ public class ZoneBuilder
     /// <summary>
     /// Builds the complete zone file.
     /// </summary>
-    public byte[] Build()
+    public byte[] Build() => Build(padToBlock: true);
+
+    internal byte[] Build(bool padToBlock)
     {
         // Build sections in order (sections set _*Size fields the header reads).
         var rawFilesSection = BuildRawFilesSection();
         var localizedSection = BuildLocalizedSection();
         var assetTableSection = BuildAssetTableSection();
         var footerSection = BuildFooterSection();
-        var headerSection = BuildHeaderSection();
+        var tables = BuildStringTables(out int block4);
+        var headerSection = BuildHeaderSection(tables.Length, block4);
 
-        // Single pre-sized buffer + Buffer.BlockCopy keeps Build() O(n). Padding is
-        // implicit — `new byte[]` zero-initializes the tail so we round the length
-        // up to the next 64 KB boundary and stop. Always adds at least one byte of
-        // padding (matches the previous behavior; some downstream tools expect that).
+        // Block-framed files use the next 64 KiB boundary, including an extra
+        // block when already aligned. Single-stream patches can end at the footer.
         int contentSize = headerSection.Length + assetTableSection.Length
-                        + rawFilesSection.Length + localizedSection.Length
+                        + rawFilesSection.Length + localizedSection.Length + tables.Length
                         + footerSection.Length;
-        int paddedSize = (contentSize / FastFileConstants.BlockSize + 1) * FastFileConstants.BlockSize;
+        int paddedSize = padToBlock ? (contentSize / FastFileConstants.BlockSize + 1) * FastFileConstants.BlockSize : contentSize;
 
         var zone = new byte[paddedSize];
         int off = 0;
@@ -163,6 +172,7 @@ public class ZoneBuilder
         Buffer.BlockCopy(assetTableSection, 0, zone, off, assetTableSection.Length); off += assetTableSection.Length;
         Buffer.BlockCopy(rawFilesSection,   0, zone, off, rawFilesSection.Length);   off += rawFilesSection.Length;
         Buffer.BlockCopy(localizedSection,  0, zone, off, localizedSection.Length);  off += localizedSection.Length;
+        Buffer.BlockCopy(tables, 0, zone, off, tables.Length); off += tables.Length;
         Buffer.BlockCopy(footerSection,     0, zone, off, footerSection.Length);
         return zone;
     }
@@ -171,15 +181,14 @@ public class ZoneBuilder
     /// Builds the zone header at the size dictated by game + platform. See class docs
     /// for the three supported layouts.
     /// </summary>
-    private byte[] BuildHeaderSection()
+    private byte[] BuildHeaderSection(int tableBytes, int block4)
     {
         int headerSize = FastFileConstants.GetZoneHeaderSize(_gameVersion, _isXbox360, _isPC, _isWii);
         var header = new byte[headerSize];
 
-        // WaW PS3 counts the XAssetList as part of the declared XFile payload.
-        // The other builders retain their platform-specific size convention.
-        int zoneSize = _assetTableSize + _rawFilesSize + _localizedSize + _footerSize;
-        if (_gameVersion == GameVersion.WaW && !_isXbox360 && !_isPC && !_isWii)
+        // WaW counts the XAssetList as part of the declared XFile payload.
+        int zoneSize = _assetTableSize + _rawFilesSize + _localizedSize + tableBytes + _footerSize;
+        if (_gameVersion == GameVersion.WaW)
             zoneSize += 0x10;
         int assetCount = _assetTableSize / 8;
 
@@ -193,13 +202,7 @@ public class ZoneBuilder
         WriteUInt32(header, 0x0C, 0);                                // BlockSizePhysical
         WriteUInt32(header, 0x10, 0);                                // BlockSizeRuntime
         WriteUInt32(header, 0x14, 0);                                // BlockSizeVirtual
-        int largeSize = _rawFilesSize + _localizedSize;
-        if (_gameVersion == GameVersion.WaW && !_isPC && !_isXbox360 && !_isWii)
-        {
-            // WaW PS3 keeps the asset table and asset strings/buffers in block 4.
-            // Fixed asset headers load in block 0, including the final empty rawfile header.
-            largeSize += _assetTableSize + _footerSize - 12 - 12 * _rawFiles.Count - 8 * _localizedEntries.Count;
-        }
+        int largeSize = _gameVersion == GameVersion.WaW ? block4 : _rawFilesSize + _localizedSize;
         WriteUInt32(header, 0x18, (uint)largeSize);                    // BlockSizeLarge
         WriteUInt32(header, 0x1C, 0);                                // BlockSizeCallback
 
@@ -223,7 +226,8 @@ public class ZoneBuilder
         int assetsPtrOffset         = assetCountOffset + 4;
 
         WriteUInt32(header, scriptStringCountOffset, 0);
-        WriteUInt32(header, scriptStringsPtrOffset, 0xFFFFFFFF);
+        // WaW PC and Wii raw-only zones store a null pointer for the empty script list.
+        WriteUInt32(header, scriptStringsPtrOffset, _gameVersion == GameVersion.WaW && (_isPC || _isWii) ? 0u : uint.MaxValue);
         WriteUInt32(header, assetCountOffset, (uint)assetCount);
         WriteUInt32(header, assetsPtrOffset, 0xFFFFFFFF);
 
@@ -301,7 +305,7 @@ public class ZoneBuilder
         byte rawFileType = FastFileConstants.GetRawFileAssetType(_gameVersion, _isXbox360, _isPC, _isWii);
         byte localizeType = FastFileConstants.GetLocalizeAssetType(_gameVersion, _isXbox360, _isPC, _isWii);
 
-        int totalEntries = _rawFiles.Count + _localizedEntries.Count + 1; // +1 trailing rawfile
+        int totalEntries = _rawFiles.Count + _localizedEntries.Count + _tables.Count + 1; // +1 trailing rawfile
         var table = new byte[totalEntries * 8];
         int offset = 0;
 
@@ -315,6 +319,13 @@ public class ZoneBuilder
             WriteAssetTableEntry(table, offset, localizeType);
             offset += 8;
         }
+        foreach (var _ in _tables)
+        {
+            byte type = _isPC || _isWii ? (byte)CoD5AssetTypePC.stringtable :
+                _isXbox360 ? (byte)CoD5AssetTypeXbox360.stringtable : (byte)CoD5AssetTypePS3.stringtable;
+            WriteAssetTableEntry(table, offset, type);
+            offset += 8;
+        }
         // Trailing final rawfile entry — required by the format; without it the engine hangs.
         WriteAssetTableEntry(table, offset, rawFileType);
 
@@ -326,6 +337,38 @@ public class ZoneBuilder
     {
         WriteUInt32(table, offset, typeId);          // type word @ +0
         WriteUInt32(table, offset + 4, 0xFFFFFFFF);  // ptr placeholder @ +4
+    }
+
+    private byte[] BuildStringTables(out int block4)
+    {
+        // RawFile and Localize headers consume temporary memory. StringTable headers
+        // and cell arrays consume aligned block 4 space without on-disk padding.
+        block4 = _assetTableSize + _rawFilesSize - 12 * _rawFiles.Count + _localizedSize - 8 * _localizedEntries.Count;
+        using var stream = new MemoryStream();
+        foreach (var table in _tables)
+        {
+            WriteUInt32Stream(stream, uint.MaxValue, !_isPC);
+            WriteUInt32Stream(stream, (uint)table.ColumnCount, !_isPC);
+            WriteUInt32Stream(stream, (uint)table.RowCount, !_isPC);
+            WriteUInt32Stream(stream, uint.MaxValue, !_isPC);
+            stream.Write(Encoding.ASCII.GetBytes(table.Name));
+            stream.WriteByte(0);
+            block4 = Align4(Align4(block4) + 16 + table.Name.Length + 1);
+            int start = (int)stream.Position;
+            foreach (var cell in table.Cells)
+                WriteUInt32Stream(stream, cell.Value == null ? 0u : uint.MaxValue, !_isPC);
+            foreach (var cell in table.Cells)
+            {
+                if (cell.Value == null) continue;
+                stream.Write(Encoding.Latin1.GetBytes(cell.Value));
+                stream.WriteByte(0);
+            }
+            block4 = checked(block4 + (int)stream.Position - start);
+        }
+        block4 += _footerSize - 12;
+        return stream.ToArray();
+
+        static int Align4(int value) => (value + 3) & ~3;
     }
 
     /// <summary>

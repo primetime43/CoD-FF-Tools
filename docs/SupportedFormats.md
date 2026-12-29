@@ -27,6 +27,21 @@ This matrix describes implemented paths, including formats covered with syntheti
 - PS3 and Xbox 360 use the [WaW asset scan](ZoneFileFormat.md#waw-ps3-and-xbox-360-asset-scan) for inline script-string lists. The Tags view preserves indexes, and `ffcli report` shows platform-specific asset names. The unsigned console converter validates the asset table before remapping IDs.
 - [PC](PC_WaW_FastFile_Format.md) supports rawfile and localize editing plus supported fields in parsed menus. [Wii](Wii_WaW_FastFile_Format.md) supports rawfile and localize editing, with in-game testing of edited rawfiles.
 
+### WaW patch conversion
+
+In **FastFile Converter**, open a WaW FastFile, choose **PS3**, **Xbox 360**, **PC** or **Wii**, then choose **Convert**. Leave the zone name blank to use the source footer when verified or fall back to the filename. Enter an override such as `patch_mp` if the target expects a different name.
+
+| Source asset | What transfers |
+|---|---|
+| Raw file | Verified name and exact bytes, including binary data. GSC code, platform checks and controller references remain unchanged. |
+| Localization | Resolved keys and single-byte values. PS3 and Xbox 360 can also resolve shared text through the loader's block 4 string map. |
+| String table | Dimensions and all resolved cells, including empty strings and null slots. Shared text becomes inline. Unresolved pointers on PC or Wii prevent that table from transferring. |
+| Other assets | The review lists omitted records, including weapons, models, menus, shaders and unverified bodies. These may require target-native assets. |
+
+**Build partial patch** explicitly accepts the listed omissions. **Cancel** leaves the destination untouched. The library's `FastFileConverter.ConvertPatch` rejects omissions without a confirmation callback. The separate low-level `Convert` method only patches compatible layouts and cannot translate platform-specific bodies.
+
+Output is unsigned. The converter checks the rebuilt [zone structure](ZoneFileFormat.md#waw-patch-rebuilds) and compares the decompressed output before replacing the destination. These checks do not compile scripts, resolve external providers, sign Xbox 360 files or establish in-game compatibility.
+
 ### MW2 PC Notes
 - **Distinct from CoD4/WaW PC.** MW2 PC has:
   - A 9-byte preamble (`allowOnlineUpdate` + `fileCreationTime`) between the standard header and the zlib stream — *shorter* than the 25-byte MW2 PS3/Xbox 360 extended header.

@@ -1021,6 +1021,30 @@ public class WaWStringTableTests
     }
 
     [Fact]
+    public void PatchConverter_MaterializesSharedCellsAndLocalizedValuesAcrossByteOrders()
+    {
+        using var dir = new TempDir();
+        string input = dir.Write("source.ff", FfBuilder.BuildWaWPs3(EditableTables(true)));
+        foreach (var target in new[] { Platform.PC, Platform.Wii, Platform.Xbox360, Platform.PS3 })
+        {
+            string output = Path.Combine(dir.Path, $"{target}.ff");
+            var result = FastFileConverter.ConvertPatch(input, output, target, "patch_mp");
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(1, result.StringTableCount);
+            Assert.Equal(1, result.LocalizedCount);
+            input = output;
+        }
+        string file = Path.Combine(dir.Path, "ps3.zone");
+        FastFileProcessor.Decompress(input, file);
+        byte[] bytes = File.ReadAllBytes(file);
+        var validation = WaWPs3Validator.VerifyStructure(bytes, out var references);
+        Assert.Equal(3, validation.VerifiedAssets);
+        var table = references!.AssetRanges.Single(a => a.StringTable != null).StringTable!;
+        Assert.Equal(["a", "a", null, "b", "b"], table.Cells.Select(c => c.Value));
+        Assert.Contains("a\0key\0", System.Text.Encoding.Latin1.GetString(bytes));
+    }
+
+    [Fact]
     public void EditingAnOwnerPreservesSharedCellsAndRelocatesLaterPointers()
     {
         var zone = EditableTables();
