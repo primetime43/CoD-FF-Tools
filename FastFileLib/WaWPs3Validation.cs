@@ -12,6 +12,7 @@ public enum WaWDependencyStatus { Resolved, Unverified, Missing }
 public sealed record WaWValidationIssue(string Code, WaWValidationSeverity Severity, string Message,
     int? ZoneOffset = null, uint? Pointer = null)
 {
+    public string? RequiredScript { get; init; }
     public string? ScriptName { get; init; }
     public string? SourceFile { get; init; }
     public int? Line { get; init; }
@@ -20,14 +21,15 @@ public sealed record WaWValidationIssue(string Code, WaWValidationSeverity Sever
     public int? CaretColumn { get; init; }
     public string? ScriptReason { get; init; }
 
-    public string FormatDiagnostic()
+    public string FormatDiagnostic() => $"{Severity} · {Code} · {FormatDetail()}";
+
+    internal string FormatDetail()
     {
-        string heading = $"{Severity} · {Code}";
         string location = ZoneOffset is int offset ? $" · Zone offset 0x{offset:X}" : "";
         if (SourceLine == null || CaretColumn is not int column || ScriptReason == null)
-            return $"{heading} · {Message}{location}";
+            return $"{Message}{location}";
         string newline = Environment.NewLine;
-        return $"{heading} · {Path.GetFileName(SourceFile)} / {ScriptName}({Line},{Column}){location}{newline}" +
+        return $"{Path.GetFileName(SourceFile)} / {ScriptName}({Line},{Column}){location}{newline}" +
             $"    {ScriptReason}{newline}    {SourceLine}{newline}    {new string(' ', column - 1)}^{newline}";
     }
 }
@@ -61,6 +63,8 @@ public sealed record WaWPs3ValidationReport(string Input, WaWValidationStatus St
 {
     /// <summary>Present for FastFiles with a verified container, absent for raw zones.</summary>
     public int? VerifiedFastFileBlocks { get; init; }
+    public Platform? Platform { get; init; }
+    public WaWBootReport? Boot { get; init; }
     public WaWCompanionSearch? CompanionSearch { get; init; }
     public int ParsedScripts { get; init; }
     public int ProviderScripts { get; init; }
@@ -80,7 +84,12 @@ public sealed record WaWPs3ValidationReport(string Input, WaWValidationStatus St
 public static class WaWPs3Validator
 {
     public static WaWPs3ValidationReport Validate(string path, IEnumerable<string>? providers = null,
-        string? expectedZone = null, bool completeLoadSet = false, string? gameFolder = null)
+        string? expectedZone = null, bool completeLoadSet = false, string? gameFolder = null) =>
+        ValidateConsole(path, providers, expectedZone, completeLoadSet, gameFolder, false);
+
+    internal static WaWPs3ValidationReport ValidateConsole(string path, IEnumerable<string>? providers,
+        string? expectedZone, bool completeLoadSet, string? gameFolder, bool xbox,
+        Action<byte[], WaWZoneValidation>? capture = null)
     {
         var issues = new List<WaWValidationIssue>();
         var providerResults = new List<WaWValidationProvider>();
@@ -90,7 +99,7 @@ public static class WaWPs3Validator
         var scripts = new WaWScriptLoad();
         WaWCompanionSearch? search = null;
         int? fastFileBlocks = null;
-        var (zone, error, blocks) = ReadInput(path);
+        var (zone, error, blocks) = ReadInput(path, xbox);
         if (zone == null)
         {
             issues.Add(new(IsZone(path) ? "input" : "fastfile-container", WaWValidationSeverity.Error, error!));
@@ -98,7 +107,11 @@ public static class WaWPs3Validator
         }
         fastFileBlocks = blocks;
 
-        var structure = Inspect(zone, true, out var ranges);
+        var structure = Inspect(zone, true, out var ranges, xbox: xbox);
+        capture?.Invoke(zone, structure);
+        if (xbox && !IsZone(path) && blocks == null)
+            issues.Add(new("signed-container", WaWValidationSeverity.Incomplete,
+                "Signed Xbox 360 container decompressed. Signature and full framing checks are unavailable."));
         issues.AddRange(structure.Issues);
         if (expectedZone != null)
         {
@@ -128,11 +141,11 @@ public static class WaWPs3Validator
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             int beforeSearch = issues.Count;
             if (gameFolder != null)
-                search = WaWValidationCompanions.Find(gameFolder, input, ranges.AssetRanges, manual, issues);
+                search = WaWValidationCompanions.Find(gameFolder, input, ranges.AssetRanges, manual, issues, xbox);
             bool searchFailed = issues.Skip(beforeSearch).Any(i => i.Severity != WaWValidationSeverity.Warning);
             foreach (string provider in manual.Concat(search?.Selected ?? []))
             {
-                var (providerZone, readError, _) = ReadInput(provider);
+                var (providerZone, readError, _) = ReadInput(provider, xbox);
                 if (providerZone == null)
                 {
                     providerResults.Add(new(provider, false, readError));
@@ -140,7 +153,7 @@ public static class WaWPs3Validator
                     continue;
                 }
 
-                var failure = CheckStructureAndStrings(providerZone, out var providerRanges);
+                var failure = CheckStructureAndStrings(providerZone, out var providerRanges, xbox: xbox);
                 providerResults.Add(new(provider, failure == null, failure?.Message));
                 if (failure != null)
                     issues.Add(new WaWValidationIssue("provider-structure", WaWValidationSeverity.Incomplete,
@@ -153,6 +166,7 @@ public static class WaWPs3Validator
             }
 
             bool complete = completeLoadSet && !searchFailed && structure.VerifiedAssets == structure.DeclaredAssets &&
+                !issues.Any(i => i.Severity != WaWValidationSeverity.Warning && i.Code is not ("zone-mismatch" or "signed-container")) &&
                 providerResults.All(provider => provider.StructureVerified);
             scripts.Check(complete, issues);
             foreach (var reference in external)
@@ -177,6 +191,7 @@ public static class WaWPs3Validator
             return new(path, status, zoneResult, matches, checkedPointers, providerResults.AsReadOnly(),
                 dependencies.AsReadOnly(), scripts.Count, false, issues.OrderByDescending(issue => issue.Severity).ToArray())
             {
+                Platform = xbox ? Platform.Xbox360 : Platform.PS3,
                 VerifiedFastFileBlocks = fastFileBlocks,
                 CompanionSearch = search,
                 ParsedScripts = scripts.Parsed,
@@ -199,20 +214,39 @@ public static class WaWPs3Validator
     }
 
     private static WaWValidationIssue? CheckStructureAndStrings(byte[] zone, out WaWStringReferences? ranges,
-        bool metadata = true, WaWBlock4Relocation? relocation = null)
+        bool metadata = true, WaWBlock4Relocation? relocation = null, bool xbox = false)
     {
-        var structure = Inspect(zone, metadata, out ranges, relocation);
+        var structure = Inspect(zone, metadata, out ranges, relocation, xbox);
         var issues = structure.Issues.ToList();
         if (ranges != null) CheckStringPointers(zone, ranges, structure, issues);
         return issues.Where(issue => issue.Severity != WaWValidationSeverity.Warning).MaxBy(issue => issue.Severity);
     }
 
-    private static (byte[]? Zone, string? Error, int? Blocks) ReadInput(string path)
+    private static (byte[]? Zone, string? Error, int? Blocks) ReadInput(string path, bool xbox = false)
     {
         try
         {
             if (IsZone(path))
                 return (File.ReadAllBytes(path), null, null);
+            if (xbox)
+            {
+                var info = FastFileInfo.FromFile(path);
+                if (info.GameVersion != GameVersion.WaW || info.Platform != "Xbox 360")
+                    return (null, "Expected a WaW Xbox 360 FastFile.", null);
+                if (info.IsSigned)
+                {
+                    var (data, error) = WaWDependencyFiles.TryReadZone(path, Platform.Xbox360);
+                    return (data, error, null);
+                }
+                if (info.IsWaWXbox360SingleStream)
+                {
+                    using var stream = File.OpenRead(path);
+                    stream.Position = 12;
+                    using var output = new MemoryStream();
+                    int count = WaWConsoleZlib.Decompress(stream, output);
+                    return (output.ToArray(), null, count);
+                }
+            }
             var zone = WaWPs3FastFileReader.ReadZone(path, out int blocks);
             return (zone, null, blocks);
         }
@@ -239,7 +273,7 @@ public static class WaWPs3Validator
     }
 
     private static WaWZoneValidation Inspect(byte[] zone, bool metadata, out WaWStringReferences? ranges,
-        WaWBlock4Relocation? relocation = null)
+        WaWBlock4Relocation? relocation = null, bool xbox = false)
     {
         const int xFileSize = 0x24;
         const uint maxBlockSize = 0x20000000;
@@ -254,7 +288,8 @@ public static class WaWPs3Validator
         // The PS3 controller passes seven XFile block sizes to DB_AllocZoneMemoryBlocks,
         // then initializes its stream cursors before reading the XAssetList.
         var sizes = new uint[7];
-        var streams = new WaWZoneStreams(sizes, issues, metadata) { Relocation = relocation };
+        var streams = new WaWZoneStreams(sizes, issues, metadata)
+            { Relocation = relocation, ExternalStringUses = xbox ? [] : null };
         for (int index = 0; index < sizes.Length; index++)
             sizes[index] = ReadWord(zone, 8 + index * sizeof(uint));
         var header = new WaWZoneHeader(ReadWord(zone, 0), ReadWord(zone, 4), Array.AsReadOnly(sizes),
@@ -271,23 +306,28 @@ public static class WaWPs3Validator
                     $"XFile block {index} declares 0x{sizes[index]:X} bytes, beyond the 29-bit stream offset space.",
                     8 + index * sizeof(uint)));
         int pool = 0;
-        if (FastFileInfo.IsZoneDataPC(zone) || FastFileInfo.IsZoneDataWii(zone) || FastFileInfo.IsZoneDataXbox360(zone))
-            issues.Add(new("platform", WaWValidationSeverity.Error, "Expected a World at War PS3 zone."));
-        else if (!WaWZoneAssetList.TryLocate(zone, false, out _, out pool))
-            issues.Add(new("asset-table", WaWValidationSeverity.Error, "Could not read the PS3 script strings and asset table."));
+        string console = xbox ? "Xbox 360" : "PS3";
+        if (FastFileInfo.IsZoneDataPC(zone) || FastFileInfo.IsZoneDataWii(zone) ||
+            (!xbox && FastFileInfo.IsZoneDataXbox360(zone)) || (xbox && sizes[0] == CoD5Definition.MemAlloc1Value))
+            issues.Add(new("platform", WaWValidationSeverity.Error, $"Expected a World at War {console} zone."));
+        else if (!WaWZoneAssetList.TryLocate(zone, xbox, out _, out pool))
+            issues.Add(new("asset-table", WaWValidationSeverity.Error, $"Could not read the {console} script strings and asset table."));
         else
         {
             streams.Allocate(0, 0x10, 4, xFileSize);
-            ranges = WaWStringReferences.ReadForValidation(zone, metadata, streams);
+            ranges = xbox ? WaWStringReferences.ReadXboxForValidation(zone, streams, metadata, issues) :
+                WaWStringReferences.ReadForValidation(zone, metadata, streams);
             if (ranges.VerifiedEndOffset == 0)
                 issues.Add(new("block4-start", WaWValidationSeverity.Error,
                     "The script strings and asset table do not fit the declared block 4 allocation.", pool));
             else if (ranges.VerifiedAssetCount != declared)
             {
                 int next = ranges.VerifiedAssetCount;
-                var type = (CoD5AssetTypePS3)ReadWord(zone, pool + next * ZoneAssetPool.RecordSize);
+                uint id = ReadWord(zone, pool + next * ZoneAssetPool.RecordSize);
+                var type = (CoD5AssetTypePS3)(xbox ? WaWStringReferences.XboxReaderType(id) : id);
+                string label = xbox ? ((CoD5AssetTypeXbox360)id).ToString() : type.ToString();
                 int start = ranges.VerifiedEndOffset;
-                string record = $"Record {next + 1}/{declared} ({type}), block 4 cursor 0x{ranges.VerifiedEndBlockOffset:X}";
+                string record = $"Record {next + 1}/{declared} ({label}), block 4 cursor 0x{ranges.VerifiedEndBlockOffset:X}";
                 if (type == CoD5AssetTypePS3.rawfile)
                 {
                     bool read = RawFileScanner.TryReadWaWRawFile(zone, start, out _, out _, out _, out var failure);
@@ -295,8 +335,8 @@ public static class WaWPs3Validator
                         $"{record}. " + (read ? "The name and payload exceed the block 4 allocation." :
                             failure ?? "The rawfile layout is unsupported."), start));
                 }
-                else if (type is CoD5AssetTypePS3.ui_map or CoD5AssetTypePS3.aitype or CoD5AssetTypePS3.mptype
-                    or CoD5AssetTypePS3.character or CoD5AssetTypePS3.xmodelalias)
+                else if (!xbox && type is (CoD5AssetTypePS3.ui_map or CoD5AssetTypePS3.aitype or CoD5AssetTypePS3.mptype
+                    or CoD5AssetTypePS3.character or CoD5AssetTypePS3.xmodelalias))
                     issues.Add(new("asset-no-loader", WaWValidationSeverity.Incomplete,
                         $"{record}. The PS3 asset dispatcher has no standalone loader for this ID. " +
                         "Stopped before assigning bytes to this or later records.", pool + next * ZoneAssetPool.RecordSize));
@@ -323,7 +363,10 @@ public static class WaWPs3Validator
                     $"Block 4 ends at 0x{ranges.VerifiedEndBlockOffset:X}, and its header declares 0x{block:X}."));
             if (ranges.VerifiedEndOffset != 0 && ranges.VerifiedAssetCount == declared)
             {
-                if (ranges.StreamSizes is { } images)
+                if (xbox && (sizes[2] != 0 || sizes[3] != 0))
+                    issues.Add(new("stream-image-unknown", WaWValidationSeverity.Incomplete,
+                        "The Xbox 360 allocation for blocks 2 and 3 cannot be verified with the PS3 delayed image layout."));
+                if (!xbox && ranges.StreamSizes is { } images)
                 {
                     if (images.UnknownDescriptorOffset is int unknown)
                         issues.Add(new("stream-image-unknown", WaWValidationSeverity.Incomplete,
@@ -339,10 +382,13 @@ public static class WaWPs3Validator
                                 8 + index * sizeof(uint)));
                     }
                 }
-                ulong assetAndStreamEnd = (ulong)ranges.VerifiedEndOffset + sizes[2] + sizes[3];
+                ulong assetAndStreamEnd = (ulong)ranges.VerifiedEndOffset + (xbox ? 0UL : (ulong)sizes[2] + sizes[3]);
+                if (xbox && assetAndStreamEnd == declaredEnd && declaredEnd < (ulong)zone.Length &&
+                    zone.AsSpan((int)declaredEnd).ContainsAnyExcept((byte)0))
+                    issues.Add(new("zone-padding", WaWValidationSeverity.Error, "Unexpected data follows the Xbox 360 zone.", (int)declaredEnd));
                 if (assetAndStreamEnd != declaredEnd)
                 {
-                    bool legacySize = assetAndStreamEnd == declaredEnd + 0x10 && header.ScriptStringCount == 0 &&
+                    bool legacySize = !xbox && assetAndStreamEnd == declaredEnd + 0x10 && header.ScriptStringCount == 0 &&
                         sizes[2] == 0 && sizes[3] == 0 && ranges.AssetRanges.Count > 0 &&
                         ranges.AssetRanges.All(asset => asset.TypeId is (uint)CoD5AssetTypePS3.rawfile or (uint)CoD5AssetTypePS3.localize) &&
                         RawFileScanner.TryReadWaWRawFile(zone, ranges.AssetRanges[^1].StartOffset, out _, out _, out int footerLength) &&
@@ -362,7 +408,7 @@ public static class WaWPs3Validator
             ranges?.VerifiedEndBlockOffset ?? 0, ranges?.HasLegacyRawAllocation ?? false, issues.AsReadOnly())
         {
             Catalog = ranges == null ? ZoneAssetCatalog.Empty :
-                ZoneAssetCatalog.Read(zone, pool, (int)declared, GameVersion.WaW, bodies: ranges.DescribeBodies()),
+                ZoneAssetCatalog.Read(zone, pool, (int)declared, GameVersion.WaW, xbox, bodies: ranges.DescribeBodies(xbox)),
             Header = header,
             UsesWholeZoneBlock4 = ranges?.UsesWholeZoneBlock4 == true,
             VerifiedAssetAliases = streams.CheckedTableAliases,
@@ -370,7 +416,7 @@ public static class WaWPs3Validator
             MaterialLinks = ranges?.VerifiedAssetCount == declared ? streams.Materials : [],
             VerifiedDirectPointers = streams.CheckedDirectPointers,
             StreamedImages = ranges?.VerifiedAssetCount == declared ? ranges.StreamSizes : null,
-            Blocks = ranges == null ? [] : streams.Finish(ranges, ranges.VerifiedEndOffset != 0 && ranges.VerifiedAssetCount == declared)
+            Blocks = ranges == null ? [] : streams.Finish(ranges, ranges.VerifiedEndOffset != 0 && ranges.VerifiedAssetCount == declared, xbox)
         };
     }
 
@@ -383,12 +429,12 @@ public static class WaWPs3Validator
         foreach (var asset in ranges.AssetRanges)
         {
             assetEnd = asset.EndOffset;
-            if (asset.TypeId == (uint)CoD5AssetTypePS3.localize)
+            if (asset.MatchesType(CoD5AssetTypePS3.localize))
             {
                 CheckString(ReadWord(zone, asset.StartOffset), asset.StartOffset, "localized value");
                 CheckString(ReadWord(zone, asset.StartOffset + 4), asset.StartOffset + 4, "localization key");
             }
-            else if (asset.TypeId == (uint)CoD5AssetTypePS3.rawfile)
+            else if (asset.MatchesType(CoD5AssetTypePS3.rawfile))
             {
                 CheckString(ReadWord(zone, asset.StartOffset), asset.StartOffset, "rawfile name");
             }

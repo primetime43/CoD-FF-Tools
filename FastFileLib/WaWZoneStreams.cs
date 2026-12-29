@@ -234,7 +234,7 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
         return start;
     }
 
-    public IReadOnlyList<WaWBlockUsage> Finish(WaWStringReferences ranges, bool complete)
+    public IReadOnlyList<WaWBlockUsage> Finish(WaWStringReferences ranges, bool complete, bool xbox = false)
     {
         // These streams already have dedicated cursors and checks in the shared reader.
         _used[2] = ranges.StreamSizes?.Block2 ?? 0;
@@ -242,6 +242,6 @@ internal sealed class WaWZoneStreams(uint[] sizes, List<WaWValidationIssue> issu
         _used[4] = ranges.VerifiedEndBlockOffset;
         return Array.AsReadOnly(Purposes.Select((purpose, index) => new WaWBlockUsage(index,
             purpose, sizes[index], _used[index], complete && (index != 1 || !_invalidRuntimeSize) &&
-            (index is not (2 or 3) || ranges.StreamSizes?.UnknownDescriptorOffset == null))).ToArray());
+            (index is not (2 or 3) || (xbox ? sizes[index] == 0 : ranges.StreamSizes?.UnknownDescriptorOffset == null)))).ToArray());
     }
 }

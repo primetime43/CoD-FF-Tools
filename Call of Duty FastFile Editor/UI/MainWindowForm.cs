@@ -180,7 +180,7 @@ namespace Call_of_Duty_FastFile_Editor
                 string? path = _openedFastFile is { } opened
                     ? opened.IsFromZoneFile ? opened.ZoneFilePath : opened.FfFilePath
                     : null;
-                using var dialog = new FastFileLib.WinForms.FastFileValidationForm(path);
+                using var dialog = new FastFileLib.WinForms.FastFileValidationForm(path, SavedOriginal(path));
                 ThemeManager.ApplyTheme(dialog);
                 dialog.ShowDialog(this);
             };
@@ -5906,6 +5906,7 @@ namespace Call_of_Duty_FastFile_Editor
                 ? $"{_openedFastFile.ZoneFilePath} (Zone File)" : _openedFastFile.FfFilePath);
             _saveState.Text = $"Saved and verified · {verified:N0} asset ranges";
             _saveState.Visible = true;
+            StartBootCheck(target ?? file.ZoneFilePath);
         }
 
         private void increaseFileSizeToolStripMenuItem_Click(object sender, EventArgs e)

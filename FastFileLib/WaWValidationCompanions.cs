@@ -11,7 +11,7 @@ internal static class WaWValidationCompanions
     private static readonly string[] SinglePlayer = ["code_post_gfx", "patch", "common", "patch_ui", "ui"];
 
     public static WaWCompanionSearch Find(string folder, string input, IReadOnlyList<WaWAssetRange> assets,
-        IEnumerable<string> manual, List<WaWValidationIssue> issues)
+        IEnumerable<string> manual, List<WaWValidationIssue> issues, bool xbox = false)
     {
         var selected = new List<string>();
         var missing = new List<string>();
@@ -60,7 +60,8 @@ internal static class WaWValidationCompanions
             try
             {
                 var info = FastFileInfo.FromFile(path);
-                if (info is { GameVersion: GameVersion.WaW, Platform: "PS3", IsSigned: false })
+                if (info.GameVersion == GameVersion.WaW && (xbox ? info.Platform == "Xbox 360" :
+                    info.Platform == "PS3" && !info.IsSigned))
                     return true;
                 incompatible.Add(path);
             }

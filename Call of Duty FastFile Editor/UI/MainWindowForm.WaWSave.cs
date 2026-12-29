@@ -422,6 +422,7 @@ public partial class MainWindowForm
             int count = BuildMember(_member, saveAs);
             _saveState.Text = $"Built {Path.GetFileName(saveAs)} · {count:N0} verified asset ranges";
             _saveState.Visible = true;
+            StartBootCheck(saveAs, file.FfFilePath);
             return;
         }
         string? target = saveAs ?? (file.IsFromZoneFile ? null : file.FfFilePath);
@@ -631,6 +632,7 @@ public partial class MainWindowForm
         _saveState.Text = $"Saved and verified · {verified:N0} asset ranges" +
             (verifiedEdits.Count == 0 ? "" : $" · {string.Join(", ", verifiedEdits)}");
         _saveState.Visible = true;
+        StartBootCheck(target ?? zonePath, changeFile ? file.IsFromZoneFile ? file.ZoneFilePath : file.FfFilePath : null);
     }
 
     private static int BuildMember(ProjectMember member, string target)

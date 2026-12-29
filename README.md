@@ -49,7 +49,7 @@ The [shared save service](FastFileLib/FastFileSaveService.cs) reopens the staged
 | FastFile Converter | [Convert WaW patches](docs/SupportedFormats.md#waw-patch-conversion) between PS3, Xbox 360, PC and Wii. Port mod menu scripts between Xbox 360 and PS3, review base-only scripts, and import compatible settings, animations, vertices and textures into a target copy. Portable patches are also supported. Also supports CoD4 and MW2 conversions. |
 | FastFile Extractor | Simple extract/repack utility for zone files |
 | FastFile CLI (`ffcli`) | Command-line tool for FastFile/zone operations |
-| FastFile Validator (`FastFileValidatorGUI` and `ffvalidate`) | Check unsigned WaW PS3 FastFiles and zones, script syntax and external references |
+| FastFile Validator (`FastFileValidatorGUI` and `ffvalidate`) | Diagnose startup issues in WaW PS3 and Xbox 360 patches, including script and asset references |
 
 **Choose Asset Tabs** opens with the source file. **Viewer** indicates a dedicated view or inspector, and **Asset list** shows pool entries for that type. Your selection controls the tabs, and the Asset Pool keeps all entries.
 
@@ -65,13 +65,17 @@ Use **Changes** to see staged WaW PS3 edits and **Review changes** to compare or
 
 ### Validate FastFiles
 
-Open **FastFileValidatorGUI.exe** or choose **Tools → Validate FastFile…** in the editor. Select one saved WaW PS3 FastFile or zone and click **Validate**. The editor preselects the open file. Dropping a file onto the standalone executable starts the check immediately.
+Open **FastFileValidatorGUI.exe** or choose **Tools → Validate FastFile…** in the editor. Select one saved WaW PS3 or Xbox 360 FastFile or zone and click **Validate**. The editor preselects the open file. Dropping a file onto the standalone executable starts the check immediately.
 
-**Overview** shows errors, warnings, memory blocks checked and checks that remain incomplete. Select **All results** to see how much space each of the seven PS3 memory blocks requires and how much the zone header declares. It also shows how many pointers resolved to earlier asset records, nested definitions and shared data buffers. **Save JSON…** exports the full report.
+**Boot diagnostics** opens first. It lists failures, possible causes, runtime clues and incomplete checks with suggested fixes. The editor runs this check in the background after a supported console save. See **Validation** for the result. The Windows converter checks the saved console output and offers to open the validator.
+
+Use **Show optional checks** to select the intended console, a **Working original…** or an **Emulator log…**. For example, run `ffvalidate patch_mp.ff --target xbox360 --original clean/patch_mp.ff --log xenia.log`. A working original helps identify changed assets and removed scripts. The source zone option checks exact bytes separately. Log excerpts may include local paths and appear in exported JSON.
+
+**Overview** shows errors, warnings, memory blocks checked and checks that remain incomplete. Select **All results** to see how much space each of the seven console memory blocks requires and how much the zone header declares. It also shows how many pointers resolved to earlier asset records, nested definitions and shared data buffers. **Save JSON…** exports the full report.
 
 Choose **Script checks** for GSC and CSC diagnostics or **Errors only** to focus on failures. Each source diagnostic shows the FastFile or zone, script path, line and column, reason, and a caret under the relevant source text. Filtering keeps the message and source together. These offline checks do not run the retail compiler.
 
-To resolve external assets and scripts, choose **Game folder…** or drop a folder into the validator. Each validation searches that folder and its subfolders for compatible WaW PS3 FastFiles. The standalone window and editor remember the same folder until you choose **Clear folder**. **All results** shows which files were used. A partial game folder is fine.
+To resolve external assets and scripts, choose **Game folder…** or drop a folder into the validator. Each validation searches that folder and its subfolders for compatible WaW console FastFiles. The standalone window and editor remember the same folder until you choose **Clear folder**. **All results** shows which files were used. A partial game folder is fine.
 
 Under **Show optional checks**, add companion files manually to supply missing files or pick between duplicate copies. You can also select the source zone to check a rebuilt FastFile against it. Both checks are optional.
 

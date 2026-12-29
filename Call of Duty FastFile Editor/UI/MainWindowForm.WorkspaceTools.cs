@@ -76,6 +76,51 @@ public partial class MainWindowForm
         tools.Items.Add(collapse);
     }
 
+    private WeakReference<FastFile>? _checkedFile;
+    private string? _checkedPath, _checkedOriginal, _bootStatus;
+
+    private bool HasBootCheck => _checkedFile != null && _checkedFile.TryGetTarget(out var file) &&
+        ReferenceEquals(file, _openedFastFile);
+
+    private string? SavedOriginal(string? path) =>
+        HasBootCheck && path == _checkedPath ? _checkedOriginal : null;
+
+    private async void StartBootCheck(string path, string? original = null)
+    {
+        if (WaWFeatures.Target is not (Platform.PS3 or Platform.Xbox360)) return;
+        var platform = WaWFeatures.Target;
+        var check = _checkedFile = new WeakReference<FastFile>(_openedFastFile);
+        _checkedPath = path;
+        _checkedOriginal = File.Exists(original) ? original :
+            path.EndsWith(".ff", StringComparison.OrdinalIgnoreCase) && File.Exists(path + ".bak") ? path + ".bak" : null;
+        string? baseline = _checkedOriginal;
+        string? saved = _saveState.Text;
+        _bootStatus = "Checking saved file…";
+        string message, badge;
+        try
+        {
+            var result = await Task.Run(() => WaWBootDiagnostics.Validate(path, original: baseline, target: platform));
+            message = result.Boot!.Brief().ReplaceLineEndings(Environment.NewLine);
+            badge = result.Status switch
+            {
+                WaWValidationStatus.Failed => "Boot check failed",
+                _ when result.Boot.Findings.FirstOrDefault()?.Evidence == WaWBootEvidence.LikelyCause => "Possible startup issue",
+                WaWValidationStatus.Incomplete => "Boot checks incomplete",
+                _ => "Offline checks passed"
+            };
+        }
+        catch (Exception ex)
+        {
+            badge = "Boot check unavailable";
+            message = ex.Message;
+        }
+        if (IsDisposed || Disposing || _checkedFile != check || !HasBootCheck) return;
+        _bootStatus = $"Saved {Path.GetFileName(path)}    ·    {message}\r\nTools → Validate FastFile for details.";
+        if (_saveState.Text == saved && !_hasUnsavedChanges)
+            _saveState.Text += $" · {badge} (Validation)";
+        UpdateWorkspaceTools();
+    }
+
     private void UpdateWorkspaceTools()
     {
         bool loaded = mainTabControl.Visible;
@@ -94,6 +139,7 @@ public partial class MainWindowForm
         if (_validation.Visible)
         {
             _validation.Text = !loaded || _zoneHeader == null ? "Open a file to see zone header checks." :
+                (HasBootCheck ? _bootStatus + "\r\n\r\n" : "") +
                 "Loaded zone header    ·    " + _zoneHealth.Text + "\r\n" + _zoneHeader.Headline +
                 "\r\n\r\nValidate FastFile checks the saved file on disk. Pending changes are excluded.\r\n" +
                 string.Join("\r\n", _zoneHeader.Fields.Where(f => f.Severity is ZoneFieldSeverity.Warning or ZoneFieldSeverity.Critical)

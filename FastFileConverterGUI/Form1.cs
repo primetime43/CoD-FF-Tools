@@ -540,9 +540,30 @@ public partial class Form1 : Form
                     Log($"  {warning}");
                 }
 
-                Log($"  Output: {_outputPathTextBox.Text}");
+                Log($"  Output: {output}");
 
-                MessageBox.Show(
+                string? boot = null;
+                bool review = false;
+                string? baseline = useBase ? basePath : null;
+                if (result.GameVersion == GameVersion.WaW && targetPlatform is Platform.PS3 or Platform.Xbox360)
+                {
+                    Log("Checking the saved patch for startup issues…");
+                    try
+                    {
+                        var check = await Task.Run(() => WaWBootDiagnostics.Validate(output, original: baseline, target: targetPlatform));
+                        boot = check.Boot!.Brief();
+                        review = check.Status == WaWValidationStatus.Failed ||
+                            check.Boot.Findings.FirstOrDefault()?.Evidence == WaWBootEvidence.LikelyCause;
+                    }
+                    catch (Exception ex)
+                    {
+                        boot = $"Output saved. Boot check unavailable. {ex.Message}";
+                    }
+                    if (review) LogWarning(boot);
+                    else Log(boot);
+                }
+
+                var answer = MessageBox.Show(
                     $"{title}\n\n" +
                     $"Source: {result.SourcePlatform}\n" +
                     $"Target: {result.TargetPlatform}\n" +
@@ -550,10 +571,17 @@ public partial class Form1 : Form
                     (partial ? $"{result.SkippedFiles.Count} records omitted. See the conversion log.\n" : "") +
                     (useBase ? $"{result.SkippedFiles.Count} source items excluded. See the conversion log.\n" : "") +
                     (result.GameVersion == GameVersion.WaW ? "Unsigned output. In-game loading is untested.\n" : "") +
-                    $"Size: {FastFileInfo.FormatFileSize(result.OriginalSize)} -> {FastFileInfo.FormatFileSize(result.ConvertedSize)}",
+                    $"Size: {FastFileInfo.FormatFileSize(result.OriginalSize)} -> {FastFileInfo.FormatFileSize(result.ConvertedSize)}" +
+                    (boot == null ? "" : $"\n\n{boot}\n\nOpen boot diagnostics?"),
                     title,
-                    MessageBoxButtons.OK,
-                    partial ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                    boot == null ? MessageBoxButtons.OK : MessageBoxButtons.YesNo,
+                    partial || review ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                if (answer == DialogResult.Yes)
+                {
+                    using var diagnostics = new FastFileLib.WinForms.FastFileValidationForm(output, baseline, targetPlatform);
+                    diagnostics.Shown += (_, _) => diagnostics.AcceptButton?.PerformClick();
+                    diagnostics.ShowDialog(this);
+                }
             }
             else
             {

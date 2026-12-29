@@ -16,14 +16,17 @@ internal sealed class WaWScriptLoad
     {
         foreach (var asset in ranges.AssetRanges)
         {
-            if (asset.TypeId != (uint)CoD5AssetTypePS3.rawfile || asset.Name is not string name ||
+            if (!asset.MatchesType(CoD5AssetTypePS3.rawfile) || asset.Name is not string name ||
                 !WaWScriptDocument.IsScript(name))
                 continue;
             // The range already verified length + 1 including the final NUL.
             int length = (int)FastFileConstants.ReadUInt32(zone, asset.StartOffset + 4, littleEndian: false);
             int start = asset.EndOffset - length - 1;
             string path = WaWScriptDocument.Normalize(name);
-            var script = new WaWScriptReader(path, Encoding.Latin1.GetString(zone, start, length), start, file);
+            // Fixed-capacity patches can pad a shorter script with zeros. Preserve
+            // embedded NULs so a truncated declaration is still diagnosed.
+            var source = zone.AsSpan(start, length).TrimEnd((byte)0);
+            var script = new WaWScriptReader(path, Encoding.Latin1.GetString(source), start, file);
             if (!_files.TryGetValue(path, out var candidates))
                 _files[path] = candidates = [];
             candidates.Add(script);
@@ -64,7 +67,7 @@ internal sealed class WaWScriptLoad
                 if (!_files.TryGetValue(target, out var candidates))
                 {
                     issues.Add(script.Issue(position, "script-dependency",
-                        $"Cannot find '{target}' in the supplied files.", incomplete: !complete));
+                        $"Cannot find '{target}' in the supplied files.", incomplete: !complete) with { RequiredScript = target });
                     return;
                 }
 

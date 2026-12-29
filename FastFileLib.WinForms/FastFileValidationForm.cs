@@ -4,7 +4,7 @@ namespace FastFileLib.WinForms;
 
 public sealed class FastFileValidationForm : Form
 {
-    private enum View { Overview, All, Errors, Scripts, References }
+    private enum View { Boot, Overview, All, Errors, Scripts, References }
 
     private readonly ToolTip _tips = new() { AutoPopDelay = 12_000 };
     private readonly Font _reportFont = new(FontFamily.GenericMonospace, 9f);
@@ -30,9 +30,9 @@ public sealed class FastFileValidationForm : Form
         "CoD-FF-Tools", "validator-game-folder.txt");
     private string? _gameFolder = ReadGameFolder();
 
-    public FastFileValidationForm(string? input = null)
+    public FastFileValidationForm(string? input = null, string? baseline = null, Platform? intendedConsole = null)
     {
-        Text = "Validate WaW PS3 FastFile";
+        Text = "WaW boot diagnostics · PS3 and Xbox 360";
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(700, 440);
         Size = new Size(940, 650);
@@ -80,6 +80,20 @@ public sealed class FastFileValidationForm : Form
         options.Controls.Add(companions);
         options.Controls.Add(compareHelp);
         options.Controls.Add(comparison);
+        string? original = baseline, log = null;
+        var target = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130, AccessibleName = "Intended console" };
+        target.Items.AddRange(["Auto-detect", "PS3", "Xbox 360"]);
+        target.SelectedIndex = intendedConsole switch { Platform.PS3 => 1, Platform.Xbox360 => 2, _ => 0 };
+        var chooseOriginal = new Button { Text = "Working original…", AutoSize = true };
+        var chooseLog = new Button { Text = "Emulator log…", AutoSize = true };
+        var clearBoot = new Button { Text = "Clear both", AutoSize = true, Enabled = false };
+        var bootOptions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        bootOptions.Controls.AddRange([new Label { Text = "Intended console", AutoSize = true, Padding = new Padding(0, 6, 0, 0) },
+            target, chooseOriginal, chooseLog, clearBoot]);
+        options.Controls.Add(bootOptions);
+        Describe(target, "Check that the input matches the console you intend to run it on.");
+        Describe(chooseOriginal, "Compare with an unmodified FastFile or zone for this console. Normal edits can change bytes.");
+        Describe(chooseLog, "Check recent RPCS3 or Xenia text log entries. Matching excerpts will be included in exported JSON.");
         toggle.Click += (_, _) =>
         {
             options.Visible = !options.Visible;
@@ -87,7 +101,7 @@ public sealed class FastFileValidationForm : Form
         };
         WaWPs3ValidationReport? report = null;
         var view = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Results to show", Width = 166 };
-        view.Items.AddRange(["Overview", "All results", "Errors only", "Script checks", "Asset references"]);
+        view.Items.AddRange(["Boot diagnostics", "Overview", "All results", "Errors only", "Script checks", "Asset references"]);
         view.SelectedIndex = 0;
         var search = new TextBox { Width = 245, PlaceholderText = "Filter by name, message or offset", AccessibleName = "Filter results" };
         var export = new Button { AutoSize = true, Text = "Save JSON…" };
@@ -116,11 +130,11 @@ public sealed class FastFileValidationForm : Form
         AcceptButton = validate;
         layout.SizeChanged += (_, _) => _summary.MaximumSize = new Size(Math.Max(1, layout.ClientSize.Width - 24), 0);
 
-        Describe(_input, "Browse or drop a saved World at War PS3 FastFile (.ff) or decompressed zone (.zone) here.");
+        Describe(_input, "Browse or drop a saved World at War PS3 or Xbox 360 FastFile (.ff) or decompressed zone (.zone) here.");
         Describe(browse, "Choose a different FastFile or zone to validate.");
-        Describe(folder, "Choose or drop a WaW folder once. Each validation searches its subfolders for matching PS3 FastFiles. The editor and standalone validator share this setting.");
+        Describe(folder, "Choose or drop a WaW folder once. Each validation searches its subfolders for matching console FastFiles. The editor and standalone validator share this setting.");
         Describe(clearFolder, "Forget the folder and stop automatic searches. Manually added files stay selected.");
-        Describe(toggle, "Only one file is required. Expand to check external references or compare a build with its source zone.");
+        Describe(toggle, "Choose the intended console, a working original, a source zone, a log or companion files. Only the input is required.");
         Describe(providers, "Add base or patch FastFiles the game loads alongside this file to look up referenced assets and scripts.");
         Describe(clear, "Remove manually added files. The game folder will still be searched.");
         Describe(_complete, "Check this only when you supplied every companion FastFile for this build and mode. " +
@@ -162,7 +176,7 @@ public sealed class FastFileValidationForm : Form
         {
             using var dialog = new FolderBrowserDialog
             {
-                Description = "Choose a WaW game folder or a folder of PS3 FastFiles. Subfolders are included.",
+                Description = "Choose a WaW game folder or a folder of console FastFiles. Subfolders are included.",
                 UseDescriptionForTitle = true, ShowNewFolderButton = false,
                 InitialDirectory = _gameFolder ?? Path.GetDirectoryName(_input.Text) ?? ""
             };
@@ -188,7 +202,7 @@ public sealed class FastFileValidationForm : Form
         };
         browse.Click += (_, _) =>
         {
-            using var dialog = FilePicker("Choose a WaW PS3 FastFile or zone");
+            using var dialog = FilePicker("Choose a WaW PS3 or Xbox 360 FastFile or zone");
             if (dialog.ShowDialog(this) == DialogResult.OK)
                 SelectInput(dialog.FileName);
         };
@@ -226,6 +240,19 @@ public sealed class FastFileValidationForm : Form
             SetComparison(dialog.FileName);
         };
         clearExpected.Click += (_, _) => SetComparison(null);
+        chooseOriginal.Click += (_, _) =>
+        {
+            using var picker = FilePicker("Choose a working copy of the same patch");
+            picker.Filter = "FastFiles and zones|*.ff;*.ffm;*.zone;*.ff.bak|All files|*.*";
+            if (picker.ShowDialog(this) == DialogResult.OK) { original = picker.FileName; ResetReport(); }
+        };
+        chooseLog.Click += (_, _) =>
+        {
+            using var picker = new OpenFileDialog { Title = "Choose a plain text RPCS3 or Xenia log", Filter = "Text logs|*.log;*.txt|All files|*.*" };
+            if (picker.ShowDialog(this) == DialogResult.OK) { log = picker.FileName; ResetReport(); }
+        };
+        clearBoot.Click += (_, _) => { original = log = null; ResetReport(); };
+        target.SelectedIndexChanged += (_, _) => ResetReport();
         validate.Click += async (_, _) =>
         {
             inputRow.Enabled = options.Enabled = optionalRow.Enabled = false;
@@ -239,10 +266,12 @@ public sealed class FastFileValidationForm : Form
             bool complete = _complete.Checked;
             try
             {
-                var result = await Task.Run(() => WaWPs3Validator.Validate(path, sources, expectedZone, complete, gameFolder));
+                Platform? intended = target.SelectedIndex switch { 1 => Platform.PS3, 2 => Platform.Xbox360, _ => null };
+                var result = await Task.Run(() => WaWBootDiagnostics.Validate(path, sources, expectedZone, complete,
+                    gameFolder, original, log, intended));
                 if (!IsDisposed)
                 {
-                    _summary.Text = Summarize(result);
+                    _summary.Text = $"{result.Platform?.ToString() ?? "Unknown platform"}  ·  {Summarize(result)}";
                     report = result;
                     prompt.Visible = false;
                     _report.Visible = true;
@@ -294,6 +323,8 @@ public sealed class FastFileValidationForm : Form
             if (!string.Equals(path, _input.Text, StringComparison.OrdinalIgnoreCase))
             {
                 _expected = null;
+                original = log = null;
+                target.SelectedIndex = 0;
                 _providers = [];
                 _complete.Checked = false;
             }
@@ -333,7 +364,11 @@ public sealed class FastFileValidationForm : Form
             clear.Enabled = _providers.Length > 0;
             _complete.Enabled = _providers.Length > 0 || _gameFolder != null;
             clearFolder.Visible = _gameFolder != null;
+            clearBoot.Enabled = original != null || log != null;
             var active = new List<string>();
+            if (original != null) active.Add($"Original {Path.GetFileName(original)}");
+            if (log != null) active.Add($"Log {Path.GetFileName(log)}");
+            if (target.SelectedIndex != 0) active.Add($"Target {target.Text}");
             if (_gameFolder != null)
                 active.Add($"Search {new DirectoryInfo(_gameFolder).Name}");
             if (_providers.Length > 0)
@@ -342,7 +377,8 @@ public sealed class FastFileValidationForm : Form
             if (_expected != null)
                 active.Add($"Compare with {Path.GetFileName(_expected)}");
             selection.Text = active.Count == 0 ? "Only one file is required." : string.Join("  ·  ", active);
-            Describe(selection, (_gameFolder == null ? "" : $"Search {_gameFolder} and subfolders\n") +
+            Describe(selection, (original == null ? "" : $"Original {original}\n") +
+                (log == null ? "" : $"Emulator log {log}\n") + (_gameFolder == null ? "" : $"Search {_gameFolder} and subfolders\n") +
                 string.Join(Environment.NewLine, _providers.Take(8)) +
                 (_providers.Length > 8 ? $"{Environment.NewLine}and {_providers.Length - 8:N0} more" : "") +
                 (_expected == null ? "" : $"{Environment.NewLine}Compare with {_expected}"));
@@ -356,7 +392,7 @@ public sealed class FastFileValidationForm : Form
             _report.Visible = false;
             prompt.Visible = true;
             prompt.Text = _input.TextLength == 0
-                ? "Drop one WaW PS3 FastFile or zone here\n\n.ff   ·   .ffm   ·   .zone"
+                ? "Drop one WaW PS3 or Xbox 360 FastFile or zone here\n\n.ff   ·   .ffm   ·   .zone"
                 : $"Ready to check {Path.GetFileName(_input.Text)}\n\nSelect Validate or press Enter.";
             view.SelectedIndex = 0;
             search.Clear();
@@ -403,6 +439,8 @@ public sealed class FastFileValidationForm : Form
             return (error.ScriptName != null ? "Script error — " : "Validation error — ") + error.Message;
         if (result.Status == WaWValidationStatus.Failed)
             return "The supplied companion files are missing required assets. Select Errors only to see them.";
+        if (result.Boot?.Findings.FirstOrDefault()?.Evidence is WaWBootEvidence.LikelyCause or WaWBootEvidence.RuntimeClue)
+            return result.Boot.Summary;
         if (result.Status == WaWValidationStatus.Passed)
             return "The offline checks passed. Script compilation and in-game behavior remain unchecked.";
         if (result.Issues.All(issue => issue.Severity == WaWValidationSeverity.Warning ||
@@ -425,6 +463,7 @@ public sealed class FastFileValidationForm : Form
 
     private static string FormatReport(WaWPs3ValidationReport result, View view, string filter)
     {
+        if (view == View.Boot) return result.Boot?.Format(filter.Trim()) ?? "";
         var output = new StringBuilder();
         bool Matches(string text) => string.IsNullOrWhiteSpace(filter) ||
             text.Contains(filter, StringComparison.OrdinalIgnoreCase);

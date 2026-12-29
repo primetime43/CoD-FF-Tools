@@ -142,24 +142,32 @@ public sealed class WaWStringReferences
         var issues = new List<WaWValidationIssue>();
         uint[] sizes = Enumerable.Range(0, 7).Select(i => ReadWord(zone, 8 + i * 4)).ToArray();
         var streams = new WaWZoneStreams(sizes, issues, collectMaterials: trace == null) { Relocation = trace, ExternalStringUses = [] };
-        var walk = CreateCore(zone, true, [], -1, false, true, collectNamedAssets, streams);
-        walk.XboxMaterialLinks = streams.Materials;
-        // Table-to-table aliases can be detached by the cell writer. Other
-        // asset types must keep the original string at its allocation.
+        var walk = ReadXboxForValidation(zone, streams, collectNamedAssets, issues);
         failure = issues.FirstOrDefault()?.Message;
-        foreach (var (pointer, cursor) in streams.ExternalStringUses)
-        {
-            if (!walk.TryResolve(pointer, out int file, out _) || file >= cursor)
-                failure ??= $"Xbox 360 string pointer 0x{pointer:X8} does not reference a loaded string at 0x{cursor:X}.";
-            else
-                walk._externalStringOffsets.Add(file);
-        }
         if (walk.VerifiedAssetCount != ReadWord(zone, FastFileConstants.GetAssetCountOffset(GameVersion.WaW, true, false)) ||
             walk.VerifiedEndBlockOffset != sizes[4])
             failure ??= "Incomplete Xbox 360 asset stream or block 4 allocation.";
         int header = FastFileConstants.GetZoneHeaderSize(GameVersion.WaW, true, false);
         if (!WaWZoneAssetList.MatchesPayload(zone, header, walk.VerifiedEndOffset, false))
             failure ??= "The Xbox 360 payload length or trailing padding does not match the asset stream.";
+        return walk;
+    }
+
+    internal static WaWStringReferences ReadXboxForValidation(byte[] zone, WaWZoneStreams streams,
+        bool collectNamedAssets, List<WaWValidationIssue> issues)
+    {
+        var walk = CreateCore(zone, true, [], -1, false, true, collectNamedAssets, streams);
+        walk.XboxMaterialLinks = streams.Materials;
+        // Table-to-table aliases can be detached by the cell writer. Other
+        // asset types must keep the original string at its allocation.
+        foreach (var (pointer, cursor) in streams.ExternalStringUses!)
+        {
+            if (!walk.TryResolve(pointer, out int file, out _) || file >= cursor)
+                issues.Add(new("pointer-before-allocation", WaWValidationSeverity.Error,
+                    $"Xbox 360 string pointer 0x{pointer:X8} does not reference a loaded string at 0x{cursor:X}.", cursor, pointer));
+            else
+                walk._externalStringOffsets.Add(file);
+        }
         return walk;
     }
 

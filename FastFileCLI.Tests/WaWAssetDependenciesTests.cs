@@ -154,6 +154,29 @@ public class WaWAssetDependenciesTests
     }
 
     [Fact]
+    public void BootReportIdentifiesBrokenPointerAndRequiresCompleteSetForMissingAssets()
+    {
+        using var dir = new TempDir();
+        string input = dir.Write("patch_mp.zone", Build((CoD5AssetTypePS3.techset, Named(0xD4, ",shared"))));
+        var unverified = WaWBootDiagnostics.Validate(input);
+        Assert.Contains(unverified.Boot!.Findings, f => f.Code == "asset-provider" &&
+            f.Evidence == WaWBootEvidence.Unverified);
+        var missing = WaWBootDiagnostics.Validate(input, completeLoadSet: true);
+        Assert.Contains(missing.Boot!.Findings, f => f.Code == "missing-asset" &&
+            f.Evidence == WaWBootEvidence.Error && f.Detail.Contains("shared"));
+
+        byte[] definition = Named(0xD4, "shared");
+        var original = dir.Write("base.zone", Build((CoD5AssetTypePS3.techset, definition)));
+        Write(definition, 8, 0xE0000001);
+        var broken = dir.Write("broken.zone", Build((CoD5AssetTypePS3.techset, definition)));
+        var check = WaWBootDiagnostics.Validate(broken, original: original);
+        Assert.Equal(WaWValidationStatus.Failed, check.Status);
+        Assert.Contains(check.Boot!.Findings, f => f.Code.StartsWith("pointer-") &&
+            f.Detail.Contains("0x44") && f.Action.Contains("relocated"));
+        Assert.Contains(check.Boot.Comparison!.Changes, c => c.Contains("Error absent from original"));
+    }
+
+    [Fact]
     public void Validator_ExcludesProvidersWithInvalidPackedPointers()
     {
         using var dir = new TempDir();

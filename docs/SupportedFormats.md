@@ -104,7 +104,7 @@ Offline checks changed one component of every eligible vector, saved and reopene
 
 Counts include repeated records across files. The GLB check used the first complete LOD of each drawable model. It also produced skinned exports for all 88 Xbox 360 model records across four variants of the same patch. The [Wii skin program](Wii_WaW_FastFile_Format.md#wii-skin-program) resolves weights for GX positions split by UVs, normals or color. Eight drawable Wii surfaces with multiple rigid groups still lack a verified mapping.
 
-Set `WAW_PC_SAMPLES` to the directory containing the PC FastFiles to run the optional PC round-trip tests. Set `WAW_WII_SAMPLES` to a folder containing `ber1.ff` and `mp_makin.ff` to test destructible, navigation and light edits on temporary Wii copies. Use `ffcli report sample.ff --asset-ranges` for a specific file. A verified range establishes the serialized boundary. Many such records still need field decoding, preview support or an editor. The PS3 validator remains platform-specific.
+Set `WAW_PC_SAMPLES` to the directory containing the PC FastFiles to run the optional PC round-trip tests. Set `WAW_WII_SAMPLES` to a folder containing `ber1.ff` and `mp_makin.ff` to test destructible, navigation and light edits on temporary Wii copies. Use `ffcli report sample.ff --asset-ranges` for a specific file. A verified range establishes the serialized boundary. Many such records still need field decoding, preview support or an editor. [Boot diagnostics](ZoneFileFormat.md#offline-fastfile-validation) support PS3 and Xbox 360. Signed Xbox 360 containers get partial checks after decompression. PC and Wii use their existing structural readers.
 
 **Map Editor** on PC and Wii previews and exports decoded world surfaces and static props. The status line counts each against the full table. **Layers → Props** controls visibility. GLB includes decoded props even when hidden. Wii **Surface groups** shows how many static surfaces rendered, how many local draws need transforms and how many surfaces lack resolved draw data. The table lists group names, declared bytes and surface indices. World surfaces remain read-only. The preview includes available color textures and omits baked lighting and local brush models. The Wii `mp_makin.ff` GLB used 100 textures on 250,292 of 260,539 triangles after resolving shared arrays and embedded material pointers.
 
@@ -452,7 +452,7 @@ Inline text can be edited where the reader knows its allocation. WaW PS3 require
 | [WaW PS3 editor Save and Save As](ZoneFileFormat.md#saving-waw-ps3-edits-in-the-editor) | The editor also checks the structure, original pool entries, planned edits and unrelated bytes. |
 | New zone built from selected sources | Only supplied assets are included. A rawfile/localize rebuild can drop other asset types before compression. The input-zone check cannot detect those omissions. |
 
-Verification requires temporary disk space. It does not compile scripts, supply missing dependencies, renew signatures or guarantee an in-game load. Use the [offline validator](ZoneFileFormat.md#offline-fastfile-validation) for additional WaW PS3 checks.
+Verification requires temporary disk space. It does not compile scripts, supply missing dependencies, renew signatures or guarantee an in-game load. Use the [offline validator](ZoneFileFormat.md#offline-fastfile-validation) for additional WaW PS3 and Xbox 360 checks.
 
 ### Known Limitations
 - Model, texture and sound previews do not provide general asset replacement.

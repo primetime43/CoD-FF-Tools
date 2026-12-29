@@ -782,18 +782,33 @@ The new XFile size includes the asset list and delayed image data and excludes t
 
 #### Offline FastFile validation
 
-Open **FastFileValidatorGUI.exe**, choose **Tools → Validate FastFile…** in the editor, or use the standalone `ffvalidate` CLI. All three run the same `FastFileLib.WaWPs3Validator` checks. Choose one saved World at War PS3 FastFile or zone and select **Validate**, or run `ffvalidate patch_mp.ff`. This checks the file structure, asset ranges, seven memory blocks, known packed pointers and script sources.
+Open **FastFileValidatorGUI.exe**, choose **Tools → Validate FastFile…** in the editor, or use the standalone `ffvalidate` CLI. All three use `FastFileLib.WaWBootDiagnostics` with the shared console reader. The `WaWPs3Validator.Validate` entry point retains its PS3 behavior. Choose one saved World at War PS3 or Xbox 360 FastFile or zone and select **Validate**, or run `ffvalidate patch_mp.ff`. This checks the file structure, asset ranges, seven memory blocks, known packed pointers and script sources.
 
 **Game folder…** selects a directory to search recursively on each validation. You can also drop the folder into the window. Both Windows interfaces remember the folder in `%LOCALAPPDATA%\CoD-FF-Tools\validator-game-folder.txt`. **Clear folder** forgets it. The CLI only searches a folder supplied with `--game-folder`.
 
-**Show optional checks** offers two independent checks. **Add companion files…** supplies additional FastFiles or zones. **Choose source zone…** checks a rebuilt FastFile against the exact decompressed bytes used to build it. For a zone input, **Choose comparison zone…** compares two saved zones. Collapsing the options keeps the selections active. Changing the input clears manual selections and the complete-set flag while keeping the game folder.
+**Boot diagnostics** groups findings by evidence. Errors identify failed checks. A likely cause links a missing script to its removal from the original. Runtime clues match filenames in a supplied log. Unverified references need more information. A partial load set alone cannot establish a missing dependency. Repeated unverified script issues are abbreviated in the initial view. Search by code or use **Script checks** for every occurrence. Static GSC/CSC parsing ignores trailing NUL padding in fixed-size allocations and still diagnoses a NUL followed by more source bytes.
+
+After a supported WaW console save the editor checks the saved file in the background. **Validation** shows a summary for that saved version. Save As uses the prior file for comparison when available. An in-place FastFile save can use the existing `.ff.bak`, which might predate several edits. The Windows converter checks successful console output against the target base when one was used. These checks neither undo a completed save nor prove a successful launch.
+
+**Show optional checks** includes these independent inputs.
+
+| Option | How to use it |
+| --- | --- |
+| Intended console / `--target ps3` or `--target xbox360` | Flag a detected platform mismatch. Detection uses container framing and zone header conventions. A zone alone may lack a unique platform identifier. |
+| Working original / `--original` | Supply a known working copy of the same patch and platform. Compares sizes, counts, allocations and errors. A complete walk of both files enables matching by type, name and occurrence. Raw files compare payloads. Other serialized records can change solely because addresses moved. |
+| Emulator log / `--log` | Choose a plain text RPCS3 or Xenia log. The last 4 MiB are searched for up to 12 recent error lines naming the patch or related scripts. Logs can refer to earlier runs. Only matching excerpts are included in findings. Review paths, source and log excerpts before sharing JSON. |
+
+**Add companion files…** supplies additional FastFiles or zones. **Choose source zone…** checks a rebuilt FastFile against the exact decompressed bytes used to build it. For a zone input, **Choose comparison zone…** compares two saved zones. Collapsing the options keeps the selections active. Changing the input clears manual selections and the complete-set flag while keeping the game folder.
 
 The standalone GUI accepts one file path at startup. In either window, **Overview** groups unverified references. **All results** lists individual issues. **Errors only** includes missing assets in a complete load set. **Script checks** shows source diagnostics. **Asset references** includes the providers of resolved assets. **Save JSON…** always exports the complete report using the CLI schema, regardless of the current filter.
+
+Xbox 360 uses its native asset IDs, allocation cursors and pointer checks. Unsigned block builds use the console frame reader, and single-stream updates use the zlib reader with a checksum check. Signed Xbox files use the existing decompressor. Signature and full container verification remain incomplete. The PS3 delayed-image size calculation does not apply to Xbox 360. Nonempty Xbox blocks 2 or 3 remain unverified. Automatic companion selection on Xbox uses the PS3 startup filenames as hints, with each candidate checked for console compatibility.
 
 The unsigned PS3 container check requires `IWffu100`, big-endian version `0x183`, valid length-prefixed zlib or stored frames, and a `0x0001` end marker followed by optional zero padding. It reads frames in order and fails at the first broken frame. In the zone, `DB_AllocZoneMemoryBlocks` consumes seven block sizes from the 36-byte XFile header before the loader walks the 16-byte XAssetList. `ZoneSize + 0x24` must reach the end of the asset bodies and streamed data. Older tool-built rawfile zones that excluded the full 52-byte header produce a legacy-size warning. New WaW PS3 builds include the XAssetList in `ZoneSize`. These checks run independently of the optional zone comparison.
 
 ```powershell
 ffvalidate patch_mp.ff --game-folder "D:\WaW\USRDIR"
+ffvalidate patch_mp.ff --target xbox360 --original clean/patch_mp.ff --log xenia.log --json
 dotnet run --project FastFileValidator -- "patch_mp.ff" --expect-zone "patch_mp.zone" --provider "common_mp.ff" --json
 ```
 
@@ -811,7 +826,7 @@ Only `.ff` candidates under the selected folder are considered automatically. Ma
 
 Repeat `--provider` for each base or patch file loaded alongside the input. With a partial set, references without a matching provider are **unverified**. Set `--complete-load-set` only when the supplied files cover the intended load set. References still absent from the verified provider definitions are then **missing**. A provider must pass the same structure and known packed pointer checks as the input to supply definitions. If a provider fails these checks or the input asset walk stops early, unresolved references remain **unverified**.
 
-The JSON output is versioned under `schemaVersion` and includes `report.status`. Exit codes are `0` for passed checks, `1` for failures, `2` for command usage errors, and `3` for incomplete checks. A passing result covers only the checks listed in the report.
+The JSON output is versioned under `schemaVersion` and includes `report.status`, `report.platform` and `report.boot` with findings and optional comparison details. Exit codes are `0` for passed checks, `1` for failures, `2` for command usage errors, and `3` for incomplete checks. A passing result covers only the checks listed in the report.
 
 **Zone reads.** The shared asset reader walks the table in order. A failed bounded read reports the record, type, cursor and requested size where available. An unrecognized layout stops the walk with incomplete coverage. **All results** and the CLI show the required and declared bytes for each block. In JSON, `report.structure.blocks` marks a partial calculation with `complete: false`. A complete calculation can still report a size error.
 
