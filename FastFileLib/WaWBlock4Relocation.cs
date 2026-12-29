@@ -34,6 +34,10 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
     public bool HasOtherStreams(int index) => _otherStreams.Contains(index);
     public bool HasReferences => _fields.Count != 0;
 
+    internal bool HasExternalUsers(WaWAssetRange owner, int start, int end) =>
+        _fields.Any(pair => (pair.Key < owner.StartOffset || pair.Key >= owner.EndOffset) &&
+            pair.Value >= start && pair.Value < end);
+
     public void Reference(int field, uint pointer)
     {
         // Only the loader's pointer fields participate. In particular, never interpret

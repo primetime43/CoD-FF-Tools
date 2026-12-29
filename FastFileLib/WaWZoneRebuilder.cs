@@ -84,6 +84,8 @@ public class WaWZoneRebuilder
 
     public byte[] Add(CoD5AssetTypePS3 type, byte[] body) => ChangeBody(_footer, type, body, 1);
 
+    internal byte[] ReplaceAtIndex(int index, byte[] body) => Replace(Assets[index].StartOffset, body);
+
     public byte[] Replace(int headerOffset, byte[] body)
     {
         int index = Find(headerOffset);

@@ -347,28 +347,33 @@ public class ZoneBuilder
         using var stream = new MemoryStream();
         foreach (var table in _tables)
         {
-            WriteUInt32Stream(stream, uint.MaxValue, !_isPC);
-            WriteUInt32Stream(stream, (uint)table.ColumnCount, !_isPC);
-            WriteUInt32Stream(stream, (uint)table.RowCount, !_isPC);
-            WriteUInt32Stream(stream, uint.MaxValue, !_isPC);
-            stream.Write(Encoding.ASCII.GetBytes(table.Name));
-            stream.WriteByte(0);
-            block4 = Align4(Align4(block4) + 16 + table.Name.Length + 1);
             int start = (int)stream.Position;
-            foreach (var cell in table.Cells)
-                WriteUInt32Stream(stream, cell.Value == null ? 0u : uint.MaxValue, !_isPC);
-            foreach (var cell in table.Cells)
-            {
-                if (cell.Value == null) continue;
-                stream.Write(Encoding.Latin1.GetBytes(cell.Value));
-                stream.WriteByte(0);
-            }
-            block4 = checked(block4 + (int)stream.Position - start);
+            WriteStringTable(stream, table, _isPC);
+            int prefix = 16 + table.Name.Length + 1;
+            block4 = checked(Align4(Align4(block4) + prefix) + (int)stream.Position - start - prefix);
         }
         block4 += _footerSize - 12;
         return stream.ToArray();
 
         static int Align4(int value) => (value + 3) & ~3;
+    }
+
+    internal static void WriteStringTable(MemoryStream stream, WaWStringTable table, bool pc)
+    {
+        WriteUInt32Stream(stream, uint.MaxValue, !pc);
+        WriteUInt32Stream(stream, (uint)table.ColumnCount, !pc);
+        WriteUInt32Stream(stream, (uint)table.RowCount, !pc);
+        WriteUInt32Stream(stream, uint.MaxValue, !pc);
+        stream.Write(Encoding.ASCII.GetBytes(table.Name));
+        stream.WriteByte(0);
+        foreach (var cell in table.Cells)
+            WriteUInt32Stream(stream, cell.Value == null ? 0u : uint.MaxValue, !pc);
+        foreach (var cell in table.Cells)
+        {
+            if (cell.Value == null) continue;
+            stream.Write(Encoding.Latin1.GetBytes(cell.Value));
+            stream.WriteByte(0);
+        }
     }
 
     /// <summary>

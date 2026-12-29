@@ -1117,6 +1117,42 @@ public class WaWFixedLayoutSaveTests
         return data;
     }
 
+    [Fact]
+    public void TargetBaseReviewExcludesTableReshapeThatWouldBreakLocalization()
+    {
+        using var dir = new TempDir();
+        var original = RawAndTableZone(Platform.Wii);
+        string target = Path.Combine(dir.Path, "base.ff");
+        string input = Path.Combine(dir.Path, "source.ff");
+        string output = Path.Combine(dir.Path, "out.ff");
+        FastFileSaveService.Save(dir.Write("base.zone", original), target, GameVersion.WaW, "Wii");
+
+        // The source has two cells. The three-cell target lends its first cell to KEY.
+        var patch = new ZoneBuilder(GameVersion.WaW, "patch_mp", "PS3")
+            .AddRawFile(new RawFile("a.cfg", "new"u8.ToArray()))
+            .AddLocalizedEntry(new LocalizedEntry("KEY", "updated")).Build();
+        var table = original[110..140];
+        FastFileConstants.WriteUInt32(table, 4, 2, false);
+        FastFileConstants.WriteUInt32(table, 26, 0, false);
+        patch = new WaWZoneRebuilder(patch, Platform.PS3).Add(CoD5AssetTypePS3.stringtable, [.. table, .. "new\0"u8]);
+        FastFileSaveService.Save(dir.Write("input.zone", patch), input, GameVersion.WaW, "PS3");
+        WaWImportReview? seen = null;
+        var result = FastFileConverter.ConvertWithBase(input, target, output, Platform.Wii, review =>
+        {
+            seen = review;
+            return true;
+        });
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(seen);
+        Assert.Equal("a.cfg", Assert.Single(seen.Changes).Name);
+        Assert.Contains(seen.Excluded, item => item.EndsWith("a.csv"));
+        Assert.Contains(seen.Excluded, item => item.EndsWith("KEY"));
+        var path = Path.Combine(dir.Path, "reopened.zone");
+        FastFileProcessor.Decompress(output, path);
+        "new"u8.CopyTo(original.AsSpan(106));
+        Assert.Equal(original, File.ReadAllBytes(path));
+    }
+
     [Theory]
     [InlineData(Platform.Xbox360)]
     [InlineData(Platform.PC)]

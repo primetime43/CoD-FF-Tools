@@ -204,6 +204,39 @@ public class WaWXbox360AssetTests
     }
 
     [Fact]
+    public void TargetBaseConversionKeepsXboxModelsAndRelocatesTheirMaterialPointer()
+    {
+        using var dir = new TempDir();
+        byte[] original = MaterialZone(includeRaw: true);
+        Word(original, 8, CoD5Definition.Xbox360MemAlloc1Value);
+        string target = Path.Combine(dir.Path, "base.ff");
+        string source = Path.Combine(dir.Path, "source.ff");
+        string output = Path.Combine(dir.Path, "out.ff");
+        FastFileSaveService.Save(dir.Write("base.zone", original), target, GameVersion.WaW, "Xbox360");
+        var patch = new ZoneBuilder(GameVersion.WaW, "patch_mp", "PC")
+            .AddRawFile(new RawFile("a.cfg", "abcdef"u8.ToArray()))
+            .AddRawFile(new RawFile("extra.gsc", "main() {}"u8.ToArray())).Build();
+        FastFileSaveService.Save(dir.Write("source.zone", patch), source, GameVersion.WaW, "PC");
+        var result = FastFileConverter.ConvertWithBase(source, target, output, Platform.Xbox360, _ => true);
+        Assert.True(result.Success, result.Message);
+        string path = Path.Combine(dir.Path, "out.zone");
+        FastFileProcessor.Decompress(output, path);
+        byte[] data = File.ReadAllBytes(path);
+        var catalog = ZoneAssetCatalog.ReadVerifiedWaWXbox360(data, out var walk);
+        Assert.Equal(5, catalog.Entries.Count);
+        var link = Assert.Single(catalog.MaterialLinks, l => l.IsPacked);
+        Assert.Equal(0x8000003Du, link.Pointer); // +4 aligned growth and +8 pool bytes
+        Assert.Equal(Assert.Single(walk.AssetRanges[1].MaterialDetails!).Offset, link.MaterialOffset);
+        Assert.Equal(",mat", Assert.Single(walk.AssetRanges[2].Model!.Materials).Name);
+        Assert.Equal(",set", walk.AssetRanges[3].Name);
+        var removed = new WaWZoneRebuilder(data, Platform.Xbox360).Remove(walk.AssetRanges[4].StartOffset);
+        WaWFixedLayoutSave.Save(removed, Platform.Xbox360, path, null,
+            new Dictionary<int, byte[]> { [Pool + 32] = "abc"u8.ToArray() }, new Dictionary<int, string>(), [],
+            rawAllocations: new Dictionary<int, int> { [Pool + 32] = 3 });
+        Assert.Equal(original, File.ReadAllBytes(path));
+    }
+
+    [Fact]
     public void XboxResizeKeepsPackedMaterialBoundToItsOriginalOwner()
     {
         using var dir = new TempDir();

@@ -154,7 +154,23 @@ Offline checks on 17 PC files, 74 Wii files and four Xbox 360 patch variants add
 
 ### WaW patch conversion
 
-In **FastFile Converter**, open a WaW FastFile, choose **PS3**, **Xbox 360**, **PC** or **Wii**, then choose **Convert**. Leave the zone name blank to use the source footer when verified or fall back to the filename. Enter an override such as `patch_mp` if the target expects a different name.
+**FastFile Converter** supports WaW PS3, Xbox 360, PC and Wii. Choose how to build the output based on whether you have the original target FastFile.
+
+#### Import into a target copy
+
+1. Open the source FastFile, for example a modified PS3 `patch_mp.ff`.
+2. Under **Target base FastFile**, browse to the corresponding original on the destination platform, for example the Xbox 360 `patch_mp.ff`. The converter detects and locks the target platform. The copy keeps the base's zone name and native assets.
+3. Choose a separate output path and click **Review imports…**. **Add** inserts a new record and **Replace** updates the matching target record. Identical assets are counted separately. Check **Excluded source records** for protected data, unsupported types and unresolved references.
+4. Uncheck changes you want to leave out. Differences include stock platform settings. For a script-only mod, use **Select none** and check just the intended scripts. If zone names differ or are missing, the list starts unchecked.
+5. Choose **Build copy** to save the selected changes. Cancelling leaves the destination untouched. **Clear** returns to portable patch mode.
+
+Target-only records stay in the copy. Weapons, effects, models, animations, menus and sounds come from the base. Source changes to those types do not transfer. GSC code and controller references carry over verbatim. Check platform-specific calls and dependencies before running the output. The copy is unsigned even when the Xbox 360 base was signed.
+
+See [how the target copy is built and verified](ZoneFileFormat.md#waw-target-base-conversion) for matching rules, relocation, sample results and tests.
+
+#### Build a portable patch
+
+Leave the target base empty, choose **PS3**, **Xbox 360**, **PC** or **Wii**, then choose **Convert**. Leave the zone name blank to use the source footer when verified or fall back to the filename. Enter an override such as `patch_mp` if the target expects a different name.
 
 | Source asset | What transfers |
 |---|---|

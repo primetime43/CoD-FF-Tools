@@ -31,19 +31,20 @@ public partial class Form1 : Form
     private void SetupUI()
     {
         this.Text = "FastFile Platform Converter v4.0.0";
-        this.Size = new Size(700, 600);
-        this.MinimumSize = new Size(600, 500);
+        this.Size = new Size(780, 710);
+        this.MinimumSize = new Size(640, 610);
         this.StartPosition = FormStartPosition.CenterScreen;
 
         var mainPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(10),
-            RowCount = 6,
+            RowCount = 7,
             ColumnCount = 1
         };
         mainPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Input
         mainPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Source info
+        mainPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Target base
         mainPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Zone name
         mainPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Output
         mainPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Buttons
@@ -246,10 +247,16 @@ public partial class Form1 : Form
         // Add all to main panel
         mainPanel.Controls.Add(inputGroup, 0, 0);
         mainPanel.Controls.Add(_sourceInfoGroup, 0, 1);
-        mainPanel.Controls.Add(zoneNameGroup, 0, 2);
-        mainPanel.Controls.Add(outputGroup, 0, 3);
-        mainPanel.Controls.Add(buttonPanel, 0, 4);
-        mainPanel.Controls.Add(logGroup, 0, 5);
+        mainPanel.Controls.Add(CreateBasePanel(), 0, 2);
+        mainPanel.Controls.Add(zoneNameGroup, 0, 3);
+        mainPanel.Controls.Add(outputGroup, 0, 4);
+        mainPanel.Controls.Add(buttonPanel, 0, 5);
+        mainPanel.Controls.Add(logGroup, 0, 6);
+        _basePath.TextChanged += (_, _) =>
+        {
+            zoneNameGroup.Visible = _basePath.TextLength == 0;
+            _convertButton.Text = _basePath.TextLength == 0 ? "Convert" : "Review imports…";
+        };
 
         this.Controls.Add(mainPanel);
 
@@ -263,7 +270,7 @@ public partial class Form1 : Form
         Log("Modern Warfare 2 · PS3, Xbox 360 and PC");
         Log("");
         Log("WaW patches carry raw files, localized text and resolved string tables.");
-        Log("You can review omitted assets before writing a partial patch.");
+        Log("Choose a target base to keep native assets, or leave it blank to build a portable patch.");
         Log("Scripts are copied unchanged. Platform-specific calls may need editing.");
         Log("");
         Log("Drag and drop a .ff file or click Browse to begin.");
@@ -319,6 +326,8 @@ public partial class Form1 : Form
 
     private void LoadFile(string path)
     {
+        _basePath.Clear();
+        _baseGroup.Visible = false;
         _inputPathTextBox.Text = path;
         _analyzeButton.Enabled = true;
 
@@ -360,6 +369,7 @@ public partial class Form1 : Form
                 _sourceSignedLabel.Text = $"Signed: {(_currentAnalysis.IsSigned ? "Yes" : "No")}";
                 _sourceSizeLabel.Text = $"Size: {FastFileInfo.FormatFileSize(_currentAnalysis.FileSize)}";
                 _sourceInfoGroup.Visible = true;
+                _baseGroup.Visible = _currentAnalysis.GameVersion == GameVersion.WaW;
 
                 Log($"  Game: {_currentAnalysis.GameName}");
                 Log($"  Platform: {_currentAnalysis.DetectedPlatform}");
@@ -458,6 +468,8 @@ public partial class Form1 : Form
         string input = _inputPathTextBox.Text;
         string output = _outputPathTextBox.Text;
         string zoneName = _zoneNameTextBox.Text.Trim();
+        string basePath = _basePath.Text;
+        bool useBase = _currentAnalysis?.GameVersion == GameVersion.WaW && basePath.Length > 0;
         if (File.Exists(output) && MessageBox.Show(this, $"Replace {output}?", "Confirm replacement",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
@@ -472,7 +484,13 @@ public partial class Form1 : Form
         {
             ConversionResult result;
 
-            if (_currentAnalysis?.GameVersion == GameVersion.WaW)
+            if (useBase)
+            {
+                Log($"Reading target base {basePath}…");
+                result = await Task.Run(() => FastFileConverter.ConvertWithBase(input, basePath, output, targetPlatform,
+                    preview => (bool)Invoke(() => ReviewImports(preview))));
+            }
+            else if (_currentAnalysis?.GameVersion == GameVersion.WaW)
             {
                 Log("Building a portable WaW patch and checking each converted asset…");
                 result = await Task.Run(() => FastFileConverter.ConvertPatch(input, output, targetPlatform, zoneName,
@@ -496,8 +514,15 @@ public partial class Form1 : Form
             }
             if (result.Success)
             {
-                bool partial = result.SkippedFiles.Count > 0;
-                string title = partial ? "Partial patch created" : "Conversion complete";
+                bool partial = !useBase && result.SkippedFiles.Count > 0;
+                string title = useBase ? "Converted copy created" :
+                    partial ? "Partial patch created" : "Conversion complete";
+                if (useBase)
+                {
+                    LogSuccess(result.Message);
+                    Log("Excluded source records");
+                    _logTextBox.AppendText(string.Join(Environment.NewLine, result.SkippedFiles) + Environment.NewLine);
+                }
                 if (partial) LogWarning(title);
                 else LogSuccess(title);
                 Log($"  Source: {result.SourcePlatform}");
@@ -522,6 +547,7 @@ public partial class Form1 : Form
                     $"Target: {result.TargetPlatform}\n" +
                     (result.ReplacedFiles.Count > 0 ? Included(result) + "\n" : "") +
                     (partial ? $"{result.SkippedFiles.Count} records omitted. See the conversion log.\n" : "") +
+                    (useBase ? $"{result.SkippedFiles.Count} source records excluded. See the conversion log.\n" : "") +
                     (result.GameVersion == GameVersion.WaW ? "Unsigned output. In-game loading is untested.\n" : "") +
                     $"Size: {FastFileInfo.FormatFileSize(result.OriginalSize)} -> {FastFileInfo.FormatFileSize(result.ConvertedSize)}",
                     title,
@@ -587,7 +613,8 @@ public partial class Form1 : Form
         _browseOutputButton.Enabled = enabled;
         _convertButton.Enabled = enabled;
         _analyzeButton.Enabled = enabled;
-        _targetPlatformCombo.Enabled = enabled;
+        _baseGroup.Enabled = enabled;
+        _targetPlatformCombo.Enabled = enabled && _basePath.TextLength == 0;
         _zoneNameTextBox.Enabled = enabled;
         AllowDrop = enabled;
         if (enabled) UpdateConvertButtonState();

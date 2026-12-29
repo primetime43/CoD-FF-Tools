@@ -544,6 +544,27 @@ Each localized string entry:
 
 On all four WaW platforms, the first word is the text pointer and the second is the key pointer. For an inline key, a packed text pointer consumes no string bytes before the key. PC and Wii can also resolve packed keys when the complete block 4 walk succeeds. The editor uses the block 4 map below to display and export the shared text. Shared entries and known inline sources are read-only in the Localize tab. Unresolved values show their pointer and are skipped in Localize export.
 
+## WaW target base conversion
+
+The [converter workflow](SupportedFormats.md#import-into-a-target-copy) calls [FastFileConverter.ConvertWithBase](../FastFileLib/FastFileConverter.cs). The three paths identify the source FastFile, the target FastFile and a separate output. The review callback sets `Selected` on each proposed change and returns whether to proceed. Returning false or clearing every selection cancels before output. The older `ConvertUsingBaseZone` compatibility method still builds a portable patch.
+
+1. [WaWPatch](../FastFileLib/WaWPatch.cs) reads portable source definitions from verified ranges. [WaWTargetPatch](../FastFileLib/WaWTargetPatch.cs) requires a complete target allocation walk. It matches type and name case-insensitively, normalizes slash direction and retains the spelling of existing target paths. Ambiguous matches stop conversion. A binary raw file compares by exact bytes, localization by value and a table by dimensions and resolved cells, including nulls.
+2. Review additions and differences. A source-only asset type outside the portable set stays excluded. A target record with no selected replacement stays in the output. The converter checks for protected payloads, shared localized values, external users of table data and Bink video before offering changes.
+3. Resize existing raw files in loader order. Use stable pool slots for localized values and [table cell edits](../FastFileLib/WaWStringTableEditor.cs) after raw file growth. A table with new dimensions or a new null slot needs a whole body written in target byte order. A consumer of the original body can prevent replacement.
+4. [WaWZoneRebuilder](../FastFileLib/WaWZoneRebuilder.cs) reads current offsets for each structural edit. It inserts selected additions before the target footer when present. The target script strings, unrelated assets and streamed tail stay in the zone. [Block 4 relocation](../FastFileLib/WaWBlock4Relocation.cs) accounts for pool growth and alignment and rejects dangling references.
+5. Reread the merged zone and compare the original record sequence, footer, expected count and portable content. [FastFileSaveService](../FastFileLib/FastFileSaveService.cs) stages the unsigned output, reopens it and checks the decompressed bytes before replacing the destination.
+
+### Offline conversion checks
+
+| Source → target base | Selected imports | Reopened records |
+|---|---|---:|
+| PS3 → Xbox 360 `patch_mp` | 2 raw replacements and 8 additions. All 55 Xbox weapons and 22 models remained. | 372 |
+| Xbox 360 → PS3 `patch_mp` | 12 raw files and 1 localized value | 392 |
+| PS3 → PC `patch_mp` | 31 raw files, 136 localized values and 3 tables | 195 |
+| PS3 → Wii `code_post_gfx_mp` | 275 changes. Four shared localized values and three tables used by other target records stayed protected. | 3,923 |
+
+The [platform matrix tests](../FastFileCLI.Tests/WaWTargetPatchTests.cs) cover all 16 source and target combinations, including same-platform imports. [Xbox tests](../FastFileCLI.Tests/WaWXbox360AssetTests.cs) reverse a raw resize and addition around a shared model material pointer. [Shared table tests](../FastFileCLI.Tests/WaWFixedLayoutSaveTests.cs) check that a table reshape cannot break a localized value. These checks cover offline structure and content. Game startup, script execution and retail acceptance of unsigned files remain unverified.
+
 ## WaW patch rebuilds
 
 [WaWPatch](../FastFileLib/WaWPatch.cs) reads only catalogued bodies with verified boundaries. [ZoneBuilder](../FastFileLib/ZoneBuilder.cs) writes the target asset table, raw files, localized strings, optional string tables and one empty rawfile containing the zone name. The new script-string list is empty. The target reader checks the footer, asset counts, raw payloads, localized names and values, and table dimensions and cell values before compression. PS3 additionally runs the structural validator.

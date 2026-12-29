@@ -152,7 +152,19 @@ public static class FastFileConverter
     /// <summary>Build a patch for the selected platform. WaW omissions require explicit
     /// acceptance after the source walk and before any output is written.</summary>
     public static ConversionResult ConvertPatch(string sourceModPath, string outputPath, Platform targetPlatform,
-        string? zoneName = null, Func<ConversionResult, bool>? confirmOmissions = null)
+        string? zoneName = null, Func<ConversionResult, bool>? confirmOmissions = null) =>
+        ConvertPatchCore(sourceModPath, outputPath, targetPlatform, zoneName, confirmOmissions, null, null);
+
+    /// <summary>Import selected portable WaW assets into a copy of a target-platform FastFile.</summary>
+    public static ConversionResult ConvertWithBase(string sourceModPath, string baseFastFilePath,
+        string outputPath, Platform targetPlatform, Func<WaWImportReview, bool> review) =>
+        ConvertPatchCore(sourceModPath, outputPath, targetPlatform, null, null,
+            baseFastFilePath ?? throw new ArgumentNullException(nameof(baseFastFilePath)),
+            review ?? throw new ArgumentNullException(nameof(review)));
+
+    private static ConversionResult ConvertPatchCore(string sourceModPath, string outputPath,
+        Platform targetPlatform, string? zoneName, Func<ConversionResult, bool>? confirmOmissions,
+        string? basePath, Func<WaWImportReview, bool>? review)
     {
         var result = new ConversionResult();
         result.TargetPlatform = targetPlatform.ToString();
@@ -202,6 +214,14 @@ public static class FastFileConverter
                 var patch = sourceInfo.GameVersion == GameVersion.WaW
                     ? WaWPatch.Read(sourceZoneData, catalog, sourceInfo.IsPC, sourceInfo.IsWii, sourceInfo.Platform == "Xbox 360", references)
                     : null;
+                if (basePath != null)
+                {
+                    if (patch == null)
+                        throw new InvalidOperationException("Target base conversion requires a World at War source.");
+                    WaWTargetPatch.Convert(patch, sourceModPath, basePath, outputPath, targetPlatform,
+                        tempNewZonePath, review!, result);
+                    return result;
+                }
                 var rawFiles = patch?.Raw ?? RawFileScanner.ReadForRebuild(sourceZoneData, sourceInfo, catalog)
                     .Select(loc => new RawFile(loc.Name, loc.Data)).ToList();
                 var localizedEntries = patch?.Localized ?? ExtractLocalizedEntriesFromZone(sourceZoneData, catalog);
