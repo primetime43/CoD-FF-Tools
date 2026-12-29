@@ -327,12 +327,14 @@ The PS3 reader exposes selected weapon fields and supported menu values. PC has 
 | View | ✅ | Display raw file content in text editor |
 | Edit | ✅ | Modify text content directly |
 | Extract | ✅ | Save raw file to disk |
-| Inject | ✅ | Replace raw file content from external file |
+| Inject | ✅ | Update an existing path from an external file. WaW also supports adding a new path in zones eligible for pool changes. |
 | Resize | 🟡 | WaW PS3 verifies new allocations and can transfer trailing padding. Other editor paths may rebuild the zone. |
 
 For WaW PS3 and Xbox 360, the Raw Files tab and CLI use verified rawfile records, including extensionless entries and empty payloads. Normal editor saves pad shorter content and automatically resize longer content. **Resize Raw File** sets an explicit allocation. **Transfer Space Between Files** moves trailing zero padding between verified rawfiles. Size changes preserve asset order and update known block 4 pointers, including references inside map structures. Resizes require a complete structural read. Xbox 360 also requires verified block allocations and references. On four local Xbox 360 multiplayer patches, expanding all 48 raw files per patch and reversing the operation restored each original zone byte for byte. This test covered both padding and payload replacements. Xbox 360 map files and in-game loading remain untested.
 
 **Asset Pool → Edit assets** supports adding raw files and localized strings, renaming independent inline names, removing unreferenced records and importing self-contained serialized bodies. Structural changes prompt for an immediate save and reload. See [Changing the WaW PS3 asset pool](ZoneFileFormat.md#changing-the-waw-ps3-asset-pool) for pointer, stream and script limitations.
+
+On WaW PS3, **Tools → Raw Files → Inject/Update File…** saves an existing path immediately. Use **Save As** first to keep the original. The [editing walkthrough](WaW_PS3_Editing.md) explains how to add a custom GSC, how the pool and payloads shift, and which edits stay pending.
 
 For WaW PC and Wii, the same controls work across the asset list when the [block 4 layout](ZoneFileFormat.md#waw-fixed-layout-saves) is verified. This includes all 50 raw files in the PC Factory patch, 19 in the Asylum patch and 23 in `patch.ff`. PC `credits.ff` supports 13, and `intro_pac.ff` and `outro.ff` each support one. Wii `code_post_gfx.ff` supports 144, `code_post_gfx_mp.ff` supports 120, `common.ff` supports 59 and `common_mp.ff` supports 160. Wii maps also support growth before world data, including 55 files in `ber1.ff` and 31 in `mp_makin.ff`. **Zone Header** and `ffcli zoneheader` identify the blocks checked for each file. The Wii map walk requires both the asset and collision allocations to match. Without a complete allocation walk only a verified final run of inline raw files can grow or shrink. The editor labels each file **Resizable** or **Fixed size**. The transfer dialog lists only eligible files.
 

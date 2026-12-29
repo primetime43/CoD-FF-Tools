@@ -680,6 +680,8 @@ The reader reports `block4-whole-zone` only after all records have been read, wi
 
 #### Saving WaW PS3 edits in the editor
 
+See the [operation and save timing table](WaW_PS3_Editing.md#choose-the-operation) for immediate commands such as injection, space transfer and asset pool changes.
+
 The editor keeps changes in memory until **Save** or **Save As**. This includes raw file text and allocation changes, supported weapon and menu edits, localization edits that fit their original allocation, and map entity, light and navigation edits. Material settings, shader literals, effect emitters, physics settings, sound mixes and animation timing use the same workflow.
 
 **Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
@@ -707,6 +709,8 @@ The shared save service stages FastFiles alongside their destination and reopens
 WaW PS3 editor saves additionally use the strict frame reader and check the asset ranges and block allocations. The editor starts with the original working zone, records expected fixed edits and checks each reopened raw file replacement against its requested allocation and content. It pairs records by pool offset and type and computes the expected pointer updates again from the source. All remaining asset bytes, the table and trailing data must stay intact. The status bar reports the verified range count and the changes saved. A validation failure keeps the pending edits available for retry.
 
 #### Changing the WaW PS3 asset pool
+
+The [injection walkthrough](WaW_PS3_Editing.md#where-the-bytes-move) diagrams the table and body insertion points. The [worked example](WaW_PS3_Editing.md#worked-example) accounts for each byte of a new GSC and distinguishes file growth from block 4 allocation.
 
 Use **Asset Pool → Edit assets** to add a raw file or localized string. Select a verified row to rename, remove, export or replace its serialized body. **Resize raw file** uses the same pending edit as the Raw Files tab. Pool changes, raw file injection and expanding a localized string beyond its original allocation require a clean document. The editor asks before saving structural changes immediately. Use **Save As** first to work on a copy.
 
@@ -1465,11 +1469,15 @@ For a verified WaW PS3 table with resolved text, double-click a cell or press **
 ## Footer Section
 
 ### CoD4/WaW Footer (12+ bytes)
+
+This example shows an empty raw file with an inline name. A WaW PS3 zone can also end with a [shared-name marker](#waw-ps3-rawfile-with-a-shared-name) or have no marker. The [rebuilder](WaW_PS3_Editing.md#where-the-bytes-move) checks the last parsed record before choosing the insertion point. Delayed images and padding can follow the marker.
+
 ```
-[4 bytes]  Marker: 0xFF 0xFF 0xFF 0xFF
-[4 bytes]  Padding: 0x00 0x00 0x00 0x00
-[4 bytes]  Marker: 0xFF 0xFF 0xFF 0xFF
-[N bytes]  Zone name (null-terminated with extra null)
+[4 bytes]  Inline name pointer: 0xFFFFFFFF
+[4 bytes]  Payload length: 0
+[4 bytes]  Inline data pointer: 0xFFFFFFFF
+[N bytes]  Zone name including its NUL terminator
+[1 byte]   Empty payload terminator: 0x00
 ```
 
 ### MW2 Footer (16+ bytes)

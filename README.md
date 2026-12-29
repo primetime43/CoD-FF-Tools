@@ -26,6 +26,8 @@ Each open member uses memory for its decompressed zone and parsed assets. Comman
 
 ## Asset support and saving
 
+See [Editing a World at War PS3 FastFile](docs/WaW_PS3_Editing.md) for adding custom scripts, replacing content, resizing raw files and transferring space. The guide shows which commands save immediately, where bytes move and how the editor verifies the result.
+
 Check **Asset Pool → Coverage** or run `ffcli report file.ff` to see what the reader decoded for a particular file. The [coverage definitions](docs/ZoneFileFormat.md#pool-identity-and-coverage) apply per pool entry.
 
 | Coverage | Meaning |
