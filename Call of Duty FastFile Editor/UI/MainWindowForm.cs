@@ -3326,7 +3326,7 @@ namespace Call_of_Duty_FastFile_Editor
             using var editor = new WaWWeaponEditorForm(zone, range, advanced, () =>
                 new WaWWeaponBrowser(range, AnimationSource(zone), CompanionModels(),
                     _recentFiles.Paths.ToArray(), _waWDependencyFolders, RememberAnimationModelSource, OpenWaWMaterialInspector),
-                _processResult.WaWAssetRanges);
+                _processResult.WaWAssetRanges, _processResult.WaWStructure);
             var previous = zone[range.StartOffset..range.EndOffset];
             var originalRange = range;
             if (editor.ShowDialog(this) != DialogResult.OK) return;
@@ -3339,12 +3339,19 @@ namespace Call_of_Duty_FastFile_Editor
                     if (path == null) _pendingWaWProviders.Remove(key);
                     else _pendingWaWProviders[key] = path;
                 }
-                _processResult.WaWAssetRanges = references.AssetRanges;
+                RefreshValueReferences(references.AssetRanges, editor.UpdatedStructure);
                 range = references.AssetRanges.First(r => r.PoolOffset == range.PoolOffset);
                 _processResult.WaWDependencies = WaWAssetDependencies.Read(references);
                 PopulateDependencyGraph();
             }
             AssetRecordProcessor.ReadWaWWeapon(zone, range, weapon);
+            foreach (var field in editor.Tables.Modified)
+            {
+                string label = $"{field.Name} · {string.Join(" / ", field.Uses)}";
+                TrackWaWBytes(field.WriteOffset, editor.PreviousValues[field.Offset], "Weapon", label,
+                    field.Numeric ? "Weapon number" : "Weapon binding", field.Value, editor.Tables.Value(field.Offset),
+                    (range.PoolOffset, field.Parent));
+            }
             TrackWaWWeaponEdit(originalRange, range, editor.ChangedFields, previous);
             UpdateWeaponListViewItem(item, weapon);
         }

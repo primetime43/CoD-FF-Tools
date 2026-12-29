@@ -8,6 +8,7 @@ public sealed record WaWWeaponAccuracyCurve(string Target, bool Original, string
     uint Count, int FileOffset, IReadOnlyList<WaWAccuracyPoint> Points)
 {
     public bool Resolved => FileOffset >= 0;
+    public int HeaderOffset { get; init; }
 
     internal static IReadOnlyList<WaWWeaponAccuracyCurve> Read(byte[] zone, WaWWeaponPreviewReferences weapon,
         IReadOnlyDictionary<int, string> names)
@@ -31,7 +32,7 @@ public sealed record WaWWeaponAccuracyCurve(string Target, bool Original, string
                     points[i] = new(BinaryPrimitives.ReadSingleBigEndian(pair), BinaryPrimitives.ReadSingleBigEndian(pair[4..]));
                 }
                 result.Add(new(graph == 0 ? "AI vs AI" : "AI vs player", original, names.GetValueOrDefault(0x880 + graph),
-                    pointer, count, start, Array.AsReadOnly(points)));
+                    pointer, count, start, Array.AsReadOnly(points)) { HeaderOffset = field });
             }
         }
         return result;

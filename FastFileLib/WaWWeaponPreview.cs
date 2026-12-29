@@ -20,6 +20,8 @@ public sealed record WaWWeaponPreview(IReadOnlyList<string> Animations, string? 
     public IReadOnlyList<WaWWeaponAccuracyCurve> Accuracy { get; init; } = [];
     public IReadOnlyList<WaWFlameTable> FlameTables { get; init; } = [];
     public IReadOnlyDictionary<int, string> BounceSounds { get; init; } = new Dictionary<int, string>();
+    public int BounceOffset { get; init; } = -1;
+    internal IReadOnlyDictionary<int, WaWWeaponAddress> TableSounds { get; init; } = new Dictionary<int, WaWWeaponAddress>();
     public IReadOnlyDictionary<int, WaWModelMaterial> Materials { get; init; } = new Dictionary<int, WaWModelMaterial>();
 
     // Preserve the slot even when several fields refer to the same asset.

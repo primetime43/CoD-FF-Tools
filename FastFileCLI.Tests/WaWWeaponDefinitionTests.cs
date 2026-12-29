@@ -141,6 +141,85 @@ public class WaWWeaponDefinitionTests
         return [.. zone, .. header, .. "gun\0"u8, .. data];
     }
 
+    private static WaWWeaponTableEditor EditTables(byte[] zone, int blockSize, out WaWAssetRange weapon)
+    {
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(8), 0x10B0);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x18), blockSize);
+        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        Assert.DoesNotContain(structure.Issues, i => i.Severity != WaWValidationSeverity.Warning);
+        weapon = Assert.Single(references!.AssetRanges);
+        return new(zone, weapon, references.AssetRanges, structure);
+    }
+
+    [Fact]
+    public void SharedCurvesAndFlamesUseOneDraftAndReopenWithHeaderChanges()
+    {
+        var zone = TablesZone([(0x888, uint.MaxValue), (0x890, 0x8000000D), (0x898, 2),
+            (0x99C, uint.MaxValue), (0x9A0, 0x8000001D)], new byte[16 + WaWFlameTable.Size]);
+        var editor = EditTables(zone, 28 + WaWFlameTable.Size, out var weapon);
+        var original = zone.ToArray();
+        int point = weapon.WeaponPreview!.Accuracy[0].FileOffset + 12;
+        int flame = weapon.WeaponPreview.FlameTables[0].FileOffset + 420;
+        Assert.All(editor.Fields, field => Assert.Equal(2, field.Uses.Count));
+        Assert.Equal(212, editor.Fields.Count(f => f.Kind == WaWWeaponTableKind.Flame));
+        editor.Set(point, "0.25");
+        editor.Set(point, "0.5");
+        editor.Set(flame, "-2.75");
+        Assert.Equal(2, editor.Count);
+        Assert.Equal(original, zone);
+        Assert.Throws<InvalidDataException>(() => editor.Set(point, "NaN"));
+        Assert.Throws<InvalidDataException>(() => editor.Set(flame, "1e100"));
+        Assert.Throws<InvalidDataException>(() => editor.Set(flame + 4, "name"));
+        Assert.Throws<InvalidDataException>(() => editor.Set(point + 1, "8"));
+        var header = new Dictionary<int, string> { [0x420] = "66" };
+        var result = WaWWeaponLinkEditor.Apply(zone, weapon, header, null, editor, out _);
+        var updated = Assert.Single(result.AssetRanges);
+        Assert.All(updated.WeaponPreview!.Accuracy, c => Assert.Equal(0.5f, c.Points[1].Y));
+        Assert.All(updated.WeaponPreview.FlameTables, f => Assert.Equal(-2.75f, f.Values[^1]));
+        using var dir = new TempDir();
+        var plan = new WaWPs3SavePlan(dir.Write("before.zone", original), WaWPs3Validator.VerifyStructure(original).Catalog,
+            new Dictionary<int, byte[]>());
+        foreach (int offset in new[] { point, flame, weapon.StartOffset + 0x420 })
+            plan.ExpectBytes(offset, zone.AsSpan(offset, 4));
+        plan.ExpectWeaponLinks(updated);
+        Assert.Equal(1, WaWPs3VerifiedSave.Save(zone, Path.Combine(dir.Path, "test.zone"), Path.Combine(dir.Path, "test.ff"), plan));
+        var saved = zone.ToArray();
+        Assert.Throws<InvalidDataException>(() => WaWWeaponLinkEditor.Apply(zone, weapon, header, null, editor, out _));
+        Assert.Equal(saved, zone);
+        var reverse = EditTables(zone, 28 + WaWFlameTable.Size, out updated);
+        reverse.Set(point, "0");
+        reverse.Set(flame, "0");
+        header[0x420] = "0";
+        WaWWeaponLinkEditor.Apply(zone, updated, header, null, reverse, out _);
+        Assert.Equal(original, zone);
+    }
+
+    [Fact]
+    public void BounceSlotsReuseOnlyEarlierWrappersAndProtectSharedNames()
+    {
+        var table = new byte[31 * 4];
+        BinaryPrimitives.WriteUInt32BigEndian(table, uint.MaxValue);
+        BinaryPrimitives.WriteUInt32BigEndian(table.AsSpan(4), uint.MaxValue);
+        BinaryPrimitives.WriteUInt32BigEndian(table.AsSpan(8), 0x80000089);
+        var zone = TablesZone([(0x270, uint.MaxValue)], [.. table, 255, 255, 255, 255, .. "one\0"u8,
+            255, 255, 255, 255, .. "two\0"u8]);
+        var editor = EditTables(zone, 152, out var weapon);
+        int first = weapon.WeaponPreview!.BounceOffset;
+        Assert.Throws<InvalidDataException>(() => editor.Set(first, "two"));
+        Assert.Throws<InvalidDataException>(() => editor.Set(first + 4, "invalid"));
+        editor.Set(first + 8, "two");
+        var before = zone.ToArray();
+        var fields = new Dictionary<int, string> { [0x420] = "-1" };
+        Assert.Throws<InvalidDataException>(() => WaWWeaponLinkEditor.Apply(zone, weapon, fields, null, editor, out _));
+        Assert.Equal(before, zone);
+        fields.Clear();
+        WaWWeaponLinkEditor.Apply(zone, weapon, fields, null, editor, out _);
+        Assert.Equal("two", ReadWeapon(zone).WeaponPreview!.BounceSounds[2]);
+        BinaryPrimitives.WriteUInt32BigEndian(before.AsSpan(first + 8), 0x80000091);
+        Assert.Equal(before, zone);
+    }
+
     [Fact]
     public void EditsTouchOnlyRequestedWordsAndReparse()
     {

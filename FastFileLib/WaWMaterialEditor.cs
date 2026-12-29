@@ -90,7 +90,7 @@ public sealed class WaWMaterialEditor
     public IEnumerable<WaWMaterialDetails> Replacements(WaWMaterialLink selected) =>
         Targets(selected).Select(t => t.Material);
 
-    private IEnumerable<(WaWMaterialDetails Material, uint Pointer)> Targets(WaWMaterialLink selected)
+    internal IEnumerable<(WaWMaterialDetails Material, uint Pointer)> Targets(WaWMaterialLink selected)
     {
         if (ReadOnlyReason(selected) != null) yield break;
         var current = _materials[selected.MaterialOffset];

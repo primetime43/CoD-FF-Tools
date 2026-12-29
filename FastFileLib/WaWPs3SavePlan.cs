@@ -11,6 +11,7 @@ public sealed class WaWPs3SavePlan
     private readonly ZoneAssetCatalog _original;
     private readonly IReadOnlyDictionary<int, byte[]> _rawFiles;
     private readonly Dictionary<int, Dictionary<int, string>> _weaponLinks = [];
+    private readonly Dictionary<int, string[]> _weaponTables = [];
     private readonly List<WaWPropPlacementEdit> _placements = [];
     private readonly Dictionary<int, WaWPropCollision> _collisionPairs = [];
     private byte[]? _removalDigest;
@@ -83,7 +84,12 @@ public sealed class WaWPs3SavePlan
             throw new InvalidDataException("Expected a local PS3 weapon definition.");
         _weaponLinks[weapon.PoolOffset] = weapon.WeaponPreview!.Links()
             .Where(link => link.HeaderOffset.HasValue).ToDictionary(link => link.HeaderOffset!.Value, link => link.Name);
+        _weaponTables[weapon.PoolOffset] = TableValues(weapon).ToArray();
     }
+
+    // Raw file resizes can move child arrays. Compare logical slots after relocation.
+    private static IEnumerable<string> TableValues(WaWAssetRange weapon) =>
+        WaWWeaponTableEditor.Rows(weapon).Select(row => $"{row.Parent}/{row.Name}/{row.Value}");
 
     private readonly Dictionary<(int Pool, int Field), string> _providers = [];
 
@@ -187,7 +193,12 @@ public sealed class WaWPs3SavePlan
             }
         }
         foreach (var (pool, links) in _weaponLinks)
+        {
             WaWWeaponLinkEditor.CheckLinks(references ?? throw new InvalidDataException("Missing weapon metadata."), pool, links);
+            var weapon = references.AssetRanges.FirstOrDefault(r => r.PoolOffset == pool);
+            if (weapon.WeaponPreview == null || !_weaponTables[pool].SequenceEqual(TableValues(weapon)))
+                throw new InvalidDataException($"Weapon tables at pool 0x{pool:X} changed during save.");
+        }
         var entries = structure.Catalog.Entries;
         if (entries.Count != _original.Entries.Count || _expected.Length < FastFileConstants.ZoneHeaderSize_PS3)
             throw new InvalidDataException("The original zone header or asset count changed.");

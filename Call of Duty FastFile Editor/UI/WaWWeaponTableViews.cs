@@ -5,80 +5,139 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal static class WaWWeaponTableViews
 {
-    public static TabPage Accuracy(IReadOnlyList<WaWWeaponAccuracyCurve> curves)
+    public static void AddTabs(TabControl tabs, WaWWeaponPreview preview, WaWWeaponTableEditor editor, Action changed, Action dirty)
     {
-        var page = new TabPage("AI accuracy");
-        var picker = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
-        var chart = new AccuracyPlot { Dock = DockStyle.Fill };
-        var points = List(("Point", 56), ("X", 92), ("Y", 92), ("Offset", 90));
-        points.Dock = DockStyle.Right;
-        points.Width = 350;
-        var info = new Label { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(5) };
-        foreach (var curve in curves)
-            picker.Items.Add($"{curve.Target}   ·   {(curve.Original ? "Original" : "Current")}   ·   {curve.Name}");
-        picker.SelectedIndexChanged += (_, _) =>
+        if (preview.Accuracy.Count > 0)
+            Add("AI accuracy", preview.Accuracy.Select(c => (c.HeaderOffset,
+                $"{c.Target}   ·   {(c.Original ? "Original" : "Current")}   ·   {c.Name}   ·   " +
+                (c.Resolved ? $"{c.Count} points" : $"Unresolved array 0x{c.Pointer:X8}"))).ToArray(), true);
+        if (preview.FlameTables.Count > 0)
+            Add("Flame tables", preview.FlameTables.Select(t => (t.FirstPerson ? 0x99C : 0x9A0,
+                $"{(t.FirstPerson ? "First person" : "Third person")}   ·   {t.Name}   ·   Zone 0x{t.FileOffset:X}")).ToArray());
+        var bindings = editor.Fields.Where(f => f.Group is "Script strings" or "Materials" or "Bounce sounds")
+            .Select(f => f.Group).Distinct().Select(group => (-1, group)).ToArray();
+        if (bindings.Length > 0) Add("Bindings", bindings);
+
+        void Add(string title, (int Parent, string Label)[] sections, bool accuracy = false)
         {
-            var curve = curves[picker.SelectedIndex];
-            chart.Points = curve.Points;
-            chart.Invalidate();
-            points.Items.Clear();
-            for (int i = 0; i < curve.Points.Count; i++)
+            var page = new TabPage(title) { Padding = new Padding(6) };
+            var picker = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+            var grid = new DataGridView
             {
-                var p = curve.Points[i];
-                points.Items.Add(new ListViewItem(new[] { i.ToString(), p.X.ToString("R"), p.Y.ToString("R"),
-                    $"0x{curve.FileOffset + i * 8:X}" }));
+                Dock = accuracy ? DockStyle.Right : DockStyle.Fill, Width = 465, RowHeadersVisible = false,
+                AllowUserToAddRows = false, AllowUserToDeleteRows = false, MultiSelect = false,
+                EditMode = DataGridViewEditMode.EditOnEnter, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
+            };
+            var chart = accuracy ? new AccuracyPlot { Dock = DockStyle.Fill } : null;
+            var info = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+            var reset = new Button { Text = "Reset value", Dock = DockStyle.Right, Width = 100 };
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(0, 4, 0, 0) };
+            bar.Controls.Add(info);
+            bar.Controls.Add(reset);
+            if (chart != null) page.Controls.Add(chart);
+            page.Controls.Add(grid);
+            page.Controls.Add(picker);
+            page.Controls.Add(bar);
+            tabs.TabPages.Add(page);
+            foreach (string label in new[] { "Field", "Value", "Original", "Zone offset" })
+            {
+                int index = grid.Columns.Add(label, label);
+                var column = grid.Columns[index];
+                column.SortMode = DataGridViewColumnSortMode.NotSortable;
+                column.ReadOnly = index != 1;
+                column.FillWeight = index == 3 ? 80 : index == 0 && !accuracy ? 200 : 110;
             }
-            info.Text = curve.Resolved
-                ? $"{curve.Count} points   ·   {(curve.Pointer == uint.MaxValue ? "Inline" : "Shared")}   ·   Zone 0x{curve.FileOffset:X}"
-                : $"Unresolved array 0x{curve.Pointer:X8}   ·   {curve.Count} declared points";
-        };
-        page.Controls.Add(chart);
-        page.Controls.Add(points);
-        page.Controls.Add(info);
-        page.Controls.Add(picker);
-        picker.SelectedIndex = 0;
-        return page;
-    }
-
-    public static TabPage Flames(IReadOnlyList<WaWFlameTable> tables)
-    {
-        var page = new TabPage("Flame tables");
-        var list = List(("Offset", 105), ("Parameter", 335), ("Value or asset", 420));
-        var picker = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
-        foreach (var table in tables)
-            picker.Items.Add($"{(table.FirstPerson ? "First person" : "Third person")}   ·   {table.Name}   ·   Zone 0x{table.FileOffset:X}");
-        picker.SelectedIndexChanged += (_, _) =>
-        {
-            var table = tables[picker.SelectedIndex];
-            list.BeginUpdate();
-            list.Items.Clear();
-            for (int i = 0; i < table.Values.Count; i++)
-                Add(i * 4, WaWFlameTable.Parameters[i], table.Values[i].ToString("R"));
-            Add(424, "Name", table.Name);
-            for (int i = 0; i < WaWFlameTable.MaterialSlots.Count; i++)
-                Add(428 + i * 4, $"Material · {WaWFlameTable.MaterialSlots[i]}", table.Materials.GetValueOrDefault(i).Name);
-            for (int i = 0; i < WaWFlameTable.SoundSlots.Count; i++)
-                Add(460 + i * 4, $"Sound · {WaWFlameTable.SoundSlots[i]}", table.Sounds.GetValueOrDefault(i));
-            list.EndUpdate();
-
-            void Add(int offset, string label, string? value) =>
-                list.Items.Add(new ListViewItem(new[] { $"0x{table.FileOffset + offset:X}", label, value ?? "—" }));
-        };
-        page.Controls.Add(list);
-        page.Controls.Add(picker);
-        picker.SelectedIndex = 0;
-        return page;
-    }
-
-    private static ListView List(params (string Name, int Width)[] columns)
-    {
-        var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false };
-        foreach (var (name, width) in columns) list.Columns.Add(name, width);
-        return list;
+            bool loading = false;
+            var rows = Array.Empty<WaWWeaponTableField>();
+            void ShowInfo()
+            {
+                if (loading) return;
+                var field = grid.CurrentRow?.Tag as WaWWeaponTableField;
+                reset.Enabled = field != null && editor.Value(field.Offset) != field.Value;
+                info.Text = field switch
+                {
+                    null => "No resolved values.",
+                    { Editable: false } => "Read only. No compatible replacement for this slot.",
+                    { Numeric: true } => "Enter a number using a decimal point.",
+                    { Kind: WaWWeaponTableKind.ScriptId } => "Reuse a script string from the same role. Check the animation and sound pairing.",
+                    { Kind: WaWWeaponTableKind.Material } => "Choose an earlier material with the same TechSet and texture layout.",
+                    _ => "Choose a sound from this table family. The game may need a companion file."
+                };
+                if (field?.Uses.Count > 1) info.Text += "   Shared by " + string.Join(", ", field.Uses);
+                if (chart == null) return;
+                chart.Selected = grid.CurrentRow == null ? -1 : grid.CurrentRow.Index / 2;
+                chart.Invalidate();
+            }
+            void Plot()
+            {
+                if (chart == null) return;
+                float Coordinate(int index) => float.Parse(editor.Value(rows[index].Offset), System.Globalization.CultureInfo.InvariantCulture);
+                chart.Points = Enumerable.Range(0, rows.Length / 2)
+                    .Select(i => new WaWAccuracyPoint(Coordinate(i * 2), Coordinate(i * 2 + 1))).ToArray();
+                chart.Invalidate();
+            }
+            void Populate()
+            {
+                if (!grid.EndEdit() || picker.SelectedIndex < 0) return;
+                loading = true;
+                grid.Rows.Clear();
+                var section = sections[picker.SelectedIndex];
+                rows = editor.Fields.Where(f => section.Parent == -1 ? f.Group == section.Label : f.Parent == section.Parent).ToArray();
+                foreach (var field in rows)
+                {
+                    var row = new DataGridViewRow { Tag = field };
+                    row.CreateCells(grid);
+                    if (field.Choices.Count > 0)
+                        row.Cells[1] = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DropDownWidth = 450,
+                            DataSource = field.Choices.Prepend(field.Value).ToArray() };
+                    string value = editor.Value(field.Offset);
+                    row.SetValues(field.Name, value, field.Value, $"0x{field.Offset:X}");
+                    row.Cells[1].ReadOnly = !field.Editable;
+                    row.Cells[1].ToolTipText = string.Join(Environment.NewLine, field.Uses);
+                    if (!field.Editable) row.Cells[1].Style.ForeColor = ThemeManager.Muted;
+                    if (value != field.Value) row.Cells[1].Style.BackColor = ThemeManager.WarningBackground;
+                    grid.Rows.Add(row);
+                }
+                loading = false;
+                ShowInfo();
+                Plot();
+            }
+            picker.Items.AddRange(sections.Select(section => section.Label).ToArray());
+            picker.SelectedIndexChanged += (_, _) => Populate();
+            grid.CurrentCellChanged += (_, _) => ShowInfo();
+            grid.CurrentCellDirtyStateChanged += (_, _) =>
+            {
+                if (grid.IsCurrentCellDirty && grid.CurrentCell is DataGridViewComboBoxCell)
+                    grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                else if (grid.IsCurrentCellDirty) dirty();
+            };
+            grid.CellValueChanged += (_, e) =>
+            {
+                if (loading || e.ColumnIndex != 1 || e.RowIndex < 0 || grid.Rows[e.RowIndex].Tag is not WaWWeaponTableField field) return;
+                var cell = grid.Rows[e.RowIndex].Cells[1];
+                try { editor.Set(field.Offset, cell.Value?.ToString() ?? ""); }
+                catch (InvalidDataException ex) { MessageBox.Show(page, ex.Message, "Weapon"); }
+                loading = true;
+                cell.Value = editor.Value(field.Offset);
+                cell.Style.BackColor = editor.Value(field.Offset) == field.Value ? Color.Empty : ThemeManager.WarningBackground;
+                loading = false;
+                ShowInfo();
+                Plot();
+                changed();
+            };
+            reset.Click += (_, _) =>
+            {
+                if (grid.CurrentRow?.Tag is not WaWWeaponTableField field) return;
+                grid.CancelEdit();
+                grid.CurrentRow.Cells[1].Value = field.Value;
+            };
+            picker.SelectedIndex = 0;
+        }
     }
 
     private sealed class AccuracyPlot : Control
     {
+        public int Selected { get; set; }
         public IReadOnlyList<WaWAccuracyPoint> Points { get; set; } = [];
 
         public AccuracyPlot()
@@ -114,12 +173,14 @@ internal static class WaWWeaponTableViews
                     new Rectangle(0, y - 11, 55, 22), ForeColor, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
             PointF? previous = null;
+            int index = 0;
             foreach (var point in Points)
             {
                 var pt = new PointF(60 + (float)((point.X - left) * w / (right - left)),
                     24 + (float)((high - point.Y) * h / (high - low)));
                 if (previous is { } last) g.DrawLine(pen, last, pt);
                 g.FillEllipse(SystemBrushes.Highlight, pt.X - 4, pt.Y - 4, 8, 8);
+                if (index++ == Selected) g.DrawEllipse(pen, pt.X - 7, pt.Y - 7, 14, 14);
                 previous = pt;
             }
         }

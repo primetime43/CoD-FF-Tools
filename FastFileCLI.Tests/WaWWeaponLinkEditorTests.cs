@@ -75,6 +75,38 @@ public class WaWWeaponLinkEditorTests
     }
 
     [Fact]
+    public void EditingThroughSecondWeaponChangesOnlyEarlierSharedTableBytes()
+    {
+        var prefix = Zone()[..0x44];
+        var first = new byte[WaWWeaponDefinition.HeaderSize];
+        var second = new byte[first.Length];
+        Word(first, 0, Inline);
+        Word(second, 0, Inline);
+        Word(first, 0x270, Inline);
+        Word(second, 0x270, Packed(20));
+        var slots = new byte[31 * 4];
+        Word(slots, 0, Inline);
+        Word(slots, 4, Inline);
+        byte[] zone = [.. prefix, .. first, .. "one\0"u8, .. slots,
+            255, 255, 255, 255, .. "hit\0"u8, 255, 255, 255, 255, .. "tap\0"u8,
+            .. second, .. "two\0"u8];
+        Word(zone, 0, (uint)zone.Length - 0x24);
+        Word(zone, 0x18, 164);
+        var validation = WaWPs3Validator.VerifyStructure(zone, out var refs);
+        var weapons = refs!.AssetRanges;
+        var editor = new WaWWeaponTableEditor(zone, weapons[1], weapons, validation);
+        var field = editor.Fields[0];
+        Assert.Equal(2, field.Uses.Count);
+        Assert.True(field.WriteOffset < weapons[1].StartOffset);
+        editor.Set(field.Offset, "tap");
+        var expected = zone.ToArray();
+        "tap"u8.CopyTo(expected.AsSpan(field.WriteOffset));
+        WaWWeaponLinkEditor.Apply(zone, weapons[1], new Dictionary<int, string>(), null, editor, out _);
+        Assert.Equal(expected, zone);
+        Assert.All(Read(zone), weapon => Assert.Equal("tap", weapon.WeaponPreview!.BounceSounds[0]));
+    }
+
+    [Fact]
     public void CompanionChangesOnlyPrivateNamesAndSurvivesVerifiedSave()
     {
         using var dir = new TempDir();

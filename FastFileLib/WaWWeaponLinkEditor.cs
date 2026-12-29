@@ -85,10 +85,14 @@ public static class WaWWeaponLinkEditor
     /// <summary>Validate a mixed batch against the actual zone before publishing any bytes.</summary>
     public static WaWStringReferences Apply(byte[] zone, WaWAssetRange weapon, IReadOnlyDictionary<int, string> changes,
         IReadOnlyDictionary<int, WaWWeaponProvider>? providers = null)
+        => Apply(zone, weapon, changes, providers, null, out _);
+
+    public static WaWStringReferences Apply(byte[] zone, WaWAssetRange weapon, IReadOnlyDictionary<int, string> changes,
+        IReadOnlyDictionary<int, WaWWeaponProvider>? providers, WaWWeaponTableEditor? tables, out WaWZoneValidation structure)
     {
         if (!WaWWeaponDefinition.CanEdit(weapon))
             throw new InvalidDataException("Select a local PS3 weapon definition to reassign links.");
-        var before = ReadVerified(zone);
+        var before = ReadVerified(zone, out var originalStructure);
         var current = before.AssetRanges.FirstOrDefault(r => r.PoolOffset == weapon.PoolOffset);
         if (!WaWWeaponDefinition.CanEdit(current) || current.StartOffset != weapon.StartOffset ||
             current.EndOffset != weapon.EndOffset || current.Name != weapon.Name ||
@@ -100,6 +104,7 @@ public static class WaWWeaponLinkEditor
         var staged = (byte[])zone.Clone();
         var scalars = new Dictionary<int, string>();
         var expected = new Dictionary<int, string>();
+        tables?.Stage(staged, current, before.AssetRanges, originalStructure, expected);
         var external = new Dictionary<int, WaWAssetKey>();
         if (providers is { Count: > 0 })
         {
@@ -138,7 +143,7 @@ public static class WaWWeaponLinkEditor
             expected.Add(offset, name);
         }
         WaWWeaponDefinition.Apply(staged, current, scalars);
-        var after = ReadVerified(staged);
+        var after = ReadVerified(staged, out structure);
         CheckLinks(after, current.PoolOffset, expected);
         if (external.Count > 0)
         {
@@ -159,14 +164,22 @@ public static class WaWWeaponLinkEditor
                 preview.FieldNames.Any(pair => (original.PoolOffset != current.PoolOffset || !expected.ContainsKey(pair.Key)) &&
                     updated.WeaponPreview.FieldNames.GetValueOrDefault(pair.Key) != pair.Value))
                 throw new InvalidDataException($"A shared field in '{original.Name}' would also change.");
+            tables?.Verify(original, updated);
         }
         staged.AsSpan(current.StartOffset, current.EndOffset - current.StartOffset).CopyTo(zone.AsSpan(current.StartOffset));
+        // Shared child allocations may have been loaded by an earlier weapon.
+        if (tables != null)
+            foreach (var field in tables.Modified)
+                staged.AsSpan(field.WriteOffset, field.Size).CopyTo(zone.AsSpan(field.WriteOffset));
         return after;
     }
 
     internal static WaWStringReferences ReadVerified(byte[] zone)
+        => ReadVerified(zone, out _);
+
+    private static WaWStringReferences ReadVerified(byte[] zone, out WaWZoneValidation structure)
     {
-        var structure = WaWPs3Validator.VerifyStructure(zone, out var references);
+        structure = WaWPs3Validator.VerifyStructure(zone, out var references);
         if (structure.Issues.FirstOrDefault(i => i.Severity != WaWValidationSeverity.Warning) is { } issue)
             throw new InvalidDataException(issue.Message);
         return references ?? throw new InvalidDataException("A fully verified WaW PS3 zone is required.");

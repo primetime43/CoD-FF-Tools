@@ -45,6 +45,11 @@ internal static class ChangeComparison
     public static IEnumerable<ChangeDetail> Values(int offset, byte[] old, byte[] current, string format,
         int? weapon, string? oldLink, string? newLink)
     {
+        if (format is "Weapon number" or "Weapon binding")
+        {
+            yield return new(format == "Weapon number" ? "Value" : "Binding", oldLink ?? "—", newLink ?? "—");
+            yield break;
+        }
         if (weapon.HasValue)
         {
             var field = WaWWeaponDefinition.Field(weapon.Value);

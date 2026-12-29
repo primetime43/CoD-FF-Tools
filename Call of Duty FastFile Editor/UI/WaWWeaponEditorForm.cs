@@ -25,6 +25,9 @@ internal sealed class WaWWeaponEditorForm : Form
     public IReadOnlyDictionary<int, string?> ChangedLinkSources => _changes.Where(p => _linkedOffsets.Contains(p.Key))
         .ToDictionary(p => p.Key, p => _companions.GetValueOrDefault((p.Key, p.Value))?.SourcePath);
     public WaWStringReferences? UpdatedReferences { get; private set; }
+    public WaWZoneValidation? UpdatedStructure { get; private set; }
+    public WaWWeaponTableEditor Tables { get; }
+    public Dictionary<int, byte[]> PreviousValues { get; } = [];
     private readonly ListBox _groups = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox _search = new() { Dock = DockStyle.Fill, PlaceholderText = "Search all fields, names or offsets" };
     private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left };
@@ -38,10 +41,11 @@ internal sealed class WaWWeaponEditorForm : Form
     };
 
     public WaWWeaponEditorForm(byte[] zone, WaWAssetRange range, bool advanced, Func<WaWWeaponBrowser> createBrowser,
-        IReadOnlyList<WaWAssetRange> ranges)
+        IReadOnlyList<WaWAssetRange> ranges, WaWZoneValidation? structure)
     {
         _zone = zone;
         _range = range;
+        Tables = new(zone, range, ranges, structure);
         _linkChoices = new(WaWWeaponLinkEditor.Choices(zone, range, ranges));
         _linkedOffsets = range.WeaponPreview!.Links().Where(link => link.HeaderOffset.HasValue)
             .Select(link => link.HeaderOffset!.Value).ToHashSet();
@@ -50,22 +54,18 @@ internal sealed class WaWWeaponEditorForm : Form
         MinimumSize = new Size(830, 450);
         Size = new Size(1100, 720);
 
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), ColumnCount = 2, RowCount = 3 };
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), ColumnCount = 2, RowCount = 2 };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var tabs = new TabControl { Dock = DockStyle.Fill };
         var definition = new TabPage("Definition");
         var preview = new TabPage("Preview & links");
         definition.Controls.Add(panel);
         tabs.TabPages.Add(definition);
         tabs.TabPages.Add(preview);
-        if (range.WeaponPreview is { Accuracy.Count: > 0 } graphs)
-            tabs.TabPages.Add(WaWWeaponTableViews.Accuracy(graphs.Accuracy));
-        if (range.WeaponPreview is { FlameTables.Count: > 0 } flames)
-            tabs.TabPages.Add(WaWWeaponTableViews.Flames(flames.FlameTables));
+        WaWWeaponTableViews.AddTabs(tabs, range.WeaponPreview!, Tables, UpdateStatus, () => _apply.Enabled = true);
         tabs.SelectedIndexChanged += (_, _) =>
         {
             if (tabs.SelectedTab != preview || preview.Controls.Count > 0) return;
@@ -94,7 +94,7 @@ internal sealed class WaWWeaponEditorForm : Form
         panel.Controls.Add(toolbar, 1, 0);
         panel.Controls.Add(_groups, 0, 1);
         panel.Controls.Add(_grid, 1, 1);
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4 };
+        var footer = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 4, Padding = new Padding(6) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var reset = new Button { AutoSize = true, Text = "Reset field" };
         var cancel = new Button { AutoSize = true, Text = "Cancel", DialogResult = DialogResult.Cancel, CausesValidation = false };
@@ -102,8 +102,12 @@ internal sealed class WaWWeaponEditorForm : Form
         footer.Controls.Add(reset);
         footer.Controls.Add(_apply);
         footer.Controls.Add(cancel);
-        panel.Controls.Add(footer, 0, 2);
-        panel.SetColumnSpan(footer, 2);
+        Controls.Add(footer);
+        tabs.SelectedIndexChanged += (_, _) =>
+        {
+            reset.Visible = tabs.SelectedTab == definition;
+            UpdateStatus();
+        };
         CancelButton = cancel;
 
         _grid.Columns.Add("Group", "Group");
@@ -145,7 +149,7 @@ internal sealed class WaWWeaponEditorForm : Form
             if (_grid.IsCurrentCellDirty && _grid.CurrentCell is DataGridViewComboBoxCell)
                 _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
             else
-                _apply.Enabled = _grid.IsCurrentCellDirty || _changes.Count > 0;
+                _apply.Enabled = _grid.IsCurrentCellDirty || _changes.Count + Tables.Count > 0;
         };
         reset.Click += (_, _) =>
         {
@@ -157,15 +161,24 @@ internal sealed class WaWWeaponEditorForm : Form
         };
         _apply.Click += (_, _) =>
         {
-            if (!_grid.EndEdit() || _changes.Count == 0) return;
+            if (!_grid.EndEdit() || _changes.Count + Tables.Count == 0) return;
             try
             {
-                if (_changes.Keys.Any(_linkChoices.ContainsKey))
+                if (Tables.Count > 0 || _changes.Keys.Any(_linkChoices.ContainsKey))
                 {
+                    var shared = Tables.Modified.Where(f => f.Uses.Count > 1).SelectMany(f => f.Uses).Distinct().ToArray();
+                    if (shared.Length > 0 && MessageBox.Show(this,
+                        "These edits affect shared data. Apply to all listed bindings?\r\n\r\n" + string.Join("\r\n", shared),
+                        "Shared weapon data", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                    PreviousValues.Clear();
+                    foreach (var field in Tables.Modified)
+                        PreviousValues.Add(field.Offset, _zone.AsSpan(field.WriteOffset, field.Size).ToArray());
                     UseWaitCursor = true;
                     var sources = _changes.Where(p => _companions.ContainsKey((p.Key, p.Value)))
                         .ToDictionary(p => p.Key, p => _companions[(p.Key, p.Value)]);
-                    UpdatedReferences = WaWWeaponLinkEditor.Apply(_zone, _range, _changes, sources);
+                    UpdatedReferences = WaWWeaponLinkEditor.Apply(_zone, _range, _changes, sources, Tables, out var updated);
+                    UpdatedStructure = updated;
                     DialogResult = DialogResult.OK;
                 }
                 else if (WaWWeaponDefinition.Apply(_zone, _range, _changes))
@@ -299,6 +312,8 @@ internal sealed class WaWWeaponEditorForm : Form
                 row.Cells[OriginalColumn].ToolTipText = $"{name}  •  {raw}";
             }
             else if (!editable) cell.Style.ForeColor = ThemeManager.Muted;
+            if (field.Kind == WaWWeaponKind.ScriptId || _range.WeaponPreview.Materials.ContainsKey(field.Offset))
+                cell.ToolTipText += " See Bindings for available replacements.";
             if (_changes.ContainsKey(field.Offset)) cell.Style.BackColor = ThemeManager.WarningBackground;
             rows.Add(row);
         }
@@ -339,7 +354,12 @@ internal sealed class WaWWeaponEditorForm : Form
 
     private void UpdateStatus()
     {
-        _apply.Enabled = _changes.Count > 0;
+        _apply.Enabled = _changes.Count + Tables.Count > 0;
+        if (Tables.Count > 0)
+        {
+            _status.Text = $"{_changes.Count} definition edits   •   {Tables.Count} table or binding edits   •   Apply, then use File > Save.";
+            return;
+        }
         string scope = string.IsNullOrWhiteSpace(_search.Text) ? "" : "Search across all groups   •   ";
         _status.Text = _groups.SelectedIndex == 3 && _search.TextLength == 0
             ? $"{_linkChoices.Count} editable links   •   {_changes.Count} modified   •   " +
