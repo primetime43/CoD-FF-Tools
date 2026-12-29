@@ -12,10 +12,6 @@ obj/
 # Project-specific publish/build output
 publish/
 
-# Specific build targets
-FastFileCompilerGUI/bin/Release/net8.0-windows/
-FastFileExtractor/bin/Release/net8.0/win-x64
-
 # Test project
 TestProject/
 

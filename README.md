@@ -144,7 +144,9 @@ For WaW PS3 pairs, select a menu list to compare its definitions and references 
 
 ## Requirements
 
-[.NET 8.0 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
+Install the [x64 .NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) on Windows to run the editor and graphical tools. The command-line tools also work with the .NET 10 Runtime alone.
+
+To build from source, use the .NET 10 SDK or later. Running the tests requires the .NET 10 runtime.
 
 ## Download
 

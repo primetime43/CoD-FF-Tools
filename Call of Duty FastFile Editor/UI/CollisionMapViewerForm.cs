@@ -1,5 +1,6 @@
 using Call_of_Duty_FastFile_Editor.Models;
 using FastFileLib;
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Numerics;
 
@@ -243,6 +244,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private (Vector3 Minimum, Vector3 Maximum)[] _brushes;
         private readonly CollisionSurfaceRenderer _surface;
         private readonly GpuPreviewRenderer _gpu = new();
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public WaWCollisionLayer? CollisionLayer { get; set; }
         private string? _backend;
         public event Action<string>? RendererChanged;
@@ -259,10 +261,12 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public event Action? FirstPersonChanged;
         public event Action? CameraControlsChanged;
         public event Action? WalkHitChanged;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public Func<WaWMapScene>? PropScene { get; set; }
         public event Action<WaWPropPlacement?>? PropSelected;
         public WaWPropGizmo Gizmo { get; } = new();
         public PreviewHighlight SelectedRange => _highlight;
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public WaWCollisionTriangle[] PropCollision { get; set; } = [];
         private float DpiScale => DeviceDpi / 96f;
         private bool _positionsChanged;
@@ -380,7 +384,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _projectionDirty = true;
         }
         public WaWClipInspector? Clips { get; private set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public WaWSpawnInspector? Spawns { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public WaWDoorInspector? Doors { get; set; }
 
         public void SetClips(WaWClipInspector? inspector)
@@ -416,7 +422,9 @@ internal sealed class CollisionMapPreviewControl : UserControl
         public void SetEntityLocations(Vector3[] locations) { _entityLocations = locations; Invalidate(); }
         public void SetNavigationOverlay(WaWNavigationOverlay? navigation) { _navigation = navigation; Invalidate(); }
         public void SetLightOverlay(WaWLightOverlay? lights) { _lights = lights; Invalidate(); }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public Func<int, bool>? SelectEntityLocation { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public Action? ActivateEntityMarker { get; set; }
 
         public void ShowEntity(Vector3 position, string name, Action<Vector3> moveEntity, bool center = true)

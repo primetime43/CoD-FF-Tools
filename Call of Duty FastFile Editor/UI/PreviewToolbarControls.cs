@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
@@ -15,6 +16,7 @@ internal sealed class ToolStripCheckBox : ToolStripControlHost
         Margin = new Padding(4, 0, 4, 0);
     }
 
+    [DefaultValue(false)]
     public bool Checked
     {
         get => ((CheckBox)Control).Checked;

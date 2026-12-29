@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -43,17 +44,26 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private readonly List<SliderTrack> _sliderTracks = new();
         private SliderTrack? _sliderDrag;
         private readonly record struct SliderTrack(ItemDef Item, RectangleF Track, RectangleF HitArea);
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal Func<string, string?>? Localize { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal Func<FastFileLib.WaWModelMaterial, Bitmap?>? ResolveTexture { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal Func<string, Bitmap?>? ResolveNamedTexture { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal Func<char, Bitmap?>? ResolveButtonGlyph { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal Func<WaWFontAtlas?>? ResolvePreviewFont { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal bool? WaWMultiplayer { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal Action<ItemDef>? Navigate { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         internal Action? GoBack { get; set; }
         internal bool HasPreviewOverrides => _previewOverrides.Count != 0;
         internal event EventHandler? PreviewSettingsChanged;
 
+        [DefaultValue(true)]
         internal bool ShowLayoutGuides
         {
             get => _showLayoutGuides;
@@ -101,6 +111,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             SelectionChanged?.Invoke(this, EventArgs.Empty);
         }
 
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public MenuDef? Menu
         {
             get => _menu;

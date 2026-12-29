@@ -1,4 +1,5 @@
 ﻿using System;
+using System.ComponentModel;
 using System.Windows.Forms;
 
 namespace Call_of_Duty_FastFile_Editor.UI
@@ -8,7 +9,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
         /// <summary>
         /// Gets or sets the current file size. Should be set before showing the form.
         /// </summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int CurrentFileSize { get; set; }
+        [DefaultValue(false)]
         public bool AllowShrink { get; set; }
 
         /// <summary>

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using FastFileLib;
 
@@ -137,7 +138,9 @@ internal static class WaWWeaponTableViews
 
     private sealed class AccuracyPlot : Control
     {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int Selected { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public IReadOnlyList<WaWAccuracyPoint> Points { get; set; } = [];
 
         public AccuracyPlot()

@@ -202,7 +202,7 @@ public class FastFileConverterTests
     public void ConvertUsingBaseZone_PreservesAccentedLocalizedText()
     {
         // Regression: localize values were decoded (converter) and encoded (ZoneBuilder) with
-        // Encoding.Default, which is UTF-8 on .NET 8. A single-byte accented char like 0xE9
+        // Encoding.Default, which is UTF-8 on modern .NET. A single-byte accented char like 0xE9
         // ('é') decoded as UTF-8 becomes U+FFFD and re-encodes to EF BF BD — corrupting any
         // localized_*.ff with French/German/Spanish text. Both sides now use Latin1, which
         // round-trips bytes 0x00..0xFF exactly.

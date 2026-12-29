@@ -138,7 +138,7 @@ Models with entirely zero local translation arrays retain their serialized value
 
 ## Reproduce the audit
 
-Run the [read-only audit](../tools/WaWPs3Audit/Program.cs) from the repository root with the .NET 8 SDK or later and the .NET 8 runtime. Pass one or more files or folders.
+Run the [read-only audit](../tools/WaWPs3Audit/Program.cs) from the repository root with the .NET 10 SDK or later and the .NET 10 runtime. Pass one or more files or folders.
 
 ```powershell
 dotnet run --project tools/WaWPs3Audit -c Release -- ".\samples\ps3" ".\samples\patch_mp.ff"

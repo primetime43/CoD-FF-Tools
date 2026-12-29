@@ -472,7 +472,7 @@ public class ZoneBuilder
         foreach (var entry in _localizedEntries)
         {
             ms.Write(marker8, 0, 8);
-            // Latin1 (ISO-8859-1), NOT Encoding.Default (which is UTF-8 on .NET 8). CoD
+            // Use Latin1 (ISO-8859-1) because Encoding.Default is UTF-8 on modern .NET. CoD
             // localized strings are single-byte (Windows-1252-ish); UTF-8 would expand an
             // accented byte like 0xE9 ('é') into a 2-3 byte sequence, corrupting the text.
             // Latin1 maps chars U+0000..U+00FF to bytes 0x00..0xFF 1:1, so it round-trips
