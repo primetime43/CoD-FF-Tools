@@ -11,14 +11,14 @@ public static partial class WaWZombieGameplay
 {
     // Avoid parsing unrelated raw files when opening a map. Only the parser can confirm a declaration.
     public static bool HasSettings(string file, string text) => Supports(file) &&
-        (Script(file) is Mode or Perks or Weapons || text.Contains("set_zombie_var", StringComparison.OrdinalIgnoreCase) &&
+        (Script(file) is Mode or Perks or Weapons or Powerups || HasCalls(text) &&
             new WaWScriptDocument(file, text).Reader.Calls.Any(c => c.Arguments.HasValue &&
-                c.Function.Equals("set_zombie_var", StringComparison.OrdinalIgnoreCase)));
+                !c.Method && TracksCall(c.Function)));
 
     public static WaWZombieScript Inspect(string file, string text, WaWStringTable? table = null)
     {
-        bool specialized = Script(file) is Mode or Perks or Weapons;
-        if (!Supports(file) || !specialized && !text.Contains("set_zombie_var", StringComparison.OrdinalIgnoreCase) &&
+        bool specialized = Script(file) is Mode or Perks or Weapons or Powerups;
+        if (!Supports(file) || !specialized && !HasCalls(text) &&
             !text.Contains("zombie_vars", StringComparison.OrdinalIgnoreCase)) return new([], []);
 
         var doc = new WaWScriptDocument(file, text, null, collectDvars: false, collectZombies: true);
@@ -36,7 +36,8 @@ public static partial class WaWZombieGameplay
             for (int i = 0; i < tokens.Length; i++)
             {
                 var (token, offset) = tokens[i];
-                if (doc.Reader.ZombieArguments?.TryGetValue(offset, out var args) == true)
+                if (token.Equals("set_zombie_var", StringComparison.OrdinalIgnoreCase) &&
+                    doc.Reader.ZombieArguments?.TryGetValue(offset, out var args) == true)
                 {
                     var setting = Declaration(doc, file, args, tokens, i, ++ordinal, table);
                     settings.Add(setting);
@@ -55,14 +56,15 @@ public static partial class WaWZombieGameplay
             }
         }
         if (specialized) settings.AddRange(Specialized(doc, file));
+        ReadEquipment(doc, file, settings, table);
         return new(settings, uses);
     }
 
-    public static WaWStringTableCell? TableValue(WaWStringTable? table, string key)
+    public static WaWStringTableCell? TableValue(WaWStringTable? table, string key, int column = 1)
     {
-        if (table is not { ColumnCount: >= 2 } || !table.Name.Equals("mp/zombiemode.csv", StringComparison.OrdinalIgnoreCase)) return null;
-        for (int i = 0; i + 1 < table.Cells.Count; i += table.ColumnCount)
-            if (table.Cells[i].Value == key) return table.Cells[i + 1];
+        if (table == null || column < 1 || table.ColumnCount <= column || !table.Name.Equals("mp/zombiemode.csv", StringComparison.OrdinalIgnoreCase)) return null;
+        for (int i = 0; i + column < table.Cells.Count; i += table.ColumnCount)
+            if (table.Cells[i].Value == key) return table.Cells[i + column];
         return null;
     }
 

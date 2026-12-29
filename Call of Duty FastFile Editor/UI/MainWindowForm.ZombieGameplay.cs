@@ -20,10 +20,39 @@ public partial class MainWindowForm
             OpenWorkspacePage(rawFilesPage);
             SelectScript(node, offset, length);
         }, changes => ReviewGameplay(changes, table));
+        if (_wallSources != null) view.EnableWallBuys(() => OpenWallBuys(view));
         _gameplayPage = new TabPage("Zombies Gameplay Editor") { Name = "zombieGameplay" };
         _gameplayPage.Controls.Add(view);
         mainTabControl.TabPages.Insert(mainTabControl.TabPages.IndexOf(assetPoolTabPage), _gameplayPage);
         ThemeManager.ApplyTheme(_gameplayPage);
+    }
+
+    private void OpenWallBuys(WaWZombieGameplayView view)
+    {
+        if (!IsWaWPs3Open || _wallSources == null || _mapTargets == null) return;
+        using var dialog = new WaWWallBuyForm(_wallSources(), _mapTargets(), (source, moved) =>
+        {
+            if (!IsWaWPs3Open || !_wallSources().Contains(source)) throw new InvalidOperationException("Reopen the wall buy list.");
+            var positions = _pendingEntityMoves.TryGetValue(source.DataStartOffset, out var pending)
+                ? new Dictionary<int, string>(pending.Positions) : new();
+            foreach (var (index, point) in moved)
+            {
+                var entity = source.Entities[index];
+                int offset = entity.SourceOffset - source.DataStartOffset;
+                if (PendingOrigin(entity, point) is { } value) positions[offset] = value;
+                else positions.Remove(offset);
+            }
+            // Validate the entire combined text patch before changing any live entities or history.
+            var bytes = _openedFastFile.OpenedFastFileZone.Data.AsSpan(source.DataStartOffset, source.DataSize);
+            WaWMapEntityOriginEditor.Replace(bytes, positions);
+            foreach (var (index, point) in moved) SetPendingOrigin(source, source.Entities[index], point);
+            UpdateWaWSaveState();
+            RefreshMapEdits();
+        });
+        ThemeManager.ApplyTheme(dialog);
+        dialog.ShowDialog(this);
+        if (dialog.WeaponFilter != null) view.FindWeapon(dialog.WeaponFilter);
+        dialog.Jump?.Invoke();
     }
 
     private bool ReviewGameplay(IReadOnlyDictionary<WaWZombieSetting, string> changes, WaWStringTable? table)
@@ -46,7 +75,9 @@ public partial class MainWindowForm
         }
         string summary = $"{changes.Count} gameplay settings in {nodes.Count} scripts. Apply stages the reviewed files in Changes. Use Save As for a test copy." +
             "\r\nA patch can replace a base script. Script defaults may be overridden by other files. Price prompts may still display stock amounts." +
-            "\r\n" + string.Join("  ·  ", changes.Select(c => $"{c.Key.Label} → {c.Value}"));
+            (changes.Keys.Any(s => s.Group is "Box pool" or "Box limits") ?
+                "\r\nKeep enough choices for a full team. Held weapons and other runtime limits can leave a small pool empty." : "") +
+            "\r\n" + string.Join("  ·  ", changes.Select(c => $"{c.Key.Group} / {c.Key.Label} → {c.Value}"));
         using var review = new ScriptReviewForm(edits, summary);
         if (review.ShowDialog(this) != DialogResult.OK) return false;
         if (!IsWaWPs3Open || !nodes.All(_rawFileNodes.Contains)) throw new InvalidOperationException("The open file changed.");

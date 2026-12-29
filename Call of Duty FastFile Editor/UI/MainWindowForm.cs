@@ -3671,21 +3671,29 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void StageCollisionEntityMove(MapEntsData source, MapEntity entity, Vector3 movedPosition)
         {
-            string position = FormattableString.Invariant($"{movedPosition.X:R} {movedPosition.Y:R} {movedPosition.Z:R}");
-            entity.Properties["origin"] = position;
+            SetPendingOrigin(source, entity, movedPosition);
+            UpdateWaWSaveState();
+            if (_collisionSearchTextBox != null)
+                PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
+        }
+
+        private static string? PendingOrigin(MapEntity entity, Vector3 point) =>
+            WaWMapEntities.TryReadVector(entity.OriginalOrigin, out var original) && original == point
+                ? null : FormattableString.Invariant($"{point.X:R} {point.Y:R} {point.Z:R}");
+
+        private void SetPendingOrigin(MapEntsData source, MapEntity entity, Vector3 movedPosition)
+        {
+            string? position = PendingOrigin(entity, movedPosition);
+            entity.Properties["origin"] = position ?? entity.OriginalOrigin!;
             if (!_pendingEntityMoves.TryGetValue(source.DataStartOffset, out var pending))
                 _pendingEntityMoves.Add(source.DataStartOffset, pending = (source, new()));
             int key = entity.SourceOffset - source.DataStartOffset;
-            if (WaWMapEntities.TryReadVector(entity.OriginalOrigin, out var original) && original == movedPosition)
+            if (position == null)
             {
-                entity.Properties["origin"] = entity.OriginalOrigin!;
                 pending.Positions.Remove(key);
                 if (pending.Positions.Count == 0) _pendingEntityMoves.Remove(source.DataStartOffset);
             }
             else pending.Positions[key] = position;
-            UpdateWaWSaveState();
-            if (_collisionSearchTextBox != null)
-                PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
         }
 
 
@@ -3742,6 +3750,7 @@ namespace Call_of_Duty_FastFile_Editor
         private void ClearMapViews()
         {
             _mapTargets = null;
+            _wallSources = null;
             _refreshMapEdits = null;
             _refreshCollisionEdits = null;
             _activateMapTab = null;

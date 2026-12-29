@@ -661,7 +661,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     {
         // Only waittill binds output locals. waittillmatch consumes comparison expressions.
         bool capture = method && path == null && function.Text.Equals("waittill", StringComparison.OrdinalIgnoreCase);
-        bool zombie = CollectZombies && function.Text.Equals("set_zombie_var", StringComparison.OrdinalIgnoreCase);
+        bool zombie = CollectZombies && !method && WaWZombieGameplay.TracksCall(function.Text);
         var spans = zombie || CollectDvars && path == null && WaWDvars.IsOperation(function.Text) ? new List<(int, int)>() : null;
         int count = Arguments(capture, spans);
         if (zombie) (ZombieArguments ??= [])[function.Start] = spans!;

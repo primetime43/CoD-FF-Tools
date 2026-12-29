@@ -18,6 +18,7 @@ public partial class MainWindowForm
     private void RefreshMapEdits() => _refreshMapEdits?.Invoke();
     private Func<WaWAssetRange, bool>? _openMapAsset;
     private Func<IEnumerable<(MapEntity Entity, Action? Show)>>? _mapTargets;
+    private Func<IEnumerable<MapEntsData>>? _wallSources;
 
     private void OpenMapPage(TabPage page)
     {
@@ -105,6 +106,7 @@ public partial class MainWindowForm
         int selected = 0, revision = _textureRevision;
 
         if (showEntities || workspace) _mapTargets = MapTargets;
+        if (showEntities || workspace) _wallSources = () => sources.Value.Select(s => s.Data);
         IEnumerable<(MapEntity Entity, Action? Show)> MapTargets()
         {
             foreach (var (_, source) in sources.Value)

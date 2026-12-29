@@ -19,6 +19,25 @@ internal sealed class WaWZombieGameplayView : UserControl
     private readonly TextBox _details = new() { Dock = DockStyle.Bottom, ReadOnly = true, Multiline = true,
         Height = 108, ScrollBars = ScrollBars.Vertical };
     private readonly TextBox _filter = new() { Width = 200, PlaceholderText = "Find a setting or script" };
+    private readonly ComboBox _category = new() { Width = 155, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Gameplay category" };
+    private readonly Button _walls = new() { Text = "Wall buys…", AutoSize = true, Visible = false };
+    private string[] _weapons = [];
+    private WaWZombieSetting[] _settings = [];
+
+    public void EnableWallBuys(Action open)
+    {
+        _walls.Visible = true;
+        _walls.Click += (_, _) => open();
+    }
+
+    public void FindWeapon(string weapon)
+    {
+        _category.SelectedIndex = 0;
+        _filter.Text = weapon;
+        var price = _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r =>
+            r.Tag is WaWZombieSetting setting && setting.Key == "cost:" + weapon);
+        if (price != null) _grid.CurrentCell = price.Cells[4];
+    }
     private readonly ListView _uses = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
         HideSelection = false, MultiSelect = false, ShowItemToolTips = true, AccessibleName = "Variable references" };
     private readonly Label _usageTitle = new() { Dock = DockStyle.Top, Height = 25, AutoEllipsis = true };
@@ -38,7 +57,7 @@ internal sealed class WaWZombieGameplayView : UserControl
         Dock = DockStyle.Fill;
         Padding = new Padding(8);
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoScroll = true, WrapContents = false, Height = 40 };
-        tools.Controls.AddRange([_filter, _review, _clear, _open, _status]);
+        tools.Controls.AddRange([_category, _filter, _walls, _review, _clear, _open, _status]);
         var help = new Label { Dock = DockStyle.Top, Height = 32, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
             Text = "Edit New value, then review and apply drafts before saving. Each row changes one occurrence in this FastFile." };
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
@@ -85,6 +104,7 @@ internal sealed class WaWZombieGameplayView : UserControl
                 _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
         };
         _filter.TextChanged += (_, _) => { if (!_loading) Filter(); };
+        _category.SelectedIndexChanged += (_, _) => { if (!_loading) Filter(); };
         _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex != 4) _open.PerformClick(); };
         _open.Click += (_, _) =>
         {
@@ -114,6 +134,7 @@ internal sealed class WaWZombieGameplayView : UserControl
             }
             try
             {
+                WaWZombieGameplay.ValidateSelection(_settings, changes);
                 if (review(changes)) RefreshSettings();
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException)
@@ -143,6 +164,7 @@ internal sealed class WaWZombieGameplayView : UserControl
 
     private async void RefreshSettings()
     {
+        if (Disposing || IsDisposed) return;
         var texts = _files.Select(n => n.RawFileContent).ToArray();
         if (_snapshot != null && texts.SequenceEqual(_snapshot)) return;
         var drafts = Drafts();
@@ -150,7 +172,7 @@ internal sealed class WaWZombieGameplayView : UserControl
         _snapshot = texts;
         int revision = ++_revision;
         _loading = true;
-        _review.Enabled = _clear.Enabled = _grid.Enabled = _open.Enabled = false;
+        _walls.Enabled = _review.Enabled = _clear.Enabled = _grid.Enabled = _open.Enabled = false;
         _status.Text = "Reading gameplay scripts…";
         var names = _files.Select(n => n.FileName).ToArray();
         try
@@ -160,11 +182,19 @@ internal sealed class WaWZombieGameplayView : UserControl
             var scripts = await Task.Run(() => names.Select((file, i) =>
                 duplicates.Contains(file) || revision != Volatile.Read(ref _revision)
                     ? new WaWZombieScript([], [], true) : WaWZombieGameplay.Inspect(file, texts[i], _table)).ToArray());
-            if (IsDisposed || revision != _revision) return;
+            if (IsDisposed || Disposing || revision != _revision) return;
             _index = scripts.SelectMany(s => s.Uses).ToLookup(u => u.Variable);
+            var all = scripts.SelectMany(s => s.Settings).ToArray();
+            _weapons = WaWZombieGameplay.StartingWeapons(all);
+            _settings = WaWZombieGameplay.ForMap(all);
+            var category = _category.SelectedItem;
+            _category.Items.Clear();
+            _category.Items.Add("All settings");
+            _category.Items.AddRange(_settings.Select(s => s.Group).Distinct().Order().ToArray());
+            _category.SelectedIndex = category == null ? 0 : Math.Max(0, _category.Items.IndexOf(category));
             _grid.Rows.Clear();
             DataGridViewRow? previous = null;
-            foreach (var group in scripts.SelectMany(s => s.Settings).GroupBy(s => s.Group))
+            foreach (var group in _settings.GroupBy(s => s.Group))
             foreach (var setting in group)
             {
                 var (value, origin) = Current(setting);
@@ -181,11 +211,20 @@ internal sealed class WaWZombieGameplayView : UserControl
                 {
                     if (setting.Kind == WaWZombieValueKind.Boolean)
                         row.Cells[4] = new DataGridViewComboBoxCell { Items = { "", "true", "false" }, FlatStyle = FlatStyle.Flat };
-                    if (drafts.TryGetValue(setting, out string? draft)) row.Cells[4].Value = draft == "" ? "\"\"" : draft;
+                    if (setting.Group == "Loadout")
+                    {
+                        var choices = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DropDownWidth = 300 };
+                        choices.Items.Add("");
+                        choices.Items.AddRange(_weapons);
+                        row.Cells[4] = choices;
+                    }
+                    if (drafts.TryGetValue(setting, out string? draft) && (setting.Group != "Loadout" || _weapons.Contains(draft)))
+                        row.Cells[4].Value = draft == "" ? "\"\"" : draft;
                 }
                 if (selected?.File == setting.File && selected.Key == setting.Key && selected.Declaration == setting.Declaration) previous = row;
             }
             if (previous != null) _grid.CurrentCell = previous.Cells[4];
+            _walls.Enabled = true;
             _grid.Enabled = _review.Enabled = _clear.Enabled = _grid.RowCount > 0;
             _loading = false;
             _skipped = scripts.Count(s => s.Invalid);
@@ -193,7 +232,7 @@ internal sealed class WaWZombieGameplayView : UserControl
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException)
         {
-            if (IsDisposed || revision != _revision) return;
+            if (IsDisposed || Disposing || revision != _revision) return;
             _snapshot = null;
             _status.Text = "Unable to load settings. " + ex.Message;
         }
@@ -201,6 +240,8 @@ internal sealed class WaWZombieGameplayView : UserControl
 
     private (string Value, string Origin) Current(WaWZombieSetting s)
     {
+        if (s.Origin != null) return (s.Value ?? (s.Origin == "Automatic" ? "Half, rounded up" : "Unknown"), s.Origin);
+        if (s.Group == "Loadout" && s.Value == null) return ("Existing inventory", "Round start");
         if (s.Value == null) return ("Map / entity", "Dynamic");
         if (!s.Editable) return (s.Value, "Script");
         if (!s.Fallback) return (s.Value, "Script");
@@ -220,7 +261,8 @@ internal sealed class WaWZombieGameplayView : UserControl
         bool Matches(string text) => text.Contains(query, StringComparison.OrdinalIgnoreCase);
         foreach (DataGridViewRow row in _grid.Rows)
             if (row.Tag is WaWZombieSetting s)
-                row.Visible = Matches(s.Key) || Matches(s.Label) || Matches(s.Group) || Matches(s.File);
+                row.Visible = (_category.SelectedIndex <= 0 || s.Group == _category.Text) &&
+                    (Matches(s.Key) || Matches(s.Label) || Matches(s.Group) || Matches(s.File));
         if (_grid.CurrentRow is not { Visible: true } && _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => r.Visible) is { } first)
             _grid.CurrentCell = first.Cells[1];
         Status();
@@ -229,7 +271,7 @@ internal sealed class WaWZombieGameplayView : UserControl
 
     private void ShowDetails()
     {
-        if (_loading) return;
+        if (_loading || Disposing || IsDisposed || _uses.Disposing || _uses.IsDisposed) return;
         _open.Enabled = Selected != null;
         _uses.Items.Clear();
         _usageTitle.Text = "";
@@ -245,10 +287,21 @@ internal sealed class WaWZombieGameplayView : UserControl
                     { Tag = use, ToolTipText = $"{use.File}\n{use.Source}" });
             _usageTitle.Text = $"{_uses.Items.Count} references in this file  ·  Double-click to open";
         }
+        else if (s.Weapon != null)
+        {
+            foreach (var other in _settings.Where(x => x.Weapon == s.Weapon))
+            {
+                var use = new WaWZombieUse(other.File, other.Label, "", other.Group, other.Offset, other.Line, other.Source);
+                _uses.Items.Add(new ListViewItem(new[] { other.Group, Path.GetFileName(other.File), other.Line.ToString(), other.Label, other.Source })
+                    { Tag = use, ToolTipText = other.Source });
+            }
+            _usageTitle.Text = "Related weapon settings  ·  Double-click to open";
+        }
         else _usageTitle.Text = "No literal variable name to trace";
         string range = !s.Editable ? "Read only" : s.Kind switch
         {
             WaWZombieValueKind.Boolean => "Select true or false",
+            WaWZombieValueKind.Text when s.Group == "Loadout" => "Select a map weapon",
             WaWZombieValueKind.Text => "Enter unquoted text or \"\" to clear",
             _ => $"{s.Kind}" + (s.Minimum == int.MinValue ? "" : $"  ·  Minimum {s.Minimum}") +
                 (s.Maximum == int.MaxValue ? "" : $"  ·  Maximum {s.Maximum}")

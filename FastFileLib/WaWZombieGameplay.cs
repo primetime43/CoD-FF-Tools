@@ -9,9 +9,13 @@ public sealed record WaWZombieSetting(string File, string Key, string Group, str
     string? Value, int Line, int Offset, string Source, decimal Minimum, decimal Maximum, bool Whole,
     bool Fallback = false)
 {
-    internal sealed record Target(int Offset, int Length, string Before = "", string After = "");
+    internal sealed record Target(int Offset, int Length, string Before = "", string After = "", bool NewBoxFilter = false);
     internal Target? Edit { get; init; }
     internal Target? Linked { get; init; }
+    internal Target? RefreshTimer { get; init; }
+    internal Target? ResetTimer { get; init; }
+    public string? Weapon { get; init; }
+    public string? Origin { get; init; }
     public bool Editable => Edit != null;
     public WaWZombieValueKind Kind { get; init; } = Whole ? WaWZombieValueKind.Integer : WaWZombieValueKind.Decimal;
     public int Declaration { get; init; }
@@ -28,6 +32,10 @@ public static partial class WaWZombieGameplay
     private sealed record Rule(string Group, string Label, string Description, decimal Min = 0, decimal Max = int.MaxValue, bool Whole = true);
     private static readonly Dictionary<string, Rule> Variables = new()
     {
+        ["zombie_powerup_drop_increment"] = new(Drops, "Points between drops", "Initial score increment. Smaller values earn drops sooner.", 1),
+        ["zombie_powerup_drop_max_per_round"] = new(Drops, "Maximum drops per round", "Map initialization may set this again. Zero blocks normal drops."),
+        ["zombie_powerup_point_doubler_time"] = new(Drops, "Double Points (s)", "Initial HUD timer. Matching effect and reset timers are changed together.", 1),
+        ["zombie_powerup_insta_kill_time"] = new(Drops, "Insta-Kill (s)", "Initial HUD timer. Matching effect and reset timers are changed together.", 1),
         ["zombie_between_round_time"] = new(Rounds, "Between rounds (s)", "Delay before the next round.", 0.05m, Whole: false),
         ["zombie_round_time"] = new(Rounds, "Round timer (s)", "Initial timer value. Other round conditions can still apply.", 1),
         ["zombie_intermission_time"] = new(Rounds, "Intermission (s)", "Delay during the end-of-game intermission.", 0.05m, Whole: false),
@@ -207,6 +215,7 @@ public static partial class WaWZombieGameplay
         if (changes.Count == 0) return text;
         string file = changes.Keys.First().File;
         var current = Inspect(file, text, table).Settings;
+        ValidatePools(current, changes);
         var replacements = new Dictionary<WaWZombieSetting.Target, string>();
         foreach (var (setting, value) in changes)
         {
@@ -214,16 +223,26 @@ public static partial class WaWZombieGameplay
             if (setting.Edit == null) throw new InvalidOperationException($"{setting.Label} is read-only.");
             replacements.Add(setting.Edit, Encode(setting, value));
             if (setting.Linked != null) replacements.Add(setting.Linked, value);
+            if (setting.RefreshTimer != null) replacements.Add(setting.RefreshTimer, value);
+            if (setting.ResetTimer != null) replacements.Add(setting.ResetTimer, value);
         }
-        foreach (var (target, value) in replacements.OrderByDescending(e => e.Key.Offset))
-            text = text.Remove(target.Offset, target.Length).Insert(target.Offset, target.Before + value + target.After);
+        foreach (var group in replacements.GroupBy(e => e.Key.Offset).OrderByDescending(g => g.Key))
+        {
+            var first = group.First().Key;
+            if (group.Count() > 1 && group.Any(e => e.Key.Length != 0))
+                throw new InvalidDataException("Multiple edits target the same script value.");
+            string replacement = string.Concat(group.Select(e => e.Key.Before + e.Value + e.Key.After));
+            if (first.NewBoxFilter) replacement = WrapBoxFilter(replacement);
+            text = text.Remove(first.Offset, first.Length).Insert(first.Offset, replacement);
+        }
         var updated = Inspect(file, text, table).Settings;
         foreach (var (setting, value) in changes)
         {
             var after = updated.SingleOrDefault(s => s.Key == setting.Key && s.Declaration == setting.Declaration);
             string expected = setting.Kind == WaWZombieValueKind.Text ? value : replacements[setting.Edit!];
             if (after == null || !after.Editable || after.Value != expected || setting.PinsValue && after.Fallback ||
-                after.Linked is { } other && text.Substring(other.Offset, other.Length) != value)
+                new[] { after.Linked, after.RefreshTimer, after.ResetTimer }.Any(other =>
+                    other != null && text.Substring(other.Offset, other.Length) != value))
                 throw new InvalidDataException($"Could not verify {setting.Label} in {file} after editing.");
         }
         return text;
