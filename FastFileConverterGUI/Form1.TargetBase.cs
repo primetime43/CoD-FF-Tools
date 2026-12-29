@@ -21,7 +21,7 @@ public partial class Form1
         var clear = new Button { Text = "Clear", AutoSize = true, Enabled = false };
         var note = new Label
         {
-            AutoSize = true, Text = "Choose the matching target file to keep its native assets and review weapon and menu settings."
+            AutoSize = true, Text = "For mod menus, choose the matching target patch (ideally clean) and review the scripts."
         };
         browse.Click += (_, _) =>
         {
@@ -90,8 +90,13 @@ public partial class Form1
         list.Columns.Add("Name", 510);
         list.BeginUpdate();
         foreach (var change in review.Changes)
-            list.Items.Add(new ListViewItem([change.IsNew ? "Add" : "Replace", change.Type, change.Name])
-                { Checked = !mismatch, Tag = change });
+            list.Items.Add(new ListViewItem([change.Type switch
+            {
+                "xmodel" => "Vertices only",
+                "image" => "Pixels only",
+                _ => change.IsNew ? "Add" : "Replace"
+            }, change.Type, change.Name])
+                { Checked = !mismatch && change.Selected, Tag = change });
         list.EndUpdate();
         changes.Controls.Add(list);
         changes.Tag = list;
@@ -100,6 +105,24 @@ public partial class Form1
         details.Items.AddRange(review.Excluded.ToArray());
         excluded.Controls.Add(details);
         tabs.TabPages.Add(changes);
+        using var baseScripts = new TabPage($"Base-only scripts ({review.BaseOnlyScripts.Count:N0})");
+        var paths = new ListView
+        {
+            Dock = DockStyle.Fill, CheckBoxes = true, View = View.Details, FullRowSelect = true,
+            HeaderStyle = ColumnHeaderStyle.Nonclickable, HideSelection = false
+        };
+        paths.Columns.Add("Remove from copy", 350);
+        paths.Columns.Add("Incoming script that references this file", 390);
+        foreach (var script in review.BaseOnlyScripts)
+            paths.Items.Add(new ListViewItem([script.Name, script.ReferencedBy ?? "No direct reference found"]) { Tag = script });
+        var caution = new Label
+        {
+            Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(4, 6, 0, 6),
+            Text = "Check only scripts you want to remove from the copy. This also selects all incoming GSC and CSC changes.\n" +
+                   "Keep dependencies unless another FastFile supplies them. Dynamic calls and external scripts can be missed."
+        };
+        baseScripts.Controls.AddRange([paths, caution]);
+        if (paths.Items.Count > 0) tabs.TabPages.Add(baseScripts);
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(0, 6, 0, 0) };
         var all = new Button { Text = "Select all", AutoSize = true };
         var none = new Button { Text = "Select none", AutoSize = true };
@@ -110,20 +133,22 @@ public partial class Form1
         {
             if (updating) return;
             int count = list.CheckedItems.Count + review.WeaponSettings.Count(s => s.Selected) +
-                review.MenuSettings.Count(s => s.Selected);
+                review.MenuSettings.Count(s => s.Selected) + paths.CheckedItems.Count;
             build.Text = count == 1 ? "Build copy with 1 change" : $"Build copy with {count:N0} changes";
+            if (paths.CheckedItems.Count > 0)
+                build.Text += paths.CheckedItems.Count == 1 ? " (1 removal)" : $" ({paths.CheckedItems.Count:N0} removals)";
             build.Enabled = count > 0;
             bool filtered = tabs.SelectedTab != changes;
             all.Text = filtered ? "Select visible" : "Select all";
             none.Text = filtered ? "Clear visible" : "Select none";
             all.Enabled = none.Enabled = tabs.SelectedTab?.Tag is ListView { Items.Count: > 0 };
         }
-        void CheckAll(bool value)
+        void CheckRows(Func<ListViewItem, bool> select)
         {
             if (tabs.SelectedTab?.Tag is not ListView active) return;
             updating = true;
             active.BeginUpdate();
-            foreach (ListViewItem item in active.Items) item.Checked = value;
+            foreach (ListViewItem item in active.Items) item.Checked = select(item);
             active.EndUpdate();
             updating = false;
             UpdateCount();
@@ -213,16 +238,43 @@ public partial class Form1
             review.MenuSettings.Select(s => new SettingRow(s.Menu, s.Item, s.Field,
                 s.OriginalValue, s.SourceValue, value => s.Selected = value)).ToArray(), true);
         tabs.TabPages.Add(excluded);
-        if (review.Changes.Count == 0) tabs.SelectedTab = review.WeaponSettings.Count > 0 ? weapons : menus;
-        list.ItemChecked += (_, _) => UpdateCount();
+        if (review.Changes.Count == 0)
+            tabs.SelectedTab = review.WeaponSettings.Count > 0 ? weapons : review.MenuSettings.Count > 0 ? menus : baseScripts;
+        paths.ItemChecked += (_, e) =>
+        {
+            if (e.Item.Checked)
+                foreach (ListViewItem row in list.Items)
+                    if (row.Tag is WaWImportItem { IsScript: true }) row.Checked = true;
+            UpdateCount();
+        };
+        list.ItemChecked += (_, e) =>
+        {
+            if (!e.Item.Checked && e.Item.Tag is WaWImportItem { IsScript: true } && paths.CheckedItems.Count > 0)
+                foreach (ListViewItem path in paths.Items) path.Checked = false;
+            UpdateCount();
+        };
+        if (review.Changes.Any(c => c.IsScript))
+        {
+            var scriptsOnly = new Button { Text = "Select GSC and CSC only on this tab", AutoSize = true };
+            scriptsOnly.Click += (_, _) => CheckRows(row => row.Tag is WaWImportItem { IsScript: true });
+            var scripts = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+            scripts.Controls.Add(scriptsOnly);
+            scripts.Controls.Add(new Label
+            {
+                AutoSize = true, Padding = new Padding(0, 7, 0, 0),
+                Text = "For mod menus, also check for required text, tables and configs."
+            });
+            changes.Controls.Add(scripts);
+        }
         tabs.SelectedIndexChanged += (_, _) => UpdateCount();
-        all.Click += (_, _) => CheckAll(true);
-        none.Click += (_, _) => CheckAll(false);
+        all.Click += (_, _) => CheckRows(_ => true);
+        none.Click += (_, _) => CheckRows(_ => false);
         buttons.Controls.AddRange([all, none, build, cancel]);
         dialog.Controls.AddRange([tabs, buttons, summary]);
         dialog.CancelButton = cancel;
         UpdateCount();
         if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+        foreach (ListViewItem row in paths.Items) ((WaWBaseScript)row.Tag!).Remove = row.Checked;
         foreach (ListViewItem row in list.Items) ((WaWImportItem)row.Tag!).Selected = row.Checked;
         return true;
     }

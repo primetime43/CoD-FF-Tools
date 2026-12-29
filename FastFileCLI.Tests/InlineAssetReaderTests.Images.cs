@@ -17,6 +17,43 @@ public partial class InlineAssetReaderTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConverterTranscodesMatchingImageIntoTheTargetFormat(bool pc)
+    {
+        using var dir = new TempDir();
+        string Write(bool source)
+        {
+            bool little = source == pc;
+            var (zone, image) = ImageZone(little, little ? NativeImage(true, 21, 4, 1, 1) : NativeImage(false, 6, 64, 1, 1));
+            Word(zone, 8, 0x10B0, little);
+            Word(zone, 0x18, 28, little);
+            if (source) new WaWImageReplacement(zone, image, 0, 1, 1, [-65536]).Apply(zone);
+            var name = source ? "mod" : "base";
+            var path = Path.Combine(dir.Path, name + ".ff");
+            FastFileSaveService.Save(dir.Write(name + ".zone", zone), path, GameVersion.WaW, little ? "PC" : "Wii");
+            return path;
+        }
+        string output = Path.Combine(dir.Path, "copy.ff");
+        var target = pc ? Platform.Wii : Platform.PC;
+        var result = FastFileConverter.ConvertWithBase(Write(true), Write(false), output, target, review =>
+        {
+            var row = Assert.Single(review.Changes);
+            Assert.Equal("image", row.Type);
+            Assert.False(row.Selected);
+            return row.Selected = true;
+        });
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(1, result.ImageCount);
+        string path = Path.Combine(dir.Path, "copy.zone");
+        FastFileProcessor.Decompress(output, path);
+        var data = File.ReadAllBytes(path);
+        var image = Assert.Single(ZoneAssetCatalog.ReadWaWInlinePreviews(data, target)).Image!;
+        Assert.Equal(pc ? 6 : 21, image.Format);
+        Assert.Equal(-65536, image.DecodeMip(data, 0)!.Pixels.Span[0]);
+    }
+
+    [Theory]
     [InlineData(true, 21, 4, "0000FFFF")]
     [InlineData(true, 22, 4, "0000FF55")]
     [InlineData(true, 50, 1, "4D")]

@@ -15,7 +15,7 @@ public readonly record struct WaWModelSurface(int VertexCount, int TriangleCount
     public int? DisplayListOffset => WiiDraw?.Offset;
     public int DisplayTriangleCount => WiiDraw?.TriangleCount ?? TriangleCount;
     internal bool Interleaved { get; init; }
-    private int VertexStride => Interleaved ? 32 : 16;
+    internal int VertexStride => Interleaved ? 32 : 16;
     private bool HasAttributes(ReadOnlySpan<byte> zone) => Interleaved
         ? WaWModel.Contains(zone, PositionOffset, VertexCount, 32) && SecondaryVertexOffset == PositionOffset + 16
         : WaWModel.Contains(zone, SecondaryVertexOffset, VertexCount, 16);
@@ -385,9 +385,14 @@ internal sealed class WaWModelReadContext
             _buffers[(kind, PackedPointer(block, (int)blockOffset))] = (fileOffset, count);
     }
 
-    public int Resolve(WaWModelBufferKind kind, uint pointer, int count, int block = 4) =>
-        (pointer - 1) >> 29 == block && _buffers.TryGetValue((kind, pointer), out var buffer) &&
-        count <= buffer.Count ? buffer.Offset : -1;
+    public int Resolve(WaWModelBufferKind kind, uint pointer, int count, int block = 4)
+    {
+        if ((pointer - 1) >> 29 != block || !_buffers.TryGetValue((kind, pointer), out var buffer) ||
+            count > buffer.Count) return -1;
+        if (kind is WaWModelBufferKind.Positions or WaWModelBufferKind.SecondaryVertices)
+            Streams?.Relocation?.SharedVertices.Add(buffer.Offset);
+        return buffer.Offset;
+    }
 
     private static uint PackedPointer(int block, int offset) => ((uint)block << 29) + (uint)offset + 1;
     public static uint Block4Pointer(int offset) => PackedPointer(4, offset);

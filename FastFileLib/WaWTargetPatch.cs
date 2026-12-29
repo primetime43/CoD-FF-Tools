@@ -5,12 +5,19 @@ namespace FastFileLib;
 public sealed record WaWImportItem(string Type, string Name, bool IsNew)
 {
     public bool Selected { get; set; } = true;
+    public bool IsScript => Type == "rawfile" && WaWScriptDocument.IsScript(Name);
+}
+
+public sealed record WaWBaseScript(string Name, string? ReferencedBy)
+{
+    public bool Remove { get; set; }
 }
 
 /// <summary>Select the changes to apply before the converter writes any output.</summary>
 public sealed record WaWImportReview(string? SourceZone, string? TargetZone, int TargetRecords,
     int Identical, IReadOnlyList<WaWImportItem> Changes, IReadOnlyList<string> Excluded)
 {
+    public IReadOnlyList<WaWBaseScript> BaseOnlyScripts { get; init; } = [];
     public int MatchedMenus { get; init; }
     public IReadOnlyList<WaWMenuSetting> MenuSettings { get; init; } = [];
     public int MatchedWeapons { get; init; }
@@ -119,6 +126,7 @@ internal static class WaWTargetPatch
         var changes = new List<WaWImportItem>();
         result.SkippedFiles.AddRange(source.Skipped);
         int identical = 0;
+        bool completeScripts = source.AllRawFilesVerified && original.AllRawFilesVerified;
         foreach (var asset in incoming.Values)
         {
             bool exists = expected.TryGetValue(asset.Key, out var previous);
@@ -132,54 +140,88 @@ internal static class WaWTargetPatch
                     ProtectedReason(asset, previous, slot, walk.AssetRanges[slot.Index], trace, zone);
             if (reason != null)
             {
+                if (asset.Raw != null && WaWScriptDocument.IsScript(asset.Name)) completeScripts = false;
                 result.SkippedFiles.Add($"{asset.Type} · {reason} · {asset.Name}");
                 continue;
             }
             changes.Add(new(asset.Type, asset.Name, !exists));
         }
+        var visuals = source.Visuals?.Compare(original.Visuals, trace, result.SkippedFiles, ref identical) ?? [];
+        changes.AddRange(visuals.Select(v => v.Item));
+        var animations = WaWAnimationImport.Compare(source.Animations, zone, platform, catalog, walk, trace,
+            result.SkippedFiles, ref identical);
+        changes.AddRange(animations.Select(a => a.Item));
         var settings = WaWImportWeapon.Compare(source.Weapons, original.Weapons, result.SkippedFiles, ref identical, out int matched);
         var menuSettings = WaWImportMenu.Compare(source.Menus, original.Menus, walk, trace,
             result.SkippedFiles, ref identical, out int matchedMenus);
-        if (changes.Count == 0 && settings.Count == 0 && menuSettings.Count == 0)
+        var removals = new List<ZoneAssetEntry>();
+        if (completeScripts && source.Raw.Any(r => WaWScriptDocument.IsScript(r.Name)))
+        {
+            foreach (var asset in expected.Values.Where(a => a.Raw != null && WaWScriptDocument.IsScript(a.Name) &&
+                !incoming.ContainsKey(a.Key)))
+            {
+                var slot = slots[asset.Key];
+                var range = walk.AssetRanges[slot.Index];
+                if (trace.HasExternalUsers(range, range.BlockStartOffset, range.BlockEndOffset))
+                {
+                    result.Warnings.Add($"Cannot remove this script. Another record uses {asset.Name}.");
+                    continue;
+                }
+                removals.Add(slot);
+            }
+        }
+        if (changes.Count == 0 && settings.Count == 0 && menuSettings.Count == 0 && removals.Count == 0)
             throw new InvalidDataException($"No eligible changes. {identical} records match on supported values. {matched} weapons and {matchedMenus} menus matched.");
+        var users = FindScriptUsers(source, removals);
         var preview = new WaWImportReview(source.Footer, original.Footer, catalog.Entries.Count, identical,
             changes.AsReadOnly(), result.SkippedFiles.AsReadOnly())
         {
+            BaseOnlyScripts = removals.Select(s => new WaWBaseScript(s.Body!.Name!,
+                users.GetValueOrDefault(s.Body.Name!))).ToList().AsReadOnly(),
             MatchedWeapons = matched, WeaponSettings = settings, MatchedMenus = matchedMenus, MenuSettings = menuSettings
         };
         if (!review(preview) || (!changes.Any(c => c.Selected) && !settings.Any(s => s.Selected) &&
-            !menuSettings.Any(s => s.Selected)))
+            !menuSettings.Any(s => s.Selected) && !preview.BaseOnlyScripts.Any(s => s.Remove)))
         {
             result.Cancelled = true;
             result.Message = "No changes applied. The destination was left untouched.";
             return;
         }
 
+        removals = removals.Where((_, i) => preview.BaseOnlyScripts[i].Remove).ToList();
+        if (removals.Count > 0 && changes.Any(c => c.IsScript && !c.Selected))
+            throw new InvalidDataException("Removing base scripts requires selecting all source script changes.");
         var selected = new List<Asset>();
         foreach (var item in changes)
         {
-            var asset = incoming[KeyFor(item.Type, item.Name)];
             if (!item.Selected)
             {
-                result.SkippedFiles.Add($"{asset.Type} · deselected · {asset.Name}");
+                result.SkippedFiles.Add($"{item.Type} · deselected · {item.Name}");
                 continue;
             }
-            selected.Add(asset);
-            result.ReplacedFiles.Add(asset.Key);
+            string key = KeyFor(item.Type, item.Name);
+            result.ReplacedFiles.Add(key);
+            if (incoming.TryGetValue(key, out var portable)) selected.Add(portable);
         }
+        var visualEdits = visuals.Where(t => t.Item.Selected).ToArray();
+        foreach (var transfer in visualEdits) transfer.Apply();
+        var clips = animations.Where(t => t.Item.Selected).ToArray();
         var edits = settings.Where(s => s.Selected).ToArray();
         foreach (var edit in edits) edit.Apply(zone);
         var menuEdits = menuSettings.Where(s => s.Selected).ToArray();
         zone = WaWImportMenu.Apply(zone, platform, ref walk, trace, menuEdits);
         byte[] merged = Apply(zone, platform, slots, expected, selected, walk);
+        foreach (var transfer in clips)
+            merged = new WaWZoneRebuilder(merged, platform).ImportAnimation(transfer.Index, transfer.Body);
         foreach (var asset in selected) expected[asset.Key] = asset;
         var saved = ReadBase(merged, platform, out var after, out _);
         WaWImportWeapon.Verify(original.Weapons, saved.Weapons);
         WaWImportMenu.Verify(original.Menus, saved.Menus);
+        int expectedCount = catalog.Entries.Count + changes.Count(c => c.Selected && c.IsNew);
         var actual = Assets(saved);
         int retained = catalog.Entries.Count - (original.Footer == null ? 0 : 1);
         if (saved.Footer != original.Footer || actual.Count != expected.Count ||
-            after.Entries.Count != catalog.Entries.Count + changes.Count(c => c.Selected && c.IsNew) ||
+            after.Entries.Count != expectedCount ||
             !catalog.Entries.Where(e => !e.IsZoneFooter).Select(e => (e.TypeId, e.Body!.Name))
                 .SequenceEqual(after.Entries.Take(retained)
                     .Select(e => (e.TypeId, e.Body!.Name))))
@@ -188,8 +230,38 @@ internal static class WaWTargetPatch
             if (!actual.TryGetValue(asset.Key, out var value) || !asset.Matches(value))
                 throw new InvalidDataException($"Could not verify {asset.Key} in the converted zone.");
 
+        if (removals.Count > 0)
+        {
+            // Remove in descending order, after verifying every import in its original pool slot.
+            foreach (var slot in removals.OrderByDescending(s => s.Index))
+                merged = new WaWZoneRebuilder(merged, platform).RemoveAtIndex(slot.Index);
+            saved = ReadBase(merged, platform, out after, out _);
+            foreach (var slot in removals)
+            {
+                string name = slot.Body!.Name!;
+                expected.Remove(KeyFor("rawfile", name));
+                if (users.TryGetValue(name, out string? user))
+                    result.Warnings.Add($"{user} references removed script {name}. Check for an external provider.");
+            }
+            var remaining = Assets(saved);
+            if (after.Entries.Count != expectedCount - removals.Count ||
+                saved.Footer != original.Footer || remaining.Count != expected.Count ||
+                expected.Values.Any(a => !remaining.TryGetValue(a.Key, out var copy) || !a.Matches(copy)) ||
+                incoming.Values.Any(a => a.Raw != null && WaWScriptDocument.IsScript(a.Name) &&
+                    (!remaining.TryGetValue(a.Key, out var copy) || !a.Matches(copy))))
+                throw new InvalidDataException("The rebuilt script set or retained assets differ from the reviewed changes.");
+            result.RemovedScriptCount = removals.Count;
+            result.ReplacedFiles.AddRange(removals.Select(s => $"remove:{s.Body!.Name}"));
+        }
+        foreach (var transfer in visualEdits)
+            if (saved.Visuals == null || !transfer.Verify(saved.Visuals))
+                throw new InvalidDataException($"Could not verify {transfer.Item.Type} {transfer.Item.Name} in the converted zone.");
+        foreach (var transfer in clips) transfer.Verify(saved.Animations);
         File.WriteAllBytes(tempZone, merged);
         FastFileSaveService.Save(tempZone, output, GameVersion.WaW, platform.ToString(), originalFfPath: basePath);
+        result.AnimationCount = clips.Length;
+        result.ImageCount = visualEdits.Count(v => v.Item.Type == "image");
+        result.ModelCount = visualEdits.Count(v => v.Item.Type == "xmodel");
         result.RawFileCount = selected.Count(a => a.Raw != null);
         result.LocalizedCount = selected.Count(a => a.Text != null);
         result.StringTableCount = selected.Count(a => a.Table != null);
@@ -203,6 +275,24 @@ internal static class WaWTargetPatch
         result.Success = true;
         result.Message = $"Imported {result.ReplacedFiles.Count} {(result.ReplacedFiles.Count == 1 ? "change" : "changes")} into a copy of {Path.GetFileName(basePath)}. " +
             $"Verified {after.Entries.Count} target records. Output is unsigned.";
+    }
+
+    // A path may be supplied by another FastFile. Flag explicit calls and includes
+    // for review without treating absent provider files as a compile failure.
+    private static Dictionary<string, string> FindScriptUsers(WaWPatch source, List<ZoneAssetEntry> removals)
+    {
+        var users = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (removals.Count == 0) return users;
+        var paths = removals.ToLookup(s => WaWScriptDocument.Normalize(s.Body!.Name!),
+            s => s.Body!.Name!, StringComparer.OrdinalIgnoreCase);
+        foreach (var file in source.Raw.Where(f => WaWScriptDocument.IsScript(f.Name)))
+        {
+            var doc = new WaWScriptDocument(file.Name, System.Text.Encoding.Latin1.GetString(file.Data));
+            foreach (string path in doc.Reader.Includes.Keys.Concat(doc.Reader.Calls.Select(c => c.Path).OfType<string>()))
+                foreach (string name in paths[path + Path.GetExtension(doc.Name)])
+                    users.TryAdd(name, doc.Name);
+        }
+        return users;
     }
 
     private static byte[] Apply(byte[] zone, Platform platform, Dictionary<string, ZoneAssetEntry> slots,

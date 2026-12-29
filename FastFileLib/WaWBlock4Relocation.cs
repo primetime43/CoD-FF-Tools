@@ -34,6 +34,7 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
     public void BeginAsset(int index) => _index = index;
     public void UsesOtherStream(int index) => _otherStreams.Add(index);
     public bool HasOtherStreams(int index) => _otherStreams.Contains(index);
+    internal HashSet<int> SharedVertices { get; } = [];
     public bool HasReferences => _fields.Count != 0;
 
     internal bool HasExternalUsers(WaWAssetRange owner, int start, int end) =>

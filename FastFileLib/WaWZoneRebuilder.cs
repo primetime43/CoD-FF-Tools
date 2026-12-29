@@ -45,6 +45,7 @@ public class WaWZoneRebuilder
     // The shared API uses logical WaW types. Only native IDs go into the pool.
     private uint TypeId(CoD5AssetTypePS3 type) => Ps3 ? (uint)type : type switch
     {
+        CoD5AssetTypePS3.xanim when Xbox => (uint)CoD5AssetTypeXbox360.xanim,
         CoD5AssetTypePS3.rawfile => GetRawFileAssetType(GameVersion.WaW, Xbox, Pc, Wii),
         CoD5AssetTypePS3.localize => GetLocalizeAssetType(GameVersion.WaW, Xbox, Pc, Wii),
         CoD5AssetTypePS3.stringtable => Xbox ? (uint)CoD5AssetTypeXbox360.stringtable : (uint)CoD5AssetTypePC.stringtable,
@@ -82,7 +83,22 @@ public class WaWZoneRebuilder
 
     private static byte[] InlinePair() => [255, 255, 255, 255, 255, 255, 255, 255];
 
-    public byte[] Add(CoD5AssetTypePS3 type, byte[] body) => ChangeBody(_footer, type, body, 1);
+    public byte[] Add(CoD5AssetTypePS3 type, byte[] body)
+    {
+        if (Xbox && type == CoD5AssetTypePS3.xanim)
+            throw new InvalidDataException("Use the console patch importer to remap animation script strings.");
+        return ChangeBody(_footer, type, body, 1);
+    }
+
+    internal byte[] ImportAnimation(int? index, byte[] body)
+    {
+        if ((!Ps3 && !Xbox) || Read(_zone, 8) < 0x5C ||
+            (index.HasValue && Assets[index.Value].TypeId != TypeId(CoD5AssetTypePS3.xanim)))
+            throw new InvalidDataException("Invalid target for a console animation.");
+        return ChangeBody(index ?? _footer, CoD5AssetTypePS3.xanim, body, index.HasValue ? 0 : 1);
+    }
+
+    internal byte[] RemoveAtIndex(int index) => Remove(Assets[index].StartOffset);
 
     internal byte[] ReplaceAtIndex(int index, byte[] body) => Replace(Assets[index].StartOffset, body);
 
@@ -211,17 +227,18 @@ public class WaWZoneRebuilder
         var probe = new byte[checked(_headerSize + RecordSize + bytes.Length)];
         WriteUInt32(probe, 0, (uint)(16 + RecordSize + bytes.Length), Pc);
         WriteUInt32(probe, 8, Ps3 ? 0x10B0u : Read(_zone, 8), Pc);
-        WriteUInt32(probe, BlockSizeLargeOffset, Ps3 ? 0x20000000u : (uint)(RecordSize + NativeBodySize(type, bytes)), Pc);
+        bool measureBody = Ps3 || (Xbox && type == CoD5AssetTypePS3.xanim);
+        WriteUInt32(probe, BlockSizeLargeOffset, measureBody ? 0x20000000u : (uint)(RecordSize + NativeBodySize(type, bytes)), Pc);
         WriteUInt32(probe, _headerSize - 8, 1, Pc);
         WriteUInt32(probe, _headerSize - 4, uint.MaxValue, Pc);
         WriteUInt32(probe, _headerSize, TypeId(type), Pc);
         WriteUInt32(probe, _headerSize + 4, uint.MaxValue, Pc);
         bytes.CopyTo(probe, _headerSize + RecordSize);
-        if (Ps3)
+        if (measureBody)
         {
-            var measured = WaWStringReferences.Create(probe, false, [], collectAssetRanges: true);
+            var measured = WaWStringReferences.Create(probe, Xbox, [], collectAssetRanges: true);
             if (measured.VerifiedAssetCount != 1 || measured.VerifiedEndOffset != probe.Length)
-                throw new InvalidDataException($"Expected exactly one complete PS3 {type} body.");
+                throw new InvalidDataException($"Expected exactly one complete {_platform} {type} body.");
             WriteUInt32BigEndian(probe, BlockSizeLargeOffset, (uint)measured.VerifiedEndBlockOffset);
         }
         var walk = WaWStringReferences.InspectForResize(probe, _platform, layout);

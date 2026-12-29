@@ -36,6 +36,10 @@ public class ConversionResult
     public int LocalizedCount { get; internal set; }
     public int StringTableCount { get; internal set; }
     public int WeaponCount { get; internal set; }
+    public int ImageCount { get; internal set; }
+    public int ModelCount { get; internal set; }
+    public int AnimationCount { get; internal set; }
+    public int RemovedScriptCount { get; internal set; }
     public int MenuCount { get; internal set; }
     public int MenuFieldCount { get; internal set; }
     public int WeaponFieldCount { get; internal set; }
@@ -159,7 +163,7 @@ public static class FastFileConverter
         string? zoneName = null, Func<ConversionResult, bool>? confirmOmissions = null) =>
         ConvertPatchCore(sourceModPath, outputPath, targetPlatform, zoneName, confirmOmissions, null, null);
 
-    /// <summary>Import selected portable WaW assets and compatible weapon and menu settings into a copy of a target-platform FastFile.</summary>
+    /// <summary>Import reviewed WaW scripts, portable assets, native data and settings into a copy of a target-platform FastFile.</summary>
     public static ConversionResult ConvertWithBase(string sourceModPath, string baseFastFilePath,
         string outputPath, Platform targetPlatform, Func<WaWImportReview, bool> review) =>
         ConvertPatchCore(sourceModPath, outputPath, targetPlatform, null, null,

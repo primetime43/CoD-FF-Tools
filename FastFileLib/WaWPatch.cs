@@ -6,6 +6,9 @@ namespace FastFileLib;
 /// <summary>Portable WaW definitions. No platform pointers or platform-specific bodies are copied.</summary>
 internal sealed class WaWPatch
 {
+    internal bool AllRawFilesVerified { get; private set; }
+    internal WaWVisualAssets? Visuals { get; private set; }
+    internal List<WaWAnimationImport> Animations { get; } = [];
     internal List<RawFile> Raw { get; } = [];
     internal List<LocalizedEntry> Localized { get; } = [];
     internal List<WaWStringTable> Tables { get; } = [];
@@ -29,6 +32,11 @@ internal sealed class WaWPatch
                 strings = new WaWNativeBlock(zone, pc, null).Read(collectMenus: true);
         }
         WaWStringReferences References() => strings ??= WaWStringReferences.Create(zone, xbox, [], collectAssetRanges: true);
+        if (targetBaseMode && catalog.Entries.Any(e => e.TypeName is "image" or "material" or "xmodel" or "weapon" or "fx"))
+        {
+            var ranges = pc || wii ? ZoneAssetCatalog.ReadWaWInlinePreviews(zone, platform) : References().AssetRanges;
+            patch.Visuals = new WaWVisualAssets(zone, platform, ranges);
+        }
         var otherAssets = new List<string>();
         foreach (var entry in catalog.Entries)
         {
@@ -46,6 +54,13 @@ internal sealed class WaWPatch
                 if (strings != null && WaWImportMenu.Read(zone, platform, strings, entry, patch.Menus, patch.Skipped))
                     continue;
                 reason = "no verified local menu";
+            }
+            else if (!entry.IsReference && patch.Visuals?.Includes(entry.TypeName, name) == true)
+                continue;
+            else if (targetBaseMode && !pc && !wii && !entry.IsReference && entry.TypeName == "xanim")
+            {
+                if (WaWAnimationImport.Read(zone, References(), entry, patch.Animations, out reason))
+                    continue;
             }
             else if (targetBaseMode && entry.TypeName == "weapon" && entry.Editable && WaWWeaponDefinition.IsLocal(name))
             {
@@ -104,6 +119,8 @@ internal sealed class WaWPatch
             var omissions = portable ? patch.Skipped : otherAssets;
             omissions.Add($"{entry.TypeName} · {reason} · #{entry.Index + 1} {entry.Body?.Name}".TrimEnd());
         }
+        patch.AllRawFilesVerified = catalog.Entries.All(e => e.Verified) &&
+            catalog.Entries.Count(e => e.TypeName == "rawfile" && !e.IsZoneFooter) == patch.Raw.Count;
         patch.Skipped.AddRange(otherAssets);
         return patch;
     }

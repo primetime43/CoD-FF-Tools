@@ -161,7 +161,7 @@ Offline checks on 17 PC files, 74 Wii files and four Xbox 360 patch variants add
 1. Open the source FastFile, for example a modified PS3 `patch_mp.ff`.
 2. Under **Target base FastFile**, browse to the corresponding original on the destination platform, for example the Xbox 360 `patch_mp.ff`. The converter detects and locks the target platform. The copy keeps the base's zone name and native assets.
 3. Choose a separate output path and click **Review imports…**. **Add** inserts a new record and **Replace** updates the matching target record. Identical assets are counted separately. Check **Excluded source items** for protected data, unsupported types and unresolved references.
-4. Uncheck changes you want to leave out. Differences include stock platform settings. For a script-only mod, use **Select none** and check just the intended scripts. If zone names differ or are missing, the list starts unchecked.
+4. Uncheck changes you want to leave out. Differences include stock platform settings. For a mod menu, use **Select GSC and CSC only on this tab** and check any additional configuration, localization or table changes needed by the scripts. If zone names differ or are missing, the list starts unchecked.
 5. Open **Weapon settings** to see how many weapons matched and compare **Base** and **Source** values. Filter by weapon, group or setting. Check the individual values to transfer. **Select visible** and **Clear visible** affect the filtered list. Hidden selections stay checked. All weapon settings start unchecked, even when zone names match.
 6. Open **Menu settings** to compare matched menus. Filter by menu, control, field or value. Select a row to see both full values below the list. Check the settings to transfer. To import only menu changes, first use **Select none** on **Changes**. The menu and weapon tabs start unchecked.
 7. Choose **Build copy** to save the selected changes. Cancelling leaves the destination untouched. **Clear** returns to portable patch mode.
@@ -170,7 +170,15 @@ The converter can transfer damage, clip size, starting and maximum ammunition, f
 
 Menu imports include window rectangles, colors, full-screen flags, item labels, literal text expressions and supported action scripts such as `onOpen`, `onEscape` and button `action`. Shared target strings and ambiguous controls appear under **Excluded source items**. Localization keys and action scripts copy verbatim. Include needed localization records and verify that the target supplies any referenced menus, scripts and controller bindings. See [menu matching and storage](ZoneFileFormat.md#importing-menu-settings).
 
-Target-only records stay in the copy. The base supplies weapon models, animations, sounds, effects, accuracy curves, child structures and references. New weapons, new menus and new controls stay excluded. GSC code and controller references carry over verbatim. Check platform-specific calls and dependencies before running the output. The copy is unsigned even when the Xbox 360 base was signed.
+#### Xbox 360 ↔ PS3 mod menus
+
+Start with a modified patch and a clean copy of the corresponding destination patch, for example `patch_mp.ff` on both platforms. Many mod menus are GSC scripts. The **Menu settings** tab handles native menu definitions separately. Script imports preserve the source bytes, including console checks, button names and calls to other scripts. Review any platform-specific code in the editor.
+
+**Base-only scripts** appears when the converter can safely offer removals. It lists GSC and CSC paths absent from the source. By default the copy keeps them all. If you reuse a base with an older mod, check only the files you want to remove. Each check selects all incoming script changes. Unchecking any incoming script clears the removal selections. The second column identifies an incoming script that includes or calls the file directly, when found. Keep dependencies unless another loaded FastFile supplies them. Static checks can miss dynamic calls, external callers and code that could not be parsed.
+
+The **Changes** tab also lists compatible native data, unchecked by default. Console XAnims can be added or replaced when bone and event names resolve. Matching console XModels can receive vertex data with compatible topology and skinning. Image changes require locally stored pixels and a compatible encoder on the destination (PS3, PC or Wii). The Xbox 360 patches tested here contain no writable local image payloads. The converter leaves target materials, collision, sounds, effects, accuracy curves and references in place. New weapons, new model definitions, new menus and new controls stay excluded.
+
+The output is unsigned even when the Xbox 360 base was signed. Reopening checks the file structure and imported data. It cannot establish whether the game will load the patch, resolve all dependencies or run the menu correctly.
 
 See [how the target copy is built and verified](ZoneFileFormat.md#waw-target-base-conversion) for matching rules, relocation, sample results and tests.
 

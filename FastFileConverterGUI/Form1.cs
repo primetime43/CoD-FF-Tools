@@ -520,9 +520,7 @@ public partial class Form1 : Form
                 if (useBase)
                 {
                     LogSuccess(result.Message);
-                    if (result.WeaponFieldCount + result.MenuFieldCount > 0)
-                        _logTextBox.AppendText(string.Join(Environment.NewLine, result.ReplacedFiles
-                            .Where(s => s.StartsWith("weapon:", StringComparison.Ordinal) || s.StartsWith("menu:", StringComparison.Ordinal))) + Environment.NewLine);
+                    _logTextBox.AppendText(string.Join(Environment.NewLine, result.ReplacedFiles) + Environment.NewLine);
                     Log("Excluded source items");
                     _logTextBox.AppendText(string.Join(Environment.NewLine, result.SkippedFiles) + Environment.NewLine);
                 }
@@ -580,6 +578,10 @@ public partial class Form1 : Form
     private static string Included(ConversionResult result) =>
         $"{result.RawFileCount:N0} raw files · {result.LocalizedCount:N0} localized strings · {result.StringTableCount:N0} string tables" +
         (result.WeaponFieldCount > 0 ? $" · {result.WeaponFieldCount:N0} settings on {result.WeaponCount:N0} weapons" : "") +
+        (result.ImageCount > 0 ? $" · {result.ImageCount:N0} images" : "") +
+        (result.ModelCount > 0 ? $" · {result.ModelCount:N0} meshes" : "") +
+        (result.AnimationCount > 0 ? $" · {result.AnimationCount:N0} animations" : "") +
+        (result.RemovedScriptCount > 0 ? $" · {result.RemovedScriptCount:N0} base scripts removed" : "") +
         (result.MenuFieldCount > 0 ? $" · {result.MenuFieldCount:N0} settings on {result.MenuCount:N0} menus" : "");
 
     private bool ReviewPatch(ConversionResult preview)
