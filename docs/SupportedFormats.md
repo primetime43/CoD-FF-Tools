@@ -154,7 +154,7 @@ These tables identify pool records. A type ID alone cannot establish whether a p
 | weapon | `0x1A` | `0x19` | `0x18` | Edit on PS3 / Xbox 360 |
 | impactfx | `0x1D` | `0x1C` | `0x1B` | View surface and flesh slots on PS3 |
 | rawfile | `0x22` | `0x21` | `0x20` | Edit on all four platforms |
-| stringtable | `0x23` | `0x22` | `0x21` | View on PS3 / Xbox 360 |
+| stringtable | `0x23` | `0x22` | `0x21` | [Edit resolved cells on PS3](ZoneFileFormat.md#waw-string-tables), view on Xbox 360 |
 
 ### Modern Warfare 2
 

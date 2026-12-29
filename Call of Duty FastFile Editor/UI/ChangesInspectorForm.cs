@@ -2,7 +2,7 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal enum ChangeArea { RawFile, Allocation, Localize, Map, Value, Menu }
+internal enum ChangeArea { RawFile, Allocation, Localize, Map, Value, Menu, StringTable }
 internal sealed record ChangeDetail(string Field, string Original, string Pending);
 internal sealed record FileComparison(string Original, string Pending, string Note = "");
 internal sealed record PendingChange(ChangeArea Area, string Type, string Name, int Offset,

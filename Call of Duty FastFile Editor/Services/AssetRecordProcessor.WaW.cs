@@ -41,7 +41,11 @@ public static partial class AssetRecordProcessor
             records[i] = record;
 
             if (range.StringTable is { } table)
-                result.StringTables.Add(StringTable.FromWaW(table));
+            {
+                var recordTable = StringTable.FromWaW(table);
+                recordTable.WaWPool = range.PoolOffset;
+                result.StringTables.Add(recordTable);
+            }
             if (references.TechSets.TryGetValue(i, out var set))
                 result.TechSets.Add(CoD5GameDefinition.CreateTechSetAsset(zone, set, techniques));
             if (range.WeaponPreview != null)

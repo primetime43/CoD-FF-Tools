@@ -244,7 +244,10 @@ public sealed class WaWStringReferences
                     if (!editable) detail = full ? "Range verified (shared text or key)" : "Range verified (unresolved text)";
                 }
                 else if (range.StringTable is { } table)
+                {
                     full = table.Cells.All(cell => !cell.IsUnresolved || TryResolve(cell.Pointer, out _, out _));
+                    editable = !xbox && full && table.Cells.Count != 0;
+                }
                 else if (range.SoundDriverGlobals != null)
                 {
                     full = true;

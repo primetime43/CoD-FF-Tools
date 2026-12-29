@@ -59,9 +59,11 @@ public sealed record WaWModProject(int Version, string Active, WaWModFile[] File
             if (file == null || !IsFileName(file.Name) || !file.Name.EndsWith(".ff", StringComparison.OrdinalIgnoreCase) ||
                 !names.Add(file.Name) || file.ZoneSha256 is not { Length: 64 } || !file.ZoneSha256.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Expected distinct FastFile names and valid zone fingerprints.");
-            if (file.Raw == null || file.Localized == null || file.Menus == null || file.Values == null ||
+            if (file.Raw == null || file.Localized == null || file.Menus == null || file.Values == null || file.Cells == null ||
                 file.Lights == null || file.Clips == null || file.Entities == null || file.DoorCosts == null || file.Links == null || file.Props == null)
                 throw new InvalidDataException($"Missing edit collection in {file.Name}.");
+            if (file.Cells.Any(c => c == null || c.Pool < 0 || c.Index < 0 || c.Text == null))
+                throw new InvalidDataException("Invalid string table cell.");
             if (file.DoorCosts.Any(d => d == null || d.Offset < 0 || string.IsNullOrWhiteSpace(d.Target) || d.Cost < 0))
                 throw new InvalidDataException($"Invalid door cost in {file.Name}.");
             foreach (var raw in file.Raw)
@@ -93,6 +95,7 @@ public sealed record WaWModFile(string Name, string ZoneSha256)
 {
     public WaWModRaw[] Raw { get; init; } = [];
     public Dictionary<int, string> Localized { get; init; } = [];
+    public WaWStringTableEdit[] Cells { get; init; } = [];
     public Dictionary<int, string> Menus { get; init; } = [];
     public WaWModValue[] Values { get; init; } = [];
     public Dictionary<int, byte[]> Lights { get; init; } = [];

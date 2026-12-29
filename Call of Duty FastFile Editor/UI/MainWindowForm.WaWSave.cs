@@ -135,7 +135,7 @@ public partial class MainWindowForm
         UpdateWaWSaveState();
     }
 
-    private bool HasPendingWaWSave => _pendingWaWValues.Count != 0 || HasPendingMapEdits || _pendingWaWLocalize.Count != 0 || _pendingWaWRawSizes.Count != 0 ||
+    private bool HasPendingWaWSave => _pendingCells.Count != 0 || _pendingWaWValues.Count != 0 || HasPendingMapEdits || _pendingWaWLocalize.Count != 0 || _pendingWaWRawSizes.Count != 0 ||
         _directZoneValueEdits != 0 || _rawFileNodes?.Any(file => file.HasUnsavedChanges) == true ||
         _menuLists?.Any(list => list.Menus.Any(menu => menu.HasUnsavedChanges)) == true;
 
@@ -266,6 +266,7 @@ public partial class MainWindowForm
         if (changeFile)
             _openedFastFile = new FastFile(target!, zonePath);
         ClearPendingMapEdits();
+        _pendingCells.Clear();
         _pendingWaWValues.Clear();
         _pendingWaWProviders.Clear();
         _pendingWaWLocalize.Clear();
@@ -393,12 +394,15 @@ public partial class MainWindowForm
             plan.RepairWholeZoneBlock4(data);
         foreach (var group in edits.Removed.GroupBy(r => r.Pool))
             data = plan.RemovePlacements(data, group.Key, group.Select(r => r.Index).ToArray());
+        if (edits.Cells.Count != 0)
+            data = plan.EditStringTables(data, edits.Cells.Values);
 
         var verifiedEdits = new List<string>();
         if (repairBlock4)
             verifiedEdits.Add("Block 4 size corrected");
         Add(rawFiles.Count, "raw files");
         Add(edits.Localized.Count, "localized strings");
+        Add(edits.Cells.Count, "string table cells");
         Add(edits.Entities.Count, "entity positions");
         Add(edits.DoorCosts.Count, "door and barrier prices");
         Add(edits.Lights.Count, "lights");

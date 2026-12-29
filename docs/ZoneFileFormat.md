@@ -318,6 +318,10 @@ For an inline name and array, the NUL-terminated CSV path follows the header, th
 
 For a shared cell, subtract one from the stored pointer. The high three bits select the stream block and the low 29 bits give its offset. The editor tracks block 4 string starts while reading the script strings, asset records, and supported asset bodies. Both consoles support `localize`, `rawfile`, and `stringtable`. Block 4 alignment does not advance the packed file cursor. Range verification stops at the first unsupported body.
 
+On WaW PS3, [WaWStringTableEditor](../FastFileLib/WaWStringTableEditor.cs) identifies an edit by asset pool offset and zero-based row-major cell index. The save plan applies these edits after raw file resizing and placement removals. It checks the original values at the new file offsets, writes replacement strings in loader order, and updates the zone length, block 4 allocation and affected packed pointers. Editing a shared cell gives it private inline text. When an inline owner changes, other table cells using its text get their own copies. A remaining reference from another kind of asset into the replaced text blocks the save.
+
+The writer preserves dimensions, distinguishes null pointers from empty inline strings and checks every cell after reading the result back. The reader limits apply to edits too. Each cell allows up to 16,383 Latin-1 characters without embedded NUL. Inline text including terminators must fit within 8 MiB per table.
+
 ### WaW PS3 asset range verification
 
 `ffcli report` and the editor's Asset Pool use the same verifier. The CLI prints the number of verified ranges, the packed zone end, and the block-4 cursor against the header size. Add `--asset-ranges` to list each verified record's type, pool offset, and packed zone range. A verified end is exclusive. If verification stops, the next record has a known start and an unknown end.
@@ -1197,7 +1201,9 @@ These numeric edits are staged in memory. **File → Save** and **Save As** veri
 
 Select a table in **String Tables** to preview it in the tab. Double-click or choose **Open in window** for a separate view. The grid and **Export CSV** show resolved text in its original cell. Hover over **Ref** to see an address outside the known string map. CSV writes those addresses as `[unresolved 0x…]` and leaves null cells blank.
 
-The viewer recognizes numbered placeholder rows such as `a0,b1,c2` by their contents. **Show row 0** reveals them. Tables with a first text row offer **Use row 0 as headers**. **Column headers…** sets display names for any loaded table. CSV export still includes the original row 0 and excludes custom display names.
+The viewer recognizes numbered placeholder rows such as `a0,b1,c2` by their contents. **Show row 0** reveals them. Tables with a first text row offer **Use row 0 as headers**. **Column headers…** sets display names for any loaded table. CSV export includes row 0 and pending cell edits and excludes custom display names.
+
+For a verified WaW PS3 table with resolved text, double-click a cell or press **F2** to compare its original and pending values. **Apply** stages only that cell. **Revert cell**, undo and redo, and **Review changes** work before **Save** or **Save As**. Project files retain staged edits. To edit row 0, reveal it or turn off **Use row 0 as headers** first.
 
 ## Footer Section
 

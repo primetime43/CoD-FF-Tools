@@ -10,14 +10,16 @@ namespace Call_of_Duty_FastFile_Editor.UI
 {
     public class StringTableViewerForm : Form
     {
-        public StringTableViewerForm(StringTable stringTable)
+        public StringTableViewerForm(StringTable stringTable) : this(stringTable, null) { }
+
+        internal StringTableViewerForm(StringTable stringTable, Action<int, string?>? edit)
         {
             ArgumentNullException.ThrowIfNull(stringTable);
             Text = $"String Table – {stringTable.TableName}";
             Size = stringTable.WaWTable == null ? new Size(900, 600) : new Size(1080, 650);
             MinimumSize = new Size(600, 400);
             StartPosition = FormStartPosition.CenterParent;
-            Controls.Add(new StringTableViewer(stringTable, embedded: false, (_, _) => Close()));
+            Controls.Add(new StringTableViewer(stringTable, embedded: false, (_, _) => Close(), edit));
         }
     }
 
@@ -33,13 +35,15 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private Button columnHeadersButton;
         private string[]? legacyCsvHeaders;
         private int firstVisibleWaWRow;
+        private readonly Action<int, string?>? _edit;
 
         internal StringTable Table => _stringTable;
 
-        internal StringTableViewer(StringTable stringTable, bool embedded, EventHandler windowAction)
+        internal StringTableViewer(StringTable stringTable, bool embedded, EventHandler windowAction, Action<int, string?>? edit = null)
         {
             _stringTable = stringTable;
             _embedded = embedded;
+            _edit = edit;
             Dock = DockStyle.Fill;
             InitializeComponent(windowAction);
             PopulateData();
@@ -106,6 +110,22 @@ namespace Call_of_Duty_FastFile_Editor.UI
             columnHeadersButton = new Button { Text = "Column headers…", AutoSize = true, Enabled = false };
             buttonPanel.Controls.Add(windowButton);
             buttonPanel.Controls.Add(exportButton);
+            if (_edit != null)
+            {
+                var editButton = new Button { Text = "Edit cell (F2)", AutoSize = true };
+                buttonPanel.Controls.Add(editButton);
+                editButton.Click += (_, _) => EditCell();
+                dataGridView.CellDoubleClick += (_, e) =>
+                {
+                    if (e.RowIndex >= 0 && e.ColumnIndex >= 0) EditCell();
+                };
+                dataGridView.KeyDown += (_, e) =>
+                {
+                    if (e.KeyCode != Keys.F2) return;
+                    e.SuppressKeyPress = true;
+                    EditCell();
+                };
+            }
             buttonPanel.Controls.Add(columnHeadersButton);
             buttonPanel.Controls.Add(headerRowOption);
 
@@ -135,7 +155,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private void ResizeWaWColumns()
         {
-            if (_stringTable.WaWTable is not { } table || dataGridView.ColumnCount == 0)
+            if (_stringTable.CurrentTable is not { } table || dataGridView.ColumnCount == 0)
                 return;
 
             int sampleRows = Math.Min(dataGridView.RowCount, Math.Min(32, Math.Max(1, 2048 / table.ColumnCount)));
@@ -196,19 +216,23 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 dataGridView.Columns.Add(column);
             }
 
-            if (_stringTable.WaWTable is { } wawTable)
+            if (_stringTable.CurrentTable is { } wawTable)
             {
                 int unresolved = wawTable.Cells.Count(cell => cell.IsUnresolved);
                 dataGridView.VirtualMode = true;
                 dataGridView.Columns[0].Frozen = true;
                 WaWStringTableCell CellAt(int row, int col) =>
-                    wawTable.Cells[(row + firstVisibleWaWRow) * columnCount + col];
+                    _stringTable.CurrentTable!.Cells[(row + firstVisibleWaWRow) * columnCount + col];
 
                 dataGridView.CellValueNeeded += (_, e) =>
                     e.Value = CellAt(e.RowIndex, e.ColumnIndex).DisplayText;
                 dataGridView.CellFormatting += (_, e) =>
                 {
-                    if (!CellAt(e.RowIndex, e.ColumnIndex).IsUnresolved)
+                    if (e.CellStyle == null || e.RowIndex < 0 || e.ColumnIndex < 0) return;
+                    var cell = CellAt(e.RowIndex, e.ColumnIndex);
+                    if (cell.Value != _stringTable.WaWTable!.Cells[(e.RowIndex + firstVisibleWaWRow) * columnCount + e.ColumnIndex].Value)
+                        e.CellStyle.BackColor = ThemeManager.WarningBackground;
+                    if (!cell.IsUnresolved)
                         return;
 
                     e.Value = "Ref";
@@ -223,6 +247,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     var cell = CellAt(e.RowIndex, e.ColumnIndex);
                     if (cell.IsUnresolved)
                         e.ToolTipText = $"Unresolved shared reference 0x{cell.Pointer:X8}";
+                    else if (_edit != null)
+                    {
+                        var original = _stringTable.WaWTable!.Cells[(e.RowIndex + firstVisibleWaWRow) * columnCount + e.ColumnIndex];
+                        e.ToolTipText = original.Value == cell.Value ? "Double-click or press F2 to edit this cell." :
+                            $"Pending edit · Previously {original.Value ?? "(null)"}";
+                    }
                 };
                 dataGridView.RowPostPaint += DrawWaWRowNumber;
                 ConfigureHeaders(wawTable.Cells.Take(columnCount).Select(cell => cell.Value).ToArray(), rowCount, unresolved);
@@ -310,8 +340,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
                 for (int col = 0; col < dataGridView.ColumnCount; col++)
                 {
-                    string? sourceHeader = useSourceHeaders && !string.IsNullOrWhiteSpace(rowZero[col])
-                        ? rowZero[col]
+                    string? first = virtualRows ? _stringTable.CurrentTable!.Cells[col].Value : rowZero[col];
+                    string? sourceHeader = useSourceHeaders && !string.IsNullOrWhiteSpace(first)
+                        ? first
                         : placeholderRow ? null : legacyCsvHeaders?[col];
                     dataGridView.Columns[col].HeaderText = _stringTable.ViewerHeaders?[col] ?? sourceHeader ?? $"Col {col}";
                 }
@@ -328,6 +359,72 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     dataGridView.RowCount = visibleRows;
                 if (resizeColumns && virtualRows)
                     ResizeWaWColumns();
+            }
+        }
+
+        internal void RefreshCells()
+        {
+            if (_edit == null || IsDisposed || _stringTable.CurrentTable is not { } table) return;
+            if (firstVisibleWaWRow == 1 && headerRowOption.Checked)
+                foreach (DataGridViewColumn column in dataGridView.Columns)
+                {
+                    string? text = table.Cells[column.Index].Value;
+                    column.HeaderText = _stringTable.ViewerHeaders?[column.Index] ??
+                        (string.IsNullOrWhiteSpace(text) ? $"Col {column.Index}" : text);
+                }
+            dataGridView.Invalidate();
+        }
+
+        private void EditCell()
+        {
+            if (_edit == null || _stringTable.CurrentTable is not { } table || dataGridView.CurrentCell is not { } cell) return;
+            int row = firstVisibleWaWRow + cell.RowIndex;
+            int index = row * table.ColumnCount + cell.ColumnIndex;
+            string? original = _stringTable.WaWTable!.Cells[index].Value;
+            string? current = table.Cells[index].Value;
+            using var dialog = new Form
+            {
+                Text = $"Edit cell  ·  {table.Name}  ·  Row {row}, Col {cell.ColumnIndex}",
+                StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(550, 270),
+                MinimumSize = new Size(480, 280), ShowInTaskbar = false, MinimizeBox = false, MaximizeBox = false,
+                Padding = new Padding(12)
+            };
+            var input = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical,
+                Text = current ?? "", AccessibleName = "New cell text" };
+            var previous = new TextBox { Dock = DockStyle.Top, Height = 60, ReadOnly = true, Multiline = true,
+                Text = original ?? "(null)", ScrollBars = ScrollBars.Vertical, AccessibleName = "Original cell text" };
+            var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 35, FlowDirection = FlowDirection.RightToLeft };
+            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+            var apply = new Button { Text = "Apply", AutoSize = true };
+            var revert = new Button { Text = "Revert cell", AutoSize = true, Enabled = current != original };
+            footer.Controls.AddRange([cancel, apply, revert]);
+            dialog.Controls.Add(input);
+            dialog.Controls.Add(new Label { Dock = DockStyle.Top, Height = 25, Text = "New value (Latin-1)", TextAlign = ContentAlignment.MiddleLeft });
+            dialog.Controls.Add(previous);
+            dialog.Controls.Add(new Label { Dock = DockStyle.Top, Height = 22, Text = "Original value" });
+            dialog.Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 30, TextAlign = ContentAlignment.MiddleLeft,
+                Text = "Only this cell changes. Use File → Save or Save As to write pending edits." });
+            dialog.Controls.Add(footer);
+            dialog.AcceptButton = apply;
+            dialog.CancelButton = cancel;
+            apply.Click += (_, _) => Commit(input.Text);
+            revert.Click += (_, _) => Commit(null);
+            ThemeManager.ApplyTheme(dialog);
+            dialog.Shown += (_, _) => { input.Focus(); input.SelectAll(); };
+            dialog.ShowDialog(this);
+
+            void Commit(string? value)
+            {
+                try
+                {
+                    _edit(index, value);
+                    RefreshCells();
+                    dialog.DialogResult = DialogResult.OK;
+                }
+                catch (InvalidDataException ex)
+                {
+                    MessageBox.Show(dialog, ex.Message, "String table", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
         }
 
@@ -466,7 +563,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private void ExportToCsv(string filePath)
         {
-            if (_stringTable.WaWTable is { } wawTable)
+            if (_stringTable.CurrentTable is { } wawTable)
             {
                 using var writer = new StreamWriter(filePath);
                 wawTable.WriteCsv(writer);

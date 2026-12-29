@@ -46,8 +46,8 @@ public static class WaWStringTableReader
     private const int MaxColumns = 1_000;
     private const int MaxCells = 100_000;
     private const int MaxNameBytes = 1_024;
-    private const int MaxStringBytes = 16_384;
-    private const int MaxTextBytes = 8 * 1024 * 1024;
+    internal const int MaxStringBytes = 16_384;
+    internal const int MaxTextBytes = 8 * 1024 * 1024;
 
     public static bool TryRead(ReadOnlySpan<byte> zone, int offset, [NotNullWhen(true)] out WaWStringTable? table)
     {

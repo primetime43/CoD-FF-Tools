@@ -15,7 +15,19 @@ public sealed class WaWPs3SavePlan
     private readonly List<WaWPropPlacementEdit> _placements = [];
     private readonly Dictionary<int, WaWPropCollision> _collisionPairs = [];
     private byte[]? _removalDigest;
+    private byte[]? _tableDigest;
     private int _remainingDraws, _remainingColliders;
+
+    // Table text is spliced last, when earlier edits may already have moved its file offsets.
+    public byte[] EditStringTables(byte[] data, IReadOnlyCollection<WaWStringTableEdit> edits)
+    {
+        if (_tableDigest != null) throw new InvalidDataException("Apply all table edits together.");
+        var structure = WaWPs3Validator.VerifyStructure(data, out var refs);
+        Verify(data, structure, refs);
+        byte[] result = WaWStringTableEditor.Replace(data, edits);
+        _tableDigest = System.Security.Cryptography.SHA256.HashData(result);
+        return result;
+    }
 
     /// <summary>Last operation after fixed edits and rawfile relocation. Re-read the candidate at its new offsets.</summary>
     public byte[] RemovePlacements(byte[] data, int pool, IReadOnlyCollection<int> indices)
@@ -166,6 +178,12 @@ public sealed class WaWPs3SavePlan
 
     internal void Verify(byte[] saved, WaWZoneValidation structure, WaWStringReferences? references = null)
     {
+        if (_tableDigest != null)
+        {
+            if (!System.Security.Cryptography.SHA256.HashData(saved).AsSpan().SequenceEqual(_tableDigest))
+                throw new InvalidDataException("The reopened zone differs from the verified string table edits.");
+            return;
+        }
         if (_removalDigest != null)
         {
             if (references?.AssetRanges.SingleOrDefault(r => r.GraphicsWorld != null).GraphicsWorld?.Models.Count != _remainingDraws ||

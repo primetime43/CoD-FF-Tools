@@ -14,6 +14,7 @@ public partial class MainWindowForm
         public Dictionary<RawFileNode, string> Raw = [];
         public Dictionary<RawFileNode, int> Sizes = [];
         public Dictionary<LocalizedEntry, string> Localized = [];
+        public Dictionary<(int Pool, int Index), WaWStringTableEdit> Cells = [];
         public Dictionary<int, (string Original, string Text)> Menus = [];
         public Dictionary<int, ValueChange> Values = [];
         public Dictionary<(int Pool, int Field), string> Providers = [];
@@ -31,6 +32,7 @@ public partial class MainWindowForm
             if (!Same(Raw, other.Raw)) areas.Add(ChangeArea.RawFile);
             if (!Same(Sizes, other.Sizes)) areas.Add(ChangeArea.Allocation);
             if (!Same(Localized, other.Localized)) areas.Add(ChangeArea.Localize);
+            if (!Same(Cells, other.Cells)) areas.Add(ChangeArea.StringTable);
             if (!Same(Menus, other.Menus)) areas.Add(ChangeArea.Menu);
             if (!Same(Values, other.Values) || !Same(Providers, other.Providers)) areas.Add(ChangeArea.Value);
             if (!Same(Lights, other.Lights) || !Same(Clips, other.Clips) || !Same(Entities, other.Entities) ||
@@ -55,6 +57,7 @@ public partial class MainWindowForm
                 }
             if (seen.Add(Raw)) Count(Raw.Values);
             if (seen.Add(Localized)) Count(Localized.Values);
+            if (seen.Add(Cells)) Count(Cells.Values.Select(c => c.Text));
             if (seen.Add(Menus)) Count(Menus.Values.Select(m => m.Text));
             return size;
 
@@ -82,6 +85,7 @@ public partial class MainWindowForm
             Raw = _rawFileNodes.Where(f => f.HasUnsavedChanges).ToDictionary(f => f, f => f.RawFileContent),
             Sizes = new(_pendingWaWRawSizes),
             Localized = _pendingWaWLocalize.ToDictionary(e => e, e => e.LocalizedText),
+            Cells = new(_pendingCells),
             Values = new(_pendingWaWValues), Providers = new(_pendingWaWProviders),
             Lights = new(_pendingLightEdits), Clips = new(_pendingClips), DoorCosts = new(_pendingDoorCosts)
         };
@@ -240,6 +244,7 @@ public partial class MainWindowForm
             Replace(_pendingWaWProviders, target.Providers);
         }
         if (areas.Contains(ChangeArea.Allocation)) Replace(_pendingWaWRawSizes, target.Sizes);
+        if (areas.Contains(ChangeArea.StringTable)) Replace(_pendingCells, target.Cells);
         if (areas.Contains(ChangeArea.RawFile))
             foreach (var file in current.Raw.Keys.Union(target.Raw.Keys))
             {

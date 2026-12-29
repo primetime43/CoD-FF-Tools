@@ -665,6 +665,7 @@ namespace Call_of_Duty_FastFile_Editor
             ResetEditHistory();
             BindAssetRecords(records);
             _hasUnsavedChanges = false;
+            _pendingCells.Clear();
             _pendingWaWValues.Clear();
             _pendingWaWProviders.Clear();
             _directZoneValueEdits = 0;
@@ -709,6 +710,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void LoadZoneDataToUI()
         {
+            RefreshTableEdits(reloading: true);
             increaseFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize File" : "Increase File Size";
             increaseRawFileSizeToolStripMenuItem.Text = IsWaWPs3Open ? "Resize Raw File" : "Increase Raw File Size";
 
@@ -3458,7 +3460,7 @@ namespace Call_of_Duty_FastFile_Editor
             _stringTablePreview = null;
             if (table != null)
             {
-                _stringTablePreview = new StringTableViewer(table, embedded: true, (_, _) => OpenStringTableWindow(table));
+                _stringTablePreview = new StringTableViewer(table, embedded: true, (_, _) => OpenStringTableWindow(table), TableEditor(table));
                 _stringTablesSplit.Panel2.Controls.Add(_stringTablePreview);
             }
         }
@@ -3472,7 +3474,7 @@ namespace Call_of_Duty_FastFile_Editor
         private void OpenStringTableWindow(StringTable table)
         {
             var headers = table.ViewerHeaders;
-            using var viewer = new StringTableViewerForm(table);
+            using var viewer = new StringTableViewerForm(table, TableEditor(table));
             viewer.ShowDialog(this);
             if (!ReferenceEquals(headers, table.ViewerHeaders) && ReferenceEquals(_stringTablePreview?.Table, table))
             {
@@ -5539,6 +5541,7 @@ namespace Call_of_Duty_FastFile_Editor
             _selectedMenuList = null;
             _selectedMenuDef = null;
             menuFilesTextEditor.ResetText();
+            _pendingCells.Clear();
             _pendingWaWValues.Clear();
             _pendingWaWProviders.Clear();
             _pendingWaWLocalize.Clear();

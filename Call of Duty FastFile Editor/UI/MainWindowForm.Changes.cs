@@ -52,6 +52,13 @@ public partial class MainWindowForm
                     () => [new("Reserved bytes", $"{file.MaxSize:N0}", $"{size:N0}")],
                     () => _pendingWaWRawSizes.Remove(file));
         }
+        foreach (var (key, edit) in _pendingCells)
+        {
+            var table = _stringTables.Single(t => t.WaWPool == edit.Pool).WaWTable!;
+            string label = $"{table.Name} · Row {edit.Index / table.ColumnCount}, Col {edit.Index % table.ColumnCount}";
+            yield return new(ChangeArea.StringTable, "String table", label, table.CellArrayOffset + edit.Index * 4,
+                () => [new("Text", edit.Original ?? "(null)", edit.Text)], () => _pendingCells.Remove(key));
+        }
         foreach (var entry in _pendingWaWLocalize)
         {
             string original = OriginalLocalizedText(entry);
@@ -154,6 +161,7 @@ public partial class MainWindowForm
         {
             if (areas.Contains(ChangeArea.Map)) RefreshMapEdits();
             if (areas.Contains(ChangeArea.Localize)) PopulateLocalizeAssets();
+            if (areas.Contains(ChangeArea.StringTable)) RefreshTableEdits();
             if (areas.Contains(ChangeArea.Menu)) PopulateMenuFiles();
             if (areas.Contains(ChangeArea.RawFile))
             {

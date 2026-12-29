@@ -8,19 +8,22 @@ namespace Call_of_Duty_FastFile_Editor;
 
 public partial class MainWindowForm
 {
+    private WaWStringTable? GameplayTable()
+    {
+        var tables = _stringTables.Select(a => a.CurrentTable)
+            .Where(t => t?.Name.Equals("mp/zombiemode.csv", StringComparison.OrdinalIgnoreCase) == true).ToArray();
+        return tables.Length == 1 ? tables[0] : null;
+    }
+
     private void PopulateZombieGameplay(RawFileNode[] scripts)
     {
         bool zombies = scripts.Any(n => WaWZombieGameplay.HasSettings(n.FileName, n.RawFileContent));
         if (!zombies && !scripts.Any(n => WaWZombieGameplay.HasAssignments(n.FileName, n.RawFileContent))) return;
-        // These tables include packed cell references resolved by the asset reader.
-        var tables = _stringTables.Select(a => a.WaWTable)
-            .Where(t => t?.Name.Equals("mp/zombiemode.csv", StringComparison.OrdinalIgnoreCase) == true).ToArray();
-        var table = tables.Length == 1 ? tables[0] : null;
-        var view = new WaWZombieGameplayView(scripts, table, (node, offset, length) =>
+        var view = new WaWZombieGameplayView(scripts, GameplayTable(), (node, offset, length) =>
         {
             OpenWorkspacePage(rawFilesPage);
             SelectScript(node, offset, length);
-        }, changes => ReviewGameplay(changes, table));
+        }, changes => ReviewGameplay(changes, GameplayTable()));
         if (zombies && _wallSources != null) view.EnableWallBuys(() => OpenWallBuys(view));
         _gameplayPage = new TabPage(zombies ? "Zombies Gameplay Editor" : "Gameplay variables") { Name = "zombieGameplay" };
         _gameplayPage.Controls.Add(view);

@@ -43,7 +43,7 @@ internal sealed class WaWZombieGameplayView : UserControl
     private readonly Label _usageTitle = new() { Dock = DockStyle.Top, Height = 25, AutoEllipsis = true };
     private ILookup<string, WaWZombieUse>? _index;
     private readonly RawFileNode[] _files;
-    private readonly WaWStringTable? _table;
+    private WaWStringTable? _table;
     private string[]? _snapshot;
     private bool _loading;
     private int _revision;
@@ -163,10 +163,19 @@ internal sealed class WaWZombieGameplayView : UserControl
         return result;
     }
 
+    internal void UpdateTable(WaWStringTable? table)
+    {
+        if (ReferenceEquals(table, _table)) return;
+        _table = table;
+        _snapshot = null;
+        if (Visible || _loading) RefreshSettings();
+    }
+
     private async void RefreshSettings()
     {
         if (Disposing || IsDisposed) return;
         var texts = _files.Select(n => n.RawFileContent).ToArray();
+        var table = _table;
         if (_snapshot != null && texts.SequenceEqual(_snapshot)) return;
         var drafts = Drafts();
         var selected = Selected;
@@ -182,7 +191,7 @@ internal sealed class WaWZombieGameplayView : UserControl
                 .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var scripts = await Task.Run(() => names.Select((file, i) =>
                 duplicates.Contains(file) || revision != Volatile.Read(ref _revision)
-                    ? new WaWZombieScript([], [], true) : WaWZombieGameplay.Inspect(file, texts[i], _table, includeAssignments: true)).ToArray());
+                    ? new WaWZombieScript([], [], true) : WaWZombieGameplay.Inspect(file, texts[i], table, includeAssignments: true)).ToArray());
             if (IsDisposed || Disposing || revision != _revision) return;
             _index = scripts.SelectMany(s => s.Uses).ToLookup(u => u.ReferenceId ?? u.Variable);
             var all = scripts.SelectMany(s => s.Settings).ToArray();

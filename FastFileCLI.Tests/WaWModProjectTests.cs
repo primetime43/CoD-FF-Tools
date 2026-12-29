@@ -17,6 +17,7 @@ public class WaWModProjectTests
         {
             Raw = [new(100, "maps/test.gsc", "main() {}\r\n", 128), new(200, "padding.bin", null, 0)],
             Localized = new() { [20] = "Café" }, Menus = new() { [310] = "menuDef {}" },
+            Cells = [new(52, 7, "1000", "250"), new(60, 3, null, "é")],
             Values = [new(400, [1, 2], "Weapon", "gun", "Weapon", "old", "new", 55, 22, "base.ff"),
                 new(500, [0, 255], "Effect", "smoke", "Effect", EmitterPool: 42)],
             Lights = new() { [800] = [1, 17, 255] },
@@ -32,6 +33,7 @@ public class WaWModProjectTests
         var restored = read.Files[0];
         Assert.Equal(patch.Raw, restored.Raw);
         Assert.Equal(patch.Localized, restored.Localized);
+        Assert.Equal(patch.Cells, restored.Cells);
         Assert.Equal(patch.Menus, restored.Menus);
         Assert.Equal(patch.Values[0].Bytes, restored.Values[0].Bytes);
         Assert.Equal("base.ff", restored.Values[0].Provider);

@@ -64,6 +64,10 @@ The 44-file PS3 run checked standalone and embedded assets. All 11,524 material 
 
 The reader decoded 14,898 vertex and 17,398 pixel Cg program bindings with local payloads. It matched 63,992 vertex arguments and 231,160 pixel arguments to named parameters. Shared shaders count once per use. The [render tests](../FastFileCLI.Tests/WaWRenderTests.cs) cover stage-specific destinations and malformed offsets. These checks establish structural coverage for the sample. They do not verify in-game shader execution. The run still reported a separate block 4 size discrepancy in a custom patch.
 
+## String table editing follow-up
+
+The historical counts below predate WaW PS3 cell editing. The catalog now counts nonempty local string tables with resolved cells as editable. [String table tests](../FastFileCLI.Tests/WaWStringTableTests.cs) cover shared text within and across tables, null and empty cells, pointer relocation, rejected edits and staged FastFile reopen checks. See [the layout and edit limits](ZoneFileFormat.md#waw-string-tables).
+
 ## Earlier coverage by top-level type
 
 The sample covers 25 of the 37 IDs in [CoD5AssetTypePS3](../FastFileLib/GameDefinitions/CoD5Definition.cs). The final column describes the evidence checked or the data available. A populated collection can be empty. A successful count check does not verify every field, nested pointer, rendered pixel or audio sample.

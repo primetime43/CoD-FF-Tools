@@ -14,6 +14,7 @@ public partial class MainWindowForm
             Raw = edits.Raw.Keys.Union(edits.Sizes.Keys).Select(node => new WaWModRaw(node.StartOfFileHeader,
                 node.FileName, edits.Raw.GetValueOrDefault(node), edits.Sizes.TryGetValue(node, out int size) ? size : null)).ToArray(),
             Localized = edits.Localized.ToDictionary(e => e.Key.StartOfFileHeader, e => e.Value),
+            Cells = edits.Cells.Values.ToArray(),
             Menus = edits.Menus.ToDictionary(e => e.Key, e => e.Value.Text),
             Values = edits.Values.Select(e =>
             {
@@ -55,6 +56,14 @@ public partial class MainWindowForm
                 ValidateWaWRawSize(node, size);
                 edits.Sizes.Add(node, size);
             }
+        }
+        foreach (var edit in saved.Cells)
+        {
+            var table = records.StringTables.SingleOrDefault(t => t.WaWPool == edit.Pool)?.WaWTable
+                ?? throw new InvalidDataException($"Missing string table at pool offset 0x{edit.Pool:X}.");
+            WaWStringTableEditor.Validate(table, edit);
+            if (!edits.Cells.TryAdd((edit.Pool, edit.Index), edit))
+                throw new InvalidDataException($"Duplicate cell edit in {table.Name}.");
         }
         foreach (var (offset, text) in saved.Localized)
         {

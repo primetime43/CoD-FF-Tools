@@ -1000,6 +1000,77 @@ public class WaWStringTableTests
         Assert.Equal(zone, WaWPs3RawFileEditor.Replace(changed, header.Length, "test"u8.ToArray()));
     }
 
+    private static byte[] EditableTables(bool otherAsset = false)
+    {
+        var header = new byte[0x44];
+        WriteWord(header, 8, 0x10B0);
+        WriteWord(header, 0x18, otherAsset ? 76u : 118u);
+        WriteWord(header, 0x2C, 2);
+        WriteWord(header, 0x30, uint.MaxValue);
+        WriteWord(header, 0x34, 0x23);
+        WriteWord(header, 0x38, uint.MaxValue);
+        WriteWord(header, 0x3C, otherAsset ? 0x19u : 0x23u);
+        WriteWord(header, 0x40, uint.MaxValue);
+        // Block 4 has 16 pool bytes, 32 bytes of aligned header/name, then 20 bytes of slots.
+        var first = BuildAliasTable([uint.MaxValue, 0x80000045, 0, uint.MaxValue, 0x80000047], "a\0b\0"u8);
+        byte[] next = otherAsset ? [128, 0, 0, 69, 255, 255, 255, 255, .. "key\0"u8] :
+            BuildAliasTable([0x80000045, 0x80000047, uint.MaxValue], "c\0"u8);
+        byte[] zone = [.. header, .. first, .. next];
+        WriteWord(zone, 0, (uint)zone.Length - 36);
+        return zone;
+    }
+
+    [Fact]
+    public void EditingAnOwnerPreservesSharedCellsAndRelocatesLaterPointers()
+    {
+        var zone = EditableTables();
+        var before = zone.ToArray();
+        using var dir = new TempDir();
+        var structure = WaWPs3Validator.VerifyStructure(zone);
+        Assert.Equal(2, structure.Catalog.Total.Editable);
+        var plan = new WaWPs3SavePlan(dir.Write("before.zone", zone), structure.Catalog, new Dictionary<int, byte[]>());
+        var updated = plan.EditStringTables(zone, [new(0x34, 0, "a", "Café"), new(0x34, 2, null, "new"),
+            new(0x3C, 2, "c", "")]);
+        Assert.Equal(before, zone);
+        var read = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
+        var tables = read.ResolveTables(read.AssetRanges.Select(r => r.StringTable!).ToArray());
+        Assert.Equal(["Café", "a", "new", "b", "b"], tables[0].Cells.Select(c => c.Value));
+        Assert.Equal(["a", "b", ""], tables[1].Cells.Select(c => c.Value));
+        Assert.Equal(0x80000050u, tables[1].Cells[1].Pointer);
+        Assert.Equal(2, WaWPs3VerifiedSave.Save(updated, Path.Combine(dir.Path, "saved.zone"), Path.Combine(dir.Path, "saved.ff"), plan));
+        updated[^2] ^= 1;
+        Assert.Throws<InvalidDataException>(() => WaWPs3VerifiedSave.Save(updated, Path.Combine(dir.Path, "bad.zone"), null, plan));
+    }
+
+    [Fact]
+    public void DetachesAPackedCellWithoutChangingTheSourceOrOtherConsumers()
+    {
+        var zone = EditableTables();
+        var updated = WaWStringTableEditor.Replace(zone, [new(0x34, 1, "a", "independent")]);
+        var read = WaWStringReferences.Create(updated, false, [], collectAssetRanges: true);
+        var tables = read.ResolveTables(read.AssetRanges.Select(r => r.StringTable!).ToArray());
+        Assert.Equal(["a", "independent", null, "b", "b"], tables[0].Cells.Select(c => c.Value));
+        Assert.Equal(uint.MaxValue, tables[0].Cells[1].Pointer);
+        Assert.Equal("a", tables[1].Cells[0].Value);
+        var grown = WaWStringTableEditor.Replace(zone, [new(0x3C, 2, "c", "1234567")]);
+        Assert.Equal(zone, WaWStringTableEditor.Replace(grown, [new(0x3C, 2, "1234567", "c")]));
+    }
+
+    [Fact]
+    public void TableEditsRejectStaleInvalidAndNonTableSharedWrites()
+    {
+        var zone = EditableTables();
+        foreach (var edit in new WaWStringTableEdit[] { new(0x34, 0, "stale", "x"), new(0x34, 0, "a", "a\0b"),
+            new(0x34, 0, "a", "漢"), new(0x34, 5, null, "x"), new(0x35, 0, "a", "x"),
+            new(0x34, 0, "a", new string('x', 16384)) })
+            Assert.Throws<InvalidDataException>(() => WaWStringTableEditor.Replace(zone, [new(0x3C, 2, "c", "first"), edit]));
+        Assert.Equal(EditableTables(), zone);
+        var shared = EditableTables(true);
+        Assert.Equal(2, WaWPs3Validator.VerifyStructure(shared).VerifiedAssets);
+        Assert.Throws<InvalidDataException>(() => WaWStringTableEditor.Replace(shared, [new(0x34, 0, "a", "z")]));
+        Assert.Equal(EditableTables(true), shared);
+    }
+
     private static byte[] BuildAliasTable(uint[] pointers, ReadOnlySpan<byte> text)
     {
         var body = new byte[0x1F + pointers.Length * 4 + text.Length];
