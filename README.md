@@ -46,7 +46,7 @@ The [shared save service](FastFileLib/FastFileSaveService.cs) reopens the staged
 |------|-------------|
 | FastFile Editor | Edit raw files, localized strings, weapons, and menus inside existing FastFiles. Includes drag and drop, File Report and live logs. |
 | FastFile Compiler | Build new FastFiles from scratch using raw files and localized strings. Platform dropdown for PS3 / Xbox 360 (signed or unsigned) / PC / Wii. |
-| FastFile Converter | [Convert WaW patches](docs/SupportedFormats.md#waw-patch-conversion) between PS3, Xbox 360, PC and Wii. Import selected changes into a copy of a target FastFile to keep native assets, or build a portable patch. Also supports CoD4 and MW2 conversions. |
+| FastFile Converter | [Convert WaW patches](docs/SupportedFormats.md#waw-patch-conversion) between PS3, Xbox 360, PC and Wii. Import selected files, text, tables and weapon settings into a copy of a target FastFile, or build a portable patch. Also supports CoD4 and MW2 conversions. |
 | FastFile Extractor | Simple extract/repack utility for zone files |
 | FastFile CLI (`ffcli`) | Command-line tool for FastFile/zone operations |
 | FastFile Validator (`FastFileValidatorGUI` and `ffvalidate`) | Check unsigned WaW PS3 FastFiles and zones, script syntax and external references |

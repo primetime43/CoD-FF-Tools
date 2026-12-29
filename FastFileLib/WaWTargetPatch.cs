@@ -9,7 +9,11 @@ public sealed record WaWImportItem(string Type, string Name, bool IsNew)
 
 /// <summary>Select the changes to apply before the converter writes any output.</summary>
 public sealed record WaWImportReview(string? SourceZone, string? TargetZone, int TargetRecords,
-    int Identical, IReadOnlyList<WaWImportItem> Changes, IReadOnlyList<string> Excluded);
+    int Identical, IReadOnlyList<WaWImportItem> Changes, IReadOnlyList<string> Excluded)
+{
+    public int MatchedWeapons { get; init; }
+    public IReadOnlyList<WaWWeaponSetting> WeaponSettings { get; init; } = [];
+}
 
 internal static class WaWTargetPatch
 {
@@ -80,7 +84,7 @@ internal static class WaWTargetPatch
             ZoneAssetCatalog.FromZone(zone, GameVersion.WaW, xbox, pc, wii);
         if (catalog.Entries.Count != walk.VerifiedAssetCount || catalog.Entries.Any(e => !e.Verified))
             throw new InvalidDataException("The target base requires a complete, verified asset pool.");
-        return WaWPatch.Read(zone, catalog, pc, wii, xbox, walk);
+        return WaWPatch.Read(zone, catalog, pc, wii, xbox, walk, includeWeapons: true);
     }
 
     internal static void Convert(WaWPatch source, string input, string basePath, string output, Platform platform,
@@ -131,10 +135,12 @@ internal static class WaWTargetPatch
             }
             changes.Add(new(asset.Type, asset.Name, !exists));
         }
-        if (changes.Count == 0)
-            throw new InvalidDataException($"No eligible changes. {identical} portable assets already match the base.");
-        if (!review(new(source.Footer, original.Footer, catalog.Entries.Count, identical,
-                changes.AsReadOnly(), result.SkippedFiles.AsReadOnly())) || !changes.Any(c => c.Selected))
+        var settings = WaWImportWeapon.Compare(source.Weapons, original.Weapons, result.SkippedFiles, ref identical, out int matched);
+        if (changes.Count == 0 && settings.Count == 0)
+            throw new InvalidDataException($"No eligible changes. {identical} records match on supported values. {matched} weapon names matched.");
+        var preview = new WaWImportReview(source.Footer, original.Footer, catalog.Entries.Count, identical,
+            changes.AsReadOnly(), result.SkippedFiles.AsReadOnly()) { MatchedWeapons = matched, WeaponSettings = settings };
+        if (!review(preview) || (!changes.Any(c => c.Selected) && !settings.Any(s => s.Selected)))
         {
             result.Cancelled = true;
             result.Message = "No changes applied. The destination was left untouched.";
@@ -153,9 +159,12 @@ internal static class WaWTargetPatch
             selected.Add(asset);
             result.ReplacedFiles.Add(asset.Key);
         }
+        var edits = settings.Where(s => s.Selected).ToArray();
+        foreach (var edit in edits) edit.Apply(zone);
         byte[] merged = Apply(zone, platform, slots, expected, selected);
         foreach (var asset in selected) expected[asset.Key] = asset;
         var saved = ReadBase(merged, platform, out var after, out _);
+        WaWImportWeapon.Verify(original.Weapons, saved.Weapons);
         var actual = Assets(saved);
         int retained = catalog.Entries.Count - (original.Footer == null ? 0 : 1);
         if (saved.Footer != original.Footer || actual.Count != expected.Count ||
@@ -173,9 +182,12 @@ internal static class WaWTargetPatch
         result.RawFileCount = selected.Count(a => a.Raw != null);
         result.LocalizedCount = selected.Count(a => a.Text != null);
         result.StringTableCount = selected.Count(a => a.Table != null);
+        result.WeaponFieldCount = edits.Length;
+        result.WeaponCount = edits.Select(e => e.Weapon).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        result.ReplacedFiles.AddRange(edits.Select(e => $"weapon:{e.Weapon} · {e.Field.Name} · {e.OriginalValue} → {e.SourceValue}"));
         result.ConvertedSize = new FileInfo(output).Length;
         result.Success = true;
-        result.Message = $"Imported {selected.Count} {(selected.Count == 1 ? "change" : "changes")} into a copy of {Path.GetFileName(basePath)}. " +
+        result.Message = $"Imported {result.ReplacedFiles.Count} {(result.ReplacedFiles.Count == 1 ? "change" : "changes")} into a copy of {Path.GetFileName(basePath)}. " +
             $"Verified {after.Entries.Count} target records. Output is unsigned.";
     }
 

@@ -9,11 +9,12 @@ internal sealed class WaWPatch
     internal List<RawFile> Raw { get; } = [];
     internal List<LocalizedEntry> Localized { get; } = [];
     internal List<WaWStringTable> Tables { get; } = [];
+    internal List<WaWImportWeapon> Weapons { get; } = [];
     internal List<string> Skipped { get; } = [];
     internal string? Footer { get; private set; }
 
     internal static WaWPatch Read(byte[] zone, ZoneAssetCatalog catalog, bool pc, bool wii, bool xbox,
-        WaWStringReferences? strings = null)
+        WaWStringReferences? strings = null, bool includeWeapons = false)
     {
         if (catalog.Entries.Count == 0 || catalog.Entries.Any(e => !e.TypeId.HasValue))
             throw new InvalidDataException("No raw files could be verified. The asset table is empty or unreadable.");
@@ -32,6 +33,15 @@ internal sealed class WaWPatch
             string reason = entry.IsReference ? "external reference" : portable ? "unresolved data" : "platform-specific";
             if (entry.Body is not { Verified: true, Name: { Length: > 0 } name } body)
                 reason = "unverified";
+            else if (includeWeapons && entry.TypeName == "weapon" && entry.Editable && WaWWeaponDefinition.IsLocal(name))
+            {
+                var platform = pc ? Platform.PC : wii ? Platform.Wii : xbox ? Platform.Xbox360 : Platform.PS3;
+                int size = wii ? WaWWeaponDefinition.WiiHeaderSize : WaWWeaponDefinition.HeaderSize;
+                if (body.EndOffset - body.StartOffset < size)
+                    throw new InvalidDataException($"Incomplete {platform} weapon header for '{name}'.");
+                patch.Weapons.Add(new(entry.Index, name, platform, body.StartOffset, zone.AsSpan(body.StartOffset, size).ToArray()));
+                continue;
+            }
             else if (!entry.IsReference && portable)
             {
                 switch (entry.TypeName)

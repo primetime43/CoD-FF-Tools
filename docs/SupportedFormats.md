@@ -160,11 +160,14 @@ Offline checks on 17 PC files, 74 Wii files and four Xbox 360 patch variants add
 
 1. Open the source FastFile, for example a modified PS3 `patch_mp.ff`.
 2. Under **Target base FastFile**, browse to the corresponding original on the destination platform, for example the Xbox 360 `patch_mp.ff`. The converter detects and locks the target platform. The copy keeps the base's zone name and native assets.
-3. Choose a separate output path and click **Review imports…**. **Add** inserts a new record and **Replace** updates the matching target record. Identical assets are counted separately. Check **Excluded source records** for protected data, unsupported types and unresolved references.
+3. Choose a separate output path and click **Review imports…**. **Add** inserts a new record and **Replace** updates the matching target record. Identical assets are counted separately. Check **Excluded source items** for protected data, unsupported types and unresolved references.
 4. Uncheck changes you want to leave out. Differences include stock platform settings. For a script-only mod, use **Select none** and check just the intended scripts. If zone names differ or are missing, the list starts unchecked.
-5. Choose **Build copy** to save the selected changes. Cancelling leaves the destination untouched. **Clear** returns to portable patch mode.
+5. Open **Weapon settings** to see how many weapons matched and compare **Base** and **Source** values. Filter by weapon, group or setting. Check the individual values to transfer. **Select visible** and **Clear visible** affect the filtered list. Hidden selections stay checked. All weapon settings start unchecked, even when zone names match.
+6. Choose **Build copy** to save the selected changes. Cancelling leaves the destination untouched. **Clear** returns to portable patch mode.
 
-Target-only records stay in the copy. Weapons, effects, models, animations, menus and sounds come from the base. Source changes to those types do not transfer. GSC code and controller references carry over verbatim. Check platform-specific calls and dependencies before running the output. The copy is unsigned even when the Xbox 360 base was signed.
+The converter can transfer damage, clip size, starting and maximum ammunition, fire interval, recoil and other compatible numeric settings, flags and choices. Both files must define the same weapon by internal name. For example, to import only a damage change, clear the **Changes** list, filter **Weapon settings** by the weapon name and check **Base damage**. Stock platform differences can also appear here.
+
+Target-only records stay in the copy. The base supplies weapon models, animations, sounds, effects, accuracy curves, child structures and references. New weapons and menu changes stay excluded. GSC code and controller references carry over verbatim. Check platform-specific calls and dependencies before running the output. The copy is unsigned even when the Xbox 360 base was signed.
 
 See [how the target copy is built and verified](ZoneFileFormat.md#waw-target-base-conversion) for matching rules, relocation, sample results and tests.
 

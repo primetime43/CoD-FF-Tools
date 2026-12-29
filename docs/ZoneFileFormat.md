@@ -546,13 +546,21 @@ On all four WaW platforms, the first word is the text pointer and the second is 
 
 ## WaW target base conversion
 
-The [converter workflow](SupportedFormats.md#import-into-a-target-copy) calls [FastFileConverter.ConvertWithBase](../FastFileLib/FastFileConverter.cs). The three paths identify the source FastFile, the target FastFile and a separate output. The review callback sets `Selected` on each proposed change and returns whether to proceed. Returning false or clearing every selection cancels before output. The older `ConvertUsingBaseZone` compatibility method still builds a portable patch.
+The [converter workflow](SupportedFormats.md#import-into-a-target-copy) calls [FastFileConverter.ConvertWithBase](../FastFileLib/FastFileConverter.cs). The three paths identify the source FastFile, the target FastFile and a separate output. The review callback sets `Selected` on individual `Changes` and `WeaponSettings` and returns whether to proceed. Returning false or clearing every selection cancels before output. The older `ConvertUsingBaseZone` compatibility method still builds a portable patch.
 
 1. [WaWPatch](../FastFileLib/WaWPatch.cs) reads portable source definitions from verified ranges. [WaWTargetPatch](../FastFileLib/WaWTargetPatch.cs) requires a complete target allocation walk. It matches type and name case-insensitively, normalizes slash direction and retains the spelling of existing target paths. Ambiguous matches stop conversion. A binary raw file compares by exact bytes, localization by value and a table by dimensions and resolved cells, including nulls.
 2. Review additions and differences. A source-only asset type outside the portable set stays excluded. A target record with no selected replacement stays in the output. The converter checks for protected payloads, shared localized values, external users of table data and Bink video before offering changes.
-3. Resize existing raw files in loader order. Use stable pool slots for localized values and [table cell edits](../FastFileLib/WaWStringTableEditor.cs) after raw file growth. A table with new dimensions or a new null slot needs a whole body written in target byte order. A consumer of the original body can prevent replacement.
+3. Apply selected weapon settings at the verified base offsets before any records move. Resize existing raw files in loader order. Use stable pool slots for localized values and [table cell edits](../FastFileLib/WaWStringTableEditor.cs) after raw file growth. A table with new dimensions or a new null slot needs a whole body written in target byte order. A consumer of the original body can prevent replacement.
 4. [WaWZoneRebuilder](../FastFileLib/WaWZoneRebuilder.cs) reads current offsets for each structural edit. It inserts selected additions before the target footer when present. The target script strings, unrelated assets and streamed tail stay in the zone. [Block 4 relocation](../FastFileLib/WaWBlock4Relocation.cs) accounts for pool growth and alignment and rejects dangling references.
 5. Reread the merged zone and compare the original record sequence, footer, expected count and portable content. [FastFileSaveService](../FastFileLib/FastFileSaveService.cs) stages the unsigned output, reopens it and checks the decompressed bytes before replacing the destination.
+
+### Importing weapon settings
+
+[WaWWeaponImport](../FastFileLib/WaWWeaponImport.cs) compares editable local definitions with a unique, case-insensitive internal name on both sides. It skips missing and ambiguous matches. A named external reference cannot supply a weapon body. `MatchedWeapons` counts matched pairs even when every compatible value is identical. The review starts with all weapon differences unchecked because a difference alone cannot establish whether a user edited the value.
+
+[WaWWeaponDefinition](../FastFileLib/WaWWeaponDefinition.cs) defines the shared scalar fields in the 0x9AC-byte header prefix. The converter reads PC words little-endian and console words big-endian. A differing field must round-trip through the editor's value codec on each side. The incoming value must also encode on the destination. For example, Wii stores true in the first byte at +0x5F0, +0x5F4 and +0x62C. Xbox 360 skips those three flags because their encoding is unconfirmed. Invalid choices and nonfinite floats stay excluded.
+
+Each selection writes four bytes in the target representation. References, script IDs, identifiers, derived words, accuracy curves, child data and the extra Wii header tail stay native. After resizing and insertion, the converter locates the weapons again by pool index and checks their names and every editable scalar against the expected target, including unchecked fields. Portable patches without a base omit weapons.
 
 ### Offline conversion checks
 
@@ -562,6 +570,8 @@ The [converter workflow](SupportedFormats.md#import-into-a-target-copy) calls [F
 | Xbox 360 → PS3 `patch_mp` | 12 raw files and 1 localized value | 392 |
 | PS3 → PC `patch_mp` | 31 raw files, 136 localized values and 3 tables | 195 |
 | PS3 → Wii `code_post_gfx_mp` | 275 changes. Four shared localized values and three tables used by other target records stayed protected. | 3,923 |
+
+[Weapon import tests](../FastFileCLI.Tests/WaWWeaponImportTests.cs) compare every output zone byte across all 16 platform pairs and check cancellation, incompatible fields and missing weapons. In a temporary PS3 `patch_mp` copy, three values on `30cal_bipod_mp` were changed. Importing those values into Xbox 360 `patch_mp` reproduced the expected 364-record zone byte for byte. Separate damage imports reopened on Wii `common_mp` (6,263 records), PS3 `patch_mp` (381) and PC `patch.ff` (214, using a PC `syrette` edit).
 
 The [platform matrix tests](../FastFileCLI.Tests/WaWTargetPatchTests.cs) cover all 16 source and target combinations, including same-platform imports. [Xbox tests](../FastFileCLI.Tests/WaWXbox360AssetTests.cs) reverse a raw resize and addition around a shared model material pointer. [Shared table tests](../FastFileCLI.Tests/WaWFixedLayoutSaveTests.cs) check that a table reshape cannot break a localized value. These checks cover offline structure and content. Game startup, script execution and retail acceptance of unsigned files remain unverified.
 

@@ -520,7 +520,10 @@ public partial class Form1 : Form
                 if (useBase)
                 {
                     LogSuccess(result.Message);
-                    Log("Excluded source records");
+                    if (result.WeaponFieldCount > 0)
+                        _logTextBox.AppendText(string.Join(Environment.NewLine, result.ReplacedFiles
+                            .Where(s => s.StartsWith("weapon:", StringComparison.Ordinal))) + Environment.NewLine);
+                    Log("Excluded source items");
                     _logTextBox.AppendText(string.Join(Environment.NewLine, result.SkippedFiles) + Environment.NewLine);
                 }
                 if (partial) LogWarning(title);
@@ -547,7 +550,7 @@ public partial class Form1 : Form
                     $"Target: {result.TargetPlatform}\n" +
                     (result.ReplacedFiles.Count > 0 ? Included(result) + "\n" : "") +
                     (partial ? $"{result.SkippedFiles.Count} records omitted. See the conversion log.\n" : "") +
-                    (useBase ? $"{result.SkippedFiles.Count} source records excluded. See the conversion log.\n" : "") +
+                    (useBase ? $"{result.SkippedFiles.Count} source items excluded. See the conversion log.\n" : "") +
                     (result.GameVersion == GameVersion.WaW ? "Unsigned output. In-game loading is untested.\n" : "") +
                     $"Size: {FastFileInfo.FormatFileSize(result.OriginalSize)} -> {FastFileInfo.FormatFileSize(result.ConvertedSize)}",
                     title,
@@ -575,7 +578,8 @@ public partial class Form1 : Form
     }
 
     private static string Included(ConversionResult result) =>
-        $"{result.RawFileCount:N0} raw files · {result.LocalizedCount:N0} localized strings · {result.StringTableCount:N0} string tables";
+        $"{result.RawFileCount:N0} raw files · {result.LocalizedCount:N0} localized strings · {result.StringTableCount:N0} string tables" +
+        (result.WeaponFieldCount > 0 ? $" · {result.WeaponFieldCount:N0} settings on {result.WeaponCount:N0} weapons" : "");
 
     private bool ReviewPatch(ConversionResult preview)
     {

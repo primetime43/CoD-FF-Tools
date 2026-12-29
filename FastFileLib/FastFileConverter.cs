@@ -35,6 +35,8 @@ public class ConversionResult
     public int RawFileCount { get; internal set; }
     public int LocalizedCount { get; internal set; }
     public int StringTableCount { get; internal set; }
+    public int WeaponCount { get; internal set; }
+    public int WeaponFieldCount { get; internal set; }
     public bool Cancelled { get; internal set; }
 }
 
@@ -155,7 +157,7 @@ public static class FastFileConverter
         string? zoneName = null, Func<ConversionResult, bool>? confirmOmissions = null) =>
         ConvertPatchCore(sourceModPath, outputPath, targetPlatform, zoneName, confirmOmissions, null, null);
 
-    /// <summary>Import selected portable WaW assets into a copy of a target-platform FastFile.</summary>
+    /// <summary>Import selected portable WaW assets and compatible weapon settings into a copy of a target-platform FastFile.</summary>
     public static ConversionResult ConvertWithBase(string sourceModPath, string baseFastFilePath,
         string outputPath, Platform targetPlatform, Func<WaWImportReview, bool> review) =>
         ConvertPatchCore(sourceModPath, outputPath, targetPlatform, null, null,
@@ -212,7 +214,8 @@ public static class FastFileConverter
                     ? WaWPs3Validator.VerifyStructure(sourceZoneData, out references).Catalog
                     : ZoneAssetCatalog.FromZone(sourceZoneData, sourceInfo);
                 var patch = sourceInfo.GameVersion == GameVersion.WaW
-                    ? WaWPatch.Read(sourceZoneData, catalog, sourceInfo.IsPC, sourceInfo.IsWii, sourceInfo.Platform == "Xbox 360", references)
+                    ? WaWPatch.Read(sourceZoneData, catalog, sourceInfo.IsPC, sourceInfo.IsWii, sourceInfo.Platform == "Xbox 360", references,
+                        includeWeapons: basePath != null)
                     : null;
                 if (basePath != null)
                 {
