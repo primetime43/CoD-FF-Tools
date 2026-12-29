@@ -5,7 +5,9 @@ namespace FastFileLib;
 internal sealed partial class InlineAssetReader
 {
     internal bool HasLocalMenu { get; private set; }
-    private WaWMenuList? PreviewMenuList { get; set; }
+    internal bool CollectMenus { get; init; }
+    private bool CollectMenuData => CollectGraphics || CollectMenus;
+    internal WaWMenuList? PreviewMenuList { get; private set; }
     internal int MenuArrayBlock { get; private set; }
 
     private string MenuList()
@@ -19,13 +21,13 @@ internal sealed partial class InlineAssetReader
             // An empty inline pointer array still aligns the stream before the next menu list.
             Block?.Allocate(_cursor, 0);
             MenuArrayBlock = Block?.Cursor ?? 0;
-            if (CollectGraphics) PreviewMenuList = new(0, headerEnd, []);
+            if (CollectMenuData) PreviewMenuList = new(0, headerEnd, []);
             return name;
         }
         int menus = CountedArray(h + 4, 4);
         int end = _cursor;
         MenuArrayBlock = (Block?.Cursor ?? 0) - (end - menus);
-        var slots = CollectGraphics ? new WaWMenuSlot[(end - menus) / 4] : null;
+        var slots = CollectMenuData ? new WaWMenuSlot[(end - menus) / 4] : null;
         for (int p = menus; p < end; p += 4)
         {
             uint pointer = Pointer(p, "menu", asset: true);
@@ -67,7 +69,7 @@ internal sealed partial class InlineAssetReader
         var onClose = MenuString(open + 8);
         var onEscape = MenuString(open + 12);
         var keys = Keys(open + 16);
-        List<WaWMenuStatement>? statements = CollectGraphics ? [] : null;
+        List<WaWMenuStatement>? statements = CollectMenuData ? [] : null;
         Statement(open + 20, statements);
         var allowed = MenuString(open + 28);
         var sound = MenuString(open + 32);
@@ -79,8 +81,8 @@ internal sealed partial class InlineAssetReader
         Require(items == Inline || items == 0 && count == 0);
         int list = Take(count, 4);
         int end = _cursor;
-        var pointers = CollectGraphics ? new uint[count] : null;
-        List<WaWMenuItem>? records = CollectGraphics ? [] : null;
+        var pointers = CollectMenuData ? new uint[count] : null;
+        List<WaWMenuItem>? records = CollectMenuData ? [] : null;
         for (int p = list; p < end; p += 4)
         {
             uint pointer = Word(p);
@@ -104,7 +106,7 @@ internal sealed partial class InlineAssetReader
         {
             int key = Take(12);
             var action = MenuString(key + 4);
-            if (CollectGraphics) (keys ??= []).Add(new((int)Word(key), action));
+            if (CollectMenuData) (keys ??= []).Add(new((int)Word(key), action));
             field = key + 8;
         }
         return keys == null ? [] : keys.AsReadOnly();

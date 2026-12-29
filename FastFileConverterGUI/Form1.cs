@@ -520,9 +520,9 @@ public partial class Form1 : Form
                 if (useBase)
                 {
                     LogSuccess(result.Message);
-                    if (result.WeaponFieldCount > 0)
+                    if (result.WeaponFieldCount + result.MenuFieldCount > 0)
                         _logTextBox.AppendText(string.Join(Environment.NewLine, result.ReplacedFiles
-                            .Where(s => s.StartsWith("weapon:", StringComparison.Ordinal))) + Environment.NewLine);
+                            .Where(s => s.StartsWith("weapon:", StringComparison.Ordinal) || s.StartsWith("menu:", StringComparison.Ordinal))) + Environment.NewLine);
                     Log("Excluded source items");
                     _logTextBox.AppendText(string.Join(Environment.NewLine, result.SkippedFiles) + Environment.NewLine);
                 }
@@ -579,7 +579,8 @@ public partial class Form1 : Form
 
     private static string Included(ConversionResult result) =>
         $"{result.RawFileCount:N0} raw files · {result.LocalizedCount:N0} localized strings · {result.StringTableCount:N0} string tables" +
-        (result.WeaponFieldCount > 0 ? $" · {result.WeaponFieldCount:N0} settings on {result.WeaponCount:N0} weapons" : "");
+        (result.WeaponFieldCount > 0 ? $" · {result.WeaponFieldCount:N0} settings on {result.WeaponCount:N0} weapons" : "") +
+        (result.MenuFieldCount > 0 ? $" · {result.MenuFieldCount:N0} settings on {result.MenuCount:N0} menus" : "");
 
     private bool ReviewPatch(ConversionResult preview)
     {

@@ -546,11 +546,11 @@ On all four WaW platforms, the first word is the text pointer and the second is 
 
 ## WaW target base conversion
 
-The [converter workflow](SupportedFormats.md#import-into-a-target-copy) calls [FastFileConverter.ConvertWithBase](../FastFileLib/FastFileConverter.cs). The three paths identify the source FastFile, the target FastFile and a separate output. The review callback sets `Selected` on individual `Changes` and `WeaponSettings` and returns whether to proceed. Returning false or clearing every selection cancels before output. The older `ConvertUsingBaseZone` compatibility method still builds a portable patch.
+The [converter workflow](SupportedFormats.md#import-into-a-target-copy) calls [FastFileConverter.ConvertWithBase](../FastFileLib/FastFileConverter.cs). The three paths identify the source FastFile, the target FastFile and a separate output. The review callback sets `Selected` on individual `Changes`, `WeaponSettings` and `MenuSettings` and returns whether to proceed. Returning false or clearing every selection cancels before output. The older `ConvertUsingBaseZone` compatibility method still builds a portable patch.
 
 1. [WaWPatch](../FastFileLib/WaWPatch.cs) reads portable source definitions from verified ranges. [WaWTargetPatch](../FastFileLib/WaWTargetPatch.cs) requires a complete target allocation walk. It matches type and name case-insensitively, normalizes slash direction and retains the spelling of existing target paths. Ambiguous matches stop conversion. A binary raw file compares by exact bytes, localization by value and a table by dimensions and resolved cells, including nulls.
 2. Review additions and differences. A source-only asset type outside the portable set stays excluded. A target record with no selected replacement stays in the output. The converter checks for protected payloads, shared localized values, external users of table data and Bink video before offering changes.
-3. Apply selected weapon settings at the verified base offsets before any records move. Resize existing raw files in loader order. Use stable pool slots for localized values and [table cell edits](../FastFileLib/WaWStringTableEditor.cs) after raw file growth. A table with new dimensions or a new null slot needs a whole body written in target byte order. A consumer of the original body can prevent replacement.
+3. Apply selected weapon and fixed menu settings at verified base offsets. Resize selected menu strings and refresh body offsets before resizing raw files in loader order. Use stable pool slots for localized values and [table cell edits](../FastFileLib/WaWStringTableEditor.cs) after raw file growth. A table with new dimensions or a new null slot needs a whole body written in target byte order. A consumer of the original body can prevent replacement.
 4. [WaWZoneRebuilder](../FastFileLib/WaWZoneRebuilder.cs) reads current offsets for each structural edit. It inserts selected additions before the target footer when present. The target script strings, unrelated assets and streamed tail stay in the zone. [Block 4 relocation](../FastFileLib/WaWBlock4Relocation.cs) accounts for pool growth and alignment and rejects dangling references.
 5. Reread the merged zone and compare the original record sequence, footer, expected count and portable content. [FastFileSaveService](../FastFileLib/FastFileSaveService.cs) stages the unsigned output, reopens it and checks the decompressed bytes before replacing the destination.
 
@@ -562,6 +562,15 @@ The [converter workflow](SupportedFormats.md#import-into-a-target-copy) calls [F
 
 Each selection writes four bytes in the target representation. References, script IDs, identifiers, derived words, accuracy curves, child data and the extra Wii header tail stay native. After resizing and insertion, the converter locates the weapons again by pool index and checks their names and every editable scalar against the expected target, including unchecked fields. Portable patches without a base omit weapons.
 
+### Importing menu settings
+
+[WaWMenuImport](../FastFileLib/WaWMenuImport.cs) reads menu definitions from verified lists and supported standalone records using the [platform menu layouts](Menu_Parsing.md). It compares local menu names case-insensitively. A shared menu slot uses the original definition and sees its changes. External definitions, unresolved names and duplicate matches stay excluded. A portable patch without a target base omits menus.
+
+- The converter matches a control using its name, type, group and Dvar. If the layouts differ, the identity must be unique on both sides and have a name or Dvar. Anonymous or repeated controls require matching declared item counts and the same ordered slots and identities. This matters for `ingameoptions`, which contains 64 items in the tested PS3 patch and 68 on Xbox 360.
+- Rectangles and foreground, background, border and outline colors apply to both menu and item windows. Menus also support focus color, disabled color and full screen. [WaWFixedMenuEdit](../FastFileLib/WaWFixedMenuEdit.cs) validates the numbers and encodes them in the target representation. Wii colors round to RGBA bytes and the full-screen flag uses one byte. The review shows the value that will be stored.
+- Text, literal text expressions, menu open/focus/close/escape scripts and item actions, accept, focus, selection and mouse handlers require an existing independent inline target string. Packed source strings can supply a resolved value. Missing fields, packed or shared target strings and replacements longer than 16,383 bytes stay excluded. Key bindings, runtime expressions, scripts inside other structures, materials, fonts and sound pointers remain native.
+- Selected strings are written in serialized order with a NUL terminator. Block 4 relocation replays alignment between individual strings and subsequent item arrays, updates recorded packed pointers and verifies untouched strings. A fresh walk checks supported controls and fields, including unchecked values. The converter does not execute actions, translate platform commands or resolve new runtime dependencies.
+
 ### Offline conversion checks
 
 | Source → target base | Selected imports | Reopened records |
@@ -570,6 +579,8 @@ Each selection writes four bytes in the target representation. References, scrip
 | Xbox 360 → PS3 `patch_mp` | 12 raw files and 1 localized value | 392 |
 | PS3 → PC `patch_mp` | 31 raw files, 136 localized values and 3 tables | 195 |
 | PS3 → Wii `code_post_gfx_mp` | 275 changes. Four shared localized values and three tables used by other target records stayed protected. | 3,923 |
+
+[Menu import tests](../FastFileCLI.Tests/WaWMenuImportTests.cs) check all 16 platform pairs with shared menu slots, growing and shrinking strings, aligned controls, packed references and a later raw resize. Offline menu changes on copies of PS3 `patch_mp` (381 records), Xbox 360 `patch_mp` (364), Wii `common_mp` (6,263) and PC `patch_mp` (27) reversed to each original decompressed zone byte for byte. PC used a temporary source with known label, action, rectangle and color changes.
 
 [Weapon import tests](../FastFileCLI.Tests/WaWWeaponImportTests.cs) compare every output zone byte across all 16 platform pairs and check cancellation, incompatible fields and missing weapons. In a temporary PS3 `patch_mp` copy, three values on `30cal_bipod_mp` were changed. Importing those values into Xbox 360 `patch_mp` reproduced the expected 364-record zone byte for byte. Separate damage imports reopened on Wii `common_mp` (6,263 records), PS3 `patch_mp` (381) and PC `patch.ff` (214, using a PC `syrette` edit).
 

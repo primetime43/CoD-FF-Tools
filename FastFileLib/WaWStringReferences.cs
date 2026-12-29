@@ -118,13 +118,14 @@ public sealed class WaWStringReferences
     internal static WaWStringReferences ReadForValidation(byte[] zone, bool metadata, WaWZoneStreams streams) =>
         CreateCore(zone, false, [], -1, metadata, true, metadata, streams);
 
-    internal static WaWStringReferences InspectForResize(byte[] zone, Platform platform, WaWBlock4Relocation? trace = null)
+    internal static WaWStringReferences InspectForResize(byte[] zone, Platform platform, WaWBlock4Relocation? trace = null,
+        bool collectMenus = false)
     {
         if (platform == Platform.PS3) return WaWPs3Validator.InspectForResize(zone, trace);
         if (platform == Platform.Xbox360) return InspectXboxForResize(zone, trace);
         if (platform is not (Platform.PC or Platform.Wii)) throw new ArgumentOutOfRangeException(nameof(platform));
         var block = new WaWNativeBlock(zone, platform == Platform.PC, trace);
-        return block.Read() ?? throw new InvalidDataException(block.Failure ?? $"Incomplete {platform} asset stream or block 4 allocation.");
+        return block.Read(collectMenus) ?? throw new InvalidDataException(block.Failure ?? $"Incomplete {platform} asset stream or block 4 allocation.");
     }
 
     internal static WaWStringReferences InspectXboxForResize(byte[] zone, WaWBlock4Relocation? trace = null)

@@ -325,7 +325,7 @@ internal sealed class WaWNativeBlock(byte[] zone, bool pc, WaWBlock4Relocation? 
         return (start, length);
     }
 
-    internal WaWStringReferences? Read()
+    internal WaWStringReferences? Read(bool collectMenus = false)
     {
         if (!ZoneAssetPool.TryReadScriptStrings(zone, GameVersion.WaW, false, pc, !pc, out _, out int pool, out var scripts))
             return null;
@@ -342,7 +342,7 @@ internal sealed class WaWNativeBlock(byte[] zone, bool pc, WaWBlock4Relocation? 
         _cursor = checked((_cursor + 3) & ~3);
         Allocate(pool, count * ZoneAssetPool.RecordSize, 1);
         int poolBlock = _cursor - count * ZoneAssetPool.RecordSize;
-        var reader = new InlineAssetReader(zone, GameVersion.WaW, pc, !pc) { Block = this };
+        var reader = new InlineAssetReader(zone, GameVersion.WaW, pc, !pc) { Block = this, CollectMenus = collectMenus };
         using var bodies = ZoneAssetCatalog.ReadInlinePrefix(zone, pool, count, GameVersion.WaW, false, pc, !pc,
             reader: reader).GetEnumerator();
         var ranges = new List<WaWAssetRange>();
@@ -431,7 +431,7 @@ internal sealed class WaWNativeBlock(byte[] zone, bool pc, WaWBlock4Relocation? 
             ranges.Add(new(slot, id, start, end)
             {
                 Name = name, InlineNameOffset = inlineName, BlockStartOffset = begin, BlockEndOffset = _cursor, StringTable = table,
-                NamedAssets = _names
+                NamedAssets = _names, MenuList = type == "menufile" ? reader.PreviewMenuList : null
             });
             _names = null;
         }

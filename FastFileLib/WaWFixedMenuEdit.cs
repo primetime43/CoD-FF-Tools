@@ -22,7 +22,7 @@ public sealed class WaWFixedMenuEdit
 
     public static (int Offset, int Size) Layout(Platform platform, string field)
     {
-        if (platform is not (Platform.PC or Platform.Xbox360 or Platform.Wii))
+        if (platform is not (Platform.PS3 or Platform.PC or Platform.Xbox360 or Platform.Wii))
             throw new ArgumentOutOfRangeException(nameof(platform));
         bool wii = platform == Platform.Wii, pc = platform == Platform.PC;
         int color = wii ? 0x48 : pc ? 0x58 : 0x64;
@@ -46,15 +46,28 @@ public sealed class WaWFixedMenuEdit
         var (offset, size) = Layout(platform, field);
         if (header < 0 || header > int.MaxValue - offset - size || string.IsNullOrEmpty(name) || name.StartsWith(','))
             throw new InvalidDataException("Select a locally defined menu.");
-        if (values.Length != (field == "fullScreen" ? 1 : 4))
-            throw new InvalidDataException("Incorrect number of menu values.");
+        return new(platform, header, name, field, Encode(platform, field, values));
+    }
+
+    internal static bool Valid(string field, ReadOnlySpan<float> values)
+    {
+        if (values.Length != (field == "fullScreen" ? 1 : 4)) return false;
+        foreach (float value in values)
+            if (!float.IsFinite(value) || field == "fullScreen" && value is not (0 or 1) ||
+                field is not ("rect" or "fullScreen") && value is < 0 or > 1)
+                return false;
+        return true;
+    }
+
+    internal static byte[] Encode(Platform platform, string field, ReadOnlySpan<float> values)
+    {
+        int size = Layout(platform, field).Size;
+        if (!Valid(field, values))
+            throw new InvalidDataException("Use four finite coordinates, four colors between 0 and 1, or 0 or 1 for fullScreen.");
         var bytes = new byte[size];
         for (int i = 0; i < values.Length; i++)
         {
             float value = values[i];
-            if (!float.IsFinite(value) || field == "fullScreen" && value is not (0 or 1) ||
-                field is not ("rect" or "fullScreen") && value is < 0 or > 1)
-                throw new InvalidDataException("Use finite coordinates, colors between 0 and 1, and 0 or 1 for fullScreen.");
             if (size == 1)
                 bytes[0] = (byte)value;
             else if (values.Length == 4 && size == 4)
@@ -63,7 +76,7 @@ public sealed class WaWFixedMenuEdit
                 FastFileConstants.WriteUInt32(bytes, i * 4, field == "fullScreen" ? (uint)value :
                     BitConverter.SingleToUInt32Bits(value), platform == Platform.PC);
         }
-        return new(platform, header, name, field, bytes);
+        return bytes;
     }
 
     public static bool CanEdit(ZoneAssetCatalog catalog, IReadOnlyList<WaWAssetRange> ranges, int header, string name) =>

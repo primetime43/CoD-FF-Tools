@@ -24,6 +24,8 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
         Shift(block + length, checked(_delta - length));
     }
 
+    internal HashSet<int> ReferencedAddresses() => _fields.Values.ToHashSet();
+
     internal void ForgetReference(int field) => _fields.Remove(field);
 
     // Pool changes are planned after reading all the records. Keep the allocation
@@ -127,20 +129,21 @@ internal sealed class WaWBlock4Relocation(IReadOnlyDictionary<int, byte[]> repla
         Shift(slot, countDelta * ZoneAssetPool.RecordSize);
     }
 
-    // Both StringTable cells and Localize values are byte-aligned. For each
-    // asset, any aligned allocations precede the strings being replaced.
+    // Menu strings can be interleaved with aligned item headers, arrays and handlers.
+    // Replay alignment up to each string, even within a single asset.
     internal byte[] ResizeStrings(byte[] zone, WaWStringReferences ranges,
         IEnumerable<(int Asset, int Field, int Block, int OldSize, int NewSize)> edits)
     {
         int step = 0;
         foreach (var edit in edits)
         {
-            while (step < _layout!.Count && _layout[step].Index <= edit.Asset)
+            while (step < _layout!.Count && (_layout[step].Index < edit.Asset ||
+                _layout[step].Index == edit.Asset && _layout[step].Cursor <= edit.Block))
             {
                 var item = _layout[step++];
                 ApplyAlignment(item.Cursor, item.Alignment);
             }
-            ForgetReference(edit.Field);
+            if (edit.Field >= 0) ForgetReference(edit.Field);
             int end = edit.Block + edit.OldSize;
             if (edit.OldSize > 0) _payloads.Add((edit.Block, end));
             Shift(end, checked(_delta + edit.NewSize - edit.OldSize));

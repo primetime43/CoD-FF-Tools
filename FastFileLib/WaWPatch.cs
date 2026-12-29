@@ -9,17 +9,25 @@ internal sealed class WaWPatch
     internal List<RawFile> Raw { get; } = [];
     internal List<LocalizedEntry> Localized { get; } = [];
     internal List<WaWStringTable> Tables { get; } = [];
+    internal List<WaWImportMenu> Menus { get; } = [];
     internal List<WaWImportWeapon> Weapons { get; } = [];
     internal List<string> Skipped { get; } = [];
     internal string? Footer { get; private set; }
 
     internal static WaWPatch Read(byte[] zone, ZoneAssetCatalog catalog, bool pc, bool wii, bool xbox,
-        WaWStringReferences? strings = null, bool includeWeapons = false)
+        WaWStringReferences? strings = null, bool targetBaseMode = false)
     {
         if (catalog.Entries.Count == 0 || catalog.Entries.Any(e => !e.TypeId.HasValue))
             throw new InvalidDataException("No raw files could be verified. The asset table is empty or unreadable.");
 
         var patch = new WaWPatch();
+        var platform = pc ? Platform.PC : wii ? Platform.Wii : xbox ? Platform.Xbox360 : Platform.PS3;
+        if (targetBaseMode && strings == null && catalog.Entries.Any(e => e.TypeName is "menu" or "menufile"))
+        {
+            strings = catalog.MenuReferences;
+            if (strings == null && (pc || wii))
+                strings = new WaWNativeBlock(zone, pc, null).Read(collectMenus: true);
+        }
         WaWStringReferences References() => strings ??= WaWStringReferences.Create(zone, xbox, [], collectAssetRanges: true);
         var otherAssets = new List<string>();
         foreach (var entry in catalog.Entries)
@@ -33,9 +41,14 @@ internal sealed class WaWPatch
             string reason = entry.IsReference ? "external reference" : portable ? "unresolved data" : "platform-specific";
             if (entry.Body is not { Verified: true, Name: { Length: > 0 } name } body)
                 reason = "unverified";
-            else if (includeWeapons && entry.TypeName == "weapon" && entry.Editable && WaWWeaponDefinition.IsLocal(name))
+            else if (targetBaseMode && !entry.IsReference && entry.TypeName is "menu" or "menufile")
             {
-                var platform = pc ? Platform.PC : wii ? Platform.Wii : xbox ? Platform.Xbox360 : Platform.PS3;
+                if (strings != null && WaWImportMenu.Read(zone, platform, strings, entry, patch.Menus, patch.Skipped))
+                    continue;
+                reason = "no verified local menu";
+            }
+            else if (targetBaseMode && entry.TypeName == "weapon" && entry.Editable && WaWWeaponDefinition.IsLocal(name))
+            {
                 int size = wii ? WaWWeaponDefinition.WiiHeaderSize : WaWWeaponDefinition.HeaderSize;
                 if (body.EndOffset - body.StartOffset < size)
                     throw new InvalidDataException($"Incomplete {platform} weapon header for '{name}'.");

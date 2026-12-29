@@ -51,6 +51,10 @@ Offsets below are relative to the start of the specified menu or item. The four 
 
 Wii stores each color as four RGBA bytes. Edits round to the nearest 1/255. The full-screen flag occupies one byte at +0x60. The next three bytes are preserved. The other platforms use four floats per color and a 32-bit full-screen flag.
 
+## Importing menu changes
+
+The standalone **FastFile Converter** offers [Menu settings](SupportedFormats.md#import-into-a-target-copy) when the source and target base define matching WaW menus. It can transfer selected item properties, labels and action scripts, including differently sized inline text. The editor's direct property grid still limits edits to the menu window. See [matching rules and limitations](ZoneFileFormat.md#importing-menu-settings).
+
 ## WaW menu pointer validation
 
 [PC and Wii](../FastFileLib/InlineAssetReader.Menus.cs) and [PS3 and Xbox 360](../FastFileLib/WaWPs3AssetReader.cs) follow the declared pointer arrays in loader order. A null slot is empty. Inline menu definitions follow the array. Shared slots resolve by their block 4 addresses. A shared string can name a local definition, as in the Wii `common_mp.ff` scoreboard. A comma-prefixed name still denotes an external definition. The editor keeps unresolved slots in the count and does not search for the next plausible header. See [fixed-layout saves](ZoneFileFormat.md#waw-fixed-layout-saves) for the non-PS3 writer.

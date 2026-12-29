@@ -11,6 +11,8 @@ public sealed record WaWImportItem(string Type, string Name, bool IsNew)
 public sealed record WaWImportReview(string? SourceZone, string? TargetZone, int TargetRecords,
     int Identical, IReadOnlyList<WaWImportItem> Changes, IReadOnlyList<string> Excluded)
 {
+    public int MatchedMenus { get; init; }
+    public IReadOnlyList<WaWMenuSetting> MenuSettings { get; init; } = [];
     public int MatchedWeapons { get; init; }
     public IReadOnlyList<WaWWeaponSetting> WeaponSettings { get; init; } = [];
 }
@@ -78,13 +80,13 @@ internal static class WaWTargetPatch
     private static WaWPatch ReadBase(byte[] zone, Platform platform, out ZoneAssetCatalog catalog,
         out WaWStringReferences walk, WaWBlock4Relocation? trace = null)
     {
-        walk = WaWStringReferences.InspectForResize(zone, platform, trace);
+        walk = WaWStringReferences.InspectForResize(zone, platform, trace, collectMenus: true);
         bool xbox = platform == Platform.Xbox360, pc = platform == Platform.PC, wii = platform == Platform.Wii;
         catalog = platform == Platform.PS3 ? WaWPs3Validator.VerifyStructure(zone).Catalog :
             ZoneAssetCatalog.FromZone(zone, GameVersion.WaW, xbox, pc, wii);
         if (catalog.Entries.Count != walk.VerifiedAssetCount || catalog.Entries.Any(e => !e.Verified))
             throw new InvalidDataException("The target base requires a complete, verified asset pool.");
-        return WaWPatch.Read(zone, catalog, pc, wii, xbox, walk, includeWeapons: true);
+        return WaWPatch.Read(zone, catalog, pc, wii, xbox, walk, targetBaseMode: true);
     }
 
     internal static void Convert(WaWPatch source, string input, string basePath, string output, Platform platform,
@@ -136,11 +138,17 @@ internal static class WaWTargetPatch
             changes.Add(new(asset.Type, asset.Name, !exists));
         }
         var settings = WaWImportWeapon.Compare(source.Weapons, original.Weapons, result.SkippedFiles, ref identical, out int matched);
-        if (changes.Count == 0 && settings.Count == 0)
-            throw new InvalidDataException($"No eligible changes. {identical} records match on supported values. {matched} weapon names matched.");
+        var menuSettings = WaWImportMenu.Compare(source.Menus, original.Menus, walk, trace,
+            result.SkippedFiles, ref identical, out int matchedMenus);
+        if (changes.Count == 0 && settings.Count == 0 && menuSettings.Count == 0)
+            throw new InvalidDataException($"No eligible changes. {identical} records match on supported values. {matched} weapons and {matchedMenus} menus matched.");
         var preview = new WaWImportReview(source.Footer, original.Footer, catalog.Entries.Count, identical,
-            changes.AsReadOnly(), result.SkippedFiles.AsReadOnly()) { MatchedWeapons = matched, WeaponSettings = settings };
-        if (!review(preview) || (!changes.Any(c => c.Selected) && !settings.Any(s => s.Selected)))
+            changes.AsReadOnly(), result.SkippedFiles.AsReadOnly())
+        {
+            MatchedWeapons = matched, WeaponSettings = settings, MatchedMenus = matchedMenus, MenuSettings = menuSettings
+        };
+        if (!review(preview) || (!changes.Any(c => c.Selected) && !settings.Any(s => s.Selected) &&
+            !menuSettings.Any(s => s.Selected)))
         {
             result.Cancelled = true;
             result.Message = "No changes applied. The destination was left untouched.";
@@ -161,10 +169,13 @@ internal static class WaWTargetPatch
         }
         var edits = settings.Where(s => s.Selected).ToArray();
         foreach (var edit in edits) edit.Apply(zone);
-        byte[] merged = Apply(zone, platform, slots, expected, selected);
+        var menuEdits = menuSettings.Where(s => s.Selected).ToArray();
+        zone = WaWImportMenu.Apply(zone, platform, ref walk, trace, menuEdits);
+        byte[] merged = Apply(zone, platform, slots, expected, selected, walk);
         foreach (var asset in selected) expected[asset.Key] = asset;
         var saved = ReadBase(merged, platform, out var after, out _);
         WaWImportWeapon.Verify(original.Weapons, saved.Weapons);
+        WaWImportMenu.Verify(original.Menus, saved.Menus);
         var actual = Assets(saved);
         int retained = catalog.Entries.Count - (original.Footer == null ? 0 : 1);
         if (saved.Footer != original.Footer || actual.Count != expected.Count ||
@@ -182,6 +193,9 @@ internal static class WaWTargetPatch
         result.RawFileCount = selected.Count(a => a.Raw != null);
         result.LocalizedCount = selected.Count(a => a.Text != null);
         result.StringTableCount = selected.Count(a => a.Table != null);
+        result.MenuFieldCount = menuEdits.Length;
+        result.MenuCount = menuEdits.Select(e => e.Menu).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        result.ReplacedFiles.AddRange(menuEdits.Select(e => $"menu:{e.Menu} · {e.Item} · {e.Field}"));
         result.WeaponFieldCount = edits.Length;
         result.WeaponCount = edits.Select(e => e.Weapon).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         result.ReplacedFiles.AddRange(edits.Select(e => $"weapon:{e.Weapon} · {e.Field.Name} · {e.OriginalValue} → {e.SourceValue}"));
@@ -192,7 +206,7 @@ internal static class WaWTargetPatch
     }
 
     private static byte[] Apply(byte[] zone, Platform platform, Dictionary<string, ZoneAssetEntry> slots,
-        Dictionary<string, Asset> original, List<Asset> selected)
+        Dictionary<string, Asset> original, List<Asset> selected, WaWStringReferences walk)
     {
         bool pc = platform == Platform.PC;
         var raw = new Dictionary<int, byte[]>();
@@ -204,7 +218,9 @@ internal static class WaWTargetPatch
         foreach (var asset in selected)
         {
             if (!slots.TryGetValue(asset.Key, out var slot)) { additions.Add(asset); continue; }
-            var body = slot.Body!;
+            // A menu string resize can shift the serialized body while keeping its pool slot.
+            var range = walk.AssetRanges[slot.Index];
+            var body = slot.Body! with { StartOffset = range.StartOffset, EndOffset = range.EndOffset };
             if (asset.Raw != null)
             {
                 if (asset.Raw.Length > RawFileScanner.MaxRawFileSize ||

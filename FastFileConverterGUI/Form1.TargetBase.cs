@@ -21,7 +21,7 @@ public partial class Form1
         var clear = new Button { Text = "Clear", AutoSize = true, Enabled = false };
         var note = new Label
         {
-            AutoSize = true, Text = "Choose the matching target file to keep its native assets and review individual weapon settings."
+            AutoSize = true, Text = "Choose the matching target file to keep its native assets and review weapon and menu settings."
         };
         browse.Click += (_, _) =>
         {
@@ -52,6 +52,12 @@ public partial class Form1
         panel.SetColumnSpan(note, 3);
         _baseGroup.Controls.Add(panel);
         return _baseGroup;
+    }
+
+    private sealed record SettingRow(string Asset, string Group, string Field, string Before, string After,
+        Action<bool> Select, string? Hint = null)
+    {
+        internal bool Checked { get; set; }
     }
 
     private bool ReviewImports(WaWImportReview review)
@@ -88,34 +94,12 @@ public partial class Form1
                 { Checked = !mismatch, Tag = change });
         list.EndUpdate();
         changes.Controls.Add(list);
-        using var weapons = new TabPage($"Weapon settings ({review.WeaponSettings.Count:N0})");
-        var filter = new TextBox { Dock = DockStyle.Top, Enabled = review.WeaponSettings.Count > 0, PlaceholderText = "Filter by weapon, group or setting…" };
-        var guidance = new Label
-        {
-            Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(2, 6, 2, 6),
-            Text = $"{review.MatchedWeapons:N0} weapons matched. " + (review.WeaponSettings.Count == 0
-                ? "No compatible setting differences. See Excluded source items for skipped fields."
-                : "Check changes to import. Filtering keeps previous selections. Differences may be platform defaults.")
-        };
-        var fields = new ListView
-        {
-            Dock = DockStyle.Fill, CheckBoxes = true, View = View.Details, FullRowSelect = true,
-            HeaderStyle = ColumnHeaderStyle.Nonclickable, HideSelection = false, ShowItemToolTips = true
-        };
-        fields.Columns.Add("Weapon", 205);
-        fields.Columns.Add("Group", 110);
-        fields.Columns.Add("Setting", 225);
-        fields.Columns.Add("Base", 100);
-        fields.Columns.Add("Source", 100);
-        weapons.Controls.AddRange([fields, filter, guidance]);
+        changes.Tag = list;
         var excluded = new TabPage($"Excluded source items ({review.Excluded.Count:N0})");
         var details = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true };
         details.Items.AddRange(review.Excluded.ToArray());
         excluded.Controls.Add(details);
         tabs.TabPages.Add(changes);
-        if (review.MatchedWeapons > 0) tabs.TabPages.Add(weapons);
-        tabs.TabPages.Add(excluded);
-        if (review.Changes.Count == 0) tabs.SelectedTab = weapons;
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(0, 6, 0, 0) };
         var all = new Button { Text = "Select all", AutoSize = true };
         var none = new Button { Text = "Select none", AutoSize = true };
@@ -125,53 +109,111 @@ public partial class Form1
         void UpdateCount()
         {
             if (updating) return;
-            int count = list.CheckedItems.Count + review.WeaponSettings.Count(s => s.Selected);
+            int count = list.CheckedItems.Count + review.WeaponSettings.Count(s => s.Selected) +
+                review.MenuSettings.Count(s => s.Selected);
             build.Text = count == 1 ? "Build copy with 1 change" : $"Build copy with {count:N0} changes";
             build.Enabled = count > 0;
-            bool weaponTab = tabs.SelectedTab == weapons;
-            all.Text = weaponTab ? "Select visible" : "Select all";
-            none.Text = weaponTab ? "Clear visible" : "Select none";
-            all.Enabled = none.Enabled = weaponTab ? fields.Items.Count > 0 : tabs.SelectedTab == changes;
+            bool filtered = tabs.SelectedTab != changes;
+            all.Text = filtered ? "Select visible" : "Select all";
+            none.Text = filtered ? "Clear visible" : "Select none";
+            all.Enabled = none.Enabled = tabs.SelectedTab?.Tag is ListView { Items.Count: > 0 };
         }
         void CheckAll(bool value)
         {
+            if (tabs.SelectedTab?.Tag is not ListView active) return;
             updating = true;
-            var active = tabs.SelectedTab == weapons ? fields : list;
             active.BeginUpdate();
             foreach (ListViewItem item in active.Items) item.Checked = value;
             active.EndUpdate();
             updating = false;
             UpdateCount();
         }
-        void FilterSettings()
+        TabPage? AddSettings(string title, string asset, int matched, SettingRow[] rows, bool menus)
         {
-            updating = true;
-            fields.BeginUpdate();
-            fields.Items.Clear();
-            string query = filter.Text.Trim();
-            foreach (var setting in review.WeaponSettings)
+            if (matched == 0) return null;
+            var page = new TabPage($"{title} ({rows.Length:N0})");
+            var filter = new TextBox
             {
-                var field = setting.Field;
-                string label = $"{setting.Weapon} · {field.Group} · {field.Name}";
-                if (!label.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
-                fields.Items.Add(new ListViewItem([setting.Weapon, field.Group, field.Name,
-                    setting.OriginalValue, setting.SourceValue])
+                Dock = DockStyle.Top, Enabled = rows.Length > 0,
+                PlaceholderText = menus ? "Filter by menu, control, field, text or action…" : "Filter by weapon, group or setting…"
+            };
+            var guidance = new Label
+            {
+                Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(2, 6, 2, 6),
+                Text = $"{matched:N0} {asset.ToLowerInvariant()}s matched. " + (rows.Length == 0
+                    ? "No compatible differences. See Excluded source items for skipped fields."
+                    : menus ? "Checked values replace the base. Actions and localization keys copy verbatim. Verify dependencies."
+                    : "Check changes to import. Filtering keeps previous selections. Differences may be platform defaults.")
+            };
+            var fields = new ListView
+            {
+                Dock = DockStyle.Fill, CheckBoxes = true, View = View.Details, FullRowSelect = true,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable, HideSelection = false, ShowItemToolTips = true
+            };
+            fields.Columns.Add(asset, 205);
+            fields.Columns.Add(menus ? "Control" : "Group", menus ? 135 : 110);
+            fields.Columns.Add("Setting", menus ? 120 : 225);
+            fields.Columns.Add("Base", menus ? 140 : 100);
+            fields.Columns.Add("Source", menus ? 140 : 100);
+            page.Tag = fields;
+            page.Controls.AddRange([fields, filter, guidance]);
+            if (menus && rows.Length > 0)
+            {
+                var detail = new TextBox
                 {
-                    Tag = setting, Checked = setting.Selected,
-                    ToolTipText = $"{label} (+0x{field.Offset:X}) · {setting.OriginalValue} → {setting.SourceValue}"
-                });
+                    Dock = DockStyle.Bottom, Height = 116, Multiline = true, ReadOnly = true,
+                    ScrollBars = ScrollBars.Vertical, PlaceholderText = "Select a row to compare the full values."
+                };
+                page.Controls.Add(detail);
+                fields.SelectedIndexChanged += (_, _) =>
+                {
+                    detail.Text = fields.SelectedItems.Count > 0 && fields.SelectedItems[0].Tag is SettingRow row
+                        ? $"Base\r\n{row.Before}\r\n\r\nSource\r\n{row.After}" : "";
+                };
             }
-            fields.EndUpdate();
-            updating = false;
-            UpdateCount();
+            tabs.TabPages.Add(page);
+            void FilterSettings()
+            {
+                updating = true;
+                fields.BeginUpdate();
+                fields.Items.Clear();
+                string query = filter.Text.Trim();
+                foreach (var row in rows)
+                {
+                    string label = $"{row.Asset} · {row.Group} · {row.Field}";
+                    if (!label.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !row.Before.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !row.After.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                    fields.Items.Add(new ListViewItem([row.Asset, row.Group, row.Field, row.Before, row.After])
+                    {
+                        Tag = row, Checked = row.Checked, ToolTipText = row.Hint ?? label
+                    });
+                }
+                fields.EndUpdate();
+                updating = false;
+                UpdateCount();
+            }
+            fields.ItemChecked += (_, e) =>
+            {
+                var row = (SettingRow)e.Item.Tag!;
+                row.Checked = e.Item.Checked;
+                row.Select(row.Checked);
+                UpdateCount();
+            };
+            filter.TextChanged += (_, _) => FilterSettings();
+            FilterSettings();
+            return page;
         }
-        fields.ItemChecked += (_, e) =>
-        {
-            ((WaWWeaponSetting)e.Item.Tag!).Selected = e.Item.Checked;
-            UpdateCount();
-        };
-        filter.TextChanged += (_, _) => FilterSettings();
-        FilterSettings();
+
+        var weapons = AddSettings("Weapon settings", "Weapon", review.MatchedWeapons,
+            review.WeaponSettings.Select(s => new SettingRow(s.Weapon, s.Field.Group, s.Field.Name,
+                s.OriginalValue, s.SourceValue, value => s.Selected = value,
+                $"{s.Field.Name} (+0x{s.Field.Offset:X}) · {s.OriginalValue} → {s.SourceValue}")).ToArray(), false);
+        var menus = AddSettings("Menu settings", "Menu", review.MatchedMenus,
+            review.MenuSettings.Select(s => new SettingRow(s.Menu, s.Item, s.Field,
+                s.OriginalValue, s.SourceValue, value => s.Selected = value)).ToArray(), true);
+        tabs.TabPages.Add(excluded);
+        if (review.Changes.Count == 0) tabs.SelectedTab = review.WeaponSettings.Count > 0 ? weapons : menus;
         list.ItemChecked += (_, _) => UpdateCount();
         tabs.SelectedIndexChanged += (_, _) => UpdateCount();
         all.Click += (_, _) => CheckAll(true);
