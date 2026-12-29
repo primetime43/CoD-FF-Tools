@@ -26,7 +26,7 @@ public sealed class WaWScriptWorkspace
     private WaWScriptDocument? Lookup(WaWScriptDocument from, string path) =>
         _paths.GetValueOrDefault(path + Path.GetExtension(from.Name));
 
-    private WaWScriptFunction? Resolve(WaWScriptDocument from, WaWScriptCall call, out WaWScriptDocument? owner,
+    internal WaWScriptFunction? Resolve(WaWScriptDocument from, WaWScriptCall call, out WaWScriptDocument? owner,
         List<WaWValidationIssue>? issues = null, HashSet<string>? reported = null)
     {
         owner = null;

@@ -209,7 +209,8 @@ public partial class MainWindowForm
         EnsureCurrent();
         if (access == AssistantAccess.CurrentScript || mode == AssistantMode.Review || reply.Diagnostics.Count > 0)
         {
-            using var review = new AssistantReviewForm(reply with { Message = ScriptChat.Resolve(prompt, reply.Message, project, nodes.Count).Answer });
+            using var review = new ScriptReviewForm(reply.Updates, string.Join(Environment.NewLine,
+                reply.Diagnostics.Prepend(ScriptChat.Resolve(prompt, reply.Message, project, nodes.Count).Answer)));
             if (review.ShowDialog(this) != DialogResult.OK)
             {
                 Finish("Proposal discarded.\r\n\r\n" + reply.Message);
@@ -217,7 +218,7 @@ public partial class MainWindowForm
             }
             EnsureCurrent();
         }
-        ApplyAssistantUpdates(nodes, reply.Updates);
+        ApplyScriptUpdates(nodes, reply.Updates);
         Finish((access == AssistantAccess.Workspace
             ? $"Applied {reply.Updates.Count} unsaved script change(s). Review in Changes or undo as one edit."
             : "Updated the current script. Use File → Save to keep your changes.") + "\r\n\r\n" + reply.Message);
@@ -233,7 +234,7 @@ public partial class MainWindowForm
         }
     }
 
-    private void ApplyAssistantUpdates(IReadOnlyList<RawFileNode> nodes, IReadOnlyList<ScriptUpdate> updates)
+    private void ApplyScriptUpdates(IReadOnlyList<RawFileNode> nodes, IReadOnlyList<ScriptUpdate> updates)
     {
         // Check the whole batch before staging anything. A lossy UTF-8 decode cannot be saved verbatim.
         var utf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
@@ -242,7 +243,7 @@ public partial class MainWindowForm
         {
             var node = nodes[change.File];
             if (node.RawFileContent != change.Original)
-                throw new InvalidOperationException($"The contents of {change.Name} changed. Send the request again.");
+                throw new InvalidOperationException($"The contents of {change.Name} changed. Review the changes again.");
             try { originals.Add(change.File, utf8.GetString(node.RawFileBytes)); }
             catch (DecoderFallbackException)
             {
@@ -273,10 +274,10 @@ public partial class MainWindowForm
             node.HasUnsavedChanges = change.Pending != originals[change.File];
         }
         UpdateWaWSaveState();
-        if (updates.Any(u => u.File == 0))
+        if (filesTreeView.SelectedNode?.Tag is RawFileNode active && updates.Any(u => nodes[u.File] == active))
         {
             textEditorControlEx1.TextChanged -= textEditorControlEx1_TextChanged;
-            try { textEditorControlEx1.SetTextAndRefresh(nodes[0].RawFileContent); }
+            try { textEditorControlEx1.SetTextAndRefresh(active.RawFileContent); }
             finally { textEditorControlEx1.TextChanged += textEditorControlEx1_TextChanged; }
         }
         RefreshScriptWorkspace();

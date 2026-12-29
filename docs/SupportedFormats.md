@@ -192,6 +192,20 @@ For WaW PS3, the Raw Files tab and CLI use verified rawfile records, including e
 
 `ffcli patch` requests the exact replacement size. On WaW PS3, pass `--keep-allocation` to pad a shorter replacement and keep the original size.
 
+### Developer Content and Easter Eggs on WaW PS3
+
+Load **Raw Files** and open **Inspect → Developer Content**. Filter by name, file or type. Double-click a row to jump to its source. The view scans the current GSC and CSC scripts for developer sections, disabled functions and initialization calls, debug settings and command switches. It also lists developer configuration files and DevGui bindings. Inspecting an entry never runs the command.
+
+**Inspect → Easter Eggs** looks for potential sequences in all loaded scripts, including pending edits. Use the evidence filter to distinguish names suggesting secrets, named triggers with responses, and matching event names. These are leads. Ordinary gameplay may appear, and dynamically constructed sequences may be missed. The preview shows the calls and function body. Double-click a target or choose **Show on map** to center its marker when the current file contains matching entity data and a graphics world.
+
+**Developer Content → Solo menu…** offers an experimental script edit when a compatible disabled initialization is present. Select the **Disabled initialization** row if there are several. The script identifies the provider script path. If the definition lives elsewhere, select a WaW PS3 FastFile or zone containing it. A suggested base filename is a convenience inferred from a patch name. The editor verifies the script path and checks the supported functions. Check the provider and actions in the review, especially when multiple maps use the same script path.
+
+1. Open the file that supplies the mode script. A patch can override the base map. Review the proposed change, choose **Apply** to stage it in Changes and use **Save As** to make a separate offline test copy.
+2. In solo play, hold Aim and Use together for about 0.6 seconds. Keep aiming and release Use. Tap Use to cycle, hold Use to run, or release Aim to exit. Normal inputs remain active. The available actions depend on the script. Perk triggers still depend on map availability and purchase rules.
+3. Revert a pending edit in Changes or choose **Solo menu…** again to review removal. Keep the same provider available. Removal checks that the generated code matches its source. Saving a shorter script can retain unused space.
+
+Menu support is narrower than discovery. Unrecognized commands remain available for inspection. Native DevGui availability and retail gameplay remain unverified. See [script discovery and restoration](ZoneFileFormat.md#script-discovery-and-restoration).
+
 ### GSC and CSC editing on WaW PS3
 
 Select a `.gsc` or `.csc` under **Raw Files**. The editor indexes the open FastFile's scripts, including pending changes and scripts hidden by the filename filter. The function list shows parameters and line numbers. Select a function to jump to its declaration.

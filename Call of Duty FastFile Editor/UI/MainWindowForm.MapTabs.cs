@@ -17,6 +17,7 @@ public partial class MainWindowForm
 
     private void RefreshMapEdits() => _refreshMapEdits?.Invoke();
     private Func<WaWAssetRange, bool>? _openMapAsset;
+    private Func<IEnumerable<(MapEntity Entity, Action? Show)>>? _mapTargets;
 
     private void OpenMapPage(TabPage page)
     {
@@ -102,6 +103,18 @@ public partial class MainWindowForm
         WaWGraphicsWorldPreview? preview = null;
         ComboBox? picker = null;
         int selected = 0, revision = _textureRevision;
+
+        if (showEntities || workspace) _mapTargets = MapTargets;
+        IEnumerable<(MapEntity Entity, Action? Show)> MapTargets()
+        {
+            foreach (var (_, source) in sources.Value)
+            {
+                int world = Array.FindIndex(maps, m => m.Offset == source.DataStartOffset);
+                foreach (var entity in source.Entities)
+                    yield return (entity, world >= 0 && entity.TryGetOrigin(out _) ?
+                        () => OpenWorld(world).ShowEntity(entity) : null);
+            }
+        }
 
         WaWNavigationGraph? CurrentNavigation(WaWAssetRange game) =>
             game.Navigation is { } graph && _pendingNavigationEdits.TryGetValue(graph.HeaderOffset, out var pending)

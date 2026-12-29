@@ -752,6 +752,7 @@ namespace Call_of_Duty_FastFile_Editor
             PrepareMapTabs();
             PopulateAssetTabs();
             PopulateDependencyGraph();
+            PopulateDiscoveries();
             if (mainTabControl.SelectedIndex < 0 && mainTabControl.TabCount > 0)
                 mainTabControl.SelectedIndex = 0;
         }
@@ -3740,6 +3741,7 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void ClearMapViews()
         {
+            _mapTargets = null;
             _refreshMapEdits = null;
             _refreshCollisionEdits = null;
             _activateMapTab = null;
@@ -5496,6 +5498,7 @@ namespace Call_of_Duty_FastFile_Editor
             _allAssetPoolItems.Clear();
             ClearAssetTabs();
             ClearDependencyGraph();
+            ClearDiscoveries();
             _soundPreviewSource = null;
             ResetAssetPoolFilters();
             tagsListView.Items.Clear();

@@ -47,6 +47,8 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     public Dictionary<string, int> Functions { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, int> Includes { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<WaWScriptCall> Calls { get; } = [];
+    internal List<(int Start, int End)> DeveloperBlocks { get; } = [];
+    internal List<(string Label, int Offset, int Body, int End, int Switch)> StringCases { get; } = [];
     public List<WaWValidationIssue> Diagnostics { get; } = [];
     public int IndirectCalls { get; private set; }
 
@@ -216,12 +218,13 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             case "while":
             case "switch":
                 string control = _token.Text;
+                int controlOffset = _token.Start;
                 Next();
                 Expect("(");
                 bool always = Condition(control == "while");
                 Expect(")");
                 if (control == "switch")
-                    fallsThrough = SwitchBody();
+                    fallsThrough = SwitchBody(controlOffset);
                 else if (control == "while")
                     fallsThrough = LoopBody(always, []);
                 else
@@ -327,13 +330,22 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         return exits != null;
     }
 
-    private bool SwitchBody()
+    private bool SwitchBody(int controlOffset)
     {
         Expect("{");
         var outer = _breaks;
         _breaks = new ExitPaths();
         var before = _locals;
         var labels = new HashSet<string>(StringComparer.Ordinal);
+        List<Token>? pending = editor == null ? null : [];
+        int body = -1;
+        void FinishGroup(int end)
+        {
+            if (pending == null || body < 0) return;
+            foreach (var label in pending) StringCases.Add((label.Text[1..^1], label.Start, body, end, controlOffset));
+            pending.Clear();
+            body = -1;
+        }
         bool fallsThrough = false;
         while (!Take("}"))
         {
@@ -341,11 +353,13 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             if (_token.Text is not ("case" or "default"))
             {
                 if (labels.Count == 0) throw Expected("a case or default label");
+                if (body < 0) body = _token.Start;
                 fallsThrough &= Statement();
                 continue;
             }
 
             int start = _token.Start;
+            FinishGroup(start);
             if (labels.Count >= 512) throw new ScriptError(start, "Switch exceeds 512 labels.");
             string key = "default";
             if (Take("case"))
@@ -353,7 +367,10 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 start = _token.Start;
                 bool negative = Take("-");
                 if (_token.Kind == Kind.String && !negative)
+                {
                     key = _token.Text;
+                    pending?.Add(_token);
+                }
                 else if (_token.Kind == Kind.Number && !_token.Text.Contains('.'))
                 {
                     // BLUS30192 MP 0x4BD608 / SP 0x517B70 validate the biased array index.
@@ -373,6 +390,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             _locals = new(before, before.Comparer);
             fallsThrough = true;
         }
+        FinishGroup(_previous.Start);
         if (!labels.Contains("default")) _breaks.Add(before);
         if (fallsThrough) _breaks.Add(_locals);
         var exits = _breaks.Assigned;
@@ -700,10 +718,96 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 if (directive && _token.Text == "using_animtree")
                     throw new ScriptError(_token.Start, "#using_animtree cannot appear inside a developer section.");
             }
+            if (editor != null) DeveloperBlocks.Add((start, _cursor));
             editor?.Ignore(start, _cursor);
             ReadToken();
         }
         if (_token.Text == "#/") throw new ScriptError(_token.Start, "'#/' has no matching '/#'.");
+    }
+
+    private WaWScriptReader ArgumentsOf(WaWScriptCall call)
+    {
+        var reader = new WaWScriptReader(name, source, offset, file) { _cursor = call.Position };
+        reader.Next();
+        reader.Next();
+        return reader;
+    }
+
+    // Recognize a direct Dvar switch or a local read immediately followed by its switch.
+    internal (string Key, string? Variable)? DvarSwitch(int position)
+    {
+        if (editor?.FunctionAt(position) is not { } function) return null;
+        var reader = new WaWScriptReader(name, source, offset, file) { _cursor = function.Offset };
+        var previous = new Queue<Token>(7);
+        reader.Next();
+        while (reader._token.Start < position && reader._token.Kind != Kind.End)
+        {
+            if (previous.Count == 7) previous.Dequeue();
+            previous.Enqueue(reader._token);
+            reader.Next();
+        }
+        if (!reader.Take("switch") || !reader.Take("(")) return null;
+        string selector = reader._token.Text;
+        reader.Next();
+        if (selector.Equals("getdvar", StringComparison.OrdinalIgnoreCase) && reader.Take("(") && reader._token.Kind == Kind.String)
+        {
+            string key = reader._token.Text[1..^1];
+            reader.Next();
+            if (reader.Take(")") && reader._token.Text == ")") return (key, null);
+        }
+        if (reader._token.Text == ")" && previous.ToArray() is
+            [{ Kind: Kind.Identifier } variable, { Text: "=" }, var read, { Text: "(" }, { Kind: Kind.String } value, { Text: ")" }, { Text: ";" }] &&
+            variable.Text == selector && read.Text.Equals("getdvar", StringComparison.OrdinalIgnoreCase))
+            return (value.Text[1..^1], selector);
+        return null;
+    }
+
+    // Compare the complete statement, including the terminator. Comments and whitespace are trivia.
+    internal string Tokens(int start, int end)
+    {
+        var reader = new WaWScriptReader(name, source, offset, file) { _cursor = start };
+        var result = new System.Text.StringBuilder();
+        for (reader.ReadToken(); reader._token.Start < end && reader._token.Kind != Kind.End; reader.ReadToken())
+            result.Append(reader._token.Text);
+        return result.ToString();
+    }
+
+    // Resolve only getent(literal, "targetname"), getent(parameter, ...) and literal + parameter.
+    internal (string Prefix, string? Parameter)? TargetName(WaWScriptCall call)
+    {
+        var reader = ArgumentsOf(call);
+        if (!reader.Take("(")) return null;
+        string prefix = "";
+        string? parameter = null;
+        bool literal = reader._token.Kind == Kind.String;
+        if (literal)
+        {
+            prefix = reader._token.Text[1..^1];
+            reader.Next();
+        }
+        if (!literal || reader.Take("+"))
+        {
+            if (reader._token.Kind != Kind.Identifier) return null;
+            parameter = reader._token.Text;
+            reader.Next();
+        }
+        if (!reader.Take(",") || !reader.Take("\"targetname\"") || reader._token.Text != ")") return null;
+        return (prefix, parameter);
+    }
+
+    // Reuse the lexer for literal arguments. Stop at the first expression or indirect value.
+    internal IEnumerable<string> LeadingStrings(WaWScriptCall call)
+    {
+        var reader = ArgumentsOf(call);
+        if (!reader.Take("(")) yield break;
+        while (reader._token.Kind == Kind.String)
+        {
+            string literal = reader._token.Text[1..^1];
+            reader.Next();
+            if (reader._token.Text is not ("," or ")")) yield break;
+            yield return literal;
+            if (!reader.Take(",")) yield break;
+        }
     }
 
     private void ReadToken()
