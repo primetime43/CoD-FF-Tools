@@ -48,6 +48,9 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     public Dictionary<string, int> Includes { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<WaWScriptCall> Calls { get; } = [];
     internal List<(int Start, int End)> DeveloperBlocks { get; } = [];
+    internal bool CollectDvars { get; init; }
+    internal Dictionary<int, List<(int Start, int End)>> DvarArguments { get; } = [];
+    internal Dictionary<int, string> EmptyDvarGuards { get; } = [];
     internal List<(string Label, int Offset, int Body, int End, int Switch)> StringCases { get; } = [];
     public List<WaWValidationIssue> Diagnostics { get; } = [];
     public int IndirectCalls { get; private set; }
@@ -221,8 +224,26 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 int controlOffset = _token.Start;
                 Next();
                 Expect("(");
+                int conditionStart = _token.Start;
+                bool dvarGuard = CollectDvars && control == "if" && _token.Text.Equals("getdvar", StringComparison.OrdinalIgnoreCase);
                 bool always = Condition(control == "while");
+                int conditionEnd = _token.Start;
                 Expect(")");
+                if (dvarGuard && DvarArguments.TryGetValue(conditionStart, out var args) && args.Count == 1)
+                {
+                    string key = source[args[0].Start..args[0].End];
+                    if (key.StartsWith('"') && Tokens(conditionStart, conditionEnd).Equals($"getdvar({key})==\"\"", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int first = _token.Start;
+                        if (_token.Text == "{")
+                        {
+                            var reader = new WaWScriptReader(name, source, offset, file) { _cursor = this._cursor };
+                            reader.ReadToken();
+                            first = reader._token.Start;
+                        }
+                        EmptyDvarGuards[first] = key;
+                    }
+                }
                 if (control == "switch")
                     fallsThrough = SwitchBody(controlOffset);
                 else if (control == "while")
@@ -638,21 +659,25 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     {
         // Only waittill binds output locals. waittillmatch consumes comparison expressions.
         bool capture = method && path == null && function.Text.Equals("waittill", StringComparison.OrdinalIgnoreCase);
-        int count = Arguments(capture);
+        var spans = CollectDvars && path == null && WaWDvars.IsOperation(function.Text) ? new List<(int, int)>() : null;
+        int count = Arguments(capture, spans);
+        if (spans != null) DvarArguments[function.Start] = spans;
         Calls.Add(new(path, function.Text, function.Start, count, method));
     }
 
-    private int Arguments(bool capture = false)
+    private int Arguments(bool capture = false, List<(int Start, int End)>? spans = null)
     {
         Expect("(");
         if (Take(")")) return 0;
         int count = 0;
         do
         {
+            int start = _token.Start;
             if (capture && count > 0)
                 Declare(Identifier());
             else
                 Expression();
+            spans?.Add((start, _previous.Start + _previous.Text.Length));
             if (++count > 256)
                 throw new ScriptError(_token.Start, "Argument count exceeds 256.");
         } while (Take(","));

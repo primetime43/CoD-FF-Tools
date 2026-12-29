@@ -119,10 +119,11 @@ public static class WaWDeveloperContent
     internal static Section ReadSection(WaWScriptDocument doc, int start, int end)
     {
         string source = doc.Text[(start + 2)..(end - 2)];
-        if (doc.FunctionAt(start) == null) return new(new(doc.Name, source), start + 2, true);
+        WaWScriptDocument Parse(string body) => new(doc.Name, body, doc.Provider, doc.Reader.CollectDvars);
+        if (doc.FunctionAt(start) == null) return new(Parse(source), start + 2, true);
         // Parse disabled statements in a function context and translate offsets back to the original file.
         const string wrapper = "section_body(){\n";
-        return new(new(doc.Name, wrapper + source + "\n}"), start + 2 - wrapper.Length, false);
+        return new(Parse(wrapper + source + "\n}"), start + 2 - wrapper.Length, false);
     }
 
     internal static bool IsInitializer(string name) => name.Equals("init", StringComparison.OrdinalIgnoreCase) ||

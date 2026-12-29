@@ -12,19 +12,21 @@ public partial class MainWindowForm
 
     private void ClearDiscoveries()
     {
-        foreach (var tab in new[] { _developerPage, _eggsPage })
+        foreach (var tab in new[] { _developerPage, _eggsPage, _dvarPage })
         {
             if (tab == null) continue;
             mainTabControl.TabPages.Remove(tab);
             tab.Dispose();
         }
-        _developerPage = _eggsPage = null;
+        _developerPage = _eggsPage = _dvarPage = null;
     }
 
     private void PopulateDiscoveries()
     {
         ClearDiscoveries();
-        if (!IsWaWPs3Open || !ShowAssetType("rawfile") || _rawFileNodes == null) return;
+        if (!IsWaWPs3Open) return;
+        PopulateDvars();
+        if (!ShowAssetType("rawfile") || _rawFileNodes == null) return;
         var nodes = _rawFileNodes.Where(n => WaWDeveloperContent.Supports(n.FileName)).ToArray();
         if (nodes.Length == 0) return;
         _developerPage = AddPage(false, nodes);

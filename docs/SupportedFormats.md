@@ -192,6 +192,16 @@ For WaW PS3, the Raw Files tab and CLI use verified rawfile records, including e
 
 `ffcli patch` requests the exact replacement size. On WaW PS3, pass `--keep-allocation` to pad a shorter replacement and keep the original size.
 
+### Dvar Explorer on WaW PS3
+
+Load **Raw Files** or **Menus** and open **Inspect → Dvar Explorer**. Search by variable name or source file. Select a name to see its reads, writes, developer blocks, config commands and menu references. Double-click a file reference to open its source. The list reflects pending text edits when you return to the explorer.
+
+**File default** summarizes explicit CFG declarations, direct script fallbacks and menu slider defaults. Ordinary writes appear in the reference list. **Multiple** indicates different values. A dash means the value is unknown or does not apply. The editor does not simulate execution order or read live game state.
+
+For optional **Engine default** information, use **Load catalog…** with `server/dvar_catalogs/sp.json` or `server/dvar_catalogs/mp.json` from WaW Online Research. Select the correct executable for the file. **File + catalog** includes registrations absent from this FastFile. The catalog remains selected for the session until you clear or replace it. Many SP defaults are unknown.
+
+Choose **Editable values**, select a literal assignment, enter a new value without quotes and click **Review edit…**. Applying the diff stages that occurrence in its raw file. Review or revert it in **Changes** and use **Save As** for a test copy. A change inside a disabled developer section leaves the section disabled. Menu references, catalog registrations and computed expressions are read-only here.
+
 ### Developer Content and Easter Eggs on WaW PS3
 
 Load **Raw Files** and open **Inspect → Developer Content**. Filter by name, file or type. Double-click a row to jump to its source. The view scans the current GSC and CSC scripts for developer sections, disabled functions and initialization calls, debug settings and command switches. It also lists developer configuration files and DevGui bindings. Inspecting an entry never runs the command.

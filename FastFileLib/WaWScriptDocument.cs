@@ -27,11 +27,13 @@ public sealed class WaWScriptDocument
     internal static string Normalize(string name) =>
         string.Join('/', name.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries));
 
-    public WaWScriptDocument(string name, string text, string? provider = null)
+    public WaWScriptDocument(string name, string text, string? provider = null) : this(name, text, provider, false) { }
+
+    internal WaWScriptDocument(string name, string text, string? provider, bool collectDvars)
     {
         if (!IsScript(name)) throw new ArgumentException("Expected a GSC or CSC script.", nameof(name));
         Provider = provider;
-        Reader = new(Normalize(name), text.TrimEnd('\0'), 0, provider ?? "", this);
+        Reader = new(Normalize(name), text.TrimEnd('\0'), 0, provider ?? "", this) { CollectDvars = collectDvars };
         for (int i = 0; i < Text.Length; i++)
             if (Text[i] == '\n' || Text[i] == '\r' && (i + 1 == Text.Length || Text[i + 1] != '\n'))
                 _lines.Add(i + 1);

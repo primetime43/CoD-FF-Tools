@@ -524,6 +524,14 @@ An `asset-alias` error identifies the referring record, expected type, pointer a
 
 **Research references.** In WaW Online Research, see `ghidra/reports/sp/high-confidence-asset-and-animation-identities.md` for `DB_InsertPointer` (SP `0x001D8350`), `DB_ConvertOffsetToAlias` (`0x001D8428`), `DB_ConvertOffsetToPointer` (`0x001D8470`), `DB_PushStreamPos`, `DB_PopStreamPos`, `DB_AllocStreamPos` and `DB_IncStreamPos`, and `clipmap-model-and-fastfile-helpers.md` for `DB_AllocZoneMemoryBlocks`. BLUS30192 SP loader addresses include `0x1A15DC` for XAssetList, `0x1A4F80` for image routing, `0x1A4E7C` for vertex data and `0x1A5414` and `0x1B83C8` for sound buffers.
 
+#### Dvar references and edits
+
+`WaWDvars` indexes named operations in GSC, CSC and CFG text from verified raw files. The script reader captures argument spans only when requested. A script fallback is the first direct `setDvar` after an `if (getDvar("name") == "")` guard for the same name. Disabled blocks retain their source positions and are excluded from the file default summary. The CFG reader separates commands outside quoted strings and comments. Menu references use the decoded item fields, actions and visibility comparisons. Names built at runtime and calls through wrappers can be absent.
+
+Raw-file positions are character offsets in the current text. Menu offsets refer to serialized items. Optional version 1 SP or MP catalog registration addresses belong to the executable. Catalog loading checks the schema and entry count, retains duplicate sites and decodes signed register values and floating-point bits. The user chooses the catalog. Its origin and match to a retail build are unverified.
+
+An edit checks the original occurrence against the current text, replaces one literal and reads it back before review. Numeric CFG declarations use their own bounds. An external catalog does not constrain writes. The ordinary pending raw-file save path handles allocation changes, relocation and verification. The game may override or reject an assignment.
+
 #### Script discovery and restoration
 
 The editor records character spans of closed `/# … #/` sections while parsing the decoded script. Developer function discovery parses the interior of the Zombies developer section separately. These declarations stay out of normal symbol resolution. CFG bindings are read as lines from named text assets. No discovery step executes script code.

@@ -250,20 +250,20 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             command is [var action, var target] && IsCommand(action, "close") &&
             (IsCommand(target, "self") || IsCommand(target, menuName));
 
-        private static (string Name, string? Value)? ReadPreviewSetting(IEnumerable<string[]> actions)
+        private static IEnumerable<(string Name, string? Value, bool Preset)> ReadSettings(IEnumerable<string[]> actions)
         {
             foreach (var command in actions)
             {
                 if (command.Length >= 3 && IsCommand(command[0], "setDvar"))
-                    return (command[1], command[2]);
+                    yield return (command[1], command[2], false);
                 if (command.Length < 2 || !IsCommand(command[0], "exec"))
                     continue;
 
                 var words = command[1].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (words is [var toggle, var variable] && IsCommand(toggle, "toggle"))
-                    return (variable, null);
+                    yield return (variable, null, false);
                 if (words is [var set, var name, var value] && IsCommand(set, "set"))
-                    return (name, value);
+                    yield return (name, value, false);
                 if (words is [var exec, var config] && IsCommand(exec, "exec"))
                 {
                     // The shipped preset configs contain one input_viewSensitivity assignment.
@@ -275,10 +275,9 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                         _ => null
                     };
                     if (sensitivity != null)
-                        return ("input_viewSensitivity", sensitivity);
+                        yield return ("input_viewSensitivity", sensitivity, true);
                 }
             }
-            return null;
         }
 
         private static IReadOnlyList<WaWPreviewComparison>? ReadVisibilityConditions(WaWMenuItem item,
@@ -386,7 +385,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                             IsCommand(command[0], "setLocalVarString")))
                             focusVariables[command[1]] = command[2];
                     var actions = ReadCommands(resolver.ReadMenuText(item.Action)).ToArray();
-                    var setting = ReadPreviewSetting(actions);
+                    var settings = ReadSettings(actions).ToArray();
+                    (string Name, string? Value)? setting = settings.Length == 0 ? null : (settings[0].Name, settings[0].Value);
                     var slider = item.Slider;
                     string? sliderName = slider is { } control ? resolver.ReadMenuText(control.Dvar) : null;
                     bool closesMenu = actions.Any(command => IsCloseCommand(command, menu.Window.Name));
@@ -404,6 +404,9 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                         WaWFocusTargets = targets.Length == 0 ? null : targets,
                         WaWFocusVariables = focusVariables.Count == 0 ? null : focusVariables,
                         WaWSetting = setting,
+                        WaWDvarActions = settings.Where(s => !s.Preset).Select(s => (s.Name, s.Value)).ToArray(),
+                        Dvar = resolver.ReadMenuText(item.Dvar) ?? string.Empty,
+                        DvarTest = resolver.ReadMenuText(item.DvarTest) ?? string.Empty,
                         WaWClosesMenu = closesMenu,
                         WaWSlider = slider is { } range && !string.IsNullOrEmpty(sliderName)
                             ? (sliderName, range.Minimum, range.Maximum, range.Default) : null,
