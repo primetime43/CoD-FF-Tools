@@ -20,6 +20,7 @@ public partial class MainWindowForm
         public Dictionary<int, byte[]> Lights = [];
         public Dictionary<int, (WaWPlayerClip Brush, WaWClipState State)> Clips = [];
         public Dictionary<(int Offset, int Key), (MapEntsData Source, string Position)> Entities = [];
+        public Dictionary<(int Offset, string Target), DoorEdit> DoorCosts = [];
         public Dictionary<(int Offset, int Node, int Link), (WaWNavigationGraph Graph, bool Removed)> Links = [];
         public Dictionary<(int Pool, int Index), WaWPropPose> Poses = [];
         public HashSet<(int Pool, int Index)> Removed = [];
@@ -33,7 +34,7 @@ public partial class MainWindowForm
             if (!Same(Menus, other.Menus)) areas.Add(ChangeArea.Menu);
             if (!Same(Values, other.Values) || !Same(Providers, other.Providers)) areas.Add(ChangeArea.Value);
             if (!Same(Lights, other.Lights) || !Same(Clips, other.Clips) || !Same(Entities, other.Entities) ||
-                !Same(Links, other.Links) || !Same(Poses, other.Poses) || !Removed.SetEquals(other.Removed))
+                !Same(DoorCosts, other.DoorCosts) || !Same(Links, other.Links) || !Same(Poses, other.Poses) || !Removed.SetEquals(other.Removed))
                 areas.Add(ChangeArea.Map);
             return areas;
 
@@ -82,7 +83,7 @@ public partial class MainWindowForm
             Sizes = new(_pendingWaWRawSizes),
             Localized = _pendingWaWLocalize.ToDictionary(e => e, e => e.LocalizedText),
             Values = new(_pendingWaWValues), Providers = new(_pendingWaWProviders),
-            Lights = new(_pendingLightEdits), Clips = new(_pendingClips)
+            Lights = new(_pendingLightEdits), Clips = new(_pendingClips), DoorCosts = new(_pendingDoorCosts)
         };
         foreach (var (menu, original) in _originalMenuText)
             if (menu.HasUnsavedChanges) state.Menus[menu.StartOffset] = (original, menu.StringContent);
@@ -276,6 +277,7 @@ public partial class MainWindowForm
         {
             Replace(_pendingLightEdits, target.Lights);
             Replace(_pendingClips, target.Clips);
+            Replace(_pendingDoorCosts, target.DoorCosts);
             _pendingEntityMoves.Clear();
             foreach (var (key, edit) in target.Entities)
             {

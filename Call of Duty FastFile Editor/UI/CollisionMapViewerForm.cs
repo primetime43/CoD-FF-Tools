@@ -381,6 +381,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         }
         public WaWClipInspector? Clips { get; private set; }
         public WaWSpawnInspector? Spawns { get; set; }
+        public WaWDoorInspector? Doors { get; set; }
 
         public void SetClips(WaWClipInspector? inspector)
         {
@@ -923,6 +924,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
 
             CollisionLayer?.Draw(e.Graphics, Camera(interactive));
             Spawns?.Draw(e.Graphics, Camera(false), DpiScale);
+            Doors?.Draw(e.Graphics, Camera(false), DpiScale);
             if (HasSelectedProp && PropCollision.Length > 0)
                 PropCollisionOverlay.Draw(e.Graphics, Camera(false), PropCollision, DpiScale);
             if (HasSelectedProp && !MouseLook) Gizmo.Draw(e.Graphics, Camera(false), DpiScale, Font);
@@ -1065,7 +1067,8 @@ internal sealed class CollisionMapPreviewControl : UserControl
             {
                 Focus();
                 if (e.Button == MouseButtons.Left && (InFirstPerson || !HitEntityMarker(e.Location)) &&
-                    Spawns?.Pick(e.Location, Camera(false), DpiScale) == true) return;
+                    (Spawns?.Pick(e.Location, Camera(false), DpiScale) == true ||
+                     Doors?.Pick(e.Location, Camera(false), DpiScale) == true)) return;
                 if (e.Button == MouseButtons.Left && (Clips?.BeginDrag(e.Location) == true ||
                     PropScene != null && (HasSelectedProp && Gizmo.Begin(e.Location, Camera(false), DpiScale) ||
                      !Gizmo.Rotate && PickProp(e.Location, PropScene()))))

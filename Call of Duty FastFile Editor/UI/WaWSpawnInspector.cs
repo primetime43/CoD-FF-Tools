@@ -24,6 +24,7 @@ internal sealed class WaWSpawnInspector : UserControl
     private readonly Button _focus = new() { AutoSize = true, Text = "Focus", Enabled = false };
     private readonly Button _source = new() { AutoSize = true, Text = "Open script", Enabled = false };
     private (string File, string Text)[]? _snapshot;
+    private string?[] _costs = [];
     private int _revision;
     private bool _updating;
     private WaWZombieSpawns _data = new([], []);
@@ -176,13 +177,15 @@ internal sealed class WaWSpawnInspector : UserControl
     public async void Reload()
     {
         var scripts = _scripts();
-        if (_snapshot != null && _snapshot.SequenceEqual(scripts))
+        var costs = _entities.Where(e => e.OriginalZombieCost != null).Select(e => e.Properties.GetValueOrDefault("zombie_cost")).ToArray();
+        if (_snapshot != null && _snapshot.SequenceEqual(scripts) && _costs.SequenceEqual(costs))
         {
             if (_points.SelectedIndex >= 0) DescribePoint();
             RefreshBounds();
             return;
         }
         _snapshot = scripts;
+        _costs = costs;
         int revision = ++_revision;
         _counts.Text = "Reading spawn conditions…";
         var fields = _entities.Select(e => (IReadOnlyDictionary<string, string>)new Dictionary<string, string>(
@@ -346,12 +349,7 @@ internal sealed class WaWSpawnInspector : UserControl
     private bool Project(int index, PreviewCamera camera, out Vector2 point)
     {
         point = default;
-        if (!_locations.TryGetValue(index, out var p)) return false;
-        var relative = p - camera.Eye.GetValueOrDefault();
-        float depth = camera.Eye.HasValue ? Vector3.Dot(relative, camera.Depth) : 1;
-        if (depth < 1) return false;
-        point = camera.Origin + (camera.Plane(relative) - camera.Center) * (camera.Scale / depth);
-        return point.X >= -10 && point.Y >= -10 && point.X <= camera.Size.Width + 10 && point.Y <= camera.Size.Height + 10;
+        return _locations.TryGetValue(index, out var p) && camera.TryProjectMarker(p, out point);
     }
 
     private static void DrawDot(Graphics g, Brush color, bool square, float x, float y, float dpi)

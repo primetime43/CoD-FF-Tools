@@ -287,6 +287,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public class MapEntity
     {
         public string? OriginalOrigin { get; internal set; }
+        public string? OriginalZombieCost { get; internal set; }
         /// <summary>
         /// The file offset where this entity's '{' was found
         /// </summary>
@@ -399,6 +400,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
                     if (current != null && current.Properties.Count > 0)
                     {
                         current.OriginalOrigin = current.Properties.GetValueOrDefault("origin");
+                        current.OriginalZombieCost = current.Properties.GetValueOrDefault("zombie_cost");
                         entities.Add(current);
                     }
                     current = null;

@@ -21,6 +21,16 @@ internal readonly record struct PreviewCamera(Size Size, Vector2 Center, Vector2
 
     public Vector2 Plane(Vector3 vector) => new(Vector3.Dot(vector, Right), Vector3.Dot(vector, Down));
 
+    public bool TryProjectMarker(Vector3 position, out Vector2 point)
+    {
+        point = default;
+        var relative = position - Eye.GetValueOrDefault();
+        float depth = Eye.HasValue ? Vector3.Dot(relative, Depth) : 1;
+        if (depth < 1) return false;
+        point = Origin + (Plane(relative) - Center) * (Scale / depth);
+        return point.X >= -10 && point.Y >= -10 && point.X <= Size.Width + 10 && point.Y <= Size.Height + 10;
+    }
+
     // The screen direction of an off-center perspective axis depends on the pivot.
     public Vector2 AxisDirection(Vector3 relative, float depth, Vector3 axis, out float depthRate)
     {

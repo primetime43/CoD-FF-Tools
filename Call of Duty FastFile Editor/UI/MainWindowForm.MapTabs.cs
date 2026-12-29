@@ -79,10 +79,13 @@ public partial class MainWindowForm
             var parsed = bodies.Select(s => (s.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, s.Body!.Value)))
                 .Where(s => s.Data != null).ToArray();
             foreach (var (_, data) in parsed)
+            {
+                RestoreDoorCosts(data);
                 if (_pendingEntityMoves.TryGetValue(data.DataStartOffset, out var pending))
                     foreach (var entity in data.Entities)
                         if (pending.Positions.TryGetValue(entity.SourceOffset - data.DataStartOffset, out var position))
                             entity.Properties["origin"] = position;
+            }
             _mapEntsData = parsed.FirstOrDefault().Data;
             return parsed;
         });
@@ -131,6 +134,7 @@ public partial class MainWindowForm
             if (sources.IsValueCreated)
                 foreach (var (_, source) in sources.Value)
                 {
+                    RestoreDoorCosts(source);
                     _pendingEntityMoves.TryGetValue(source.DataStartOffset, out var pending);
                     foreach (var entity in source.Entities)
                         if (entity.OriginalOrigin != null)
@@ -267,9 +271,12 @@ public partial class MainWindowForm
                 placements, removedProps, ClipState, hasGeometry && IsWaWPs3Open ? StagePlayerClip : null,
                 UpdateWaWSaveState, ProjectPeers().Select(p => (p.File.OpenedFastFileZone.Data, p.Records.WaWAssetRanges)).ToArray())
                 { Dock = DockStyle.Fill };
+            (string File, string Text)[] Scripts() => _rawFileNodes.Where(n => n.FileName.EndsWith(".gsc", StringComparison.OrdinalIgnoreCase))
+                .Select(n => (n.FileName, n.RawFileContent)).ToArray();
+            if (IsWaWPs3Open && source != null && source.Entities.Any(e => WaWZombieDoor.IsDoor(e.Properties)))
+                next.EnableDoors(Scripts, (door, cost) => StageDoorCost(source, door, cost));
             if (IsWaWPs3Open && source != null && source.Entities.Any(e => WaWZombieSpawns.IsSpawn(e.Properties)))
-                next.EnableSpawns(() => _rawFileNodes.Where(n => n.FileName.EndsWith(".gsc", StringComparison.OrdinalIgnoreCase))
-                    .Select(n => (n.FileName, n.RawFileContent)).ToArray(), (file, offset) =>
+                next.EnableSpawns(Scripts, (file, offset) =>
                 {
                     var node = _rawFileNodes.FirstOrDefault(n => n.FileName == file);
                     if (node == null || !mainTabControl.TabPages.Contains(rawFilesPage)) return;

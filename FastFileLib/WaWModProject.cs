@@ -60,8 +60,10 @@ public sealed record WaWModProject(int Version, string Active, WaWModFile[] File
                 !names.Add(file.Name) || file.ZoneSha256 is not { Length: 64 } || !file.ZoneSha256.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Expected distinct FastFile names and valid zone fingerprints.");
             if (file.Raw == null || file.Localized == null || file.Menus == null || file.Values == null ||
-                file.Lights == null || file.Clips == null || file.Entities == null || file.Links == null || file.Props == null)
+                file.Lights == null || file.Clips == null || file.Entities == null || file.DoorCosts == null || file.Links == null || file.Props == null)
                 throw new InvalidDataException($"Missing edit collection in {file.Name}.");
+            if (file.DoorCosts.Any(d => d == null || d.Offset < 0 || string.IsNullOrWhiteSpace(d.Target) || d.Cost < 0))
+                throw new InvalidDataException($"Invalid door cost in {file.Name}.");
             foreach (var raw in file.Raw)
                 if (raw == null || raw.Offset < 0 || string.IsNullOrEmpty(raw.Name) ||
                     raw.Allocation is < 0 or > RawFileScanner.MaxRawFileSize || raw.Text == null && raw.Allocation == null)
@@ -96,6 +98,7 @@ public sealed record WaWModFile(string Name, string ZoneSha256)
     public Dictionary<int, byte[]> Lights { get; init; } = [];
     public Dictionary<int, WaWClipState> Clips { get; init; } = [];
     public WaWModEntity[] Entities { get; init; } = [];
+    public WaWModDoorCost[] DoorCosts { get; init; } = [];
     public WaWModLink[] Links { get; init; } = [];
     public WaWModProp[] Props { get; init; } = [];
 
@@ -111,5 +114,6 @@ public sealed record WaWModValue(int Offset, byte[] Bytes, string Type, string N
     string? OldLink = null, string? NewLink = null, int? WeaponPool = null, int? WeaponField = null,
     string? Provider = null, int? EmitterPool = null);
 public sealed record WaWModEntity(int Offset, int Key, string Position);
+public sealed record WaWModDoorCost(int Offset, string Target, int Cost);
 public sealed record WaWModLink(int Offset, int Node, int Link, bool Removed);
 public sealed record WaWModProp(int Pool, int Index, WaWPropPose? Pose, bool Removed);

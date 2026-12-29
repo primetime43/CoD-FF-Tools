@@ -43,8 +43,7 @@ public partial class MainWindowForm
                 else positions.Remove(offset);
             }
             // Validate the entire combined text patch before changing any live entities or history.
-            var bytes = _openedFastFile.OpenedFastFileZone.Data.AsSpan(source.DataStartOffset, source.DataSize);
-            WaWMapEntityOriginEditor.Replace(bytes, positions);
+            PatchEntities(_openedFastFile.OpenedFastFileZone.Data, source, positions, _pendingDoorCosts.Values);
             foreach (var (index, point) in moved) SetPendingOrigin(source, source.Entities[index], point);
             UpdateWaWSaveState();
             RefreshMapEdits();

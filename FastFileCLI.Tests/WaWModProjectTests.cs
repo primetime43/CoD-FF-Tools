@@ -22,6 +22,7 @@ public class WaWModProjectTests
             Lights = new() { [800] = [1, 17, 255] },
             Clips = new() { [50] = new(false, new(-1, -2, -3), Vector3.One) },
             Entities = [new(35, 15, "1.5 0 5")], Links = [new(25, 12, 8, true)],
+            DoorCosts = [new(35, "gate", 1250)],
             Props = [new(101, 20, new(new(-10.5f, 22, 34), new(10, -90, 0), 1.2f), false), new(101, 21, null, true)]
         };
         new WaWModProject(1, "patch.ff", [patch, new("base.ff", Digest)]).Save(path);
@@ -38,6 +39,7 @@ public class WaWModProjectTests
         Assert.Equal(patch.Lights[800], restored.Lights[800]);
         Assert.Equal(patch.Clips, restored.Clips);
         Assert.Equal(patch.Entities, restored.Entities);
+        Assert.Equal(patch.DoorCosts, restored.DoorCosts);
         Assert.Equal(patch.Links, restored.Links);
         Assert.Equal(patch.Props, restored.Props);
         Assert.Empty(read.Files[1].Raw);

@@ -14,6 +14,31 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
     public IReadOnlyList<WaWMapMaterialRange> MaterialRanges { get; init; } = [];
     public string[] MissingNames => MissingTextures.Select(m => m.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
+    /// <summary>Return the inline *N model owning the visible world surface, when unambiguous.</summary>
+    public int? PickBrush(WaWMapRay ray, WaWGraphicsWorld world, ReadOnlySpan<byte> zone, bool props,
+        bool textured, WaWMapEnvironment? environment)
+    {
+        if (world.Data?.Brushes is not { Count: > 1 } brushes ||
+            Intersect(ray, 0, props ? AllIndices.Length : WorldIndices.Length, float.PositiveInfinity, textured, environment)
+                is not { } hit || hit.Index >= WorldIndices.Length) return null;
+        int triangle = hit.Index / 3;
+        foreach (var range in MaterialRanges)
+        {
+            if (range.WorldSurface < 0 || triangle < range.FirstTriangle || triangle - range.FirstTriangle >= range.TriangleCount)
+                continue;
+            int? owner = null;
+            for (int i = 0; i < brushes.Count; i++)
+            {
+                var brush = brushes.Read(zone, i);
+                if (range.WorldSurface < brush.FirstSurface || range.WorldSurface - brush.FirstSurface >= brush.SurfaceCount) continue;
+                if (i == 0 || owner != null) return null;
+                owner = i;
+            }
+            return owner;
+        }
+        return null;
+    }
+
     /// <summary>Intersect the visible mesh on click. Orthographic rays can start on either side of the map.</summary>
     public WaWPropPlacement? PickProp(Vector3 origin, Vector3 direction, float near,
         bool textured = true, WaWMapEnvironment? environment = null) =>

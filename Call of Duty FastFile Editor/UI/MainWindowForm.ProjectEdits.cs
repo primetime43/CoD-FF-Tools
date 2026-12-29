@@ -25,6 +25,7 @@ public partial class MainWindowForm
             Lights = edits.Lights,
             Clips = edits.Clips.ToDictionary(e => e.Key, e => e.Value.State),
             Entities = edits.Entities.Select(e => new WaWModEntity(e.Key.Offset, e.Key.Key, e.Value.Position)).ToArray(),
+            DoorCosts = edits.DoorCosts.Select(e => new WaWModDoorCost(e.Key.Offset, e.Key.Target, e.Value.Cost)).ToArray(),
             Links = edits.Links.Select(e => new WaWModLink(e.Key.Offset, e.Key.Node, e.Key.Link, e.Value.Removed)).ToArray(),
             Props = edits.Poses.Keys.Union(edits.Removed).Select(key => new WaWModProp(key.Pool, key.Index,
                 edits.Poses.TryGetValue(key, out var pose) ? pose : null, edits.Removed.Contains(key))).ToArray()
@@ -89,19 +90,29 @@ public partial class MainWindowForm
                 edits.Clips.Add(offset, (brush, state));
             }
         }
-        foreach (var group in saved.Entities.GroupBy(e => e.Offset))
+        foreach (int offset in saved.Entities.Select(e => e.Offset).Union(saved.DoorCosts.Select(e => e.Offset)))
         {
             var body = ranges.Select(r => r.CollisionMap?.MapEntities ?? r.MapEntities)
-                .First(b => b?.TextOffset == group.Key)!.Value;
+                .First(b => b?.TextOffset == offset)!.Value;
             var source = ClipMapParser.ParseVerifiedMapEnts(zone, body)
-                ?? throw new InvalidDataException($"Missing map entities at 0x{group.Key:X}.");
-            foreach (var e in group)
+                ?? throw new InvalidDataException($"Missing map entities at 0x{offset:X}.");
+            foreach (var e in saved.Entities.Where(e => e.Offset == offset))
             {
-                if (!source.Entities.Any(entity => entity.SourceOffset - group.Key == e.Key) ||
+                if (!source.Entities.Any(entity => entity.SourceOffset - offset == e.Key) ||
                     !WaWMapEntities.TryReadVector(e.Position, out _))
-                    throw new InvalidDataException($"Invalid entity position at 0x{group.Key + e.Key:X}.");
-                edits.Entities.Add((group.Key, e.Key), (source, e.Position));
+                    throw new InvalidDataException($"Invalid entity position at 0x{offset + e.Key:X}.");
+                edits.Entities.Add((offset, e.Key), (source, e.Position));
             }
+            if (!saved.DoorCosts.Any(c => c.Offset == offset)) continue;
+            var doors = WaWZombieDoor.Read(source.Entities.Select(e => e.Properties).ToArray()).ToDictionary(d => d.Target);
+            foreach (var cost in saved.DoorCosts.Where(c => c.Offset == offset))
+            {
+                if (!doors.TryGetValue(cost.Target, out var door) || door.ReadOnlyReason != null ||
+                    !edits.DoorCosts.TryAdd((offset, cost.Target), new(source, door, cost.Cost)))
+                    throw new InvalidDataException($"Invalid door price for {cost.Target}.");
+            }
+            PatchEntities(zone, source, saved.Entities.Where(e => e.Offset == offset).ToDictionary(e => e.Key, e => e.Position),
+                edits.DoorCosts.Values);
         }
         foreach (var group in saved.Links.GroupBy(e => e.Offset))
         {

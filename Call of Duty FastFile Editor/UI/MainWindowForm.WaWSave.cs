@@ -355,15 +355,12 @@ public partial class MainWindowForm
             entry.TextBytes.CopyTo(text, 0);
             ApplyPatch(start, text);
         }
-        foreach (var group in edits.Entities.GroupBy(e => e.Key.Offset))
+        foreach (var source in edits.Entities.Values.Select(e => e.Source).Concat(edits.DoorCosts.Values.Select(e => e.Source))
+                     .DistinctBy(s => s.DataStartOffset))
         {
-            int offset = group.Key;
-            var source = group.First().Value.Source;
-            var original = data.AsSpan(offset, source.DataSize);
-            if (!string.Equals(Encoding.Latin1.GetString(original).TrimEnd('\0'), source.RawText,
-                    StringComparison.Ordinal))
-                throw new InvalidDataException("The entity text changed after the map was opened. Export the moved entities before reloading.");
-            ApplyPatch(offset, WaWMapEntityOriginEditor.Replace(original, group.ToDictionary(e => e.Key.Key, e => e.Value.Position)));
+            int offset = source.DataStartOffset;
+            var positions = edits.Entities.Where(e => e.Key.Offset == offset).ToDictionary(e => e.Key.Key, e => e.Value.Position);
+            ApplyPatch(offset, PatchEntities(data, source, positions, edits.DoorCosts.Values));
         }
         foreach (var (offset, patch) in edits.Lights)
             ApplyPatch(offset, patch);
@@ -403,6 +400,7 @@ public partial class MainWindowForm
         Add(rawFiles.Count, "raw files");
         Add(edits.Localized.Count, "localized strings");
         Add(edits.Entities.Count, "entity positions");
+        Add(edits.DoorCosts.Count, "door and barrier prices");
         Add(edits.Lights.Count, "lights");
         Add(edits.Clips.Count, "player collision brushes");
         Add(synchronized, "XModel placements with static collision");

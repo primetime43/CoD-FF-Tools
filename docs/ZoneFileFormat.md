@@ -556,6 +556,16 @@ Activation conditions come from parsed map scripts and entity links. A selected 
 
 **Move** enables the existing entity origin drag for a selected point. Changes use the normal pending origin, review and verified save workflow. Moving an origin leaves zone links, activation scripts, path nodes and volume shapes unchanged.
 
+#### Zombies doors and barriers
+
+In **Map Editor → Scene → Doors and barriers**, select a square or click a visible inline door surface. Blue squares mark doors, orange squares mark debris, and purple squares mark repair goals. The default filter shows doors and debris. Choose **Rebuildable barriers** to inspect windows. Turquoise dots and lines identify parts linked to the selection. Double-click a row to center the view on its origin. Markers remain available for scripted models and surfaces without a unique brush association.
+
+The WaW PS3 reader groups `trigger_use` entities named `zombie_door`, `zombie_double_door` or `zombie_debris` by their exact `target` within one verified `map_ents` body. The blocker scripts find parts by matching `targetname`. Double doors also look up leaves with the `_door` suffix. A `script_struct` named `exterior_goal` points to repairable barrier pieces and a possible repair location. The game creates the actual repair trigger at runtime. Electric doors, repair goals, unresolved models, mixed trigger types and invalid prices are view only.
+
+**Apply** stages one price for every purchase trigger on the target. **Reset** restores the original values for each side. The price choices come from literal `add_zombie_hint` calls in the loaded GSC scripts. A custom amount may lack a prompt. Scripts and other FastFiles can override behavior or supply additional text.
+
+The editor saves only existing `zombie_cost` fields and combines them with pending origin edits against the original entity offsets. It preserves the text allocation and trailing NUL. Projects store the entity text offset, target and amount and resolve the group again when opened. These edits leave collision, target links, activation flags and scripts unchanged.
+
 #### Dvar references and edits
 
 `WaWDvars` indexes named operations in GSC, CSC and CFG text from verified raw files. The script reader captures argument spans only when requested. A script fallback is the first direct `setDvar` after an `if (getDvar("name") == "")` guard for the same name. Disabled blocks retain their source positions and are excluded from the file default summary. The CFG reader separates commands outside quoted strings and comments. Menu references use the decoded item fields, actions and visibility comparisons. Names built at runtime and calls through wrappers can be absent.

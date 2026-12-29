@@ -1,3 +1,4 @@
+using Call_of_Duty_FastFile_Editor.Models;
 using Call_of_Duty_FastFile_Editor.UI;
 using FastFileLib;
 
@@ -11,18 +12,68 @@ public partial class MainWindowForm
     private readonly Dictionary<int, (WaWPlayerClip Brush, WaWClipState State)> _pendingClips = [];
     private readonly Dictionary<int, (WaWNavigationGraph Graph, Dictionary<(int Node, int Link), bool> Links)> _pendingNavigationEdits = new();
 
-    private bool HasPendingMapEdits => _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 ||
+    private sealed record DoorEdit(MapEntsData Source, WaWZombieDoor Door, int Cost);
+    private readonly Dictionary<(int Offset, string Target), DoorEdit> _pendingDoorCosts = [];
+
+    private bool HasPendingMapEdits => _pendingDoorCosts.Count > 0 || _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 ||
         _pendingNavigationEdits.Count > 0 || _pendingPlacements.Values.Any(edits => edits.Count != 0) ||
         _removedPlacements.Values.Any(indices => indices.Count != 0) || _pendingClips.Count != 0;
 
     private void ClearPendingMapEdits()
     {
         _pendingEntityMoves.Clear();
+        _pendingDoorCosts.Clear();
         _pendingLightEdits.Clear();
         _pendingPlacements.Clear();
         _removedPlacements.Clear();
         _pendingClips.Clear();
         _pendingNavigationEdits.Clear();
+    }
+
+    private static byte[] PatchEntities(byte[] zone, MapEntsData source, IReadOnlyDictionary<int, string> positions,
+        IEnumerable<DoorEdit> edits)
+    {
+        int offset = source.DataStartOffset;
+        var original = zone.AsSpan(offset, source.DataSize);
+        if (!string.Equals(System.Text.Encoding.Latin1.GetString(original).TrimEnd('\0'), source.RawText, StringComparison.Ordinal))
+            throw new InvalidDataException("The entity text changed after the map was opened. Reopen the FastFile.");
+        var costs = new Dictionary<int, int>();
+        foreach (var edit in edits.Where(e => e.Source.DataStartOffset == offset))
+        {
+            if (edit.Source.RawText != source.RawText || edit.Door.ReadOnlyReason != null)
+                throw new InvalidDataException($"Cannot change the cost of {edit.Door.Target}.");
+            foreach (int i in edit.Door.Triggers)
+                costs.Add(source.Entities[i].SourceOffset - offset, edit.Cost);
+        }
+        return WaWMapEntityOriginEditor.Replace(original, positions, costs);
+    }
+
+    private void StageDoorCost(MapEntsData source, WaWZombieDoor door, int? cost)
+    {
+        if (!IsWaWPs3Open || _wallSources == null || !_wallSources().Contains(source) || door.ReadOnlyReason != null)
+            throw new InvalidOperationException("Reopen the map to edit this door.");
+        var key = (source.DataStartOffset, door.Target);
+        if (cost is int value && !door.Triggers.All(i => int.TryParse(source.Entities[i].OriginalZombieCost, out int original) && original == value))
+        {
+            var edit = new DoorEdit(source, door, value);
+            var positions = _pendingEntityMoves.GetValueOrDefault(source.DataStartOffset).Positions ?? new();
+            PatchEntities(_openedFastFile.OpenedFastFileZone.Data, source, positions,
+                _pendingDoorCosts.Where(p => p.Key != key).Select(p => p.Value).Append(edit));
+            _pendingDoorCosts[key] = edit;
+        }
+        else _pendingDoorCosts.Remove(key);
+        UpdateWaWSaveState();
+        RefreshMapEdits();
+    }
+
+    private void RestoreDoorCosts(MapEntsData source)
+    {
+        foreach (var entity in source.Entities)
+            if (entity.OriginalZombieCost != null)
+                entity.Properties["zombie_cost"] = entity.OriginalZombieCost;
+        foreach (var edit in _pendingDoorCosts.Values.Where(e => e.Source.DataStartOffset == source.DataStartOffset))
+            foreach (int i in edit.Door.Triggers)
+                source.Entities[i].Properties["zombie_cost"] = edit.Cost.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private WaWClipState ClipState(WaWPlayerClip brush) =>
@@ -32,6 +83,13 @@ public partial class MainWindowForm
     {
         var ranges = _processResult.WaWAssetRanges;
         var zone = _openedFastFile.OpenedFastFileZone.Data;
+        foreach (var (key, edit) in _pendingDoorCosts)
+        {
+            var triggers = edit.Door.Triggers;
+            yield return new(ChangeArea.Map, "Door cost", key.Target, edit.Source.Entities[triggers[0]].SourceOffset,
+                () => triggers.Select(i => new ChangeDetail($"Trigger #{i}", edit.Source.Entities[i].OriginalZombieCost!, edit.Cost.ToString())),
+                () => _pendingDoorCosts.Remove(key));
+        }
         foreach (var (offset, pending) in _pendingEntityMoves)
         {
             foreach (var entity in pending.Source.Entities)

@@ -85,7 +85,7 @@ public partial class MainWindowForm
         _quickRedo.Enabled = staged && _historyIndex + 1 < _history.Count;
         var state = _history[_historyIndex];
         int count = staged ? state.Raw.Count + state.Sizes.Count + state.Localized.Count + state.Menus.Count +
-            state.Values.Count + state.Clips.Count + state.Entities.Count + state.Links.Count + state.Lights.Count +
+            state.Values.Count + state.Clips.Count + state.Entities.Count + state.DoorCosts.Count + state.Links.Count + state.Lights.Count +
             state.Removed.Count + state.Poses.Count : 0;
         string badge = count == 0 ? "" : $"  ({count:N0})";
         _changesTool.Text = "Changes" + badge;
