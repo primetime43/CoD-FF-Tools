@@ -192,6 +192,18 @@ For WaW PS3, the Raw Files tab and CLI use verified rawfile records, including e
 
 `ffcli patch` requests the exact replacement size. On WaW PS3, pass `--keep-allocation` to pad a shorter replacement and keep the original size.
 
+### Zombies Gameplay Editor on WaW PS3
+
+Load **Raw Files** and open **World → Zombies Gameplay Editor**. The view uses the gameplay scripts in the current FastFile. Base files and patches can supply different scripts. For example, the tested Der Riese patch contains the mode and weapon scripts, while the base file also supplies perks. A patch can replace a modified base script.
+
+1. Search by variable, setting, category or script. Select a row to see its source and references in loaded GSC and CSC files. Double-click a reference to open a declaration, read or write. **Open source** goes to the selected setting. Repeated declarations have separate rows. Their execution order depends on the game.
+2. Edit **New value** using the listed type. Choose true or false from the dropdown, use a decimal point for fractional values, or enter text without quotes. Enter `""` for an empty string. **Clear drafts** drops unreviewed values, including filtered rows. Drafts are excluded from saves until applied.
+3. Choose **Review edits…** and inspect each script diff. **Apply all** stages the scripts together. Use **Changes** to review or revert pending raw files and **Save As** to write a test copy.
+
+The editor discovers active `set_zombie_var` calls in custom scripts, including unfamiliar names. **Script fallback** is the argument before a possible table lookup. **Local CSV** shows a matching entry in this file's `mp/zombiemode.csv`. The details explain whether editing changes the argument or sets the result after the lookup. Computed names and expressions are read-only. Runtime-generated names and indirect accesses cannot be reliably linked.
+
+Additional controls for the starting round, health progression, spawn rates, perk prices and mystery box logic require recognized WaW script structures. **Dynamic** box prices come from the map or entity. The starting counter does not simulate earlier rounds. Purchase prompts may retain original prices. Gameplay balance and engine limits still require testing in the game.
+
 ### Dvar Explorer on WaW PS3
 
 Load **Raw Files** or **Menus** and open **Inspect → Dvar Explorer**. Search by variable name or source file. Select a name to see its reads, writes, developer blocks, config commands and menu references. Double-click a file reference to open its source. The list reflects pending text edits when you return to the explorer.

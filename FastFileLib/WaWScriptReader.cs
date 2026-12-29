@@ -49,6 +49,8 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     public List<WaWScriptCall> Calls { get; } = [];
     internal List<(int Start, int End)> DeveloperBlocks { get; } = [];
     internal bool CollectDvars { get; init; }
+    internal bool CollectZombies { get; init; }
+    internal Dictionary<int, List<(int Start, int End)>>? ZombieArguments { get; private set; }
     internal Dictionary<int, List<(int Start, int End)>> DvarArguments { get; } = [];
     internal Dictionary<int, string> EmptyDvarGuards { get; } = [];
     internal List<(string Label, int Offset, int Body, int End, int Switch)> StringCases { get; } = [];
@@ -659,9 +661,11 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
     {
         // Only waittill binds output locals. waittillmatch consumes comparison expressions.
         bool capture = method && path == null && function.Text.Equals("waittill", StringComparison.OrdinalIgnoreCase);
-        var spans = CollectDvars && path == null && WaWDvars.IsOperation(function.Text) ? new List<(int, int)>() : null;
+        bool zombie = CollectZombies && function.Text.Equals("set_zombie_var", StringComparison.OrdinalIgnoreCase);
+        var spans = zombie || CollectDvars && path == null && WaWDvars.IsOperation(function.Text) ? new List<(int, int)>() : null;
         int count = Arguments(capture, spans);
-        if (spans != null) DvarArguments[function.Start] = spans;
+        if (zombie) (ZombieArguments ??= [])[function.Start] = spans!;
+        else if (spans != null) DvarArguments[function.Start] = spans;
         Calls.Add(new(path, function.Text, function.Start, count, method));
     }
 
@@ -748,6 +752,16 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             ReadToken();
         }
         if (_token.Text == "#/") throw new ScriptError(_token.Start, "'#/' has no matching '/#'.");
+    }
+
+    // Use the same lexer and developer-section rules as the parser for scoped source edits.
+    internal (string Text, int Offset)[] FunctionTokens(WaWScriptFunction function)
+    {
+        var reader = new WaWScriptReader(name, source, offset, file) { _cursor = function.Offset };
+        var tokens = new List<(string, int)>();
+        for (reader.Next(); reader._token.Start < function.End && reader._token.Kind != Kind.End; reader.Next())
+            tokens.Add((reader._token.Text, reader._token.Start));
+        return tokens.ToArray();
     }
 
     private WaWScriptReader ArgumentsOf(WaWScriptCall call)

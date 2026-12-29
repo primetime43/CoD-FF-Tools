@@ -146,7 +146,7 @@ public partial class MainWindowForm
             string group = page == collision_Map_AssetTabPage || page == zoneFileTabPage ||
                 page == assetPoolTabPage || page == _dependencyGraphTab || page == _developerPage || page == _eggsPage ||
                 page == _dvarPage ? "INSPECT"
-                : page == _renderedMapPage || page == _entitiesPage ||
+                : page == _renderedMapPage || page == _entitiesPage || page == _gameplayPage ||
                     page.Name is "com_map" or "gfx_map" or "game_map_sp" or "game_map_mp" or "lightdef" ? "WORLD" : "ASSETS";
             string title = page == _renderedMapPage ? "Map Editor" : page == _entitiesPage ? "Entities" : page.Text;
             entries.Add(new(group, title, page));

@@ -524,6 +524,18 @@ An `asset-alias` error identifies the referring record, expected type, pointer a
 
 **Research references.** In WaW Online Research, see `ghidra/reports/sp/high-confidence-asset-and-animation-identities.md` for `DB_InsertPointer` (SP `0x001D8350`), `DB_ConvertOffsetToAlias` (`0x001D8428`), `DB_ConvertOffsetToPointer` (`0x001D8470`), `DB_PushStreamPos`, `DB_PopStreamPos`, `DB_AllocStreamPos` and `DB_IncStreamPos`, and `clipmap-model-and-fastfile-helpers.md` for `DB_AllocZoneMemoryBlocks`. BLUS30192 SP loader addresses include `0x1A15DC` for XAssetList, `0x1A4F80` for image routing, `0x1A4E7C` for vertex data and `0x1A5414` and `0x1B83C8` for sound buffers.
 
+#### Zombies gameplay script edits
+
+`WaWZombieGameplay.Inspect` requests argument spans for parsed `set_zombie_var` calls in GSC and CSC scripts. It accepts custom paths and function names. Each active occurrence has its own position and ordinal. Literal keys link to direct `level.zombie_vars["key"]` reads, writes and compound updates across the loaded scripts. The editor skips scripts with parser diagnostics and duplicate paths. Comments, developer blocks, function handles and function definitions are excluded. Computed arguments without a safe edit target remain visible. Text offsets refer to decoded script characters.
+
+Known names provide labels and ranges. Other literal defaults use integer, decimal, Boolean or plain string inputs. The standard helper's fourth argument can mark a numeric input as floating point. Scalar values are displayed before division. Additional controls for logic outside the helper use the parsed functions and active tokens of `_zombiemode.gsc`, `_zombiemode_perks.gsc` and `_zombiemode_weapons.gsc`.
+
+In the sampled PS3 DLC scripts, `set_zombie_var` checks `mp/zombiemode.csv` before writing `level.zombie_vars`. For known numeric rules and numeric defaults backed by a local table entry, a standalone call can retain the helper and assign the chosen value immediately afterward. The assignment preserves the divisor, including percentage growth divided by 100. Subsequent edits update that assignment. Other editable calls change the literal argument in place to preserve control flow. The CSV and any other FastFile stay untouched. External tables and later assignments can still change the result.
+
+Perk prices use the named cases in the vending function. Where Juggernog directly sets both current and maximum health, the two matching literals change together. A custom mystery box price is assigned after the localized hint lookup, once the map or entity cost has been selected. It also updates the fixed refund in the teddy bear branch. The price control requires both sites. Movement fallback applies only when the movement Dvar is empty. Forced moves and conditional rolls remain distinct.
+
+The editor checks the source again before editing, applies replacements in descending position order and reparses each changed script before presenting a combined review. Saving uses the existing pending raw-file path. These checks do not execute the retail VM.
+
 #### Dvar references and edits
 
 `WaWDvars` indexes named operations in GSC, CSC and CFG text from verified raw files. The script reader captures argument spans only when requested. A script fallback is the first direct `setDvar` after an `if (getDvar("name") == "")` guard for the same name. Disabled blocks retain their source positions and are excluded from the file default summary. The CFG reader separates commands outside quoted strings and comments. Menu references use the decoded item fields, actions and visibility comparisons. Names built at runtime and calls through wrappers can be absent.

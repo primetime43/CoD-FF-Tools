@@ -29,11 +29,12 @@ public sealed class WaWScriptDocument
 
     public WaWScriptDocument(string name, string text, string? provider = null) : this(name, text, provider, false) { }
 
-    internal WaWScriptDocument(string name, string text, string? provider, bool collectDvars)
+    internal WaWScriptDocument(string name, string text, string? provider, bool collectDvars, bool collectZombies = false)
     {
         if (!IsScript(name)) throw new ArgumentException("Expected a GSC or CSC script.", nameof(name));
         Provider = provider;
-        Reader = new(Normalize(name), text.TrimEnd('\0'), 0, provider ?? "", this) { CollectDvars = collectDvars };
+        Reader = new(Normalize(name), text.TrimEnd('\0'), 0, provider ?? "", this)
+            { CollectDvars = collectDvars, CollectZombies = collectZombies };
         for (int i = 0; i < Text.Length; i++)
             if (Text[i] == '\n' || Text[i] == '\r' && (i + 1 == Text.Length || Text[i + 1] != '\n'))
                 _lines.Add(i + 1);

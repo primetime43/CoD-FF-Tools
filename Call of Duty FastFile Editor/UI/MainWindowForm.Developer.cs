@@ -8,17 +8,17 @@ namespace Call_of_Duty_FastFile_Editor;
 
 public partial class MainWindowForm
 {
-    private TabPage? _developerPage, _eggsPage;
+    private TabPage? _developerPage, _eggsPage, _gameplayPage;
 
     private void ClearDiscoveries()
     {
-        foreach (var tab in new[] { _developerPage, _eggsPage, _dvarPage })
+        foreach (var tab in new[] { _developerPage, _eggsPage, _dvarPage, _gameplayPage })
         {
             if (tab == null) continue;
             mainTabControl.TabPages.Remove(tab);
             tab.Dispose();
         }
-        _developerPage = _eggsPage = _dvarPage = null;
+        _developerPage = _eggsPage = _dvarPage = _gameplayPage = null;
     }
 
     private void PopulateDiscoveries()
@@ -31,6 +31,7 @@ public partial class MainWindowForm
         if (nodes.Length == 0) return;
         _developerPage = AddPage(false, nodes);
         var scripts = nodes.Where(n => WaWScriptDocument.IsScript(n.FileName)).ToArray();
+        PopulateZombieGameplay(scripts);
         if (scripts.Length > 0) _eggsPage = AddPage(true, scripts);
 
         TabPage AddPage(bool eggs, RawFileNode[] files)
