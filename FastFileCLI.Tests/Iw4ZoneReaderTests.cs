@@ -497,6 +497,78 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
+    public void WorldPreviewRebasesGroupedIndicesAndMapsSkyThroughSurfaceOrder()
+    {
+        var root = new byte[0x288];
+        root[0x13] = root[0x1DB] = 2;
+        root[0x17] = 1;
+        root[0x7B] = 7;
+        root[0x9B] = 6;
+        foreach (int field in new[] { 0x18, 0x7C, 0x9C, 0x21C, 0x224, 0x228 })
+            root.AsSpan(field, 4).Fill(255);
+        var sky = new byte[20]; // Sky entry zero is the second surface in draw order.
+        sky[3] = 1;
+        sky.AsSpan(4, 4).Fill(255);
+        var surfaces = new byte[56];
+        surfaces[7] = 2;
+        surfaces[11] = 1;
+        surfaces[13] = surfaces[41] = 3;
+        surfaces[15] = surfaces[43] = 1;
+        surfaces[47] = 3;
+        byte[] Body() => [.. root, .. sky, .. new byte[7 * 16],
+            0, 1, 0, 2, 0, 3, 0, 0, 0, 1, 0, 2, 0, 1, 0, 0, .. surfaces, .. new byte[64]];
+        var zone = PairZone(XAssetType.GfxMap, Body(), XAssetType.Localize, new byte[8], 8192);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var world = Assert.IsType<GfxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        var preview = new Iw4WorldGeometry(world);
+        Assert.Equal(new[] { 3, 4, 5 }, preview.ReadMesh(zone).Indices);
+        Assert.Equal(2, preview.ReadMesh(zone, Assert.Single(preview.Materials)).Surfaces);
+        zone[world.IndexOffset + 1] = 0;
+        Assert.Throws<InvalidDataException>(() => preview.ReadMesh(zone));
+        zone[world.SurfaceOffset - 3] = 2;
+        Assert.Contains("surface order", new Iw4ZoneReader(zone).Read().Error);
+        surfaces[7] = 4;
+        Assert.Contains("Invalid GfxWorld surface", ReadFirstBody(XAssetType.GfxMap, Body()).Error);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WorldPropsApplyPackedRotationScaleAndTranslationOnlyForValidBases(bool valid)
+    {
+        var root = new byte[0x288];
+        root[0x1D7] = 1;
+        root.AsSpan(0x220, 4).Fill(255);
+        root.AsSpan(0x22C, 4).Fill(255);
+        var instance = new byte[36];
+        BinaryPrimitives.WriteSingleBigEndian(instance.AsSpan(12), 42);
+        var placement = new byte[44];
+        BinaryPrimitives.WriteSingleBigEndian(placement, 10);
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(12), 1023 << 11);
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(16), valid ? 1025 : 0);
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(20), 511 << 22);
+        BinaryPrimitives.WriteSingleBigEndian(placement.AsSpan(24), 2);
+        placement.AsSpan(28, 4).Fill(255);
+        byte[] body = [.. root, .. instance, .. placement, .. ModelBody(0x15, -1)];
+        var zone = PairZone(XAssetType.GfxMap, body, XAssetType.Localize, new byte[8], 8192);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), 48);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var world = Assert.IsType<GfxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        var prop = Assert.Single(world.Placements);
+        Assert.Equal(42f, prop.Instance!.Value.HalfSize.X);
+        Assert.Equal(valid, prop.Transform.HasValue);
+        var mesh = new Iw4WorldGeometry(world).ReadMesh(zone,
+            models: walk.Models.ToDictionary(m => m.Offset), propsOnly: true);
+        Assert.Equal(valid ? 1 : 0, mesh.Props);
+        if (valid)
+            Assert.Equal(new System.Numerics.Vector3(14, 2, 6), mesh.Positions[0]);
+        else
+            Assert.Empty(mesh.Indices);
+    }
+
+    [Fact]
     public void WorldWalkChecksSurfaceRangesBeforeContinuing()
     {
         var root = new byte[0x288];

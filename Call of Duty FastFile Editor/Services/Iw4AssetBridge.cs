@@ -37,6 +37,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 bodyOffsets.Add(range.EndOffset);
                 switch (body)
                 {
+                    case FastFileLib.Iw4.GfxWorld world:
+                        result.Iw4Worlds.Add(world.Offset, new(world.Header));
+                        break;
                     case FastFileLib.Iw4.LocalizeEntry le:
                         result.LocalizedEntries.Add(ToLocalizedEntry(le));
                         break;

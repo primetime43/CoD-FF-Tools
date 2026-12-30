@@ -471,6 +471,8 @@ public partial class MainWindowForm
                         graph.Nodes.Sum(node => (long)node.Links.Count(link => link.IsRemoved))],
                     { CommonWorld: { } common } => [asset.PrimaryLights?.Count(l => l.Type != 0) ?? 0,
                         common.LightCount, common.WaterCount, common.BurnableCount],
+                    _ when source.Tag is FastFileLib.Iw4.Iw4WorldGeometry map =>
+                        [map.SurfaceCount, map.VertexCount, map.PlacementCount, map.Lightmaps, map.Probes],
                     _ => []
                 };
                 for (int i = 0; i < worldColumns.Length; i++)

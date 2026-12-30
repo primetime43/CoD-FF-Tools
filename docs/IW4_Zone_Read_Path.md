@@ -184,7 +184,7 @@ The reader uses only typed fields of supported XSurface records and XModel LODs.
 
 This identifies a unique provider under the observed ordering and alignment assumptions. It does not reconstruct every allocation or establish a safe target for edits. Original file offsets and pointers stay intact. The CLI reports inferred buffers and groups separately. The viewer marks inferred geometry in the selectors and counts. Some vertices extend beyond the stored model bounds in both local and inferred groups, so these bounds alone cannot establish a match.
 
-The XModels tab lists standalone and nested models. Each preview uses three big-endian floats per 16-byte position record and three local big-endian 16-bit indices per triangle. Joining surfaces rebases indices by the preceding vertex count. The viewer reports drawn surfaces versus the declared count for each LOD. Missing vertex or index buffers exclude the affected surface. This is static geometry without textures, skinning or export.
+The XModels tab lists standalone and nested models. Each preview uses three big-endian floats per 16-byte position record and three local big-endian 16-bit indices per triangle. Joining surfaces rebases indices by the preceding vertex count. The viewer reports drawn surfaces versus the declared count for each LOD. Missing vertex or index buffers exclude the affected surface. This is static geometry with optional local color maps and a UV checker. Skinning and export are unavailable.
 
 | Input | Models with drawable geometry | Drawable surfaces across LODs |
 | --- | ---: | ---: |
@@ -197,6 +197,30 @@ The XModels tab lists standalone and nested models. Each preview uses three big-
 | Total | 568 / 585 | 3,388 / 3,483 |
 
 Of these 3,388 drawable surfaces, 1,057 use inferred geometry. Counts include each use of a shared LOD. The sample walks yielded 1,431 inferred buffer references and 111 inferred LOD group references.
+
+### PS3 graphics world preview
+
+Open **Graphics World** and double-click the map, or select it and press Enter. The read-only viewer offers the world, world with props, or props alone. Selecting one material filters world surfaces. A named material can be shared by multiple surfaces. Inferred links are labeled. The default view omits the sky enclosure. Turn off **Focus props** to fit the distant scenery too. This focus uses the spread of prop origins as a camera heuristic, not game bounds.
+
+The following fields are inferred from Rust and Boneyard. Offsets in the first column are relative to the GfxMap root. The tables themselves are inline children.
+
+| Pointer | Layout |
+| --- | --- |
+| +0x21C | Surface order, a big-endian 16-bit index per surface. Sky indices address this array first. |
+| +0x220 | 36-byte instance records with apparent bounds center, half-size and a third point of uncertain purpose. |
+| +0x224 | 28-byte surface records. Group base vertex at +4, first vertex within group at +8, vertex and triangle counts at +12 and +14, first index at +16 and material pointer at +20. |
+| +0x22C | 44-byte placements. Origin at +0, three packed directions at +12/16/20, scale at +24 and model pointer at +28. |
+
+All 747,321 stored 16-bit indices fall in their respective group-relative surface ranges. Add the group base exactly once. Each position occupies the first three big-endian floats in a 16-byte record. Both surface order tables contain each surface exactly once. The sky slots 2,830 and 2,743 select surfaces 5,704 and 5,229 in Boneyard and Rust respectively.
+
+The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All 8,863 bases passed the unit-length and handedness checks. The viewer applies scale, rotation and translation to the last drawable LOD. It skips missing models and invalid transforms. Some transformed model centers differ from the instance bounds, so the third instance point and exact placement fidelity remain unverified. Prop counts include partial LODs. An inferred prop uses an inferred placement link or inferred geometry.
+
+| Map | Non-sky triangles | Props drawn | Inferred props | Total triangles with props |
+| --- | ---: | ---: | ---: | ---: |
+| Boneyard | 120,550 | 5,500 / 5,507 | 5,310 | 657,942 |
+| Rust | 128,535 | 3,344 / 3,356 | 3,281 | 302,027 |
+
+The preview is untextured and does not simulate in-game visibility or lighting. Expansion limits protect the software renderer from excessive repeated instances.
 
 ### Sample results
 

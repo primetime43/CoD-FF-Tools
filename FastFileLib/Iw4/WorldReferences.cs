@@ -5,13 +5,18 @@ namespace FastFileLib.Iw4;
 public sealed record WorldSurface(int FirstVertex, int VertexCount, int FirstIndex, int TriangleCount,
     ZonePointer<Material> Material)
 {
+    public int BaseVertex { get; init; }
     public int? InferredMaterialIndex { get; internal set; }
 }
 
 public sealed record WorldPlacement(Vector3 Origin, float Scale, ZonePointer<XModel> Model)
 {
+    public Matrix4x4? Transform { get; init; }
+    public WorldInstance? Instance { get; init; }
     public int? InferredModelIndex { get; internal set; }
 }
+
+public readonly record struct WorldInstance(Vector3 Center, Vector3 HalfSize, Vector3 ReferencePoint);
 
 // Infer ranges only from typed fields and complete arrays. Keep these observations separate from
 // resolved pointers so neither a writer nor a dependency validator can treat them as proven.

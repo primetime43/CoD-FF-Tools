@@ -421,6 +421,7 @@ class Program
                 int surfaces = world.Surfaces.Count(s => s.Material.Result != null);
                 int models = world.Placements.Count(p => p.Model.Result != null);
                 int inferred = world.Placements.Count(p => p.InferredModelIndex.HasValue);
+                Console.WriteLine($"    Placement transforms: {world.Placements.Count(p => p.Transform.HasValue):N0} valid. Instance records: {world.Placements.Count(p => p.Instance.HasValue):N0}.");
                 Console.WriteLine($"    Surface materials: {surfaces:N0} resolved, {world.Surfaces.Count(s => s.InferredMaterialIndex.HasValue):N0} inferred.");
                 Console.WriteLine($"    Model placements: {models:N0} resolved, {inferred:N0} inferred, {world.Placements.Length - models - inferred:N0} unresolved.");
             }

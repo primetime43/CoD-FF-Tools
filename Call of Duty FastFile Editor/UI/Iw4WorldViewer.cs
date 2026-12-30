@@ -1,0 +1,101 @@
+using FastFileLib.Iw4;
+using System.Numerics;
+using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
+
+namespace Call_of_Duty_FastFile_Editor.UI;
+
+internal sealed class Iw4WorldViewer : Form
+{
+    public Iw4WorldViewer(Iw4WorldGeometry world, byte[] zone, IReadOnlyDictionary<int, Iw4ModelGeometry> models)
+    {
+        Text = "MW2 PS3 • Graphics world";
+        Size = new Size(1100, 760);
+        StartPosition = FormStartPosition.CenterParent;
+        var host = new Panel { Dock = DockStyle.Fill };
+        var layers = Picker("Geometry", 145);
+        layers.Items.AddRange(["World", "World and props", "Props only"]);
+        var materials = Picker("World material", 295);
+        materials.DropDownWidth = 480;
+        materials.Items.Add("All materials except sky");
+        foreach (var name in world.Materials) materials.Items.Add(name);
+        materials.SelectedIndex = 0;
+        var views = Picker("Camera", 120);
+        views.Items.AddRange(["Top", "Front", "Side", "Isometric", "Free orbit"]);
+        views.SelectedIndex = 3;
+        var mode = new PreviewSurfacePicker();
+        var fit = new ToolStripButton("Fit");
+        var bounds = FocusBounds(world.PlacementOrigins.ToArray());
+        var focus = new ToolStripCheckBox("Focus props") { Checked = bounds.HasValue, Enabled = bounds.HasValue };
+        var toolbar = new ToolStrip(layers, materials, views, mode, focus, fit)
+            { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
+        var counts = new ToolStripStatusLabel();
+        var status = new StatusStrip();
+        status.Items.Add(counts);
+        status.Items.Add(new ToolStripStatusLabel("Left drag to pan  •  Right drag to orbit  •  Wheel to zoom")
+            { Spring = true, TextAlign = ContentAlignment.MiddleRight });
+        Controls.Add(host);
+        Controls.Add(toolbar);
+        Controls.Add(status);
+        CollisionPreview? preview = null;
+        focus.CheckedChanged += (_, _) => RefreshMesh();
+        layers.SelectedIndexChanged += (_, _) => RefreshMesh();
+        materials.SelectedIndexChanged += (_, _) => RefreshMesh();
+        views.SelectedIndexChanged += (_, _) =>
+        {
+            if (views.SelectedIndex is >= 0 and <= 3) preview?.SetView(views.SelectedIndex);
+        };
+        mode.SelectedIndexChanged += (_, _) => preview?.SetSurfaceMode(mode.Mode);
+        fit.Click += (_, _) => preview?.Fit();
+        layers.SelectedIndex = 0;
+
+        void RefreshMesh()
+        {
+            while (host.Controls.Count > 0) host.Controls[0].Dispose();
+            preview = null;
+            counts.Text = "";
+            materials.Enabled = layers.SelectedIndex != 2;
+            try
+            {
+                var mesh = world.ReadMesh(zone, materials.SelectedIndex > 0 ? materials.Text : null,
+                    layers.SelectedIndex == 0 ? null : models, layers.SelectedIndex == 2);
+                if (mesh.Indices.Length == 0)
+                {
+                    Message("No drawable geometry in this selection.");
+                    return;
+                }
+                counts.Text = $"{mesh.Surfaces:N0} surfaces  •  {mesh.Indices.Length / 3:N0} triangles";
+                if (layers.SelectedIndex != 0)
+                    counts.Text += $"  •  {mesh.Props:N0}/{world.PlacementCount:N0} low-detail props ({mesh.InferredProps:N0} inferred)";
+                focus.Enabled = bounds.HasValue && (!materials.Enabled || materials.SelectedIndex == 0);
+                preview = new CollisionPreview(mesh.Positions, mesh.Indices, [],
+                    focusBounds: focus.Enabled && focus.Checked ? bounds : null, interactiveRendering: true)
+                    { Dock = DockStyle.Fill };
+                preview.SetSurfaceMode(mode.Mode);
+                if (views.SelectedIndex == 4) views.SelectedIndex = 3;
+                preview.SetView(views.SelectedIndex);
+                preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
+                host.Controls.Add(preview);
+            }
+            catch (InvalidDataException ex) { Message(ex.Message); }
+        }
+
+        void Message(string text) => host.Controls.Add(new Label
+            { Text = text, TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Fill });
+    }
+
+    // Distant scenery dominates the full map extent. Center the initial camera on the
+    // concentration of placements without clipping any triangles or inferring gameplay bounds.
+    private static (Vector3 Min, Vector3 Max)? FocusBounds(Vector3[] points)
+    {
+        if (points.Length < 8) return null;
+        float Median(Func<Vector3, float> value) => points.Select(value).Order().ElementAt(points.Length / 2);
+        var center = new Vector3(Median(p => p.X), Median(p => p.Y), Median(p => p.Z));
+        float radius = 2.5f * Math.Max(Median(p => Math.Abs(p.X - center.X)), Median(p => Math.Abs(p.Y - center.Y)));
+        if (!float.IsFinite(radius) || radius <= 0) return null;
+        var extent = new Vector3(radius);
+        return (center - extent, center + extent);
+    }
+
+    private static ToolStripComboBox Picker(string name, int width) =>
+        new() { AccessibleName = name, AutoSize = false, Width = width, DropDownStyle = ComboBoxStyle.DropDownList };
+}

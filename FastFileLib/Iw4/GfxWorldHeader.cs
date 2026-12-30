@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 
 namespace FastFileLib.Iw4;
 
@@ -25,6 +26,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     public int PrimaryLightCount { get; init; }
     public int StaticModelCount { get; init; }
     public ZonePointer<Material>[] Materials { get; private set; } = [];
+    public ushort[] SurfaceOrder { get; private set; } = [];
     public WorldSurface[] Surfaces { get; private set; } = [];
     public WorldPlacement[] Placements { get; private set; } = [];
     public int? InferredMaterialBlockOffset { get; internal set; }
@@ -244,8 +246,25 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
 
     private void ReadDrawData(ref ZoneReadContext c, ReadOnlySpan<byte> root)
     {
-        if (Inline(root, 0x21C, SurfaceCount)) c.Skip(checked(SurfaceCount * 2));
-        if (Inline(root, 0x220, StaticModelCount)) c.Skip(checked(StaticModelCount * 36));
+        if (Inline(root, 0x21C, SurfaceCount))
+        {
+            int start = c.Position;
+            c.Skip(checked(SurfaceCount * 2));
+            SurfaceOrder = new ushort[SurfaceCount];
+            for (int i = 0; i < SurfaceCount; i++)
+            {
+                ushort index = BinaryPrimitives.ReadUInt16BigEndian(c.Span[(start + 2 * i)..]);
+                if (index >= SurfaceCount)
+                    throw new InvalidDataException($"Invalid GfxWorld surface order at 0x{start + 2 * i:X}.");
+                SurfaceOrder[i] = index;
+            }
+        }
+        int instances = -1;
+        if (Inline(root, 0x220, StaticModelCount))
+        {
+            instances = c.Position;
+            c.Skip(checked(StaticModelCount * 36));
+        }
         if (Inline(root, 0x224, SurfaceCount))
         {
             SurfaceOffset = c.Position;
@@ -257,10 +276,11 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
                 var surface = c.Span.Slice(SurfaceOffset + i * 28, 28);
                 int vertices = BinaryPrimitives.ReadUInt16BigEndian(surface[12..]);
                 int triangles = BinaryPrimitives.ReadUInt16BigEndian(surface[14..]);
-                int firstVertex = Count(surface, 8), firstIndex = Count(surface, 16);
-                if (firstVertex > VertexCount - vertices || firstIndex > IndexCount - triangles * 3)
+                int baseVertex = Count(surface, 4), firstVertex = Count(surface, 8), firstIndex = Count(surface, 16);
+                if ((long)baseVertex + firstVertex > VertexCount - vertices || firstIndex > IndexCount - triangles * 3)
                     throw new InvalidDataException($"Invalid GfxWorld surface {i} at 0x{SurfaceOffset + i * 28:X}.");
-                Surfaces[i] = new(firstVertex, vertices, firstIndex, triangles, QueueMaterial(ref children, surface[20..]));
+                Surfaces[i] = new(firstVertex, vertices, firstIndex, triangles, QueueMaterial(ref children, surface[20..]))
+                    { BaseVertex = baseVertex };
             }
             children.ResolveQueued();
             c.Position = children.Position;
@@ -280,11 +300,36 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
                 c.Blocks?.Allocations.BindAlias(model);
                 c.ResolveInlinePointerNow(model, (ref ZoneReadContext pc, ZonePointer<XModel> p) =>
                     p.SetResult(XModelReader.Read(ref pc)));
-                Placements[i] = new(new(BinaryPrimitives.ReadSingleBigEndian(row),
-                    BinaryPrimitives.ReadSingleBigEndian(row[4..]), BinaryPrimitives.ReadSingleBigEndian(row[8..])),
-                    BinaryPrimitives.ReadSingleBigEndian(row[24..]), model);
+                var origin = WaWGraphicsWorld.ReadVector(row);
+                float scale = BinaryPrimitives.ReadSingleBigEndian(row[24..]);
+                Placements[i] = new(origin, scale, model)
+                {
+                    Transform = ReadTransform(row, origin, scale),
+                    Instance = instances < 0 ? null : ReadInstance(c.Span[(instances + 36 * i)..])
+                };
             }
         }
+    }
+
+    private static WorldInstance ReadInstance(ReadOnlySpan<byte> row) =>
+        new(WaWGraphicsWorld.ReadVector(row), WaWGraphicsWorld.ReadVector(row[12..]),
+            WaWGraphicsWorld.ReadVector(row[24..]));
+
+    private static Matrix4x4? ReadTransform(ReadOnlySpan<byte> row, Vector3 origin, float scale)
+    {
+        if (!float.IsFinite(origin.LengthSquared()) || !float.IsFinite(scale) || scale <= 0) return null;
+        var x = WaWGraphicsWorld.ReadPackedDirection(row[12..]);
+        var y = WaWGraphicsWorld.ReadPackedDirection(row[16..]);
+        var z = WaWGraphicsWorld.ReadPackedDirection(row[20..]);
+        if (!Unit(x) || !Unit(y) || !Unit(z) || Vector3.Dot(Vector3.Cross(x, y), z) < 0.98f)
+            return null;
+        return new Matrix4x4(
+            x.X * scale, x.Y * scale, x.Z * scale, 0,
+            y.X * scale, y.Y * scale, y.Z * scale, 0,
+            z.X * scale, z.Y * scale, z.Z * scale, 0,
+            origin.X, origin.Y, origin.Z, 1);
+
+        static bool Unit(Vector3 v) => MathF.Abs(v.LengthSquared() - 1) < 0.01f;
     }
 
     private static void ReadImages(ref ZoneReadContext c, int count)

@@ -5437,6 +5437,12 @@ namespace Call_of_Duty_FastFile_Editor
                 };
                 if (body == null)
                     lvi.ForeColor = SystemColors.GrayText;
+                else if (_processResult != null && asset.TypeName == "gfx_map" &&
+                    _processResult.Iw4Worlds.TryGetValue(body.StartOffset, out var iw4World))
+                {
+                    lvi.Tag = iw4World;
+                    lvi.ToolTipText += "\nDouble-click or press Enter to preview the map.";
+                }
                 else if (_processResult != null && asset.TypeName == "xmodel" &&
                     _processResult.Iw4Models.TryGetValue(body.StartOffset, out var iw4Model))
                 {
@@ -5473,6 +5479,13 @@ namespace Call_of_Duty_FastFile_Editor
         private bool OpenAssetInspector(ListViewItem row)
         {
             if (_openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone) return false;
+            if (row.Tag is FastFileLib.Iw4.Iw4WorldGeometry world && _processResult != null)
+            {
+                using var viewerForm = new Iw4WorldViewer(world, zone, _processResult.Iw4Models);
+                ThemeManager.ApplyTheme(viewerForm);
+                viewerForm.ShowDialog(this);
+                return true;
+            }
             if (row.Tag is FastFileLib.Iw4.Iw4ModelGeometry iw4)
             {
                 using var dialog = new Form
