@@ -16,6 +16,7 @@ internal sealed class Iw4WorldViewer : Form
         var layers = Picker("Geometry", 145);
         layers.Items.AddRange(["World", "World and props", "Props only"]);
         if (world.DynamicCount > 0) layers.Items.AddRange(["World and dynamic", "Dynamic only"]);
+        int collisionIndex = world.CollisionCount > 0 ? layers.Items.Add("Static collision LOD") : -1;
         var materials = Picker("World material", 295);
         materials.DropDownWidth = 480;
         materials.Items.Add("All materials except sky");
@@ -105,10 +106,11 @@ internal sealed class Iw4WorldViewer : Form
             if ((baked || check) && mesh.Surfaces > 0) counts.Text += $"  •  {mapped:N0} {(baked ? "lightmapped" : "UV surfaces")}";
             if (layers.SelectedIndex != 0)
             {
-                bool dynamicLayer = layers.SelectedIndex >= 3;
-                int available = dynamicLayer ? world.DynamicCount : world.PlacementCount;
+                bool collision = layers.SelectedIndex == collisionIndex;
+                bool dynamicLayer = !collision && layers.SelectedIndex >= 3;
+                int available = dynamicLayer ? world.DynamicCount : collision ? world.CollisionCount : world.PlacementCount;
                 string total = dynamicLayer || probes.SelectedIndex == 0 ? $"/{available:N0}" : "";
-                string kind = dynamicLayer ? "dynamic models" : "low-detail props";
+                string kind = dynamicLayer ? "dynamic models" : collision ? "paired collision LODs" : "low-detail props";
                 counts.Text += $"  •  {mesh.Props:N0}{total} {kind} ({mesh.InferredProps:N0} inferred)" +
                     (baked ? $"  •  {mesh.GridLitProps:N0} grid-lit" : "");
             }
@@ -120,22 +122,23 @@ internal sealed class Iw4WorldViewer : Form
             preview = null;
             current = null;
             counts.Text = "";
-            bool dynamicLayer = layers.SelectedIndex >= 3;
-            materials.Enabled = layers.SelectedIndex is not (2 or 4);
+            bool collision = layers.SelectedIndex == collisionIndex;
+            bool dynamicLayer = !collision && layers.SelectedIndex >= 3;
+            materials.Enabled = !collision && layers.SelectedIndex is not (2 or 4);
             probes.Enabled = !dynamicLayer && world.ReflectionProbes.Count > 0;
             inspect.Enabled = probes.Enabled && world.ReflectionProbes.ElementAtOrDefault(probes.SelectedIndex - 1).Image != null;
             int probe = dynamicLayer ? -1 : probes.SelectedIndex - 1;
             try
             {
                 var mesh = world.ReadMesh(zone, materials.SelectedIndex > 0 ? materials.Text : null,
-                    layers.SelectedIndex == 0 ? null : models, !materials.Enabled, probe, dynamicLayer);
+                    layers.SelectedIndex == 0 ? null : models, !materials.Enabled, probe, dynamicLayer, collision);
                 if (mesh.Indices.Length == 0)
                 {
                     Message("No drawable geometry in this selection.");
                     return;
                 }
                 current = mesh;
-                focus.Enabled = bounds.HasValue && layers.SelectedIndex != 4 && probe < 0 && (!materials.Enabled || materials.SelectedIndex == 0);
+                focus.Enabled = bounds.HasValue && (collision || layers.SelectedIndex != 4) && probe < 0 && (!materials.Enabled || materials.SelectedIndex == 0);
                 preview = new CollisionPreview(mesh.Positions, mesh.Indices, [],
                     focusBounds: focus.Enabled && focus.Checked ? bounds : null, interactiveRendering: true)
                     { Dock = DockStyle.Fill };

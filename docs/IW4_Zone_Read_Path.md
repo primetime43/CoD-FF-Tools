@@ -283,6 +283,19 @@ The 32-byte AABB records (+0x7C array) store a material index at +12 and child c
 
 The +0x94 array follows the 36-byte brushes and holds a center and half-size as two big-endian float triples per brush. The overlay shows axis-aligned bounds only. These interpretations are based on the files. Boneyard yielded 6,384 valid boxes and 53 distinct material indices across 32,148 triangles. Rust yielded 2,668 boxes and 33 indices across 68,408 triangles. Every triangle in both maps received an assignment. Static model counts come from +0x10. The Static bounds toggle uses the 76-byte records from this array. Each has a model pointer at +0, origin at +4, center at +52 and half-size at +64. The preview shows 3,712 boxes on Boneyard and 2,315 on Rust.
 
+### PS3 static collision LOD
+
+In both samples the nine big-endian floats at +16 in a 76-byte static collision record behave as a row-major inverse rotation and scale matrix. Invert it and apply the +4 origin. Comparing each component to the graphics draw after normalizing by scale gave a maximum difference below 0.000979. The viewer allows half a signed 10-bit step plus 0.00001 for rounding.
+
+Pairing requires a complete walk, one collision map and one graphics world sharing a name pointer, unique matching origins on both sides, a compatible transform and the same model reference. For an inline graphics definition the collision pointer must target the model field at +28 of its inferred 44-byte LARGE placement. The viewer requires a valid XModel collision LOD (+0xE2), one decoded 36-byte collision record per LOD surface and complete drawable buffers. It skips missing meshes. The graphics viewer uses the collision pose and retains the graphics probe index for filtering.
+
+| Map | Static records | Unique pairs | Rendered | Triangles |
+| --- | ---: | ---: | ---: | ---: |
+| Boneyard | 3,712 | 3,708 | 3,693 | 1,258,986 |
+| Rust | 2,315 | 2,251 | 2,236 | 305,952 |
+
+All rendered pairs in these samples depend on inferred references or buffers. This is a read-only visualization of the selected LOD. Runtime collision handling and player blocking remain unverified.
+
 ### PS3 dynamic entities
 
 The two counts at +0xA8 and +0xAA correspond to pointers at +0xAC and +0xB0. Each group stores its 92-byte records before inline XModels. The sampled layout suggests type at +0, XYZW quaternion at +4, origin at +20, model pointer at +32, health at +48 and contents at +88. The last two interpretations are provisional. The Graphics World viewer uses the initial transforms only when a complete walk has one world and one collision map sharing a name pointer. It skips nonfinite origins and rotations outside a 0.01 tolerance on squared quaternion length.

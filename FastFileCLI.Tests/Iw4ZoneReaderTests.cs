@@ -711,6 +711,60 @@ public class Iw4ZoneReaderTests
     }
 
     [Theory]
+    [InlineData(0.5f, 1, 0x4000000D, 0, 1, 1)]
+    [InlineData(0.5f, 1, 0x4000000D, 255, 1, 0)] // No collision LOD. Never fall back to the display mesh.
+    [InlineData(0.5f, 2, 0x4000000D, 0, 0, 0)] // Ambiguous collider.
+    [InlineData(0.5f, 1, 0x40000015, 0, 0, 0)] // Different model pointer.
+    [InlineData(0.4f, 1, 0x4000000D, 0, 0, 0)] // Different scale.
+    [InlineData(0f, 1, 0x4000000D, 0, 0, 0)] // Singular inverse.
+    public void StaticCollisionRequiresUniqueMatchingPoseAndCollisionLod(float inverseScale, int copies,
+        int pointer, byte lod, int pairs, int drawn)
+    {
+        var model = ModelBody(0x15, -1);
+        model[0xE2] = lod;
+        model.AsSpan(0xE4, 4).Fill(255);
+        model[0xEB] = 1;
+        var world = new byte[0x288];
+        var root = new byte[256];
+        BinaryPrimitives.WriteInt32BigEndian(world, 0x40000041);
+        BinaryPrimitives.WriteInt32BigEndian(root, 0x40000041);
+        world[0x1D7] = 1;
+        world.AsSpan(0x220, 4).Fill(255);
+        world.AsSpan(0x22C, 4).Fill(255);
+        var draw = new byte[44];
+        BinaryPrimitives.WriteSingleBigEndian(draw, 10);
+        BinaryPrimitives.WriteInt32BigEndian(draw.AsSpan(12), 1023 << 11);
+        BinaryPrimitives.WriteInt32BigEndian(draw.AsSpan(16), 1025);
+        BinaryPrimitives.WriteInt32BigEndian(draw.AsSpan(20), 511 << 22);
+        BinaryPrimitives.WriteSingleBigEndian(draw.AsSpan(24), 2);
+        BinaryPrimitives.WriteInt32BigEndian(draw.AsSpan(28), 0x4000000D);
+        root[0x13] = (byte)copies;
+        root.AsSpan(0x14, 4).Fill(255);
+        var record = new byte[76];
+        BinaryPrimitives.WriteInt32BigEndian(record, pointer);
+        BinaryPrimitives.WriteSingleBigEndian(record.AsSpan(4), 10);
+        BinaryPrimitives.WriteSingleBigEndian(record.AsSpan(20), -inverseScale);
+        BinaryPrimitives.WriteSingleBigEndian(record.AsSpan(28), inverseScale);
+        BinaryPrimitives.WriteSingleBigEndian(record.AsSpan(48), inverseScale);
+        var zone = ModelZone([.. model, .. new byte[36]], [.. world, .. new byte[36], .. draw],
+            [.. root, .. Enumerable.Repeat(record, copies).SelectMany(r => r)]);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(67), (int)XAssetType.GfxMap);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(75), (int)XAssetType.ColMapMp);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), 48);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var header = Assert.IsType<GfxWorld>(walk.AssetList.Assets[1].XAssetPtr!.Result).Header;
+        var map = Assert.IsType<CollisionMap>(walk.AssetList.Assets[2].XAssetPtr!.Result);
+        Assert.Equal(pairs, map.MatchedStaticCount);
+        var preview = new Iw4WorldGeometry(header);
+        Assert.Equal(pairs, preview.CollisionCount);
+        var mesh = preview.ReadMesh(zone, models: walk.Models.ToDictionary(m => m.Offset),
+            propsOnly: true, collisionLod: true);
+        Assert.Equal(drawn, mesh.Props);
+        if (drawn > 0) Assert.Equal(new System.Numerics.Vector3(14, 2, 6), mesh.Positions[0]);
+    }
+
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]

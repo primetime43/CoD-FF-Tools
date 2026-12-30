@@ -18,6 +18,7 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
     public int DynamicModelCount => DynamicEntities.Count;
     public IReadOnlyList<CollisionEntity> DynamicEntities { get; internal set; } = [];
     public IReadOnlyList<CollisionInstance> StaticInstances { get; internal set; } = [];
+    public int MatchedStaticCount { get; internal set; }
     public uint StaticModelCount { get; internal set; }
     public int BoundsOffset { get; internal set; } = -1;
     internal WaWCollisionMaterial[] Materials { get; set; } = [];
@@ -113,8 +114,9 @@ internal static class CollisionMapReader
             int pointer = Word(c.Span, offset);
             if (pointer is -1 or -2) throw new InvalidDataException("Unsupported inline collision model.");
             var row = c.Span[offset..];
-            instances[i] = new(offset, pointer, WaWGraphicsWorld.ReadVector(row[4..]),
-                WaWGraphicsWorld.ReadVector(row[52..]), WaWGraphicsWorld.ReadVector(row[64..]));
+            var origin = WaWGraphicsWorld.ReadVector(row[4..]);
+            instances[i] = new(offset, pointer, origin, WaWGraphicsWorld.ReadVector(row[52..]),
+                WaWGraphicsWorld.ReadVector(row[64..])) { Transform = CollisionInstance.ReadTransform(row, origin) };
         }
         map.StaticInstances = instances;
         int materials = ReadArray(ref c, root, 0x18, 12);

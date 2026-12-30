@@ -431,7 +431,7 @@ class Program
             {
                 Console.WriteLine($"  Collision at 0x{collision.Offset:X}: {collision.TriangleCount:N0} triangles, {collision.BrushCount:N0} brushes, {collision.EntityTextLength:N0} entity text bytes.");
                 var entities = collision.DynamicEntities;
-                Console.WriteLine($"    {collision.StaticInstances.Count(m => m.HasBounds):N0} static bounds, {entities.Count:N0} dynamic entities " +
+                Console.WriteLine($"    {collision.StaticInstances.Count(m => m.HasBounds):N0} static bounds ({collision.MatchedStaticCount:N0} paired), {entities.Count:N0} dynamic entities " +
                     $"({entities.Count(e => e.ModelOffset.HasValue)} direct models, {entities.Count(e => e.InferredModelOffset.HasValue)} inferred links).");
             }
         }

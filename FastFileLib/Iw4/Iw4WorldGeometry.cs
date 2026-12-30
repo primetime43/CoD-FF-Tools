@@ -11,7 +11,8 @@ public sealed class Iw4WorldGeometry
     private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred, byte Probe);
     private readonly WaWWorldLightGrid? _grid;
     private readonly Batch[] _batches;
-    private readonly Prop[] _props, _dynamic;
+    private readonly Prop[] _props, _dynamic, _collision;
+    public int CollisionCount => _collision.Length;
     public int DynamicCount => _dynamic.Length;
     private readonly int _vertices, _indices, _layerOffset, _layerSize;
     public bool HasLightGrid => _grid.HasValue;
@@ -61,12 +62,20 @@ public sealed class Iw4WorldGeometry
             var model = p.Model.Result ?? (p.InferredModelIndex is int slot ? world.Placements[slot].Model.Result : null);
             return new Prop(model?.Offset, p.Transform, p.InferredModelIndex.HasValue, p.ReflectionProbeIndex);
         }).ToArray();
+        _collision = world.Placements.Select((p, index) => (p, index))
+            .Where(pair => pair.p.Collider.HasValue)
+            .Select(pair => _props[pair.index] with
+            {
+                Transform = pair.p.Collider?.Transform,
+                Inferred = _props[pair.index].Inferred || pair.p.Model.Kind == PointerKind.Inline
+            }).ToArray();
     }
 
     public Iw4WorldMesh ReadMesh(ReadOnlySpan<byte> zone, string? material = null,
         IReadOnlyDictionary<int, Iw4ModelGeometry>? models = null, bool propsOnly = false, int probe = -1,
-        bool dynamicEntities = false)
+        bool dynamicEntities = false, bool collisionLod = false)
     {
+        if (collisionLod && dynamicEntities) throw new ArgumentException("Dynamic entities have no static collision placement.");
         if (probe < -1 || probe >= Probes || dynamicEntities && probe >= 0) throw new ArgumentOutOfRangeException(nameof(probe));
         var positions = new List<Vector3>();
         var indices = new List<int>();
@@ -124,15 +133,17 @@ public sealed class Iw4WorldGeometry
         {
             var sampler = _grid is { } grid ? new WaWLightGridSampler(zone, grid) : default;
             var cache = new Dictionary<int, Iw4Mesh>();
-            foreach (var prop in dynamicEntities ? _dynamic : _props)
+            foreach (var prop in dynamicEntities ? _dynamic : collisionLod ? _collision : _props)
             {
                 if (probe >= 0 && prop.Probe != probe) continue;
                 if (prop.Transform is not { } transform || prop.Model is not int offset ||
                     !models.TryGetValue(offset, out var model)) continue;
                 if (!cache.TryGetValue(offset, out var mesh))
                 {
-                    var lod = model.Lods.LastOrDefault(l => l.AvailableSurfaces > 0);
-                    if (lod == null) continue;
+                    var lod = collisionLod ? model.Lods.ElementAtOrDefault(model.CollisionLod ?? -1)
+                        : model.Lods.LastOrDefault(l => l.AvailableSurfaces > 0);
+                    if (lod == null || collisionLod && (lod.AvailableSurfaces != lod.SurfaceCount ||
+                        lod.PreviewSurfaces.Length != lod.SurfaceCount)) continue;
                     cache.Add(offset, mesh = lod.ReadMesh(zone));
                 }
                 // Repeated instances can expand a small zone into an impractically large software preview.

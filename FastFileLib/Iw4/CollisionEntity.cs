@@ -4,6 +4,34 @@ namespace FastFileLib.Iw4;
 
 public readonly record struct CollisionInstance(int Offset, int ModelPointer, Vector3 Origin, Vector3 Center, Vector3 HalfSize)
 {
+    public Matrix4x4? Transform { get; init; }
+
+    internal static Matrix4x4? ReadTransform(ReadOnlySpan<byte> row, Vector3 origin)
+    {
+        var x = WaWGraphicsWorld.ReadVector(row[16..]);
+        var y = WaWGraphicsWorld.ReadVector(row[28..]);
+        var z = WaWGraphicsWorld.ReadVector(row[40..]);
+        var inverse = new Matrix4x4(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1);
+        if (!float.IsFinite(origin.LengthSquared()) || !Matrix4x4.Invert(inverse, out var forward)) return null;
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+                if (!float.IsFinite(forward[i, j])) return null;
+        forward.Translation = origin;
+        return forward;
+    }
+
+    internal bool Matches(WorldPlacement placement)
+    {
+        if (!HasBounds || Transform is not { } actual || placement.Transform is not { } expected ||
+            Origin != placement.Origin) return false;
+        // The coarsest packed direction component uses 10 signed bits.
+        float tolerance = placement.Scale * (0.5f / 511 + 0.00001f);
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+                if (MathF.Abs(actual[i, j] - expected[i, j]) > tolerance) return false;
+        return true;
+    }
+
     public bool HasBounds => float.IsFinite(Center.LengthSquared()) && float.IsFinite(HalfSize.LengthSquared()) &&
         HalfSize.X >= 0 && HalfSize.Y >= 0 && HalfSize.Z >= 0;
 }
@@ -22,10 +50,11 @@ public sealed record CollisionEntity(int Offset, int Group, int Type, Quaternion
         var bodies = list.Assets.Select(a => a.XAssetPtr?.Result).ToArray();
         var maps = bodies.OfType<CollisionMap>().ToArray();
         var worlds = bodies.OfType<GfxWorld>().ToArray();
-        if (maps.Length != 1 || worlds.Length != 1 || maps[0].DynamicModelCount == 0) return;
+        if (maps.Length != 1 || worlds.Length != 1) return;
         var map = maps[0];
         var world = worlds[0].Header;
         if (map.NamePtr.Kind != PointerKind.Offset || map.NamePtr.Raw != world.Name.Raw) return;
+        MatchStatic(map, world);
         world.DynamicEntities = map.DynamicEntities;
         if (world.InferredPlacementBlockOffset is not int start) return;
         int end = start + world.Placements.Length * 44;
@@ -41,6 +70,35 @@ public sealed record CollisionEntity(int Offset, int Group, int Type, Quaternion
         // Two serialized groups need independent allocation origins.
         if (map.DynamicEntities.All(e => e.Group == 0))
             MatchArray(map.DynamicEntities, end, capacity);
+    }
+
+    private static void MatchStatic(CollisionMap map, GfxWorldHeader world)
+    {
+        if (map.StaticInstances.Count == 0) return;
+        var byOrigin = new Dictionary<Vector3, int>();
+        for (int i = 0; i < world.Placements.Length; i++)
+        {
+            var origin = world.Placements[i].Origin;
+            if (!byOrigin.TryAdd(origin, i)) byOrigin[origin] = -1;
+        }
+        foreach (var group in map.StaticInstances.GroupBy(c => c.Origin))
+        {
+            if (!byOrigin.TryGetValue(group.Key, out int i) || i < 0 || group.Count() != 1) continue;
+            var instance = group.First();
+            var placement = world.Placements[i];
+            if (!instance.Matches(placement)) continue;
+            var pointer = new Pointer(instance.ModelPointer);
+            if (pointer.Kind != PointerKind.Offset) continue;
+            if (placement.Model.Kind == PointerKind.Inline)
+            {
+                if (world.InferredPlacementBlockOffset is not int start ||
+                    pointer.StreamBlockIndex != (int)ZoneStreamBlock.Large ||
+                    pointer.Offset != start + i * 44 + 28) continue;
+            }
+            else if (placement.Model.Raw != instance.ModelPointer) continue;
+            placement.Collider = instance;
+            map.MatchedStaticCount++;
+        }
     }
 
     // Only accept a unique array origin supported by several distinct aliases to earlier inline fields.

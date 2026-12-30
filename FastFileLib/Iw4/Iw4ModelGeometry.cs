@@ -6,6 +6,7 @@ namespace FastFileLib.Iw4;
 /// <summary>Preview metadata for standalone and nested models. Does not retain the material or image graph.</summary>
 public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int SurfaceCount, Iw4ModelLod[] Lods)
 {
+    public int? CollisionLod { get; init; }
     internal Iw4SurfaceMaterial[] Handles { get; init; } = [];
 
     internal static Iw4ModelGeometry FromModel(XModel model)
@@ -21,7 +22,13 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
                 GroupOffset = group?.Offset
             };
         }).ToArray();
-        return new(model.Offset, model.Name, model.NumBones, model.NumSurfs, lods) { Handles = handles };
+        int collision = model.CollLod;
+        int count = model.CollSurfs?.Result?.Length ?? 0;
+        return new(model.Offset, model.Name, model.NumBones, model.NumSurfs, lods)
+        {
+            Handles = handles,
+            CollisionLod = collision < lods.Length && count > 0 && lods[collision].SurfaceCount == count ? collision : null
+        };
     }
 
     public string DisplayName => !string.IsNullOrWhiteSpace(Name) ? Name :
