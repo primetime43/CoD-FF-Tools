@@ -399,7 +399,7 @@ class Program
         if (r.Images.Count > 0)
         {
             int streamed = r.Images.Count(i => i.StreamLevels.Count > 0);
-            Console.WriteLine($"  Image headers: {r.Images.Count:N0}, previews: {r.Images.Count(i => i.Preview != null):N0}, streamed: {streamed:N0} ({r.Images.Sum(i => i.StreamLevels.Count):N0} levels), material links: {r.Images.Sum(i => i.MaterialUses.Count):N0}.");
+            Console.WriteLine($"  Image headers: {r.Images.Count:N0}, previews: {r.Images.Count(i => i.Preview != null):N0}, streamed: {streamed:N0} ({r.Images.Sum(i => i.StreamLevels.Count):N0} levels), material links: {r.Images.Sum(i => i.MaterialUses.Count) - allocations.InferredImageLinks:N0} confirmed, {allocations.InferredImageLinks:N0} inferred.");
         }
         if (r.Models.Count > 0)
         {

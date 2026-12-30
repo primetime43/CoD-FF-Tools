@@ -85,6 +85,7 @@ public class MaterialTextureDefInfo
 
 public class MaterialTextureDef
 {
+    public GfxImage? InferredImage { get; internal set; }
     public uint NameHash;
     public byte NameStart, NameEnd, SampleState;
     public MaterialTextureSemantic Semantic;
@@ -113,7 +114,7 @@ public sealed record ImageStreamLevel(int Width, int Height, int MipCount, int B
     public ImageStreamRange? Range { get; internal set; }
 }
 
-public sealed record ImageMaterialUse(int Offset, string Name, MaterialTextureSemantic Semantic);
+public sealed record ImageMaterialUse(int Offset, string Name, MaterialTextureSemantic Semantic, bool Inferred = false);
 
 public class GfxImage : BaseAsset
 {

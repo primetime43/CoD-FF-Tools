@@ -7,6 +7,7 @@ public sealed class Iw4Allocations
     public int PoolBytes { get; private set; }
     public int PackedImageBytes { get; internal set; }
     public int PhysicalBytes { get; internal set; }
+    public int InferredImageLinks { get; internal set; }
     public int InferredMaterialHandles { get; internal set; }
     public int InferredLodGroups { get; internal set; }
     public int InferredLargeBuffers { get; internal set; }
@@ -17,6 +18,15 @@ public sealed class Iw4Allocations
     public int ResolvedAliases { get; private set; }
 
     private XAsset[] _slots = [];
+
+    // Plain inline pool definitions already have an alias cell in the pool. Only the
+    // insert marker can reserve another cell outside it.
+    internal IEnumerable<int> PoolDefinitions<T>() where T : BaseAsset
+    {
+        foreach (var slot in _slots)
+            if (slot.XAssetPtr is { Raw: -1, Result: T asset } && slot.Type == asset.Type)
+                yield return asset.Offset;
+    }
 
     internal void RegisterPool(XAsset[] slots, int offset, int capacity)
     {

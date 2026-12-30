@@ -50,6 +50,7 @@ internal sealed class Iw4ModelViewer : UserControl
                 var handle = selected.Materials.ElementAtOrDefault(i);
                 string? name = handle?.GetPreviewMaterial().Name;
                 if (handle?.InferredProvider != null) suffix += " (inferred material)";
+                if (handle?.GetPreviewMaterial().InferredColorMap == true) suffix += " (inferred color map)";
                 surface.Items.Add($"Surface {i}{suffix}" + (string.IsNullOrEmpty(name) ? "" : $"  •  {name}"));
             }
             surface.SelectedIndex = 0;
@@ -96,6 +97,7 @@ internal sealed class Iw4ModelViewer : UserControl
                 string.IsNullOrEmpty(material.Name) ? $"Material pointer 0x{material.Pointer:X8}" :
                 material.Name + (material.ColorName != null ? $" • {material.ColorName}" : "") +
                 (material.StreamLevel is { } level ? $" • external {level.Width} × {level.Height}" : "");
+            if (material?.InferredColorMap == true) surface.ToolTipText += " • inferred color map";
             if (handle?.InferredProvider is { } provider)
                 surface.ToolTipText += $" • inferred 0x{handle.Pointer:X8} → material at 0x{provider.DefinitionOffset:X}";
             counts.Text = $"0x{model.Offset:X}";

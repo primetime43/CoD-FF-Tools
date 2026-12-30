@@ -31,6 +31,7 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
 public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? ColorName,
     ImageStreamLevel? StreamLevel, WaWModelImage? ColorImage)
 {
+    public bool InferredColorMap { get; init; }
     public int? DefinitionOffset { get; init; }
     public Iw4SurfaceMaterial? InferredProvider { get; internal set; }
     public Iw4SurfaceMaterial GetPreviewMaterial() => InferredProvider ?? this;
@@ -40,9 +41,14 @@ public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? Color
         var material = handle.Result;
         var colors = material?.TextureTable?.Result?
             .Where(t => t.Semantic == MaterialTextureSemantic.TS_COLOR_MAP).ToArray();
-        var image = colors is { Length: 1 } ? colors[0].Info?.Image?.Result : null;
+        var color = colors is { Length: 1 } ? colors[0] : null;
+        var image = color?.Info?.Image?.Result ?? color?.InferredImage;
         return new(handle.Raw, material?.GetDisplayName, image?.DisplayName,
-            image?.StreamLevels.MaxBy(l => l.ByteCount), image?.Preview) { DefinitionOffset = material?.Offset };
+            image?.StreamLevels.MaxBy(l => l.ByteCount), image?.Preview)
+        {
+            DefinitionOffset = material?.Offset,
+            InferredColorMap = color?.InferredImage != null
+        };
     }
 }
 

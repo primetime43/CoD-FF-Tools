@@ -134,9 +134,18 @@ For a streamed image with a null load definition, each nonempty entry gives a 16
 | Streamed images | 2,627 |
 | Validated resolution entries | 7,318 |
 | Named references without pixels | 30 |
-| Material uses linked to an image | 2,759 |
+| Confirmed material uses linked to an image | 2,759 |
+| Inferred material uses linked to an image | 480 |
 
 These counts include embedded objects and repeated uses across files. They do not change the XAsset pool count. Inline previews share the PS3 pixel decoder with WaW and are read-only. PNG export is available for the selected face and mip.
+
+#### Shared image references
+
+Each 12-byte material texture entry has a pointer at +8. The PS3 reader tests whether unresolved LARGE aliases address earlier inline image cells. Within one table the distance is exact. The lower bound between tables includes the array, inline names, 32-byte constants and 8-byte state entries. Image names follow the entire array. Water uses a different union member and is excluded. Texture semantics alone cannot establish identity.
+
+The reader retains possible gaps for image definitions outside these tables. Plain inline pool entries already have known alias cells and do not introduce another candidate. Insert markers require separate allocation handling. A conflicting chain leaves the links unresolved. Inferred uses are labeled in the editor and CLI and preserve the original pointer and confirmed pool counts.
+
+Offline checks yielded 336 inferred uses in Boneyard, 139 in Rust and five in code_post_gfx_mp. Across the two maps, 397 model slots have inferred color maps including repeated uses. These figures describe references, not additional image payloads.
 
 ### XModel material previews
 
@@ -148,16 +157,16 @@ For surface i, use the owning model's material handle at LOD SurfIndex + i even 
 
 Each inline XModel material array reserves four bytes per slot before the LOD allocations. The reader tests the hypothesis that a shared handle names an earlier inline slot, possibly within this same array. It orders typed LARGE targets by decoded address and checks both directions against the geometry and array allocation order. Two slots in one array must have the exact serialized spacing. Material definitions outside model arrays leave a gap where other providers could exist. A gap can keep a handle ambiguous but can never provide a preview.
 
-This second pass requires a complete walk and matching PHYSICAL size. It publishes only unique candidates with consistent array bases, without changing geometry inference, raw pointers or confirmed alias counts. The editor labels inferred materials in the surface list and shows the original pointer and candidate definition offset in the tooltip. The CLI counts slots across LODs separately from distinct material definitions.
+The material pass uses the extra texture-table constraints when the image pass succeeds. It requires a complete walk and matching PHYSICAL size. It publishes only unique candidates with consistent array bases, without changing geometry inference, raw pointers or confirmed alias counts. The editor labels inferred materials in the surface list and shows the original pointer and candidate definition offset in the tooltip. The CLI counts slots across LODs separately from distinct material definitions.
 
 | Sample | Confirmed slots | Inferred slots | Unresolved slots |
 | --- | ---: | ---: | ---: |
-| Boneyard | 453 | 1,584 | 246 |
-| Rust | 206 | 697 | 134 |
+| Boneyard | 453 | 1,752 | 78 |
+| Rust | 206 | 814 | 17 |
 | Three Special Ops files | 34 | 123 | 5 |
 | code_post_gfx_mp | 1 | 0 | 0 |
 
-Of the inferred slots, 1,842 lead to named color images. The addresses agree with the sampled layouts. The provider identities have not been verified in the running game.
+Of the inferred slots, 2,397 lead to named color images. The addresses agree with the sampled layouts. The provider identities have not been verified in the running game.
 
 ### Shared XModel geometry in LARGE
 

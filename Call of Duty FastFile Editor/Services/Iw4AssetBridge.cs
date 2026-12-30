@@ -500,7 +500,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
             var level = image.StreamLevels.MaxBy(l => l.ByteCount);
             var preview = image.Preview;
             string owners = string.Join(", ", image.MaterialUses.Select(use =>
-                $"{(string.IsNullOrEmpty(use.Name) ? "Material" : use.Name)} (0x{use.Offset:X}, {use.Semantic})"));
+                $"{(string.IsNullOrEmpty(use.Name) ? "Material" : use.Name)} (0x{use.Offset:X}, {use.Semantic}{(use.Inferred ? ", inferred" : "")})"));
             return new ImageAsset
             {
                 Name = image.DisplayName,
@@ -548,6 +548,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 {
                     string img =
                         t.Info?.Image is { IsResolved: true, Result: not null } gi ? gi.Result.DisplayName :
+                        t.InferredImage is { } candidate ? $"{candidate.DisplayName} (inferred)" :
                         t.Info?.Water is { IsResolved: true } ? "<water>" : "<shared>";
                     mat.Textures.Add($"{t.Semantic} : {img}");
                 }

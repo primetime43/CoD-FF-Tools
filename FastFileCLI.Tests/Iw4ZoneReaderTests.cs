@@ -783,6 +783,93 @@ public class Iw4ZoneReaderTests
         Assert.Equal(3, mesh.Positions.Length);
     }
 
+    [Theory]
+    [InlineData(0x4000010D, 2)] // +12 between image fields
+    [InlineData(0x40000109, 0)]
+    [InlineData(0x40000111, 0)]
+    [InlineData(0x4000010E, 0)]
+    [InlineData(0x1000010D, 0)]
+    [InlineData(0x40001001, 0)]
+    public void SharedImageCellsRequireConsistentTextureTableSpacing(int second, int expected)
+    {
+        var zone = PairZone(XAssetType.Material, TextureMaterial(-1, -1),
+            XAssetType.Material, TextureMaterial(0x40000101, second), 4096);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal(expected, walk.Allocations.InferredImageLinks);
+        Assert.Equal(0, walk.Allocations.ResolvedAliases);
+        var target = Assert.IsType<Material>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        var textures = target.TextureTable!.Result!;
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Null(textures[i].Info!.Image!.Result);
+            Assert.Equal(i == 0 ? 0x40000101 : second, textures[i].Info!.Image!.Raw);
+            Assert.Single(walk.Images[i].MaterialUses, u => !u.Inferred);
+            if (expected == 0)
+            {
+                Assert.Null(textures[i].InferredImage);
+                Assert.Single(walk.Images[i].MaterialUses);
+            }
+            else
+            {
+                Assert.Same(walk.Images[i], textures[i].InferredImage);
+                Assert.Equal(target.Offset, Assert.Single(walk.Images[i].MaterialUses, u => u.Inferred).Offset);
+            }
+        }
+    }
+
+    [Fact]
+    public void SharedImageWithTwoPossibleProvidersOrAnIncompleteWalkStaysUnknown()
+    {
+        var zone = PairZone(XAssetType.Material, TextureMaterial(-1, -1),
+            XAssetType.Material, TextureMaterial(0x40000101), 4096);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal(0, walk.Allocations.InferredImageLinks);
+        var incomplete = PairZone(XAssetType.Material, TextureMaterial(-1),
+            XAssetType.Material, TextureMaterial(0x40000101), 4096);
+        BinaryPrimitives.WriteInt32BigEndian(incomplete, incomplete.Length - 0x24 + 1);
+        walk = new Iw4ZoneReader(incomplete).Read();
+        Assert.False(walk.ReachedPayloadEnd);
+        Assert.Equal(0, walk.Allocations.InferredImageLinks);
+    }
+
+    [Theory]
+    [InlineData(0x40000101, true)]
+    [InlineData(0x40000102, false)]
+    public void ModelColorPreviewKeepsSharedHandleWhenImageChainFails(int imagePointer, bool linked)
+    {
+        var model = ModelBody(0x15, -1);
+        model[6] = 2;
+        model[0x47] = 1;
+        model.AsSpan(0x3C, 4).Fill(255);
+        byte[] body = [.. model[..0x120], 255, 255, 255, 255, 0x40, 0, 2, 1,
+            .. TextureMaterial(imagePointer), .. model[0x120..]];
+        var zone = PairZone(XAssetType.Material, TextureMaterial(-1), XAssetType.XModel, body, 4096);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), 48);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal(1, walk.Allocations.InferredMaterialHandles);
+        var handle = Assert.Single(walk.Models[0].Lods[0].Materials);
+        Assert.NotNull(handle.InferredProvider);
+        var preview = handle.GetPreviewMaterial();
+        Assert.Equal(linked, preview.InferredColorMap);
+        Assert.Equal(linked ? walk.Images[0].DisplayName : null, preview.ColorName);
+    }
+
+    private static byte[] TextureMaterial(params int[] pointers)
+    {
+        var body = new byte[168 + 12 * pointers.Length];
+        body[61] = (byte)pointers.Length;
+        body.AsSpan(152, 4).Fill(255);
+        for (int i = 0; i < pointers.Length; i++)
+        {
+            body[175 + 12 * i] = (byte)MaterialTextureSemantic.TS_COLOR_MAP;
+            BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(176 + 12 * i), pointers[i]);
+        }
+        return [.. body, .. pointers.Where(p => p == -1).SelectMany(_ => ImageRoot(0x8B, 0x01AAAB, 1, 1, 0))];
+    }
+
     [Fact]
     public void MaterialAliasReusesTheImageAndRecordsItsSemantic()
     {

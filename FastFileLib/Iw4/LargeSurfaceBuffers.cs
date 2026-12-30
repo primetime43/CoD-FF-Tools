@@ -8,20 +8,21 @@ namespace FastFileLib.Iw4;
 /// </summary>
 internal static class LargeSurfaceBuffers
 {
-    private enum StreamKind { Position, Attributes, Indices, LodCell, MaterialCell }
+    private enum Pass { Geometry, Materials, Images }
+    private enum StreamKind { Position, Attributes, Indices, LodCell, MaterialCell, ImageCell }
 
     private readonly record struct Shape(StreamKind Kind, int Count, int Vertices = 0)
     {
         public int Bytes => Kind switch
         {
-            StreamKind.LodCell or StreamKind.MaterialCell => 4,
+            StreamKind.LodCell or StreamKind.MaterialCell or StreamKind.ImageCell => 4,
             StreamKind.Indices => Count * 6,
             _ => Count * 16
         };
     }
 
     private readonly record struct Source(int FileOffset, long MinimumAddress, Iw4ModelLod? Lod,
-        Iw4SurfaceMaterial? Material = null, long TableStart = -1, bool Unknown = false);
+        Iw4SurfaceMaterial? Material = null, long TableStart = -1, bool Unknown = false, GfxImage? Image = null);
 
     private sealed class Target(int address, Shape shape, long firstUse)
     {
@@ -34,24 +35,44 @@ internal static class LargeSurfaceBuffers
 
     internal static void Infer(byte[] zone, ZoneReadStreamBlocks blocks)
     {
-        Infer(zone, blocks, materials: false);
+        if (blocks.Materials.Any(m => m.TextureTable?.Result?.Any(t =>
+            t.Semantic != MaterialTextureSemantic.TS_WATER_MAP && t.Info?.Image is { Kind: PointerKind.Offset, Result: null }) == true))
+        {
+            Infer(zone, blocks, Pass.Images);
+            // Refresh lightweight snapshots before binding shared LODs and material handles.
+            if (blocks.Allocations.InferredImageLinks > 0)
+            {
+                blocks.Models.Clear();
+                blocks.Models.AddRange(blocks.ModelDefinitions.Select(Iw4ModelGeometry.FromModel));
+            }
+        }
+        Infer(zone, blocks, Pass.Geometry);
         if (blocks.Models.Any(m => m.Handles.Any(h => h.Pointer > 0 && !h.DefinitionOffset.HasValue)))
-            Infer(zone, blocks, materials: true);
+            Infer(zone, blocks, Pass.Materials);
     }
 
-    // Material constraints may fail independently. Never use tentative material links to bind geometry.
-    private static void Infer(byte[] zone, ZoneReadStreamBlocks blocks, bool materials)
+    // Each pass publishes only its own links. A failed image or material chain cannot block geometry.
+    private static void Infer(byte[] zone, ZoneReadStreamBlocks blocks, Pass pass)
     {
+        bool materials = pass != Pass.Geometry;
+        // Reuse the image-table constraints on refreshed handles only after that chain succeeded.
+        bool images = pass == Pass.Images || (pass == Pass.Materials && blocks.Allocations.InferredImageLinks > 0);
         var allocations = blocks.Allocations;
         if (allocations.PoolBlockOffset is not int pool) return;
         var sources = new Dictionary<Shape, List<Source>>();
         var targets = new SortedDictionary<int, Target>();
         long minimum = pool + allocations.PoolBytes;
         var materialCell = new Shape(StreamKind.MaterialCell, 1);
+        var imageCell = new Shape(StreamKind.ImageCell, 1);
+        var tables = images ? new Queue<Material>(blocks.Materials.OrderBy(m => m.Offset)) : new Queue<Material>();
+        var otherImages = images ? OtherImages(blocks) : new Queue<int>();
         var outside = materials ? OtherMaterials(blocks) : new Queue<int>();
         foreach (var model in blocks.Models.OrderBy(m => m.Offset))
         {
+            if (images && !RecordTextures(model.Offset)) return;
             if (materials && !RecordHandles(model)) return;
+            if (images && !RecordTextures(model.Handles.Where(h => h.Pointer == -1)
+                .Max(h => h.DefinitionOffset) ?? model.Offset)) return;
             foreach (var lod in model.Lods)
             {
                 // An insert reserves a four-byte cell before its group. A plain inline group
@@ -81,6 +102,7 @@ internal static class LargeSurfaceBuffers
                 }
             }
         }
+        if (images && !RecordTextures(int.MaxValue)) return;
         if (targets.Count == 0 || minimum > blocks.LargeSize) return;
 
         // Limit candidate storage for malformed or highly repetitive inputs. A partial set of
@@ -110,10 +132,69 @@ internal static class LargeSurfaceBuffers
         if (materials && !ConsistentTables(ordered)) return;
         foreach (var target in ordered)
         {
-            if (materials != (target.Shape.Kind == StreamKind.MaterialCell)) continue;
+            var owner = target.Shape.Kind switch
+            {
+                StreamKind.ImageCell => Pass.Images,
+                StreamKind.MaterialCell => Pass.Materials,
+                _ => Pass.Geometry
+            };
+            if (owner != pass) continue;
             if (target.Candidates is not [var source] || source.Unknown) continue;
             foreach (var bind in target.Users) bind(source);
         }
+
+        bool RecordTextures(int through)
+        {
+            if (!sources.TryGetValue(imageCell, out var cells)) sources.Add(imageCell, cells = []);
+            while (tables.TryPeek(out var nextMaterial) && nextMaterial.Offset <= through)
+            {
+                var material = tables.Dequeue();
+                if (material.TextureTable?.Result is not { Length: > 0 } textures) continue;
+                RecordOtherImages(material.Offset);
+                // The image field is at +8 of each 12-byte entry. Inline image names follow
+                // the entire table. Count only known LARGE bytes, without assuming padding.
+                minimum += InlineLength(material.Info?.NamePtr);
+                long start = minimum;
+                foreach (var texture in textures)
+                {
+                    minimum += 8;
+                    if (texture.Semantic != MaterialTextureSemantic.TS_WATER_MAP &&
+                        texture.Info?.Image is { } pointer)
+                    {
+                        if (pointer.IsInsert) return false;
+                        if (pointer.Kind == PointerKind.Inline && pointer.Result != null)
+                            cells.Add(new(-1, minimum, null, TableStart: start, Image: pointer.Result));
+                        else if (pointer.Kind == PointerKind.Offset && pointer.Result == null &&
+                            !Reference(imageCell, pointer, source =>
+                            {
+                                allocations.InferredImageLinks++;
+                                texture.InferredImage = source.Image;
+                                source.Image!.MaterialUses.Add(new(material.Offset, material.GetDisplayName ?? "",
+                                    texture.Semantic, Inferred: true));
+                            })) return false;
+                    }
+                    minimum += 4;
+                }
+                foreach (var texture in textures)
+                    if (texture.Semantic != MaterialTextureSemantic.TS_WATER_MAP &&
+                        texture.Info?.Image is { Kind: PointerKind.Inline, Result: { } image })
+                        minimum += InlineLength(image.NamePtr);
+                if (material.ConstantTable?.Kind == PointerKind.Inline) minimum += 32 * material.ConstantCount;
+                if (material.StateBitTable?.Kind == PointerKind.Inline) minimum += 8 * material.StateBitsCount;
+            }
+            RecordOtherImages(through);
+            return true;
+
+            void RecordOtherImages(int limit)
+            {
+                if (!otherImages.TryPeek(out int next) || next >= limit) return;
+                cells.Add(new(-1, minimum, null, Unknown: true));
+                while (otherImages.TryPeek(out next) && next < limit) otherImages.Dequeue();
+            }
+        }
+
+        static int InlineLength(ZonePointer<string>? name) =>
+            name is { Kind: PointerKind.Inline, SourceLength: > 0 } ? name.SourceLength : 0;
 
         bool RecordHandles(Iw4ModelGeometry model)
         {
@@ -178,7 +259,7 @@ internal static class LargeSurfaceBuffers
         bool Reference(Shape shape, Pointer pointer, Action<Source> bind)
         {
             int address = pointer.Offset;
-            int alignment = shape.Kind is StreamKind.LodCell or StreamKind.MaterialCell ? 4 : 16;
+            int alignment = shape.Kind is StreamKind.LodCell or StreamKind.MaterialCell or StreamKind.ImageCell ? 4 : 16;
             if (pointer.StreamBlockIndex != (int)ZoneStreamBlock.Large || address % alignment != 0 ||
                 address < pool + allocations.PoolBytes || address > blocks.LargeSize - shape.Bytes)
                 return false;
@@ -195,7 +276,7 @@ internal static class LargeSurfaceBuffers
         var bases = new Dictionary<long, long>();
         foreach (var target in targets)
         {
-            if (target.Candidates is not [{ Material: not null } source]) continue;
+            if (target.Candidates is not [{ TableStart: >= 0 } source]) continue;
             long address = target.Address - (source.MinimumAddress - source.TableStart);
             if (!bases.TryAdd(source.TableStart, address) && bases[source.TableStart] != address)
                 return false;
@@ -203,10 +284,20 @@ internal static class LargeSurfaceBuffers
         return true;
     }
 
+    private static Queue<int> OtherImages(ZoneReadStreamBlocks blocks)
+    {
+        var inline = blocks.Materials.SelectMany(m => m.TextureTable?.Result ?? [])
+            .Where(t => t.Semantic != MaterialTextureSemantic.TS_WATER_MAP && t.Info?.Image?.Kind == PointerKind.Inline)
+            .Select(t => t.Info?.Image?.Result?.Offset).ToHashSet();
+        foreach (int offset in blocks.Allocations.PoolDefinitions<GfxImage>()) inline.Add(offset);
+        return new(blocks.Images.Select(i => i.Offset).Where(o => !inline.Contains(o)).Order());
+    }
+
     private static Queue<int> OtherMaterials(ZoneReadStreamBlocks blocks)
     {
         var inline = blocks.Models.SelectMany(m => m.Handles)
             .Where(h => h.Pointer == -1).Select(h => h.DefinitionOffset).ToHashSet();
+        foreach (int offset in blocks.Allocations.PoolDefinitions<Material>()) inline.Add(offset);
         return new(blocks.Materials.Select(m => m.Offset).Where(o => !inline.Contains(o)).Order());
     }
 
@@ -228,7 +319,7 @@ internal static class LargeSurfaceBuffers
                 if (other.MinimumAddress > high) break;
                 if (other.MinimumAddress == source.MinimumAddress && !source.Unknown && !other.Unknown) continue;
                 // Within an array the distance is exact, including intervening non-inline cells.
-                if (source.Material != null && other.TableStart == source.TableStart &&
+                if (source.TableStart >= 0 && other.TableStart == source.TableStart &&
                     other.MinimumAddress - source.MinimumAddress != gap) continue;
                 return false;
             }
