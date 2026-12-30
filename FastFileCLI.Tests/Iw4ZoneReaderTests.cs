@@ -862,6 +862,52 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
+    public void MapEntitiesResolveTriggerHullsSlabsAndStageNamesInOrder()
+    {
+        var root = new byte[256];
+        root.AsSpan(0x9C, 4).Fill(255);
+        var header = new byte[44];
+        foreach (int offset in new[] { 4, 16, 24, 32, 36 }) header.AsSpan(offset, 4).Fill(255);
+        header[11] = 3;
+        header[15] = header[31] = 1;
+        header[23] = header[40] = 2;
+        var trigger = new byte[8];
+        trigger[0] = 0x28;
+        trigger[5] = 2;
+        var hulls = new byte[64];
+        BinaryPrimitives.WriteSingleBigEndian(hulls.AsSpan(32), -50);
+        BinaryPrimitives.WriteSingleBigEndian(hulls.AsSpan(44), 24);
+        hulls[61] = 1;
+        var slab = new byte[20];
+        BinaryPrimitives.WriteSingleBigEndian(slab, 1);
+        BinaryPrimitives.WriteSingleBigEndian(slab.AsSpan(12), -2);
+        BinaryPrimitives.WriteSingleBigEndian(slab.AsSpan(16), 4);
+        var stages = new byte[40];
+        stages.AsSpan(0, 4).Fill(255);
+        stages.AsSpan(20, 4).Fill(255);
+        stages[38] = 2;
+        byte[] Body() => [.. root, .. header, .. "{}\0"u8, .. trigger, .. hulls, .. slab,
+            .. stages, .. "stage 0\0stage 1\0"u8];
+        var walk = ReadFirstBody(XAssetType.ColMapMp, Body());
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var map = Assert.IsType<CollisionMap>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal(map.Offset + 256, map.EntityHeaderOffset);
+        Assert.Equal(new TriggerModel(0x28000000, 0, 2), map.FindTrigger("?0"));
+        foreach (string key in new[] { "*0", "?1", "?-1", "? 0", "?", "?9999999999999" })
+            Assert.Null(map.FindTrigger(key));
+        Assert.Equal(-50f, map.Hulls[1].Center.X);
+        Assert.Equal(24f, map.Hulls[1].HalfSize.X);
+        Assert.Equal(new TriggerSlab(System.Numerics.Vector3.UnitX, -2, 4), Assert.Single(map.Slabs));
+        Assert.Equal("stage 1", map.Stages[1].Name);
+        Assert.Equal(2, map.Stages[1].SunIndex);
+        trigger[7] = 1;
+        Assert.Contains("Invalid trigger hull range", ReadFirstBody(XAssetType.ColMapMp, Body()).Error);
+        trigger[7] = 0;
+        hulls[63] = 1;
+        Assert.Contains("Invalid trigger slab range", ReadFirstBody(XAssetType.ColMapMp, Body()).Error);
+    }
+
+    [Fact]
     public void CollisionWalkChecksTriangleIndicesAndStagedEntityText()
     {
         var root = new byte[256];

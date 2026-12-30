@@ -247,6 +247,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// Offset where the map ents size field is located
         /// </summary>
         public int SizeOffset { get; set; }
+        public bool IsReadOnly { get; internal set; }
 
         /// <summary>
         /// Size of the map ents data in bytes
@@ -356,8 +357,15 @@ namespace Call_of_Duty_FastFile_Editor.Models
             return ParseMapEntsText(data, offset, offset + 4, size);
         }
 
-        public static MapEntsData ParseVerifiedMapEnts(byte[] data, WaWMapEntities entities) =>
+        public static MapEntsData? ParseVerifiedMapEnts(byte[] data, WaWMapEntities entities) =>
             ParseMapEntsText(data, entities.HeaderOffset + 8, entities.TextOffset, entities.TextLength);
+
+        public static MapEntsData? ParseVerifiedMapEnts(byte[] data, FastFileLib.Iw4.CollisionMap map)
+        {
+            var result = ParseMapEntsText(data, map.EntityHeaderOffset + 8, map.EntityTextOffset, map.EntityTextLength);
+            if (result != null) result.IsReadOnly = true;
+            return result;
+        }
 
         private static MapEntsData ParseMapEntsText(byte[] data, int sizeOffset, int dataStart, int size)
         {

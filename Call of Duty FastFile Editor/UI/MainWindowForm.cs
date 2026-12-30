@@ -4013,10 +4013,11 @@ namespace Call_of_Duty_FastFile_Editor
             _collisionEntityTitle = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
             _collisionEntityOffset = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
             _collisionEditEntityButton = new Button { Anchor = AnchorStyles.Right, AutoSize = true,
+                Visible = _mapEntsData?.IsReadOnly != true, Enabled = false,
                 Text = WaWFeatures.FixedLayout ? "Move entity" : "Edit entity" };
             _collisionEditEntityButton.Click += (_, _) =>
             {
-                if (_collisionEntityTreeView.SelectedNode?.Tag is not MapEntity entity) return;
+                if (_mapEntsData?.IsReadOnly == true || _collisionEntityTreeView.SelectedNode?.Tag is not MapEntity entity) return;
                 if (!WaWFeatures.FixedLayout) ShowMapEntityEditor(entity);
                 else if (_mapEntsData != null) EditEntityOrigin(_mapEntsData, entity);
             };
@@ -4344,7 +4345,7 @@ namespace Call_of_Duty_FastFile_Editor
         {
             _collisionPropertyGrid.Rows.Clear();
             var entity = node?.Tag as MapEntity;
-            _collisionEditEntityButton.Enabled = entity != null && (!WaWFeatures.FixedLayout ||
+            _collisionEditEntityButton.Enabled = _mapEntsData?.IsReadOnly != true && entity != null && (!WaWFeatures.FixedLayout ||
                 _mapEntsData != null && entity.TryGetOrigin(out _) && CanMoveEntities(_mapEntsData));
             if (_collisionShowOnMapButton != null)
             {
@@ -4370,6 +4371,8 @@ namespace Call_of_Duty_FastFile_Editor
                 var locate = _getCollisionEntityMapAction?.Invoke(entity, true);
                 if (locate != null)
                     locate();
+                else if (_mapEntsData?.IsReadOnly == true)
+                    return;
                 else if (!WaWFeatures.FixedLayout)
                     ShowMapEntityEditor(entity);
                 else if (_mapEntsData != null)

@@ -283,6 +283,19 @@ The 32-byte AABB records (+0x7C array) store a material index at +12 and child c
 
 The +0x94 array follows the 36-byte brushes and holds a center and half-size as two big-endian float triples per brush. The overlay shows axis-aligned bounds only. These interpretations are based on the files. Boneyard yielded 6,384 valid boxes and 53 distinct material indices across 32,148 triangles. Rust yielded 2,668 boxes and 33 indices across 68,408 triangles. Every triangle in both maps received an assignment. Static model counts come from +0x10. The Static bounds toggle uses the 76-byte records from this array. Each has a model pointer at +0, origin at +4, center at +52 and half-size at +64. The preview shows 3,712 boxes on Boneyard and 2,315 on Rust.
 
+### PS3 map entities and triggers
+
+The collision root at +0x9C can own a 44-byte MapEnts header. The +4 inline pointer and +8 length include the final NUL in the stored text range. The read-only Entities browser excludes that terminator, preserves zone offsets and uses the shared Latin-1 parser.
+
+The next three count/pointer pairs begin at +12, +20 and +28. Each 8-byte trigger has a contents word, a 16-bit hull count and a first hull index. Each 32-byte hull contains a center, half-size, contents word and a 16-bit slab count and first index. Each 20-byte slab appears to contain a direction, midpoint and half-size. Nonempty ranges must fit the declared tables. The stage pointer at +36 and byte count at +40 describe 20-byte records followed by inline names. The stage fields at +4, +16 and +18 appear to be an origin, trigger index and sun index. These interpretations are sample-based.
+
+| Map | Entities | Trigger references | Hulls | Slabs | Stages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Boneyard | 705 | 20 | 20 | 20 | 1 |
+| Rust | 351 | 26 | 30 | 13 | 10 |
+
+All sampled model values of the form `?N` index the trigger table. The collision preview translates hull bounds by the entity origin for entities without angle fields. It omits slab clipping and rotated boxes. Brush references such as `*1` are separate. The preview does not determine whether gameplay triggers fire.
+
 ### PS3 static collision LOD
 
 In both samples the nine big-endian floats at +16 in a 76-byte static collision record behave as a row-major inverse rotation and scale matrix. Invert it and apply the +4 origin. Comparing each component to the graphics draw after normalizing by scale gave a maximum difference below 0.000979. The viewer allows half a signed 10-bit step plus 0.00001 for rounding.

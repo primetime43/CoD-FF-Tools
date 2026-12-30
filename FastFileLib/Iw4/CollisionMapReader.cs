@@ -3,6 +3,11 @@ using System.Numerics;
 
 namespace FastFileLib.Iw4;
 
+public readonly record struct TriggerModel(uint Contents, int FirstHull, int HullCount);
+public readonly record struct TriggerHull(Vector3 Center, Vector3 HalfSize, uint Contents, int FirstSlab, int SlabCount);
+public readonly record struct TriggerSlab(Vector3 Direction, float Midpoint, float HalfSize);
+public readonly record struct MapStage(string? Name, int NamePointer, Vector3 Origin, int TriggerIndex, byte SunIndex);
+
 public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
 {
     public CollisionMap() : base(XAssetType.ColMapMp) { }
@@ -13,6 +18,22 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
     public int BrushCount { get; init; }
     public int VertexOffset { get; internal set; }
     public int IndexOffset { get; internal set; }
+    public int EntityHeaderOffset { get; internal set; } = -1;
+    public IReadOnlyList<TriggerModel> Triggers { get; internal set; } = [];
+    public IReadOnlyList<TriggerHull> Hulls { get; internal set; } = [];
+    public IReadOnlyList<TriggerSlab> Slabs { get; internal set; } = [];
+    public IReadOnlyList<MapStage> Stages { get; internal set; } = [];
+
+    public TriggerModel? FindTrigger(string? model)
+    {
+        if (model == null || !model.StartsWith('?') ||
+            !int.TryParse(model.AsSpan(1), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int index) || (uint)index >= Triggers.Count)
+            return null;
+        var trigger = Triggers[index];
+        return trigger.HullCount > 0 && trigger.FirstHull <= Hulls.Count - trigger.HullCount ? trigger : null;
+    }
+
     public int EntityTextOffset { get; internal set; } = -1;
     public int EntityTextLength { get; internal set; }
     public int DynamicModelCount => DynamicEntities.Count;
@@ -214,6 +235,7 @@ internal static class CollisionMapReader
         var root = c.Span.Slice(start, 44);
         GenericReader.ResolveStringPointerNow(ref c, name);
         int length = Word(root, 8);
+        map.EntityHeaderOffset = start;
         map.EntityTextOffset = c.Position;
         if (Word(root, 4) != -1 || length < 1)
             throw new InvalidDataException($"Invalid MapEnts at 0x{start:X}.");
@@ -221,21 +243,49 @@ internal static class CollisionMapReader
         if (c.Span[c.Position - 1] != 0)
             throw new InvalidDataException($"Unterminated entity text at 0x{map.EntityTextOffset:X}.");
         map.EntityTextLength = length - 1;
-        ReadArray(ref c, root, 12, 8);
-        ReadArray(ref c, root, 20, 32);
-        ReadArray(ref c, root, 28, 20);
+        int offset = c.Position;
+        var triggers = new TriggerModel[ReadArray(ref c, root, 12, 8)];
+        for (int i = 0; i < triggers.Length; i++, offset += 8)
+        {
+            var row = c.Span[offset..];
+            int count = U16(row, 4), first = U16(row, 6);
+            if (count > 0 && first > Word(root, 20) - (long)count)
+                throw new InvalidDataException($"Invalid trigger hull range at 0x{offset:X}.");
+            triggers[i] = new((uint)Word(row, 0), first, count);
+        }
+        map.Triggers = triggers;
+        var hulls = new TriggerHull[ReadArray(ref c, root, 20, 32)];
+        for (int i = 0; i < hulls.Length; i++, offset += 32)
+        {
+            var row = c.Span[offset..];
+            int count = U16(row, 28), first = U16(row, 30);
+            if (count > 0 && first > Word(root, 28) - (long)count)
+                throw new InvalidDataException($"Invalid trigger slab range at 0x{offset:X}.");
+            hulls[i] = new(WaWGraphicsWorld.ReadVector(row), WaWGraphicsWorld.ReadVector(row[12..]),
+                (uint)Word(row, 24), first, count);
+        }
+        map.Hulls = hulls;
+        var slabs = new TriggerSlab[ReadArray(ref c, root, 28, 20)];
+        for (int i = 0; i < slabs.Length; i++, offset += 20)
+        {
+            var row = c.Span[offset..];
+            slabs[i] = new(WaWGraphicsWorld.ReadVector(row), BinaryPrimitives.ReadSingleBigEndian(row[12..]),
+                BinaryPrimitives.ReadSingleBigEndian(row[16..]));
+        }
+        map.Slabs = slabs;
         int stages = root[40];
         if (Word(root, 36) != (stages == 0 ? 0 : -1))
             throw new InvalidDataException($"Invalid MapEnts stages at 0x{start:X}.");
         c.Skip(stages * 20);
-        ReadNames(ref c, stages, 20);
-    }
-
-    private static void ReadNames(ref ZoneReadContext c, int count, int stride)
-    {
-        int start = c.Position - count * stride;
-        for (int i = 0; i < count; i++)
-            if (Word(c.Span, start + i * stride) is -1 or -2) c.ReadCString();
+        var records = new MapStage[stages];
+        for (int i = 0; i < stages; i++, offset += 20)
+        {
+            var row = c.Span[offset..];
+            int pointer = Word(row, 0);
+            records[i] = new(pointer is -1 or -2 ? c.ReadCString() : null, pointer,
+                WaWGraphicsWorld.ReadVector(row[4..]), U16(row, 16), row[18]);
+        }
+        map.Stages = records;
     }
 
     private static int ReadArray(ref ZoneReadContext c, ReadOnlySpan<byte> root, int offset, int stride)

@@ -110,6 +110,10 @@ public partial class MainWindowForm
             .Where(s => s.Body is { TextLength: > 0 }).DistinctBy(s => s.Body!.Value.HeaderOffset).ToArray();
         bool showEntities = bodies.Length > 0 && (ShowAssetType("map_ents") || geometry.Any(r => r.CollisionMap?.MapEntities != null));
 
+        var iw4 = _processResult?.Iw4Collisions.Values.Where(m => m.EntityTextLength > 0 &&
+            (ShowAssetType("map_ents") || ShowAssetType("col_map_mp"))).ToArray() ?? [];
+        showEntities |= iw4.Length > 0;
+
         // Insert ahead of the asset inspectors, keeping Raw Files first when present.
         int slot = mainTabControl.TabPages.Contains(rawFilesPage) ? 1 : 0;
         bool workspace = worlds.Length > 0;
@@ -142,9 +146,11 @@ public partial class MainWindowForm
         var sources = new Lazy<(string? Name, MapEntsData Data)[]>(() =>
         {
             var parsed = bodies.Select(s => (s.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, s.Body!.Value)))
-                .Where(s => s.Data != null).ToArray();
+                .Concat(iw4.Select(m => (Name: m.GetDisplayName, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, m))))
+                .Where(s => s.Data != null).Select(s => (s.Name, Data: s.Data!)).ToArray();
             foreach (var (_, data) in parsed)
             {
+                if (data.IsReadOnly) continue;
                 RestoreDoorCosts(data);
                 if (_pendingEntityMoves.TryGetValue(data.DataStartOffset, out var pending))
                     foreach (var entity in data.Entities)
@@ -177,7 +183,7 @@ public partial class MainWindowForm
         int selected = 0, revision = _textureRevision;
 
         if (showEntities || workspace) _mapTargets = MapTargets;
-        if (showEntities || workspace) _wallSources = () => sources.Value.Select(s => s.Data);
+        if (iw4.Length == 0 && (showEntities || workspace)) _wallSources = () => sources.Value.Select(s => s.Data);
         IEnumerable<(MapEntity Entity, Action? Show)> MapTargets()
         {
             foreach (var (_, source) in sources.Value)
@@ -194,6 +200,7 @@ public partial class MainWindowForm
             if (sources.IsValueCreated)
                 foreach (var (_, source) in sources.Value)
                 {
+                    if (source.IsReadOnly) continue;
                     RestoreDoorCosts(source);
                     _pendingEntityMoves.TryGetValue(source.DataStartOffset, out var pending);
                     foreach (var entity in source.Entities)
@@ -267,10 +274,21 @@ public partial class MainWindowForm
                     Text = "No readable map entities." });
                 return;
             }
-            if (geometry.Length > 0 || maps.Length > 0)
+            if (geometry.Length > 0 || maps.Length > 0 || iw4.Length > 0)
                 _getCollisionEntityMapAction = (entity, preferRendered) =>
                 {
                     if (_mapEntsData is not { } source || !entity.TryGetOrigin(out _)) return null;
+                    if (source.IsReadOnly)
+                    {
+                        var collision = iw4.FirstOrDefault(m => m.EntityTextOffset == source.DataStartOffset);
+                        if (collision == null) return null;
+                        return () =>
+                        {
+                            using var viewer = new CollisionMapViewerForm(collision, zone.Data, entity.DisplayName, entity);
+                            ThemeManager.ApplyTheme(viewer);
+                            viewer.ShowDialog(this);
+                        };
+                    }
                     int world = preferRendered ? Array.FindIndex(maps, m => m.Offset == source.DataStartOffset) : -1;
                     int clip = Array.FindIndex(geometry, r => r.CollisionMap?.MapEntities?.TextOffset == source.DataStartOffset);
                     if (world < 0 && clip < 0) return null;
@@ -284,7 +302,7 @@ public partial class MainWindowForm
                             CanMoveEntities(source) ? position => StageCollisionEntityMove(source, entity, position) : null);
                     };
                 };
-            BuildEntitiesTabUI(_entitiesPage, sources.Value, maps.Length > 0, geometry.Length > 0);
+            BuildEntitiesTabUI(_entitiesPage, sources.Value, maps.Length > 0, geometry.Length > 0 || iw4.Length > 0);
             PopulateCollisionEntityTree();
             ThemeManager.ApplyTheme(_entitiesPage);
         }

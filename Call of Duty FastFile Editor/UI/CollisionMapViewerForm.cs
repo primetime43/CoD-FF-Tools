@@ -12,15 +12,22 @@ internal sealed class CollisionMapViewerForm : Form
         : this(asset.CollisionMap.GetValueOrDefault(), zone, asset.Name ?? $"0x{asset.StartOffset:X}") { }
 
     public CollisionMapViewerForm(ICollisionMapPreview map, byte[] zone, string name)
+        : this(map, zone, name, null) { }
+
+    public CollisionMapViewerForm(ICollisionMapPreview map, byte[] zone, string name, MapEntity? entity)
     {
         Text = $"Collision Data – {name}";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1050, 730);
         MinimumSize = new Size(640, 400);
 
-        var preview = new CollisionMapPreviewControl(map, zone) { Dock = DockStyle.Fill };
+        var preview = new CollisionMapPreviewControl(map, zone, entity) { Dock = DockStyle.Fill };
         Controls.Add(preview);
-        Shown += (_, _) => preview.FocusViewport();
+        Shown += (_, _) =>
+        {
+            if (entity != null) preview.ShowEntity(entity, null);
+            else preview.FocusViewport();
+        };
     }
 }
 
@@ -49,7 +56,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
     public CollisionMapPreviewControl(WaWAssetRange asset, byte[] zone)
         : this(asset.CollisionMap.GetValueOrDefault(), zone) { }
 
-    public CollisionMapPreviewControl(ICollisionMapPreview map, byte[] zone)
+    public CollisionMapPreviewControl(ICollisionMapPreview map, byte[] zone, MapEntity? entity = null)
     {
         bool hasGeometry = map.TryReadGeometry(zone, out var vertices, out var storedIndices, out var brushes);
         int[] indices = Array.ConvertAll(storedIndices, index => (int)index);
@@ -87,25 +94,52 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             Checked = indices.Length == 0, Enabled = brushes.Length > 0
         };
-        if (map is not FastFileLib.Iw4.CollisionMap { StaticInstances.Count: > 0 })
+        if (map is not FastFileLib.Iw4.CollisionMap)
             bounds.CheckedChanged += (_, _) => preview.ShowBrushes(bounds.Checked);
         preview.ShowBrushes(bounds.Checked);
         preview.Fit();
         var toolbar = _toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), surface, bounds)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
-        if (map is FastFileLib.Iw4.CollisionMap { StaticInstances.Count: > 0 } collision)
+        if (map is FastFileLib.Iw4.CollisionMap collision)
         {
             var boxes = collision.StaticInstances.Where(m => m.HasBounds)
                 .Select(m => (m.Center - m.HalfSize, m.Center + m.HalfSize)).ToArray();
             var models = new ToolStripCheckBox($"Static bounds ({boxes.Length:N0})");
-            toolbar.Items.Add(models);
+            if (boxes.Length > 0) toolbar.Items.Add(models);
+            var trigger = new ToolStripCheckBox("Trigger bounds");
+            var hulls = new List<(Vector3, Vector3)>();
+            if (entity != null && entity.TryGetOrigin(out var origin) &&
+                !entity.Properties.ContainsKey("angles") && !entity.Properties.ContainsKey("angle") &&
+                collision.FindTrigger(entity.Properties.GetValueOrDefault("model")) is { } model)
+            {
+                for (int i = 0; i < model.HullCount; i++)
+                {
+                    var hull = collision.Hulls[model.FirstHull + i];
+                    var center = origin + hull.Center;
+                    var half = hull.HalfSize;
+                    if (float.IsFinite(center.LengthSquared()) && float.IsFinite(half.LengthSquared()) &&
+                        half.X >= 0 && half.Y >= 0 && half.Z >= 0) hulls.Add((center - half, center + half));
+                }
+                if (hulls.Count > 0)
+                {
+                    trigger.Text = $"Trigger bounds ({hulls.Count})";
+                    trigger.Checked = true;
+                    toolbar.Items.Add(trigger);
+                    trigger.CheckedChanged += (_, _) => UpdateBounds();
+                    UpdateBounds();
+                }
+            }
             bounds.CheckedChanged += (_, _) => UpdateBounds();
             models.CheckedChanged += (_, _) => UpdateBounds();
 
             void UpdateBounds()
             {
-                preview.SetBrushBounds(models.Checked ? bounds.Checked ? [.. brushes, .. boxes] : boxes : brushes);
-                preview.ShowBrushes(models.Checked || bounds.Checked);
+                var selected = new List<(Vector3, Vector3)>();
+                if (bounds.Checked) selected.AddRange(brushes);
+                if (models.Checked) selected.AddRange(boxes);
+                if (trigger.Checked) selected.AddRange(hulls);
+                preview.SetBrushBounds(selected.ToArray());
+                preview.ShowBrushes(selected.Count > 0);
             }
         }
         var status = new StatusStrip { SizingGrip = false };
