@@ -1,8 +1,9 @@
 using System.Buffers.Binary;
+using System.Numerics;
 
 namespace FastFileLib.Iw4;
 
-public sealed class CollisionMap : BaseAsset
+public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
 {
     public CollisionMap() : base(XAssetType.ColMapMp) { }
     public required ZonePointer<string> NamePtr { get; init; }
@@ -15,6 +16,55 @@ public sealed class CollisionMap : BaseAsset
     public int EntityTextOffset { get; internal set; } = -1;
     public int EntityTextLength { get; internal set; }
     public int DynamicModelCount { get; internal set; }
+    public uint StaticModelCount { get; internal set; }
+    public int BoundsOffset { get; internal set; } = -1;
+    internal WaWCollisionMaterial[] Materials { get; set; } = [];
+    internal int TreeOffset, TreeCount, PartitionOffset, PartitionCount;
+
+    public WaWCollisionMaterial[] ReadMaterials(ReadOnlySpan<byte> zone) => [.. Materials];
+
+    public int[] ReadTriangleMaterialIndices(ReadOnlySpan<byte> zone) =>
+        WaWCollisionMap.ReadAssignments(zone, IndexOffset, TriangleCount, TreeOffset, TreeCount,
+            PartitionOffset, PartitionCount, 12, Materials.Length, littleEndian: false);
+
+    public bool TryReadGeometry(ReadOnlySpan<byte> zone, out Vector3[] vertices, out ushort[] indices,
+        out (Vector3 Minimum, Vector3 Maximum)[] brushes)
+    {
+        vertices = [];
+        indices = [];
+        brushes = [];
+        if (VertexCount > 0 && !WaWModel.Contains(zone, VertexOffset, VertexCount, 12) ||
+            TriangleCount > 0 && !WaWModel.Contains(zone, IndexOffset, TriangleCount, 6) ||
+            BrushCount > 0 && !WaWModel.Contains(zone, BoundsOffset, BrushCount, 24))
+            return false;
+
+        var points = new Vector3[VertexCount];
+        for (int i = 0; i < points.Length; i++)
+        {
+            points[i] = WaWCollisionMap.ReadVector(zone[(VertexOffset + i * 12)..], false);
+            if (!float.IsFinite(points[i].LengthSquared())) return false;
+        }
+        var corners = new ushort[TriangleCount * 3];
+        for (int i = 0; i < corners.Length; i++)
+        {
+            corners[i] = BinaryPrimitives.ReadUInt16BigEndian(zone[(IndexOffset + i * 2)..]);
+            if (corners[i] >= points.Length) return false;
+        }
+        var boxes = new (Vector3, Vector3)[BrushCount];
+        for (int i = 0; i < boxes.Length; i++)
+        {
+            var row = zone[(BoundsOffset + i * 24)..];
+            var center = WaWCollisionMap.ReadVector(row, false);
+            var half = WaWCollisionMap.ReadVector(row[12..], false);
+            if (!float.IsFinite(center.LengthSquared()) || !float.IsFinite(half.LengthSquared()) ||
+                half.X < 0 || half.Y < 0 || half.Z < 0) return false;
+            boxes[i] = (center - half, center + half);
+        }
+        vertices = points;
+        indices = corners;
+        brushes = boxes;
+        return true;
+    }
 }
 
 internal static class CollisionMapReader
@@ -58,7 +108,16 @@ internal static class CollisionMapReader
             if (Word(c.Span, c.Position - (models - i) * 76) is -1 or -2)
                 throw new InvalidDataException("Unsupported inline collision model.");
         int materials = ReadArray(ref c, root, 0x18, 12);
-        ReadNames(ref c, materials, 12);
+        map.StaticModelCount = (uint)Word(root, 0x10);
+        int materialStart = c.Position - materials * 12;
+        map.Materials = new WaWCollisionMaterial[materials];
+        for (int i = 0; i < materials; i++)
+        {
+            int offset = materialStart + i * 12;
+            int pointer = Word(c.Span, offset);
+            string label = pointer is -1 or -2 ? c.ReadCString() : $"Unresolved 0x{pointer:X8}";
+            map.Materials[i] = new(label, (uint)Word(c.Span, offset + 4), (uint)Word(c.Span, offset + 8), offset);
+        }
         int sides = ReadArray(ref c, root, 0x20, 8);
         int sideStart = c.Position - sides * 8;
         for (int i = 0; i < sides; i++)
@@ -88,15 +147,19 @@ internal static class CollisionMapReader
                 throw new InvalidDataException($"Invalid collision vertex at 0x{i:X}.");
         if (Word(root, 0x68) is -1 or -2) c.Skip(checked((map.TriangleCount * 3 + 31) / 32 * 4));
         ReadArray(ref c, root, 0x6C, 28); // borders
-        ReadArray(ref c, root, 0x74, 12); // partitions
-        ReadArray(ref c, root, 0x7C, 32); // AABB trees
+        map.PartitionOffset = c.Position;
+        map.PartitionCount = ReadArray(ref c, root, 0x74, 12);
+        map.TreeOffset = c.Position;
+        map.TreeCount = ReadArray(ref c, root, 0x7C, 32);
         ReadArray(ref c, root, 0x84, 68); // brush models
         foreach (int field in new[] { 0x90, 0x94, 0x98 })
         {
             if (Word(root, field) != (map.BrushCount == 0 ? 0 : -1))
                 throw new InvalidDataException($"Invalid collision brush array at 0x{start + field:X}.");
         }
-        c.Skip(map.BrushCount * (36 + 24 + 4)); // brushes, bounds and contents
+        c.Skip(map.BrushCount * 36);
+        map.BoundsOffset = c.Position;
+        c.Skip(map.BrushCount * (24 + 4)); // bounds and contents
         int staticNodes = U16(root, 0xA0);
         int nodePointer = Word(root, 0xA4);
         if (nodePointer < -2 || (nodePointer == 0) != (staticNodes == 0))

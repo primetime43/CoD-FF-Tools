@@ -711,6 +711,53 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
+    public void CollisionPreviewUsesCompactPartitionsAndCenterHalfSizeBounds()
+    {
+        var root = new byte[256];
+        foreach (int field in new[] { 0x18, 0x58, 0x60, 0x74, 0x7C })
+        {
+            root[field + 3] = 1;
+            root.AsSpan(field + 4, 4).Fill(255);
+        }
+        root[0x5B] = 3;
+        root[0x77] = 2;
+        root[0x8D] = 1;
+        root.AsSpan(0x90, 12).Fill(255);
+        var material = new byte[12];
+        material.AsSpan(0, 4).Fill(255);
+        material[11] = 32;
+        var partitions = new byte[24];
+        partitions[12] = 1;
+        var leaf = new byte[32];
+        leaf[31] = 1;
+        var bounds = new byte[24];
+        BinaryPrimitives.WriteSingleBigEndian(bounds, 10);
+        BinaryPrimitives.WriteSingleBigEndian(bounds.AsSpan(12), 2);
+        byte[] body = [.. root, .. material, .. "lake\0"u8, .. new byte[36], 0, 0, 0, 1, 0, 2,
+            .. partitions, .. leaf, .. new byte[36], .. bounds, .. new byte[4]];
+        var result = ReadFirstBody(XAssetType.ColMapMp, body);
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var map = Assert.IsType<CollisionMap>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        byte[] zone = [.. new byte[map.Offset], .. body];
+        var lake = Assert.Single(map.ReadMaterials(zone));
+        Assert.Equal("lake", lake.Name);
+        Assert.True(lake.IsWater);
+        Assert.Equal(0, Assert.Single(map.ReadTriangleMaterialIndices(zone)));
+        Assert.True(map.TryReadGeometry(zone, out var points, out var indices, out var boxes));
+        Assert.Equal(3, points.Length);
+        Assert.Equal(new ushort[] { 0, 1, 2 }, indices);
+        Assert.Equal(8f, Assert.Single(boxes).Minimum.X);
+        Assert.Equal(12f, boxes[0].Maximum.X);
+
+        zone[map.IndexOffset + 6 + 24 + 31] = 2;
+        Assert.Equal(-1, Assert.Single(map.ReadTriangleMaterialIndices(zone)));
+        Assert.False(map.TryReadGeometry(zone.AsSpan(0, map.BoundsOffset + 23), out _, out _, out _));
+        BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(map.BoundsOffset + 12), -1);
+        Assert.False(map.TryReadGeometry(zone, out _, out _, out var invalid));
+        Assert.Empty(invalid);
+    }
+
+    [Fact]
     public void CollisionWalkChecksTriangleIndicesAndStagedEntityText()
     {
         var root = new byte[256];

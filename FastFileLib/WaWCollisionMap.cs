@@ -86,9 +86,20 @@ public readonly record struct WaWDynamicEntity(uint Type, Quaternion Rotation, V
     ushort BrushModel, ushort PhysicsBrush, uint EffectPointer, uint PiecesPointer, uint PresetPointer,
     uint ConstraintIndices, int Health, Vector3 CenterOfMass, uint Flags, uint Contents, ushort TargetName);
 
+public interface ICollisionMapPreview
+{
+    int TriangleCount { get; }
+    int BrushCount { get; }
+    uint StaticModelCount { get; }
+    bool TryReadGeometry(ReadOnlySpan<byte> zone, out Vector3[] vertices, out ushort[] indices,
+        out (Vector3 Minimum, Vector3 Maximum)[] brushes);
+    WaWCollisionMaterial[] ReadMaterials(ReadOnlySpan<byte> zone);
+    int[] ReadTriangleMaterialIndices(ReadOnlySpan<byte> zone);
+}
+
 /// <summary>Ranges for the previewable data in a verified WaW collision map.</summary>
 public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount, int TriangleOffset,
-    int TriangleCount, int BrushOffset, int BrushCount, uint StaticModelCount)
+    int TriangleCount, int BrushOffset, int BrushCount, uint StaticModelCount) : ICollisionMapPreview
 {
     internal WaWInlineWalk? InlineWalk { get; init; }
     public bool SupportsWalking => Data != null || InlineWalk != null;
@@ -137,27 +148,37 @@ public readonly record struct WaWCollisionMap(int VertexOffset, int VertexCount,
     }
 
     /// <summary>Returns each triangle's stored collision material index, or -1 when the assignment is unavailable.</summary>
-    public int[] ReadTriangleMaterialIndices(ReadOnlySpan<byte> zone)
+    public int[] ReadTriangleMaterialIndices(ReadOnlySpan<byte> zone) =>
+        ReadAssignments(zone, TriangleOffset, TriangleCount, TreeOffset, TreeCount, PartitionOffset,
+            PartitionCount, 0x14, MaterialCount, LittleEndian);
+
+    internal static int[] ReadAssignments(ReadOnlySpan<byte> zone, int triangleOffset, int triangleCount,
+        int treeOffset, int treeCount, int partitionOffset, int partitionCount, int partitionStride,
+        int materialCount, bool littleEndian)
     {
         const int leafStride = 0x20;
-        const int partitionStride = 0x14;
-        if (!InBounds(zone, TriangleOffset, TriangleCount, 6) ||
-            !InBounds(zone, TreeOffset, TreeCount, leafStride) || !InBounds(zone, PartitionOffset, PartitionCount, partitionStride))
+        if (!InBounds(zone, triangleOffset, triangleCount, 6) ||
+            !InBounds(zone, treeOffset, treeCount, leafStride) || !InBounds(zone, partitionOffset, partitionCount, partitionStride))
             return [];
 
-        var assignments = new int[TriangleCount];
+        ushort Half(ReadOnlySpan<byte> bytes) => littleEndian
+            ? BinaryPrimitives.ReadUInt16LittleEndian(bytes) : BinaryPrimitives.ReadUInt16BigEndian(bytes);
+        uint Word(ReadOnlySpan<byte> bytes) => littleEndian
+            ? BinaryPrimitives.ReadUInt32LittleEndian(bytes) : BinaryPrimitives.ReadUInt32BigEndian(bytes);
+
+        var assignments = new int[triangleCount];
         Array.Fill(assignments, -1);
-        for (int i = 0; i < TreeCount; i++)
+        for (int i = 0; i < treeCount; i++)
         {
-            ReadOnlySpan<byte> tree = zone[(TreeOffset + i * leafStride)..];
+            ReadOnlySpan<byte> tree = zone[(treeOffset + i * leafStride)..];
             if (Half(tree[0x0E..]) != 0)
                 continue; // Internal nodes hold a child range. Only leaves point to partitions.
             int material = Half(tree[0x0C..]);
             uint partition = Word(tree[0x1C..]);
-            if (material >= MaterialCount || partition >= (uint)PartitionCount)
+            if (material >= materialCount || partition >= (uint)partitionCount)
                 continue;
 
-            ReadOnlySpan<byte> record = zone[(PartitionOffset + (int)partition * partitionStride)..];
+            ReadOnlySpan<byte> record = zone[(partitionOffset + (int)partition * partitionStride)..];
             uint first = Word(record[4..]);
             int count = record[0];
             if (first > (uint)assignments.Length || count > assignments.Length - (int)first)

@@ -5437,6 +5437,12 @@ namespace Call_of_Duty_FastFile_Editor
                 };
                 if (body == null)
                     lvi.ForeColor = SystemColors.GrayText;
+                else if (_processResult != null && asset.TypeName == "col_map_mp" &&
+                    _processResult.Iw4Collisions.TryGetValue(body.StartOffset, out var collision))
+                {
+                    lvi.Tag = collision;
+                    lvi.ToolTipText += "\nDouble-click or press Enter to preview collision geometry.";
+                }
                 else if (_processResult != null && asset.TypeName == "gfx_map" &&
                     _processResult.Iw4Worlds.TryGetValue(body.StartOffset, out var iw4World))
                 {
@@ -5479,6 +5485,14 @@ namespace Call_of_Duty_FastFile_Editor
         private bool OpenAssetInspector(ListViewItem row)
         {
             if (_openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone) return false;
+            if (row.Tag is FastFileLib.Iw4.CollisionMap collision)
+            {
+                using var viewerForm = new CollisionMapViewerForm(collision, zone,
+                    collision.GetDisplayName ?? $"MW2 PS3 0x{collision.Offset:X}");
+                ThemeManager.ApplyTheme(viewerForm);
+                viewerForm.ShowDialog(this);
+                return true;
+            }
             if (row.Tag is FastFileLib.Iw4.Iw4WorldGeometry world && _processResult != null)
             {
                 using var viewerForm = new Iw4WorldViewer(world, zone, _processResult.Iw4Models);

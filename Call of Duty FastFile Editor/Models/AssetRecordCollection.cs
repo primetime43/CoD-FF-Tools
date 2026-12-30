@@ -10,6 +10,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public class AssetRecordCollection
     {
         public FastFileLib.ZoneAssetCatalog Catalog { get; set; } = FastFileLib.ZoneAssetCatalog.Empty;
+        public Dictionary<int, FastFileLib.Iw4.CollisionMap> Iw4Collisions { get; } = new();
         public Dictionary<int, FastFileLib.Iw4.Iw4WorldGeometry> Iw4Worlds { get; } = new();
         public Dictionary<int, FastFileLib.Iw4.Iw4ModelGeometry> Iw4Models { get; } = new();
         public List<StructuredDataDefAsset> StructuredDataDefs { get; } = new();

@@ -9,13 +9,16 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 internal sealed class CollisionMapViewerForm : Form
 {
     public CollisionMapViewerForm(WaWAssetRange asset, byte[] zone)
+        : this(asset.CollisionMap.GetValueOrDefault(), zone, asset.Name ?? $"0x{asset.StartOffset:X}") { }
+
+    public CollisionMapViewerForm(ICollisionMapPreview map, byte[] zone, string name)
     {
-        Text = $"Collision Data – {asset.Name ?? $"0x{asset.StartOffset:X}"}";
+        Text = $"Collision Data – {name}";
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(1050, 730);
         MinimumSize = new Size(640, 400);
 
-        var preview = new CollisionMapPreviewControl(asset, zone) { Dock = DockStyle.Fill };
+        var preview = new CollisionMapPreviewControl(map, zone) { Dock = DockStyle.Fill };
         Controls.Add(preview);
         Shown += (_, _) => preview.FocusViewport();
     }
@@ -44,8 +47,10 @@ internal sealed class CollisionMapPreviewControl : UserControl
     private const string CameraControls = "Left drag: pan  •  Right drag: orbit  •  Wheel: zoom  •  Arrows: X/Y";
 
     public CollisionMapPreviewControl(WaWAssetRange asset, byte[] zone)
+        : this(asset.CollisionMap.GetValueOrDefault(), zone) { }
+
+    public CollisionMapPreviewControl(ICollisionMapPreview map, byte[] zone)
     {
-        WaWCollisionMap map = asset.CollisionMap.GetValueOrDefault();
         bool hasGeometry = map.TryReadGeometry(zone, out var vertices, out var storedIndices, out var brushes);
         int[] indices = Array.ConvertAll(storedIndices, index => (int)index);
         int[] assignments = map.ReadTriangleMaterialIndices(zone);

@@ -415,6 +415,7 @@ public partial class MainWindowForm
         var list = CreateAssetList(("Name", 300));
         string[] worldColumns = type switch
         {
+            "col_map_mp" when _processResult?.Iw4Collisions.Count > 0 => ["Triangles", "Vertices", "Brushes", "Static models"],
             "gfx_map" => ["Surfaces", "Vertices", "Props", "Lightmaps", "Probes"],
             "game_map_mp" or "game_map_sp" => ["Path nodes", "Active links", "Removed links"],
             "com_map" => ["Active lights", "Light slots", "Water cells", "Burnable cells"],
@@ -471,6 +472,8 @@ public partial class MainWindowForm
                         graph.Nodes.Sum(node => (long)node.Links.Count(link => link.IsRemoved))],
                     { CommonWorld: { } common } => [asset.PrimaryLights?.Count(l => l.Type != 0) ?? 0,
                         common.LightCount, common.WaterCount, common.BurnableCount],
+                    _ when source.Tag is FastFileLib.Iw4.CollisionMap collision =>
+                        [collision.TriangleCount, collision.VertexCount, collision.BrushCount, collision.StaticModelCount],
                     _ when source.Tag is FastFileLib.Iw4.Iw4WorldGeometry map =>
                         [map.SurfaceCount, map.VertexCount, map.PlacementCount, map.Lightmaps, map.Probes],
                     _ => []

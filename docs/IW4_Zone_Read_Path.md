@@ -274,3 +274,11 @@ The following observations come from offline PS3 sample walks. They have not bee
 | Boneyard | 0x792A1D to 0x2D1863B | 5,891 | 32,148 | 131,853 |
 
 These readers retain counts and selected file offsets. They skip bounded arrays where only the serialized stride is known. Matching the next record and the payload end does not verify rendering, runtime allocations, shared pointer targets or save safety.
+
+### PS3 collision preview
+
+The read-only Collision Maps (MP) view shares the WaW collision renderer. In the two sampled MW2 maps, the 0x100-byte root has 12-byte material records at the array described by +0x18. Each contains a name pointer and two flag words. Inline names follow the array. The viewer shows unresolved references by pointer and keeps the material index available for filtering.
+
+The 32-byte AABB records (+0x7C array) store a material index at +12 and child count at +14. With zero children, the word at +28 indexes a 12-byte partition (+0x74 array). Its first byte gives the triangle count and the word at +4 gives the first triangle. WaW uses a 20-byte partition with the same two fields. Out-of-range or conflicting assignments stay unassigned.
+
+The +0x94 array follows the 36-byte brushes and holds a center and half-size as two big-endian float triples per brush. The overlay shows axis-aligned bounds only. These interpretations are based on the files. Boneyard yielded 6,384 valid boxes and 53 distinct material indices across 32,148 triangles. Rust yielded 2,668 boxes and 33 indices across 68,408 triangles. Every triangle in both maps received an assignment. Static model counts come from +0x10. The viewer omits model meshes and dynamic entities.
