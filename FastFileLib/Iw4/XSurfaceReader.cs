@@ -50,9 +50,22 @@ internal static class XSurfaceReader
 
         if (Inline(root, 20, blend)) c.Skip(2 * (one + 3 * two + 5 * three + 7 * four));
         int vertexOffset = Inline(root, 24, vertices) ? c.Position : -1;
-        if (vertexOffset >= 0) c.Skip(vertices * 16);
+        // The sampled 0x10 weapon surfaces place all three streams in PHYSICAL.
+        // Other sampled layouts share positions and indices through LARGE.
+        bool physicalGeometry = root[1] == 0 && root[2] == 0x10;
+        if (vertexOffset >= 0)
+        {
+            if (physicalGeometry) c.SkipPhysical(vertices * 16, 16);
+            else c.Skip(vertices * 16);
+        }
         int attributes = Inline(root, 36, vertices) ? c.Position : -1;
-        if (attributes >= 0) c.Skip(vertices * 16);
+        // Rigid surface attributes use PHYSICAL. Skinned surfaces keep both streams in LARGE.
+        int physical = -1;
+        if (attributes >= 0)
+        {
+            if (root[1] == 0) physical = c.SkipPhysical(vertices * 16, 16);
+            else c.Skip(vertices * 16);
+        }
         if (!Inline(root, 52, rigid)) rigid = 0;
         int lists = c.Position;
         c.Skip(rigid * 12);
@@ -72,13 +85,17 @@ internal static class XSurfaceReader
         int indices = Inline(root, 8, triangles) ? c.Position : -1;
         if (indices >= 0)
         {
-            c.Skip(triangles * 6);
+            if (physicalGeometry) c.SkipPhysical(triangles * 6, 16);
+            else c.Skip(triangles * 6);
             for (int i = indices; i < c.Position; i += 2)
                 if (U16(c.Span, i) >= vertices)
                     throw new InvalidDataException($"Invalid XSurface index at 0x{i:X} (root 0x{offset:X}).");
         }
-        return new XSurface { TileMode = root[0], Offset = offset, VertexCount = (ushort)vertices,
+        var surface = new XSurface { TileMode = root[0], Offset = offset, VertexCount = (ushort)vertices,
             TriangleCount = (ushort)triangles, VertexOffset = vertexOffset, AttributeOffset = attributes, IndexOffset = indices, EndOffset = c.Position };
+        if (root[1] == 0 && vertices > 0)
+            c.Blocks?.RecordAttributes(surface, physical, new Pointer(I32(root, 36)));
+        return surface;
     }
 
     private static bool Inline(ReadOnlySpan<byte> root, int field, int count)

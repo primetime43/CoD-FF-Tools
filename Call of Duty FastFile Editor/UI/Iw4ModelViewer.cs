@@ -1,0 +1,76 @@
+using FastFileLib.Iw4;
+using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
+
+namespace Call_of_Duty_FastFile_Editor.UI;
+
+internal sealed class Iw4ModelViewer : UserControl
+{
+    public Iw4ModelViewer(Iw4ModelGeometry model, byte[] zone)
+    {
+        var host = new Panel { Dock = DockStyle.Fill };
+        var lod = Picker("Level of detail");
+        var surface = Picker("Model surface");
+        var mode = new PreviewSurfacePicker();
+        var fit = new ToolStripButton("Fit");
+        var bar = new ToolStrip(lod, surface, mode, fit)
+        {
+            GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow
+        };
+        var counts = new ToolStripStatusLabel();
+        var status = new StatusStrip { SizingGrip = false };
+        status.Items.Add(counts);
+        status.Items.Add(new ToolStripStatusLabel("Left drag to pan  •  Right drag to orbit  •  Wheel to zoom")
+            { Spring = true, TextAlign = ContentAlignment.MiddleRight });
+        Controls.Add(host);
+        Controls.Add(bar);
+        Controls.Add(status);
+        CollisionPreview? preview = null;
+        for (int i = 0; i < model.Lods.Length; i++)
+            lod.Items.Add($"LOD {i}");
+        lod.SelectedIndexChanged += (_, _) =>
+        {
+            surface.Items.Clear();
+            surface.Items.Add("All surfaces");
+            var selected = model.Lods[lod.SelectedIndex];
+            for (int i = 0; i < selected.Surfaces.Length; i++)
+                surface.Items.Add($"Surface {i}" + (selected.Surfaces[i].HasGeometry ? "" : " (unavailable)"));
+            surface.SelectedIndex = 0;
+        };
+        surface.SelectedIndexChanged += (_, _) => RefreshMesh();
+        mode.SelectedIndexChanged += (_, _) => preview?.SetSurfaceMode(mode.Mode);
+        fit.Click += (_, _) => preview?.Fit();
+        lod.SelectedIndex = Math.Max(0, Array.FindIndex(model.Lods, l => l.AvailableSurfaces > 0));
+
+        void RefreshMesh()
+        {
+            if (surface.SelectedIndex < 0) return;
+            while (host.Controls.Count > 0) host.Controls[0].Dispose();
+            preview = null;
+            var selected = model.Lods[lod.SelectedIndex];
+            counts.Text = $"0x{model.Offset:X}";
+            try
+            {
+                var mesh = selected.ReadMesh(zone, surface.SelectedIndex - 1);
+                int total = surface.SelectedIndex == 0 ? selected.SurfaceCount : 1;
+                counts.Text += $"  •  {mesh.DecodedSurfaces}/{total} surfaces  •  {mesh.Positions.Length:N0} vertices  •  {mesh.Indices.Length / 3:N0} triangles";
+                if (mesh.DecodedSurfaces == 0)
+                {
+                    Message("No local vertex and index data for this selection.");
+                    return;
+                }
+                preview = new CollisionPreview(mesh.Positions, mesh.Indices, []) { Dock = DockStyle.Fill };
+                preview.SetSurfaceMode(mode.Mode);
+                host.Controls.Add(preview);
+            }
+            catch (InvalidDataException ex) { Message(ex.Message); }
+        }
+
+        void Message(string text) => host.Controls.Add(new Label
+        {
+            Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter
+        });
+    }
+
+    private static ToolStripComboBox Picker(string name) =>
+        new() { AccessibleName = name, DropDownStyle = ComboBoxStyle.DropDownList };
+}

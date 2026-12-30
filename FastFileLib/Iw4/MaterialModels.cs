@@ -140,6 +140,8 @@ public class GfxImageLoadDef
     public byte[] Pad { get; set; } = new byte[3];
     /// <summary>Offset packing only known PHYSICAL images with 128-byte alignment. Other allocations may intervene.</summary>
     public int? PackedImageOffset { get; internal set; }
+    /// <summary>Predicted PHYSICAL address including intervening model, world and sound data.</summary>
+    public int? PhysicalOffset { get; internal set; }
     public int Flags, Format, ResourceSize;
     public byte[] Data { get; set; } = Array.Empty<byte>();
 }

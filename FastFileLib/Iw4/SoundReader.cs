@@ -62,7 +62,7 @@ internal static class SoundReader
             if (entries > int.MaxValue / 4) throw new InvalidDataException("Invalid sound seek table length.");
             context.Skip((int)entries * 4);
         }
-        if (Word(sound, 24) == Inline) context.Skip((int)Word(sound, 4));
+        if (Word(sound, 24) == Inline) context.SkipPhysical(checked((int)Word(sound, 4)), 64);
         return new NamedAsset(XAssetType.LoadedSound, name) { Offset = start };
     }
 

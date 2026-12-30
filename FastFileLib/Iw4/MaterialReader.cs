@@ -301,8 +301,9 @@ internal static class ImageReader
             loadDef.Data = context.ReadBytes(loadDef.ResourceSize);
             if (context.Blocks is { ActiveBlockIndex: (int)ZoneStreamBlock.Physical } blocks)
             {
-                loadDef.PackedImageOffset = blocks.ActivePosition - loadDef.ResourceSize;
-                blocks.Allocations.PackedImageBytes = blocks.ActivePosition;
+                loadDef.PhysicalOffset = blocks.ActivePosition - loadDef.ResourceSize;
+                loadDef.PackedImageOffset = checked((blocks.Allocations.PackedImageBytes + 127) & ~127);
+                blocks.Allocations.PackedImageBytes = checked(loadDef.PackedImageOffset.Value + loadDef.ResourceSize);
                 blocks.Allocations.ImageCount++;
             }
         }

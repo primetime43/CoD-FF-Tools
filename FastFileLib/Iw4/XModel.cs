@@ -28,6 +28,9 @@ public sealed class XSurface
     public ushort VertexCount, TriangleCount;
     // Buffer offsets are -1 when no inline buffer was consumed.
     public int Offset, VertexOffset, AttributeOffset, IndexOffset, EndOffset;
+    public int SharedAttributeOffset { get; internal set; } = -1;
+    public int AttributeDataOffset => AttributeOffset >= 0 ? AttributeOffset : SharedAttributeOffset;
+    public bool HasGeometry => VertexCount > 0 && TriangleCount > 0 && VertexOffset >= 0 && IndexOffset >= 0;
 }
 public sealed class XModelCollTri { public Vec4 Plane, SVec, TVec; }
 
@@ -144,6 +147,8 @@ internal static class XModelReader
             p.SetResult(PhysicsReader.ReadPreset(ref c)));
         context.ResolveInlinePointerNow(model.PhysCollmap!, PhysicsReader.ReadCollmap);
         parent.Position = context.Position;
+        if (model.NumLods > 0 && context.Blocks is { } blocks)
+            blocks.Models.Add(Iw4ModelGeometry.FromModel(model));
         return model;
     }
 

@@ -216,6 +216,20 @@ internal ref struct ZoneReadContext
         return value;
     }
 
+    // Alignment belongs to PHYSICAL memory. The serialized stream contains only the payload.
+    internal int SkipPhysical(int length, int alignment)
+    {
+        PushStreamBlock(ZoneStreamBlock.Physical);
+        try
+        {
+            AlignStreamOnly(alignment);
+            int start = _streamBlocks?.ActivePosition ?? -1;
+            Skip(length);
+            return start;
+        }
+        finally { PopStreamBlock(); }
+    }
+
     public void Skip(int length)
     {
         if (length < 0 || length > _span.Length - Position)

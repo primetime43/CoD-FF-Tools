@@ -1,11 +1,14 @@
 namespace FastFileLib.Iw4;
 
-/// <summary>Block-4 pool addresses and image-only allocation measurements, independent of file offsets.</summary>
+/// <summary>Block-4 pool addresses and PHYSICAL allocation measurements, independent of file offsets.</summary>
 public sealed class Iw4Allocations
 {
     public int? PoolBlockOffset { get; private set; }
     public int PoolBytes { get; private set; }
     public int PackedImageBytes { get; internal set; }
+    public int PhysicalBytes { get; internal set; }
+    public int SharedAttributeCount { get; internal set; }
+    public int ResolvedAttributes { get; internal set; }
     public int ImageCount { get; internal set; }
     public int AliasCount { get; private set; }
     public int ResolvedAliases { get; private set; }

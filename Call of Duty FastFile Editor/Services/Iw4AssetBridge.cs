@@ -12,6 +12,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
     {
         public static void Populate(ZoneFile zone, FastFileLib.Iw4.Iw4ZoneReadResult walk, AssetRecordCollection result)
         {
+            foreach (var model in walk.Models)
+                result.Iw4Models.Add(model.Offset, model);
+
             var iw4MenuLists = new List<FastFileLib.Iw4.MenuList>();
 
             // Every top-level asset body's start offset. The byte spans of inline data (e.g. a

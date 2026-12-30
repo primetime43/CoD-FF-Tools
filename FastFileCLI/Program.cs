@@ -377,8 +377,13 @@ class Program
             Console.WriteLine($"  LARGE pool: 0x{pool:X} to 0x{pool + allocations.PoolBytes:X} (exclusive).");
         if (allocations.AliasCount > 0)
             Console.WriteLine($"  Typed aliases bound to pool slots: {allocations.ResolvedAliases:N0} / {allocations.AliasCount:N0}");
-        if (allocations.ImageCount > 0)
-            Console.WriteLine($"  PHYSICAL image-only packing: {allocations.PackedImageBytes:N0} bytes for {allocations.ImageCount:N0} images. Declared block: {r.Header.BlockSize[1]:N0} bytes.");
+        Console.WriteLine($"  PHYSICAL: {allocations.PhysicalBytes:N0} / {r.Header.BlockSize[1]:N0} bytes. Shared attributes: {allocations.ResolvedAttributes:N0} / {allocations.SharedAttributeCount:N0}.");
+        if (r.Models.Count > 0)
+        {
+            var lods = r.Models.SelectMany(model => model.Lods).ToArray();
+            int available = r.Models.Count(model => model.Lods.Any(lod => lod.AvailableSurfaces > 0));
+            Console.WriteLine($"  XModels with preview geometry: {available:N0} / {r.Models.Count:N0} including nested models. Surfaces: {lods.Sum(l => l.AvailableSurfaces):N0} / {lods.Sum(l => l.SurfaceCount):N0}.");
+        }
 
         foreach (var body in bodies)
         {

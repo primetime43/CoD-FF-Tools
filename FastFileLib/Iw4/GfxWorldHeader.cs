@@ -144,7 +144,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x8C, LayerBytes))
         {
             LayerOffset = c.Position;
-            c.Skip(LayerBytes);
+            c.SkipPhysical(LayerBytes, 128);
         }
         if (Inline(root, 0x9C, IndexCount))
         {

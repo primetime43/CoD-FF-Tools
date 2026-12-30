@@ -17,6 +17,31 @@ namespace FastFileLib.Iw4;
 internal sealed class ZoneReadStreamBlocks
 {
     public Iw4Allocations Allocations { get; } = new();
+    internal List<Iw4ModelGeometry> Models { get; } = [];
+    private readonly Dictionary<int, XSurface> _attributeBuffers = [];
+    private readonly List<(XSurface Surface, int FileOffset)> _shared = [];
+
+    internal void RecordAttributes(XSurface surface, int address, Pointer pointer)
+    {
+        if (address >= 0)
+            _attributeBuffers.Add(address, surface);
+        else if (pointer.Kind == PointerKind.Offset && pointer.StreamBlockIndex == (int)ZoneStreamBlock.Physical)
+        {
+            Allocations.SharedAttributeCount++;
+            if (_attributeBuffers.TryGetValue(pointer.Offset, out var source) && source.VertexCount == surface.VertexCount)
+                _shared.Add((surface, source.AttributeOffset));
+        }
+    }
+
+    internal void FinishPhysical(bool complete)
+    {
+        Allocations.PhysicalBytes = _positions[(int)ZoneStreamBlock.Physical];
+        if (!complete || Allocations.PhysicalBytes != BlockSize(ZoneStreamBlock.Physical)) return;
+        foreach (var (surface, fileOffset) in _shared)
+            surface.SharedAttributeOffset = fileOffset;
+        Allocations.ResolvedAttributes = _shared.Count;
+    }
+
     private const int MinBlockCount = 8; // XFILE_BLOCK.MAX_XFILE_COUNT
 
     private readonly int[] _blockSizes;

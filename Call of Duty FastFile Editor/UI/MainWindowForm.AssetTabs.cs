@@ -288,6 +288,13 @@ public partial class MainWindowForm
                 AddAssetTab(page);
             }
         }
+        if (_processResult?.Iw4Models.Count > 0 && ShowAssetType("xmodel") &&
+            !types.Any(g => string.Equals(g.Key, "xmodel", StringComparison.OrdinalIgnoreCase)))
+        {
+            var page = CreateXModelsTab([], zone, out var activate);
+            Register(page, "xmodel", activate);
+            AddAssetTab(page);
+        }
         if (selectedType != null && mainTabControl.TabPages.ContainsKey(selectedType))
             mainTabControl.SelectedTab = mainTabControl.TabPages[selectedType];
 
@@ -629,9 +636,19 @@ public partial class MainWindowForm
     private TabPage CreateXModelsTab(ListViewItem[] rows, byte[] zone, out Action activate)
     {
         var page = new TabPage("XModels");
+        if (_processResult?.Iw4Models.Count > 0)
+        {
+            var standalone = rows.Select(r => r.Tag).OfType<FastFileLib.Iw4.Iw4ModelGeometry>().Select(m => m.Offset).ToHashSet();
+            var nested = _processResult.Iw4Models.Values.Where(m => !standalone.Contains(m.Offset))
+                .Select(m => new ListViewItem([m.DisplayName, $"0x{m.Offset:X}"]) { Tag = m, ToolTipText = $"Embedded XModel at 0x{m.Offset:X}" });
+            rows = [.. rows, .. nested];
+        }
         var models = CreateAssetList(("Name", 210), ("LODs", 45), ("Surfaces", 60), ("Bones", 55));
         var browser = CreateAssetBrowser(rows, models, source =>
         {
+            if (source.Tag is FastFileLib.Iw4.Iw4ModelGeometry iw4)
+                return new ListViewItem([iw4.DisplayName, iw4.Lods.Length.ToString(), iw4.SurfaceCount.ToString(),
+                    iw4.Bones.ToString()]) { Tag = source, ToolTipText = source.ToolTipText };
             var model = source.Tag is WaWAssetRange range ? range.Model : null;
             return new ListViewItem([
                 source.SubItems[6].Text, model?.Lods.Count.ToString() ?? "—",
@@ -671,7 +688,9 @@ public partial class MainWindowForm
             shown = row;
             if (split.Panel2.Controls.Count > 0)
                 split.Panel2.Controls[0].Dispose();
-            Control detail = row?.Tag is WaWAssetRange { Model: { } model } asset
+            Control detail = row?.Tag is FastFileLib.Iw4.Iw4ModelGeometry iw4
+                ? new Iw4ModelViewer(iw4, zone)
+                : row?.Tag is WaWAssetRange { Model: { } model } asset
                 ? new WaWModelViewer(asset, model, zone, OpenWaWMaterialInspector)
                 : new Label
                 {

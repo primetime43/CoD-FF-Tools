@@ -19,6 +19,7 @@ public sealed class Iw4ZoneReadResult
     public long PayloadEnd => Iw4ZoneReader.XFileSize + (long)Header.Size;
     public bool ReachedPayloadEnd => Error == null && StoppedAtType == null && EndOffset == PayloadEnd;
     public XAssetList AssetList { get; init; } = new();
+    public IReadOnlyList<Iw4ModelGeometry> Models { get; init; } = [];
     public Iw4Allocations Allocations { get; init; } = new();
     public ZoneBlockLayout? Layout { get; init; }
     /// <summary>First asset type that halted the body walk (no body reader ported); null if the walk completed.</summary>
@@ -54,11 +55,13 @@ public sealed class Iw4ZoneReader
         _streamBlocks = new ZoneReadStreamBlocks(header.BlockSize);
         var (assetList, stoppedType, stoppedIndex, error) = ParseXAssetList(header.Size);
 
+        _streamBlocks.FinishPhysical(error == null && stoppedType == null && _position == XFileSize + (long)header.Size);
         return new Iw4ZoneReadResult
         {
             Header = header,
             AssetList = assetList,
             EndOffset = _position,
+            Models = _streamBlocks.Models,
             Allocations = _streamBlocks.Allocations,
             Layout = new ZoneBlockLayout(header.Size, header.BlockSize),
             StoppedAtType = stoppedType,

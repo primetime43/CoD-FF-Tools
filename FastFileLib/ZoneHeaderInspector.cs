@@ -172,6 +172,15 @@ public static class ZoneHeaderInspector
         Add("ExternalSize", "External data", 4, Bytes(external), "Space declared for external resources.",
             external == 0 ? "None declared" : "Declared only");
 
+        bool located = ZoneAssetPool.TryLocate(zoneData, gv, isXbox360, isPC, isWii, out int strings, out int table);
+        bool standardIw4 = mw2 && located && assets > 0 && end >= table + (long)assets * ZoneAssetPool.RecordSize &&
+            end <= zoneData.Length && zoneFileLength == zoneData.Length &&
+            !ZoneAssetCatalog.HasExtendedMw2Header(zoneData, table, (int)assets, false);
+        ZoneAssetCatalog.Iw4Coverage? iw4 = null;
+        if (standardIw4)
+            iw4 = catalog?.GetIw4Coverage(zoneData) ??
+                ZoneAssetCatalog.FromTable(zoneData, table, (int)assets, gv, false, false, false).GetIw4Coverage(zoneData);
+
         Section("Memory blocks", list);
         for (int offset = 8, index = 0; offset < list; offset += 4, index++)
         {
@@ -181,6 +190,13 @@ public static class ZoneHeaderInspector
             string label = check == null ? key.ToString() : WaWZoneStreams.Purposes[index];
             string description = check == null ? BlockDescriptions[index] : WaWDescriptions[index];
             var (status, severity) = BlockStatus(block, check, index, declared);
+            if (key == ZoneStreamBlock.Physical && iw4 is { Error: null, StoppedAtType: null } && iw4.EndOffset == end)
+            {
+                description = "Estimated from PS3 images, world layers, model buffers and loaded sound data with memory alignment.";
+                (status, severity) = iw4.PhysicalBytes == declared
+                    ? ("Matches allocation walk", ZoneFieldSeverity.Good)
+                    : ($"Walk accounts for {iw4.PhysicalBytes:N0} bytes", ZoneFieldSeverity.Warning);
+            }
             if (native && (index == 4 || isWii && index == 7))
             {
                 label = index == 4 ? "Assets and strings" : "Collision";
@@ -193,19 +209,14 @@ public static class ZoneHeaderInspector
         }
 
         Section("Asset list", headerSize);
-        ZoneAssetCatalog.Iw4Coverage? iw4 = null;
-        bool located = ZoneAssetPool.TryLocate(zoneData, gv, isXbox360, isPC, isWii, out int strings, out int table);
         if (located)
         {
             RangeTo("Script string pointers", strings);
             RangeTo("Script strings", table);
             int dataStart = table + (int)assets * ZoneAssetPool.RecordSize;
             RangeTo("Asset table", dataStart);
-            if (mw2 && end >= dataStart && end <= zoneData.Length && zoneFileLength == zoneData.Length &&
-                assets > 0 && !ZoneAssetCatalog.HasExtendedMw2Header(zoneData, table, (int)assets, false))
+            if (standardIw4)
             {
-                iw4 = catalog?.GetIw4Coverage(zoneData) ??
-                    ZoneAssetCatalog.FromTable(zoneData, table, (int)assets, gv, false, false, false).GetIw4Coverage(zoneData);
                 if (iw4 is { Error: null } && iw4.EndOffset <= end)
                     RangeTo("Walked asset data", iw4.EndOffset);
                 RangeTo("Unverified payload", (int)end);
@@ -271,7 +282,7 @@ public static class ZoneHeaderInspector
         {
             if (iw4.PoolBlockOffset is int pool)
             {
-                report.Health = $"Walked {assets:N0} pool slots to 0x{end:X}. LARGE pool at 0x{pool:X}, {iw4.ResolvedAliases:N0} aliases bound. Full block allocations remain unverified.";
+                report.Health = $"Walked {assets:N0} pool slots to 0x{end:X}. LARGE pool at 0x{pool:X}, {iw4.ResolvedAliases:N0} aliases bound. PHYSICAL size matches. Other block sizes remain unverified.";
                 report.OverallSeverity = ZoneFieldSeverity.Good;
             }
             else

@@ -10,6 +10,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public class AssetRecordCollection
     {
         public FastFileLib.ZoneAssetCatalog Catalog { get; set; } = FastFileLib.ZoneAssetCatalog.Empty;
+        public Dictionary<int, FastFileLib.Iw4.Iw4ModelGeometry> Iw4Models { get; } = new();
         public List<StructuredDataDefAsset> StructuredDataDefs { get; } = new();
         public List<RawFileNode> RawFileNodes { get; set; } = new List<RawFileNode>();
         public List<StringTable> StringTables { get; set; } = new List<StringTable>();

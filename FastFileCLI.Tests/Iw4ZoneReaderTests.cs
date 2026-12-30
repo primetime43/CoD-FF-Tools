@@ -153,20 +153,8 @@ public class Iw4ZoneReaderTests
     [Fact]
     public void ModelWalksInlineLodBuffersAndChecksTriangleIndices()
     {
-        var model = new byte[0x120];
-        model[6] = model[0xE1] = 1;
-        model[0x45] = 1; // LOD 0 surface count
-        model.AsSpan(0x48, 4).Fill(255);
-        model.AsSpan(0x110, 4).Fill(255);
-        var lod = new byte[36];
-        lod.AsSpan(4, 4).Fill(255);
-        lod[9] = 1;
-        var surface = new byte[84];
-        surface[5] = 3;
-        surface[7] = 1;
-        foreach (int field in new[] { 8, 24, 36 })
-            surface.AsSpan(field, 4).Fill(255);
-        byte[] body = [.. model, .. lod, .. surface, .. new byte[96], 0, 0, 0, 1, 0, 2, 0, 17];
+        byte[] body = [.. ModelBody(0x15, -1), 0, 17];
+        body.AsSpan(0x110, 4).Fill(255);
         var result = ReadFirstBody(XAssetType.XModel, body);
         Assert.Null(result.Error);
         Assert.True(result.ReachedPayloadEnd);
@@ -176,6 +164,104 @@ public class Iw4ZoneReaderTests
         Assert.Equal(17, Assert.Single(parsed.SurfaceValues!.Result!));
         body[^3] = 3;
         Assert.Contains("Invalid XSurface index", ReadFirstBody(XAssetType.XModel, body).Error);
+    }
+
+    [Theory]
+    [InlineData(0x15, 48)]
+    [InlineData(0x10, 102)]
+    public void PhysicalWalkSeparatesModelMemoryFromSerializedBytes(byte flags, int expected)
+    {
+        var body = ModelBody(flags, -1);
+        var zone = PairZone(XAssetType.XModel, body, XAssetType.Localize, new byte[8], 100);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), expected);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        Assert.Equal(expected, read.Allocations.PhysicalBytes);
+        var lod = Assert.Single(Assert.Single(read.Models).Lods);
+        var mesh = lod.ReadMesh(zone);
+        Assert.Equal(1, mesh.DecodedSurfaces);
+        Assert.Equal(new System.Numerics.Vector3(1, -2, 3), mesh.Positions[0]);
+        Assert.Equal(new[] { 0, 1, 2 }, mesh.Indices);
+        var surface = Assert.Single(lod.Surfaces);
+        Assert.Throws<InvalidDataException>(() => lod.ReadMesh(zone[..surface.IndexOffset]));
+        BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(surface.VertexOffset), float.NaN);
+        Assert.Throws<InvalidDataException>(() => lod.ReadMesh(zone));
+    }
+
+    [Theory]
+    [InlineData(48, 0x10000001, true)]
+    [InlineData(47, 0x10000001, false)]
+    [InlineData(48, 0x10000002, false)]
+    [InlineData(48, 0x40000001, false)]
+    public void SharedAttributesRequireExactBufferAndBlockSize(int declared, int address, bool bound)
+    {
+        var zone = PairZone(XAssetType.XModel, ModelBody(0x15, -1),
+            XAssetType.XModel, ModelBody(0x15, address), 100);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), declared);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var first = read.Models[0].Lods[0].Surfaces[0];
+        var second = read.Models[1].Lods[0].Surfaces[0];
+        Assert.Equal(-1, second.AttributeOffset);
+        Assert.Equal(bound ? first.AttributeOffset : -1, second.AttributeDataOffset);
+        Assert.Equal(bound ? 1 : 0, read.Allocations.ResolvedAttributes);
+        var report = FastFileLib.ZoneHeaderInspector.Build(zone, FastFileLib.GameVersion.MW2,
+            false, false, false, false, zone.Length);
+        Assert.Equal(declared == 48 ? FastFileLib.ZoneFieldSeverity.Good : FastFileLib.ZoneFieldSeverity.Warning,
+            report.Fields.Single(f => f.ByteOffset == 12).Severity);
+    }
+
+    [Fact]
+    public void PhysicalWalkAlignsSoundAndImageWithoutAdvancingTheFileCursor()
+    {
+        var sound = new byte[28 + 65];
+        sound[7] = 65;
+        sound.AsSpan(24, 4).Fill(255);
+        var image = new byte[80 + 3];
+        image[31] = 3;
+        image.AsSpan(40, 4).Fill(255);
+        var result = ReadPair(XAssetType.LoadedSound, sound, XAssetType.Image, image, 100);
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var asset = Assert.IsType<GfxImage>(result.AssetList.Assets[1].XAssetPtr!.Result);
+        Assert.Equal(75 + sound.Length, asset.Offset);
+        Assert.Equal(128, asset.LoadDef!.Result!.PhysicalOffset);
+        Assert.Equal(0, asset.LoadDef.Result.PackedImageOffset);
+        Assert.Equal(131, result.Allocations.PhysicalBytes);
+    }
+
+    [Fact]
+    public void PreviewRebasesLocalIndicesAndSkipsMissingPositions()
+    {
+        var zone = PairZone(XAssetType.XModel, ModelBody(0x15, -1), XAssetType.Localize, new byte[8], 100);
+        var surface = new Iw4ZoneReader(zone).Read().Models[0].Lods[0].Surfaces[0];
+        var lod = new Iw4ModelLod("test", 3, [surface, new XSurface { VertexOffset = -1 }, surface]);
+        var mesh = lod.ReadMesh(zone);
+        Assert.Equal(2, mesh.DecodedSurfaces);
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, mesh.Indices);
+        Assert.Empty(lod.ReadMesh(zone, 1).Indices);
+        Assert.Throws<ArgumentOutOfRangeException>(() => lod.ReadMesh(zone, 3));
+    }
+
+    private static byte[] ModelBody(byte flags, int attributes)
+    {
+        var root = new byte[0x120];
+        root[6] = root[0xE1] = root[0x45] = 1;
+        root.AsSpan(0x48, 4).Fill(255);
+        var group = new byte[36];
+        group.AsSpan(4, 4).Fill(255);
+        group[9] = 1;
+        var surface = new byte[84];
+        surface[2] = flags;
+        surface[5] = 3;
+        surface[7] = 1;
+        surface.AsSpan(8, 4).Fill(255);
+        surface.AsSpan(24, 4).Fill(255);
+        BinaryPrimitives.WriteInt32BigEndian(surface.AsSpan(36), attributes);
+        var data = new byte[attributes == -1 ? 96 : 48];
+        BinaryPrimitives.WriteSingleBigEndian(data, 1);
+        BinaryPrimitives.WriteSingleBigEndian(data.AsSpan(4), -2);
+        BinaryPrimitives.WriteSingleBigEndian(data.AsSpan(8), 3);
+        return [.. root, .. group, .. surface, .. data, 0, 0, 0, 1, 0, 2];
     }
 
     [Fact]
@@ -460,13 +546,16 @@ public class Iw4ZoneReaderTests
         Assert.Null(Walk().InferredMaterialBlockOffset);
     }
 
-    private static Iw4ZoneReadResult ReadPair(XAssetType first, byte[] body, XAssetType second, byte[] next, int capacity)
+    private static Iw4ZoneReadResult ReadPair(XAssetType first, byte[] body, XAssetType second, byte[] next, int capacity) =>
+        new Iw4ZoneReader(PairZone(first, body, second, next, capacity)).Read();
+
+    private static byte[] PairZone(XAssetType first, byte[] body, XAssetType second, byte[] next, int capacity)
     {
         byte[] zone = [.. BuildSyntheticZone((int)first)[..75], .. body, .. next];
         BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
         BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x18), capacity);
         BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(67), (int)second);
-        return new Iw4ZoneReader(zone).Read();
+        return zone;
     }
 
     private static Iw4ZoneReadResult ReadFirstBody(XAssetType type, byte[] body)

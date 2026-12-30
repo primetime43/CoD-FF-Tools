@@ -90,7 +90,30 @@ World table links have weaker evidence. The extreme non-pool surface aliases spa
 | Rust | 2,526 | 2,806 | 76 | 3,280 | 0 |
 | Boneyard | 1,995 | 3,896 | 249 | 5,253 | 5 |
 
-The image-only PHYSICAL estimate aligns each loaded pixel payload to 128 bytes in memory. It accounts for all 460,800 bytes on each of the four load screens. Other PHYSICAL allocations can intervene on larger maps, so packed image offsets are unsuitable for relocation.
+### PHYSICAL allocations and XModel previews
+
+The PS3 reader advances block 1 separately from the file cursor. Alignment affects only the block. These rules are inferred from sample layouts.
+
+| Inline payload | Memory alignment | Length |
+| --- | ---: | --- |
+| Ordinary image pixels | 128 | Image resource size |
+| World layer data | 128 | Byte count at GfxWorld +0x88 |
+| Loaded sound data | 64 | Byte count at +4, excluding the seek table |
+| Rigid XSurface attributes | 16 | 16 bytes per vertex |
+| Rigid XSurface positions and indices with flag byte 0x10 at +2 | 16 each | 16 bytes per vertex and 6 per triangle |
+
+Three 0x10 surfaces in the Defense Invasion weapon account for the last 48,256 bytes including changes to subsequent alignment. This is the only example of that variant in the sample set. The computed block size matches the header in all 12 files. The image-only estimate remains available separately. Only bind a shared attribute pointer to the exact start of an earlier block-1 attribute array with matching vertex count after both the payload end and PHYSICAL size match. All 350 sampled block-1 attribute references passed. Block-4 position, attribute and index offsets still require additional allocation evidence.
+
+The XModels tab lists standalone and nested models. Each preview uses three big-endian floats per 16-byte position record and three local big-endian 16-bit indices per triangle. Joining surfaces rebases indices by the preceding vertex count. The viewer reports drawn surfaces versus the declared count for each LOD. Missing vertex or index buffers exclude the affected surface. This is static geometry without textures, skinning or export.
+
+| Input | Models with drawable geometry | Drawable surfaces across LODs |
+| --- | ---: | ---: |
+| code_post_gfx_mp | 1 / 1 | 1 / 1 |
+| mp_boneyard | 373 / 450 | 1,534 / 2,283 |
+| mp_rust | 111 / 126 | 702 / 1,037 |
+| so_assault_oilrig | 1 / 2 | 27 / 45 |
+| so_defense_invasion | 3 / 4 | 39 / 67 |
+| so_forest_contingency | 1 / 2 | 28 / 50 |
 
 ### Sample results
 

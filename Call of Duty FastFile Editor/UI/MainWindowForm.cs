@@ -5417,6 +5417,12 @@ namespace Call_of_Duty_FastFile_Editor
                 };
                 if (body == null)
                     lvi.ForeColor = SystemColors.GrayText;
+                else if (_processResult != null && asset.TypeName == "xmodel" &&
+                    _processResult.Iw4Models.TryGetValue(body.StartOffset, out var iw4Model))
+                {
+                    lvi.Tag = iw4Model;
+                    lvi.ToolTipText += "\nDouble-click or press Enter to inspect.";
+                }
                 else if (byOffset.TryGetValue(asset.PoolOffset, out var range) && range.TypeId == asset.TypeId)
                 {
                     lvi.Tag = range;
@@ -5446,8 +5452,20 @@ namespace Call_of_Duty_FastFile_Editor
 
         private bool OpenAssetInspector(ListViewItem row)
         {
-            if (row.Tag is not WaWAssetRange range || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone)
-                return false;
+            if (_openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone) return false;
+            if (row.Tag is FastFileLib.Iw4.Iw4ModelGeometry iw4)
+            {
+                using var dialog = new Form
+                {
+                    Text = $"XModel – {iw4.DisplayName}", Size = new Size(1050, 730),
+                    StartPosition = FormStartPosition.CenterParent
+                };
+                dialog.Controls.Add(new Iw4ModelViewer(iw4, zone) { Dock = DockStyle.Fill });
+                ThemeManager.ApplyTheme(dialog);
+                dialog.ShowDialog(this);
+                return true;
+            }
+            if (row.Tag is not WaWAssetRange range) return false;
 
             if (WaWFeatures.Target != null && _processResult != null)
             {
