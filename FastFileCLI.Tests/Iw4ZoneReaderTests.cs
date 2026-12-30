@@ -242,6 +242,102 @@ public class Iw4ZoneReaderTests
         Assert.Throws<ArgumentOutOfRangeException>(() => lod.ReadMesh(zone, 3));
     }
 
+    [Theory]
+    [InlineData(0x40000201, 0x40000231, true)]  // exact 48-byte position stream
+    [InlineData(0x40000201, 0x40000221, false)] // overlaps positions
+    [InlineData(0x40000231, 0x40000201, false)] // reversed order
+    [InlineData(0x40000202, 0x40000241, false)] // unaligned
+    [InlineData(0x40000201, 0x40001001, false)] // outside LARGE
+    public void SharedModelGeometryRequiresConsistentLargeAddresses(int positions, int indices, bool match)
+    {
+        var zone = ModelZone(ModelBody(0x15, -1), SharedMesh(positions, indices));
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var lod = result.Models[1].Lods[0];
+        var surface = Assert.Single(lod.Surfaces);
+        Assert.Equal(-1, surface.VertexOffset);
+        Assert.Equal(-1, surface.IndexOffset);
+        Assert.Equal(match ? 2 : 0, result.Allocations.InferredLargeBuffers);
+        Assert.Equal(match, surface.HasGeometry);
+        var mesh = lod.ReadMesh(zone);
+        Assert.Equal(match ? 1 : 0, mesh.InferredSurfaces);
+        if (match)
+        {
+            Assert.Equal(new System.Numerics.Vector3(1, -2, 3), mesh.Positions[0]);
+            Assert.Equal(new[] { 0, 1, 2 }, mesh.Indices);
+        }
+    }
+
+    [Fact]
+    public void SharedMeshStaysMissingWhenTwoEarlierProvidersFit()
+    {
+        var body = ModelBody(0x15, -1);
+        var zone = ModelZone(body, body, SharedMesh(0x40000201, 0x40000231));
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        Assert.Equal(0, result.Allocations.InferredLargeBuffers);
+        Assert.Empty(result.Models[2].Lods[0].ReadMesh(zone).Indices);
+    }
+
+    [Fact]
+    public void OrderedSharedMeshesNarrowBothDirections()
+    {
+        var body = ModelBody(0x15, -1);
+        var zone = ModelZone(body, body, SharedMesh(0x40000201, 0x40000231), SharedMesh(0x40000301, 0x40000331));
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        Assert.Equal(4, result.Allocations.InferredLargeBuffers);
+        for (int i = 0; i < 2; i++)
+        {
+            var source = result.Models[i].Lods[0].Surfaces[0];
+            var target = result.Models[i + 2].Lods[0].Surfaces[0];
+            Assert.Equal(source.VertexOffset, target.InferredVertexOffset);
+            Assert.Equal(source.IndexOffset, target.InferredIndexOffset);
+        }
+    }
+
+    [Theory]
+    [InlineData(-2, 48, true)]
+    [InlineData(-1, 48, false)]
+    [InlineData(-2, 47, false)]
+    public void SharedLodNeedsAnInsertCellAndMatchingPhysicalWalk(int marker, int physical, bool match)
+    {
+        var source = ModelBody(0x15, -1);
+        BinaryPrimitives.WriteInt32BigEndian(source.AsSpan(0x48), marker);
+        var target = source[..0x120];
+        BinaryPrimitives.WriteInt32BigEndian(target.AsSpan(0x48), 0x40000105);
+        var zone = ModelZone(source, target);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), physical);
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var lod = result.Models[1].Lods[0];
+        Assert.Empty(lod.Surfaces);
+        Assert.Equal(0x40000105, lod.RawPointer);
+        Assert.Equal(match ? 1 : 0, lod.ReadMesh(zone).InferredSurfaces);
+        if (match) Assert.Same(result.Models[0].Lods[0], lod.InferredProvider);
+    }
+
+    private static byte[] SharedMesh(int positions, int indices)
+    {
+        const int root = 0x120 + 36;
+        var body = ModelBody(0x15, 0x10000001)[..(root + 84)];
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(root + 24), positions);
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(root + 8), indices);
+        return body;
+    }
+
+    private static byte[] ModelZone(params byte[][] bodies)
+    {
+        var template = BuildSyntheticZone((int)XAssetType.XModel);
+        byte[] zone = [.. template[..59], .. Enumerable.Range(0, bodies.Length).SelectMany(_ => template[59..67]),
+            .. bodies.SelectMany(body => body)];
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), bodies.Count(b => b.Length > 0x120 + 36 + 84) * 48);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x18), 4096);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x2C), bodies.Length);
+        return zone;
+    }
+
     private static byte[] ModelBody(byte flags, int attributes)
     {
         var root = new byte[0x120];

@@ -7,6 +7,8 @@ public sealed class Iw4Allocations
     public int PoolBytes { get; private set; }
     public int PackedImageBytes { get; internal set; }
     public int PhysicalBytes { get; internal set; }
+    public int InferredLodGroups { get; internal set; }
+    public int InferredLargeBuffers { get; internal set; }
     public int SharedAttributeCount { get; internal set; }
     public int ResolvedAttributes { get; internal set; }
     public int ImageCount { get; internal set; }

@@ -102,18 +102,29 @@ The PS3 reader advances block 1 separately from the file cursor. Alignment affec
 | Rigid XSurface attributes | 16 | 16 bytes per vertex |
 | Rigid XSurface positions and indices with flag byte 0x10 at +2 | 16 each | 16 bytes per vertex and 6 per triangle |
 
-Three 0x10 surfaces in the Defense Invasion weapon account for the last 48,256 bytes including changes to subsequent alignment. This is the only example of that variant in the sample set. The computed block size matches the header in all 12 files. The image-only estimate remains available separately. Only bind a shared attribute pointer to the exact start of an earlier block-1 attribute array with matching vertex count after both the payload end and PHYSICAL size match. All 350 sampled block-1 attribute references passed. Block-4 position, attribute and index offsets still require additional allocation evidence.
+Three 0x10 surfaces in the Defense Invasion weapon account for the last 48,256 bytes including changes to subsequent alignment. This is the only example of that variant in the sample set. The computed block size matches the header in all 12 files. The image-only estimate remains available separately. Only bind a shared attribute pointer to the exact start of an earlier block-1 attribute array with matching vertex count after both the payload end and PHYSICAL size match. All 350 sampled block-1 attribute references passed. Block-4 position, attribute and index offsets use the separate preview inference described below.
+
+### Shared XModel geometry in LARGE
+
+The reader uses only typed fields of supported XSurface records and XModel LODs. A position reference at +24 or skinned attribute reference at +36 needs an earlier stream with the same vertex count. An index reference at +8 also needs the same triangle count. These buffers were 16-byte aligned in the samples. For a whole LOD, the candidate must have an insert marker, a four-byte alias cell and a matching surface count.
+
+`LargeSurfaceBuffers` records a lower bound on allocation distance from known cells, surface roots and inline streams. It orders references by decoded block address, then checks possible providers in both directions. A candidate must leave enough room for intervening allocations. Multiple references to the same address must agree on the layout. Both the serialized walk and the PHYSICAL estimate must match the header before inference runs. An inconsistent chain disables inference for that zone. Ambiguous addresses stay unresolved.
+
+This identifies a unique provider under the observed ordering and alignment assumptions. It does not reconstruct every allocation or establish a safe target for edits. Original file offsets and pointers stay intact. The CLI reports inferred buffers and groups separately. The viewer marks inferred geometry in the selectors and counts. Some vertices extend beyond the stored model bounds in both local and inferred groups, so these bounds alone cannot establish a match.
 
 The XModels tab lists standalone and nested models. Each preview uses three big-endian floats per 16-byte position record and three local big-endian 16-bit indices per triangle. Joining surfaces rebases indices by the preceding vertex count. The viewer reports drawn surfaces versus the declared count for each LOD. Missing vertex or index buffers exclude the affected surface. This is static geometry without textures, skinning or export.
 
 | Input | Models with drawable geometry | Drawable surfaces across LODs |
 | --- | ---: | ---: |
 | code_post_gfx_mp | 1 / 1 | 1 / 1 |
-| mp_boneyard | 373 / 450 | 1,534 / 2,283 |
-| mp_rust | 111 / 126 | 702 / 1,037 |
-| so_assault_oilrig | 1 / 2 | 27 / 45 |
+| mp_boneyard | 441 / 450 | 2,265 / 2,283 |
+| mp_rust | 121 / 126 | 1,026 / 1,037 |
+| so_assault_oilrig | 1 / 2 | 29 / 45 |
 | so_defense_invasion | 3 / 4 | 39 / 67 |
 | so_forest_contingency | 1 / 2 | 28 / 50 |
+| Total | 568 / 585 | 3,388 / 3,483 |
+
+Of these 3,388 drawable surfaces, 1,057 use inferred geometry. Counts include each use of a shared LOD. The sample walks yielded 1,431 inferred buffer references and 111 inferred LOD group references.
 
 ### Sample results
 

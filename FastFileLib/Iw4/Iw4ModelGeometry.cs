@@ -11,7 +11,11 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
         var lods = model.LodInfo.Take(model.NumLods).Select(lod =>
         {
             var group = lod.ModelSurfs?.Result;
-            return new Iw4ModelLod(group?.Name ?? "", lod.NumSurfs, group?.Surfaces?.Result ?? []);
+            return new Iw4ModelLod(group?.Name ?? "", lod.NumSurfs, group?.Surfaces?.Result ?? [])
+            {
+                RawPointer = lod.ModelSurfs?.Raw ?? 0,
+                GroupOffset = group?.Offset
+            };
         }).ToArray();
         return new(model.Offset, model.Name, model.NumBones, model.NumSurfs, lods);
     }
@@ -22,13 +26,18 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
 
 public sealed record Iw4ModelLod(string Name, int SurfaceCount, XSurface[] Surfaces)
 {
-    public int AvailableSurfaces => Surfaces.Count(s => s.HasGeometry);
+    public int RawPointer { get; init; }
+    public int? GroupOffset { get; init; }
+    public Iw4ModelLod? InferredProvider { get; internal set; }
+    public XSurface[] PreviewSurfaces => InferredProvider?.Surfaces ?? Surfaces;
+    public int AvailableSurfaces => PreviewSurfaces.Count(s => s.HasGeometry);
+    public int InferredSurfaces => InferredProvider != null ? AvailableSurfaces : Surfaces.Count(s => s.UsesInferredGeometry);
 
     public Iw4Mesh ReadMesh(ReadOnlySpan<byte> zone, int surfaceIndex = -1)
     {
-        if (surfaceIndex < -1 || surfaceIndex >= Surfaces.Length)
+        if (surfaceIndex < -1 || surfaceIndex >= PreviewSurfaces.Length)
             throw new ArgumentOutOfRangeException(nameof(surfaceIndex));
-        var selected = surfaceIndex < 0 ? Surfaces : Surfaces[surfaceIndex..(surfaceIndex + 1)];
+        var selected = surfaceIndex < 0 ? PreviewSurfaces : PreviewSurfaces[surfaceIndex..(surfaceIndex + 1)];
         var positions = new List<Vector3>();
         var indices = new List<int>();
         int decoded = 0;
@@ -36,27 +45,30 @@ public sealed record Iw4ModelLod(string Name, int SurfaceCount, XSurface[] Surfa
         {
             if (!surface.HasGeometry) continue;
             int start = positions.Count;
-            var vertices = Buffer(zone, surface.VertexOffset, surface.VertexCount * 16);
-            var triangles = Buffer(zone, surface.IndexOffset, surface.TriangleCount * 6);
+            var vertices = Buffer(zone, surface.PreviewVertexOffset, surface.VertexCount * 16);
+            var triangles = Buffer(zone, surface.PreviewIndexOffset, surface.TriangleCount * 6);
             for (int i = 0; i < vertices.Length; i += 16)
             {
                 var v = new Vector3(BinaryPrimitives.ReadSingleBigEndian(vertices[i..]),
                     BinaryPrimitives.ReadSingleBigEndian(vertices[(i + 4)..]),
                     BinaryPrimitives.ReadSingleBigEndian(vertices[(i + 8)..]));
                 if (!float.IsFinite(v.LengthSquared()))
-                    throw new InvalidDataException($"Invalid model position at 0x{surface.VertexOffset + i:X}.");
+                    throw new InvalidDataException($"Invalid model position at 0x{surface.PreviewVertexOffset + i:X}.");
                 positions.Add(v);
             }
             for (int i = 0; i < triangles.Length; i += 2)
             {
                 int index = BinaryPrimitives.ReadUInt16BigEndian(triangles[i..]);
                 if (index >= surface.VertexCount)
-                    throw new InvalidDataException($"Invalid model index at 0x{surface.IndexOffset + i:X}.");
+                    throw new InvalidDataException($"Invalid model index at 0x{surface.PreviewIndexOffset + i:X}.");
                 indices.Add(start + index);
             }
             decoded++;
         }
-        return new(positions.ToArray(), indices.ToArray(), decoded);
+        return new(positions.ToArray(), indices.ToArray(), decoded)
+        {
+            InferredSurfaces = InferredProvider != null ? decoded : selected.Count(s => s.UsesInferredGeometry)
+        };
     }
 
     private static ReadOnlySpan<byte> Buffer(ReadOnlySpan<byte> zone, int offset, int length)
@@ -67,4 +79,7 @@ public sealed record Iw4ModelLod(string Name, int SurfaceCount, XSurface[] Surfa
     }
 }
 
-public sealed record Iw4Mesh(Vector3[] Positions, int[] Indices, int DecodedSurfaces);
+public sealed record Iw4Mesh(Vector3[] Positions, int[] Indices, int DecodedSurfaces)
+{
+    public int InferredSurfaces { get; init; }
+}

@@ -30,7 +30,14 @@ public sealed class XSurface
     public int Offset, VertexOffset, AttributeOffset, IndexOffset, EndOffset;
     public int SharedAttributeOffset { get; internal set; } = -1;
     public int AttributeDataOffset => AttributeOffset >= 0 ? AttributeOffset : SharedAttributeOffset;
-    public bool HasGeometry => VertexCount > 0 && TriangleCount > 0 && VertexOffset >= 0 && IndexOffset >= 0;
+    // These candidates are for inspection only. Keep the serialized offsets intact.
+    public int InferredVertexOffset { get; internal set; } = -1;
+    public int InferredAttributeOffset { get; internal set; } = -1;
+    public int InferredIndexOffset { get; internal set; } = -1;
+    public int PreviewVertexOffset => VertexOffset >= 0 ? VertexOffset : InferredVertexOffset;
+    public int PreviewIndexOffset => IndexOffset >= 0 ? IndexOffset : InferredIndexOffset;
+    public bool HasGeometry => VertexCount > 0 && TriangleCount > 0 && PreviewVertexOffset >= 0 && PreviewIndexOffset >= 0;
+    public bool UsesInferredGeometry => HasGeometry && (VertexOffset < 0 || IndexOffset < 0);
 }
 public sealed class XModelCollTri { public Vec4 Plane, SVec, TVec; }
 

@@ -26,14 +26,22 @@ internal sealed class Iw4ModelViewer : UserControl
         Controls.Add(status);
         CollisionPreview? preview = null;
         for (int i = 0; i < model.Lods.Length; i++)
-            lod.Items.Add($"LOD {i}");
+            lod.Items.Add($"LOD {i}" + (model.Lods[i].InferredProvider != null ? " (inferred)" : ""));
         lod.SelectedIndexChanged += (_, _) =>
         {
             surface.Items.Clear();
             surface.Items.Add("All surfaces");
             var selected = model.Lods[lod.SelectedIndex];
-            for (int i = 0; i < selected.Surfaces.Length; i++)
-                surface.Items.Add($"Surface {i}" + (selected.Surfaces[i].HasGeometry ? "" : " (unavailable)"));
+            lod.ToolTipText = selected.InferredProvider is { } provider
+                ? $"Inferred from {provider.Name} at 0x{provider.GroupOffset:X}"
+                : selected.Name;
+            for (int i = 0; i < selected.PreviewSurfaces.Length; i++)
+            {
+                var part = selected.PreviewSurfaces[i];
+                string suffix = !part.HasGeometry ? " (unavailable)" :
+                    selected.InferredProvider != null || part.UsesInferredGeometry ? " (inferred)" : "";
+                surface.Items.Add($"Surface {i}{suffix}");
+            }
             surface.SelectedIndex = 0;
         };
         surface.SelectedIndexChanged += (_, _) => RefreshMesh();
@@ -53,9 +61,11 @@ internal sealed class Iw4ModelViewer : UserControl
                 var mesh = selected.ReadMesh(zone, surface.SelectedIndex - 1);
                 int total = surface.SelectedIndex == 0 ? selected.SurfaceCount : 1;
                 counts.Text += $"  •  {mesh.DecodedSurfaces}/{total} surfaces  •  {mesh.Positions.Length:N0} vertices  •  {mesh.Indices.Length / 3:N0} triangles";
+                if (mesh.InferredSurfaces > 0)
+                    counts.Text = $"{mesh.InferredSurfaces} inferred  •  {counts.Text}";
                 if (mesh.DecodedSurfaces == 0)
                 {
-                    Message("No local vertex and index data for this selection.");
+                    Message("No matching vertex and index data for this selection.");
                     return;
                 }
                 preview = new CollisionPreview(mesh.Positions, mesh.Indices, []) { Dock = DockStyle.Fill };

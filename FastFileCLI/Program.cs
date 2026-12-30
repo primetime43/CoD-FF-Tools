@@ -381,6 +381,8 @@ class Program
         if (r.Models.Count > 0)
         {
             var lods = r.Models.SelectMany(model => model.Lods).ToArray();
+            if (allocations.InferredLargeBuffers > 0 || allocations.InferredLodGroups > 0)
+                Console.WriteLine($"  Inferred LARGE buffers: {allocations.InferredLargeBuffers:N0}, LOD groups: {allocations.InferredLodGroups:N0}. Surfaces using inferred geometry: {lods.Sum(l => l.InferredSurfaces):N0}.");
             int available = r.Models.Count(model => model.Lods.Any(lod => lod.AvailableSurfaces > 0));
             Console.WriteLine($"  XModels with preview geometry: {available:N0} / {r.Models.Count:N0} including nested models. Surfaces: {lods.Sum(l => l.AvailableSurfaces):N0} / {lods.Sum(l => l.SurfaceCount):N0}.");
         }

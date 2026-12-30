@@ -4,7 +4,7 @@ namespace FastFileLib.Iw4;
 
 internal static class XSurfaceReader
 {
-    private const int SurfaceSize = 0x54;
+    internal const int SurfaceSize = 0x54;
 
     public static void ReadLods(ref ZoneReadContext context, XModel model)
     {
