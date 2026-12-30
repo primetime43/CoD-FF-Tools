@@ -83,13 +83,12 @@ MW2 PS3 uses an extended header format with additional fields beyond CoD4/WaW.
 | 0x0C | 1 | allowOnlineUpdate | Usually `0x01` for patch files |
 | 0x0D | 8 | fileCreationTime | Windows FILETIME format |
 | 0x15 | 4 | region | Region code (usually `0x00000001`) |
-| 0x19 | 4 | entryCount | Number of entries (usually 0) |
+| 0x19 | 4 | entryCount | Number of 20-byte records |
 | 0x1D | var | entries | `entryCount * 0x14` bytes (if any) |
 | var | 4 | fileSize | Actual FF file size on disk (big-endian) |
-| var+4 | 4 | maxFileSize | Same as fileSize (big-endian) |
+| var+4 | 4 | maxFileSize | Separate maximum size field (big-endian) |
 
-**Critical**: The `fileSize` and `maxFileSize` fields must contain the actual FF file size AFTER compression. These values must be updated after the compression process completes.
-
+The first compressed block starts at `0x25 + entryCount * 0x14`. The load files have four entries (stream at 0x75), Rust has 3,896 and Boneyard has 6,596. `Mw2ConsoleHeader` bounds this table against the physical file length before reading the size words. Entry contents are still opaque. The maximum can exceed the stored size. Even the original patch sample differs from the stored size by two bytes, so report discrepancies separately from the stream offset.
 ### Example Header Hex Dump
 
 ```
@@ -114,48 +113,21 @@ The decompressed zone file has a specific structure that differs from CoD4/WaW.
 
 | Offset | Size | Field | Description |
 |--------|------|-------|-------------|
-| 0x00 | 4 | totalSize1 | Points to footer header start |
+| 0x00 | 4 | XFile.Size | Payload length from 0x24, including the asset list |
 | 0x04 | 4 | externalSize | External allocation (usually 0) |
-| 0x08 | 4 | blockSizeTemp | `0x000003B4` for MW2 |
+| 0x08 | 4 | blockSizeTemp | Varies, 0x3B4 in patch_mp |
 | 0x0C | 4 | blockSizePhysical | Usually 0 |
 | 0x10 | 4 | blockSizeRuntime | Usually 0 |
 | 0x14 | 4 | blockSizeVirtual | Usually 0 |
-| 0x18 | 4 | totalSize2 | Points to end of raw file data |
+| 0x18 | 4 | blockSizeLarge | Block 4 allocation |
 | 0x1C | 4 | blockSizeCallback | Usually 0 |
-| 0x20 | 4 | blockSizeVertex | `0x00001000` for MW2 |
-| 0x24 | 4 | scriptStringCount | Usually 0 |
-| 0x28 | 4 | scriptStringsPtr | `0xFFFFFFFF` placeholder |
+| 0x20 | 4 | blockSizeVertex | Varies, 0x1000 in patch_mp |
+| 0x24 | 4 | scriptStringCount | Number of slots including null entries |
+| 0x28 | 4 | scriptStringsPtr | Inline or null when empty |
 | 0x2C | 4 | assetCount | Number of assets |
 | 0x30 | 4 | assetsPtr | `0xFFFFFFFF` placeholder |
 
-**Important**: MW2 PS3 uses the **same 52-byte (`0x34`) header as CoD4/WaW** — the full
-XFile + XAssetList layout, with `assetsPtr` at `0x30` and the asset pool starting at
-`0x34`. (`FastFileConstants.GetZoneHeaderSize` returns `ZoneHeaderSize_PS3 = 0x34` for
-MW2 PS3; only MW2 **Xbox 360** is 48 bytes, because it drops `blockSizeVertex`.)
-
-> **Correction:** Earlier revisions of this doc described the MW2 PS3 header as 48 bytes
-> with the pool starting at `0x30`. That counted the `assetsPtr` placeholder at `0x30` as
-> the first asset entry — an off-by-one-field reading. The pool locator scans forward and
-> tolerates either alignment, so a 48-byte-built mod still loads, but the canonical
-> engine layout (and what the library models) is 52 bytes. The genuinely MW2-specific,
-> mod-verified finding below — the `[ptr][type]` asset-entry **order** — is unaffected.
-
-### Size Field Calculations
-
-```
-totalSize1 = headerSize + assetTableSize + rawFilesSize + localizedSize
-totalSize2 = headerSize + assetTableSize + rawFilesSize + localizedSize + footerSize
-```
-
-Where:
-- `headerSize` = 52 bytes for MW2 PS3 (same as CoD4/WaW; 48 for MW2 Xbox 360, 56 for MW2 PC)
-- `assetTableSize` = `assetCount * 8` bytes
-- `rawFilesSize` = sum of all raw file entries (headers + names + data)
-- `localizedSize` = sum of all localized entries
-- `footerSize` = 16 + zoneName length + 2 (null terminators)
-
----
-
+The 36-byte XFile header precedes the 16-byte asset list. The exclusive payload end is `0x24 + XFile.Size` in the sampled IW4 layouts. The block sizes describe memory requirements. All twelve samples have zero padding after the payload up to a 64 KiB boundary. See [IW4 coverage and limits](IW4_Zone_Read_Path.md#mw2-ps3-coverage-and-limits).
 ## Asset Table Format
 
 The asset table follows the zone header and any script strings.
@@ -164,7 +136,7 @@ The asset table follows the zone header and any script strings.
 
 ### Entry Format (8 bytes per entry)
 
-**MW2 PS3 mod files** use `[ptr][type]` format:
+The sampled IW4 files use `[type][ptr]`. A stored offset can occupy a pool slot without an inline body. The following table describes the separate legacy mod layout with `[ptr][type]` records.
 
 | Offset | Size | Field | Value |
 |--------|------|-------|-------|
@@ -264,7 +236,7 @@ The footer is the final "raw file" entry in the zone, containing the zone name.
 FF FF FF FF 00 00 00 00 00 00 00 00 FF FF FF FF [zonename] 00 00
 ```
 
-The `totalSize1` field in the zone header points to offset `0x00` of this footer.
+Locate the footer through the asset walk. The XFile size includes it in the sampled IW4 files.
 
 ---
 
@@ -273,15 +245,15 @@ The `totalSize1` field in the zone header points to offset `0x00` of this footer
 | Feature | CoD4/WaW | MW2 PS3 |
 |---------|----------|---------|
 | Zone header size | 52 bytes | 52 bytes (Xbox 360: 48, PC: 56) |
-| Asset table entry order | `[ptr][type]` | `[ptr][type]` |
+| Asset table entry order | Varies | `[type][ptr]` in IW4 samples, `[ptr][type]` in legacy mods |
 | Raw file asset type ID | 0x21 (CoD4), 0x22 (WaW) | 0x23 |
 | Localize asset type ID | 0x18 (CoD4), 0x19 (WaW) | 0x1A |
-| First raw file header | 12 bytes | 20 bytes |
+| First raw file header | 12 bytes | 16 bytes, 20 in the legacy mod layout |
 | Other raw file headers | 12 bytes | 16 bytes |
 | Footer size | 12 bytes | 16 bytes |
 | Raw file compression | No | Yes (zlib) |
-| MemAlloc1 value | 0x0F70 (CoD4), 0x10B0 (WaW) | 0x03B4 |
-| MemAlloc2 value | 0x00 (CoD4), 0x05F8F0 (WaW) | 0x1000 |
+| MemAlloc1 value | 0x0F70 (CoD4), 0x10B0 (WaW) | Varies (patch 0x03B4) |
+| MemAlloc2 value | 0x00 (CoD4), 0x05F8F0 (WaW) | Varies (patch 0x1000) |
 
 ---
 
@@ -301,22 +273,9 @@ These are bugs that were discovered during development that caused game crashes:
 **Wrong**: Keeping `0x78 0x9C` in FF-level compressed blocks
 **Correct**: Strip the 2-byte zlib header for raw deflate
 
-### 4. Wrong fileSizes Field
-**Wrong**: Setting to zone file size or leaving as original value
-**Correct**: Must be the actual FF file size after compression completes
+### 4. Mixing legacy mod and retail layouts
 
-### 5. Wrong First Raw File Header Size
-**Wrong**: Using 16-byte header for first file
-**Correct**: First file needs 20-byte header (extra FFFFFFFF marker)
-
-### 6. Wrong Asset Table Entry Order
-**Wrong**: Using `[type][ptr]` format (`00 00 00 23 FF FF FF FF`)
-**Correct**: Use `[ptr][type]` format (`FF FF FF FF 00 00 00 23`)
-
-This was verified by comparing a working mod zone against a broken one. The working mod had `FF FF FF FF 00 00 00 23` at the start of the asset pool.
-
----
-
+Keep the source table order and first raw file layout. The legacy mod builder uses an additional marker at the first raw file. Applying that rule to the standard IW4 reader would displace every subsequent body.
 ## References
 
 - CoD Research Wiki: https://codresearch.dev/

@@ -3,9 +3,8 @@
 //   https://github.com/jacob-schroeder/FastFile
 // Ports: FastFile.Models/Assets/XModels/XModel.cs and
 //        FastFile.Logic/Assets/Readers/XModelReader.cs (+ Vec3/Bounds).
-// Reached via a weapon's inline hand-xmodel. xmodelsurfs / xsurface / colltri are
-// referenced as pointers (placeholders, never resolved); surface materials resolve
-// through the ported MaterialReader when inline; physpreset/physcollmap are stubs.
+// PS3 models use split surface buffers, 36-byte collision records and a trailing
+// ushort per surface. Shared references keep their original block pointers.
 // =============================================================================
 
 namespace FastFileLib.Iw4;
@@ -23,7 +22,13 @@ public readonly struct XModelQuat
 
 public sealed class DObjAnimMat { public Vec4 Quat; public Vec3 Trans; public float TransWeight; }
 
-public sealed class XSurface { public byte TileMode; }
+public sealed class XSurface
+{
+    public byte TileMode;
+    public ushort VertexCount, TriangleCount;
+    // Buffer offsets are -1 when no inline buffer was consumed.
+    public int Offset, VertexOffset, AttributeOffset, IndexOffset, EndOffset;
+}
 public sealed class XModelCollTri { public Vec4 Plane, SVec, TVec; }
 
 public sealed class XModelLodInfo
@@ -48,6 +53,8 @@ public sealed class XBoneInfo { public Bounds? Bounds { get; set; } public float
 public sealed class XModelSurfs : BaseAsset
 {
     public XModelSurfs() : base(XAssetType.XModelSurfs) { }
+    public ZonePointer<XSurface[]>? Surfaces { get; init; }
+    public ushort Count { get; init; }
     public ZonePointer<string>? NamePtr { get; set; }
     public string Name => NamePtr is { IsResolved: true } ? NamePtr.Result ?? string.Empty : string.Empty;
     public override string? GetDisplayName => Name;
@@ -75,6 +82,7 @@ public class XModel : BaseAsset
     public ZonePointer<XBoneInfo[]>? BoneInfo { get; set; }
     public float Radius;
     public Bounds? Bounds { get; set; }
+    public ZonePointer<ushort[]>? SurfaceValues { get; set; }
     public int MemUsage;
     public bool Bad;
     public byte BadPadding0, BadPadding1, BadPadding2;
@@ -121,18 +129,25 @@ internal static class XModelReader
     private static void ReadXModelPointerValue(ref ZoneReadContext context, ZonePointer<XModel> pointer)
         => pointer.SetResult(context.ReadPointerValue(pointer, Read));
 
-    public static XModel Read(ref ZoneReadContext context)
+    public static XModel Read(ref ZoneReadContext parent)
     {
+        // Drain inline material children before the LODs, without consuming siblings of the model.
+        var context = parent.ChildContext();
         var model = ReadSkeleton(ref context);
-        if (model.PhysPreset!.Kind == PointerKind.Inline || model.PhysCollmap!.Kind == PointerKind.Inline)
-            throw new InvalidDataException("Inline XModel physics parsing is not ported.");
         ResolveMaterialHandleArray(ref context, model.MaterialHandles!, model.NumSurfs);
+        context.ResolveQueued();
+        XSurfaceReader.ReadLods(ref context, model);
         ResolveXModelCollSurfArray(ref context, model.CollSurfs!, model.NumCollSurfs);
         ResolveXBoneInfoArray(ref context, model.BoneInfo!, model.NumBones);
+        ResolveInlineUShortArray(ref context, model.SurfaceValues!, model.NumSurfs);
+        context.ResolveInlinePointerNow(model.PhysPreset!, (ref ZoneReadContext c, ZonePointer<PhysPreset> p) =>
+            p.SetResult(PhysicsReader.ReadPreset(ref c)));
+        context.ResolveInlinePointerNow(model.PhysCollmap!, PhysicsReader.ReadCollmap);
+        parent.Position = context.Position;
         return model;
     }
 
-    public static XModel ReadSkeleton(ref ZoneReadContext context)
+    private static XModel ReadSkeleton(ref ZoneReadContext context)
     {
         var offset = context.Position;
         var name = GenericReader.ReadStringPointer(ref context, resolve: false);
@@ -165,7 +180,9 @@ internal static class XModelReader
         var boneInfo = context.ReadPointer<XBoneInfo[]>();
         var radius = context.ReadFloat();
         var bounds = ReadBounds(ref context);
-        var memUsage = context.ReadInt32();
+        var surfaceValues = context.ReadPointer<ushort[]>();
+        // Preserve the legacy raw word while exposing its PS3 pointer interpretation.
+        var memUsage = surfaceValues.Raw;
         var bad = context.ReadBool();
         var badPadding0 = context.ReadByte();
         var badPadding1 = context.ReadByte();
@@ -191,7 +208,7 @@ internal static class XModelReader
             PartClassification = partClassification, BaseMat = baseMat, MaterialHandles = materialHandles,
             LodInfo = lodInfo, MaxLoadedLod = maxLoadedLod, NumLods = numLods, CollLod = collLod, Flags = flags,
             CollSurfs = collSurfs, NumCollSurfs = numCollSurfs, Contents = contents, BoneInfo = boneInfo,
-            Radius = radius, Bounds = bounds, MemUsage = memUsage, Bad = bad,
+            Radius = radius, Bounds = bounds, SurfaceValues = surfaceValues, MemUsage = memUsage, Bad = bad,
             BadPadding0 = badPadding0, BadPadding1 = badPadding1, BadPadding2 = badPadding2,
             PhysPreset = physPreset, PhysCollmap = physCollmap,
         };
@@ -286,12 +303,12 @@ internal static class XModelReader
         context.ResolveInlinePointerNow(pointer, (ref ZoneReadContext pc, ZonePointer<XModelCollSurf[]> p) =>
             p.SetResult(pc.ReadPointerValue(p, (ref ZoneReadContext v) =>
             {
+                if (count > (v.Span.Length - v.Position) / 36) throw new InvalidDataException("Truncated XModel collision surfaces.");
                 var a = new XModelCollSurf[count];
                 for (var i = 0; i < a.Length; i++)
                     a[i] = new XModelCollSurf
                     {
-                        CollTris = v.ReadPointer<XModelCollTri[]>(),
-                        NumCollTris = v.ReadInt32(),
+                        // PS3 stores bounds, bone index, contents and flags (0x24 bytes).
                         Bounds = ReadBounds(ref v),
                         BoneIdx = v.ReadInt32(),
                         Contents = v.ReadInt32(),

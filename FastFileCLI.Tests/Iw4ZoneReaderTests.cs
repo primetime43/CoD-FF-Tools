@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -54,13 +55,13 @@ public class Iw4ZoneReaderTests
     [Fact]
     public void BodyWalk_StopsAtFirstTypeWithoutReader()
     {
-        // Fx has no ported body reader, so an Fx at asset #0 halts the walk cleanly.
-        var zone = BuildSyntheticZone(firstAssetType: (int)XAssetType.Fx);
+        // GameMapSp has no ported body reader, so a GameMapSp at asset #0 halts the walk cleanly.
+        var zone = BuildSyntheticZone(firstAssetType: (int)XAssetType.GameMapSp);
 
         var r = new Iw4ZoneReader(zone).Read();
 
-        Assert.Equal(XAssetType.Fx, r.AssetList.Assets[0].Type);
-        Assert.Equal(XAssetType.Fx, r.StoppedAtType);
+        Assert.Equal(XAssetType.GameMapSp, r.AssetList.Assets[0].Type);
+        Assert.Equal(XAssetType.GameMapSp, r.StoppedAtType);
         Assert.Equal(0, r.StoppedAtIndex);
         Assert.Null(r.Error);
         // the unread asset never got a resolved body
@@ -76,6 +77,7 @@ public class Iw4ZoneReaderTests
         var result = CliRunner.Run("assets", path, "--mw2-ps3");
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("Bodies walked: 2 / 2", result.Stdout);
+        Assert.Contains("Walk reached the declared end", CliRunner.Run("zoneheader", path, "--mw2-ps3").Stdout);
     }
 
     [Fact]
@@ -127,12 +129,253 @@ public class Iw4ZoneReaderTests
         Assert.Contains("Invalid XModel counts", ReadFirstBody(XAssetType.XModel, root).Error);
     }
 
+    [Fact]
+    public void AnimationTrackArrays_IncludeBoneIdsAndWideIndices()
+    {
+        var root = new byte[0x58];
+        root[5] = 1;
+        root[7] = 1;
+        root[9] = 1;
+        root[14] = 1; // 256 frames
+        root[0x1C] = 1;
+        root[0x27] = 2;
+        root.AsSpan(0x30, 16).Fill(255);
+        root.AsSpan(0x4C, 4).Fill(255);
+        var result = ReadFirstBody(XAssetType.XAnim, [.. root, 0, 9, .. new byte[11]]);
+        var animation = Assert.IsType<XAnimParts>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal(9, Assert.Single(animation.BoneNameIds));
+        Assert.Equal(11, animation.TrackDataLength);
+        Assert.True(result.ReachedPayloadEnd);
+        root[0x20] = 255;
+        Assert.Contains("Invalid XAnim array", ReadFirstBody(XAssetType.XAnim, root).Error);
+    }
+
+    [Fact]
+    public void ModelWalksInlineLodBuffersAndChecksTriangleIndices()
+    {
+        var model = new byte[0x120];
+        model[6] = model[0xE1] = 1;
+        model[0x45] = 1; // LOD 0 surface count
+        model.AsSpan(0x48, 4).Fill(255);
+        model.AsSpan(0x110, 4).Fill(255);
+        var lod = new byte[36];
+        lod.AsSpan(4, 4).Fill(255);
+        lod[9] = 1;
+        var surface = new byte[84];
+        surface[5] = 3;
+        surface[7] = 1;
+        foreach (int field in new[] { 8, 24, 36 })
+            surface.AsSpan(field, 4).Fill(255);
+        byte[] body = [.. model, .. lod, .. surface, .. new byte[96], 0, 0, 0, 1, 0, 2, 0, 17];
+        var result = ReadFirstBody(XAssetType.XModel, body);
+        Assert.Null(result.Error);
+        Assert.True(result.ReachedPayloadEnd);
+        var parsed = Assert.IsType<XModel>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        var mesh = Assert.Single(parsed.LodInfo[0].ModelSurfs!.Result!.Surfaces!.Result!);
+        Assert.Equal(96, mesh.IndexOffset - mesh.VertexOffset);
+        Assert.Equal(17, Assert.Single(parsed.SurfaceValues!.Result!));
+        body[^3] = 3;
+        Assert.Contains("Invalid XSurface index", ReadFirstBody(XAssetType.XModel, body).Error);
+    }
+
+    [Fact]
+    public void FxIntervalsIncludeBothEndpointsAndSingleVisualIsDirect()
+    {
+        var fx = new byte[32];
+        fx[23] = 1;
+        fx.AsSpan(28, 4).Fill(255);
+        var element = new byte[252];
+        element[176] = 10; // sound
+        element[177] = element[178] = element[179] = 1;
+        element.AsSpan(180, 12).Fill(255);
+        var result = ReadFirstBody(XAssetType.Fx, [.. fx, .. element, .. new byte[288], .. "sound\0"u8]);
+        Assert.Null(result.Error);
+        var effect = Assert.IsType<FxEffectDef>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        var def = Assert.Single(effect.ElemDefs!.Result!);
+        Assert.Equal("sound", Assert.Single(def.Visuals!.Result!).SoundName!.Result);
+        Assert.True(result.ReachedPayloadEnd);
+        fx[20] = 0x7F;
+        Assert.Contains("Invalid FX element counts", ReadFirstBody(XAssetType.Fx, fx).Error);
+    }
+
+    [Fact]
+    public void ZoneInspectorChecksDeclaredEndAndSeparatesPadding()
+    {
+        byte[] original = BuildSyntheticZone();
+        var data = new byte[65536];
+        original.CopyTo(data, 0);
+        FastFileLib.ZoneHeaderReport Inspect() => FastFileLib.ZoneHeaderInspector.Build(data,
+            FastFileLib.GameVersion.MW2, false, false, false, false, data.Length);
+        var report = Inspect();
+        Assert.Equal(FastFileLib.ZoneFieldSeverity.Good, report.OverallSeverity);
+        Assert.Equal(new FastFileLib.ZoneByteSection("Zero padding", original.Length, data.Length), report.Sections[^1]);
+        data[^1] = 1;
+        Assert.Equal(FastFileLib.ZoneFieldSeverity.Warning, Inspect().OverallSeverity);
+        data[^1] = 0;
+        BinaryPrimitives.WriteInt32BigEndian(data, original.Length - 0x24 - 1);
+        Assert.NotNull(new Iw4ZoneReader(data).Read().Error);
+        Assert.Equal(FastFileLib.ZoneFieldSeverity.Critical, Inspect().OverallSeverity);
+        BinaryPrimitives.WriteInt32BigEndian(data, data.Length);
+        Assert.Equal(FastFileLib.ZoneFieldSeverity.Critical, Inspect().OverallSeverity);
+    }
+
+    [Fact]
+    public void VariableHeaderHandlesLargeTableAndNullScriptList()
+    {
+        using var dir = new TempDir();
+        var zone = FfBuilder.BuildMinimalMW2Zone();
+        zone.AsSpan(0x30, 4).Fill(255);
+        var source = FfBuilder.BuildMW2Ps3(zone);
+        const int count = 10000;
+        byte[] file = [.. source[..29], .. new byte[count * Mw2ConsoleHeader.EntrySize], .. source[29..]];
+        BinaryPrimitives.WriteInt32BigEndian(file.AsSpan(25), count);
+        int end = 37 + count * Mw2ConsoleHeader.EntrySize;
+        BinaryPrimitives.WriteInt32BigEndian(file.AsSpan(end - 8), file.Length);
+        BinaryPrimitives.WriteInt32BigEndian(file.AsSpan(end - 4), file.Length + 100);
+        var path = dir.Write("large.ff", file);
+        var info = FastFileLib.FastFileInfo.FromFile(path);
+        Assert.Equal("PS3", info.Platform);
+        Assert.Equal(end, info.HeaderSize);
+        var compact = FastFileLib.FastFileProcessor.ReadMW2ExtendedHeader(path)!;
+        Assert.Equal(25, compact.Length);
+        Assert.Equal(0, BinaryPrimitives.ReadInt32BigEndian(compact.AsSpan(13)));
+        Assert.Equal(file.Length, BinaryPrimitives.ReadInt32BigEndian(compact.AsSpan(17)));
+        var report = CliRunner.Run("report", path);
+        Assert.Contains($"Stream start:  0x{end:X}", report.Stdout);
+        Assert.Contains("Decompressed:", report.Stdout);
+        Assert.DoesNotContain("FAILED", report.Stdout);
+        using var stream = new System.IO.MemoryStream(file);
+        var header = Mw2ConsoleHeader.Read(stream)!;
+        Assert.Equal(header.FileSize + 100, header.MaxFileSize);
+        Assert.Equal(end, stream.Position);
+        file.AsSpan(25, 4).Fill(255);
+        Assert.Null(Mw2ConsoleHeader.Read(stream));
+    }
+
+    [Fact]
+    public void WorldWalkChecksSurfaceRangesBeforeContinuing()
+    {
+        var root = new byte[0x288];
+        foreach (int field in new[] { 4, 0x7C, 0x9C, 0x21C, 0x224, 0x228 })
+            root.AsSpan(field, 4).Fill(255);
+        root[0x13] = root[0x1DB] = 1;
+        root[0x7B] = root[0x9B] = 3;
+        var surface = new byte[28];
+        surface[13] = 3;
+        surface[15] = 1;
+        byte[] Body() => [.. root, .. "map\0"u8, .. new byte[48 + 6 + 2], .. surface, .. new byte[32]];
+        var result = ReadFirstBody(XAssetType.GfxMap, Body());
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var world = Assert.IsType<GfxWorld>(result.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        Assert.Equal("map", world.BaseName.Result);
+        Assert.Equal(world.VertexOffset + 48, world.IndexOffset);
+        Assert.Equal(world.IndexOffset + 8, world.SurfaceOffset);
+        surface[15] = 2;
+        var bad = ReadFirstBody(XAssetType.GfxMap, Body());
+        Assert.Contains("Invalid GfxWorld surface", bad.Error);
+        Assert.False(bad.AssetList.Assets[1].XAssetPtr!.IsResolved);
+        root[0x7F] = 0xFD;
+        Assert.Contains("Inconsistent GfxWorld array", ReadFirstBody(XAssetType.GfxMap, Body()).Error);
+        root[0x13] = 4;
+        Assert.Contains("surface counts", ReadFirstBody(XAssetType.GfxMap, root).Error);
+    }
+
+    [Fact]
+    public void CollisionWalkChecksTriangleIndicesAndStagedEntityText()
+    {
+        var root = new byte[256];
+        root[0x5B] = 3;
+        root[0x63] = 1;
+        foreach (int field in new[] { 0x5C, 0x64, 0x9C }) root.AsSpan(field, 4).Fill(255);
+        var entities = new byte[44];
+        entities.AsSpan(4, 4).Fill(255);
+        entities[11] = 3;
+        entities.AsSpan(36, 4).Fill(255);
+        entities[40] = 1;
+        var stage = new byte[20];
+        stage.AsSpan(0, 4).Fill(255);
+        byte[] body = [.. root, .. new byte[36], 0, 0, 0, 1, 0, 2, .. entities, .. "{}\0"u8, .. stage, .. "stage\0"u8];
+        var result = ReadFirstBody(XAssetType.ColMapMp, body);
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var map = Assert.IsType<CollisionMap>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal(2, map.EntityTextLength);
+        Assert.Equal(map.IndexOffset + 6 + 44, map.EntityTextOffset);
+        body[map.EntityTextOffset - map.Offset + 2] = 1;
+        Assert.Contains("Unterminated entity", ReadFirstBody(XAssetType.ColMapMp, body).Error);
+        body[map.IndexOffset - map.Offset + 5] = 3;
+        Assert.Contains("Invalid collision vertex", ReadFirstBody(XAssetType.ColMapMp, body).Error);
+    }
+
+    [Fact]
+    public void GameMapWalkConsumesGlassPieces()
+    {
+        var body = new byte[8 + 128 + 12];
+        body.AsSpan(4, 8).Fill(255);
+        body[15] = 1;
+        Assert.True(ReadFirstBody(XAssetType.GameMapMp, body).ReachedPayloadEnd);
+        body[15] = 0;
+        Assert.Contains("Unsupported glass data", ReadFirstBody(XAssetType.GameMapMp, body).Error);
+    }
+
+    [Fact]
+    public void XAnimAllowsOnlyEmptyInlineDelta()
+    {
+        var body = new byte[0x58 + 12];
+        body.AsSpan(0x54, 4).Fill(255);
+        Assert.True(ReadFirstBody(XAssetType.XAnim, body).ReachedPayloadEnd);
+        body[0x58] = 255;
+        Assert.Contains("Unsupported XAnim delta", ReadFirstBody(XAssetType.XAnim, body).Error);
+    }
+
+    [Fact]
+    public void GlassAllocationsDoNotConsumeFileBytes()
+    {
+        var root = new byte[0x74];
+        foreach (int offset in new[] { 0x0C, 0x10, 0x18, 0x28, 0x30 })
+            root[offset + 3] = 1;
+        root.AsSpan(0x34, 0x34).Fill(255);
+        byte[] body = [.. root, .. new byte[44 + 2 + 52 + 4]];
+        var result = ReadFirstBody(XAssetType.FxMap, body);
+        Assert.True(result.ReachedPayloadEnd);
+        var glass = Assert.IsType<FxWorld>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Single(glass.Definitions);
+        Assert.Equal(52, glass.GeometryOffset - glass.PieceOffset);
+        body[^8] = 1;
+        Assert.Contains("glass definition", ReadFirstBody(XAssetType.FxMap, body).Error);
+    }
+
+    [Fact]
+    public void ImpactTableHasFifteenRowsBeforeNextAsset()
+    {
+        var body = new byte[8 + 15 * 35 * 4];
+        body.AsSpan(4, 4).Fill(255);
+        Assert.True(ReadFirstBody(XAssetType.ImpactFx, body).ReachedPayloadEnd);
+        body[4] = 0;
+        Assert.Contains("impact table", ReadFirstBody(XAssetType.ImpactFx, body).Error);
+    }
+
+    [Fact]
+    public void PresetAndPrimaryLightNamesAreConsumedInOrder()
+    {
+        var preset = new byte[44];
+        preset.AsSpan(0, 4).Fill(255);
+        preset.AsSpan(28, 4).Fill(255);
+        var result = ReadFirstBody(XAssetType.PhysPreset, [.. preset, .. "metal\0snd\0"u8]);
+        Assert.True(result.ReachedPayloadEnd);
+        Assert.Equal("metal", result.AssetList.Assets[0].XAssetPtr!.Result!.GetDisplayName);
+        var world = new byte[16 + 68];
+        world[11] = 1;
+        world.AsSpan(12, 4).Fill(255);
+        world.AsSpan(80, 4).Fill(255);
+        Assert.True(ReadFirstBody(XAssetType.ComMap, [.. world, .. "light\0"u8]).ReachedPayloadEnd);
+    }
+
     private static Iw4ZoneReadResult ReadFirstBody(XAssetType type, byte[] body)
     {
         var template = BuildSyntheticZone((int)type);
         // Replace the raw file at 0x4B, retaining the final 16-byte localize body.
         byte[] zone = [.. template[..0x4B], .. body, .. template[^16..]];
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length);
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
         return new Iw4ZoneReader(zone).Read();
     }
     /// <summary>
@@ -196,11 +439,7 @@ public class Iw4ZoneReaderTests
         Cstr("KEY");     // reference key
 
         var arr = b.ToArray();
-        // patch Size (offset 0) = total length, big-endian
-        arr[0] = (byte)(arr.Length >> 24);
-        arr[1] = (byte)(arr.Length >> 16);
-        arr[2] = (byte)(arr.Length >> 8);
-        arr[3] = (byte)arr.Length;
+        BinaryPrimitives.WriteInt32BigEndian(arr, arr.Length - 0x24);
         return arr;
     }
 }

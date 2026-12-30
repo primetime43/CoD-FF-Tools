@@ -16,6 +16,8 @@ public sealed class Iw4ZoneReadResult
 {
     public XFile Header { get; init; } = new();
     public int EndOffset { get; init; }
+    public long PayloadEnd => Iw4ZoneReader.XFileSize + (long)Header.Size;
+    public bool ReachedPayloadEnd => Error == null && StoppedAtType == null && EndOffset == PayloadEnd;
     public XAssetList AssetList { get; init; } = new();
     public ZoneBlockLayout? Layout { get; init; }
     /// <summary>First asset type that halted the body walk (no body reader ported); null if the walk completed.</summary>
@@ -33,6 +35,7 @@ public sealed class Iw4ZoneReadResult
 /// </summary>
 public sealed class Iw4ZoneReader
 {
+    internal const int XFileSize = 0x24;
     private readonly byte[] _buffer;
     private int _position;
     private ZoneReadStreamBlocks? _streamBlocks;
@@ -48,7 +51,7 @@ public sealed class Iw4ZoneReader
         var header = ParseHeader();
         // Per-block stream positions (IW4 XFILE_BLOCK model) — created from the header block sizes.
         _streamBlocks = new ZoneReadStreamBlocks(header.BlockSize);
-        var (assetList, stoppedType, stoppedIndex, error) = ParseXAssetList();
+        var (assetList, stoppedType, stoppedIndex, error) = ParseXAssetList(header.Size);
 
         return new Iw4ZoneReadResult
         {
@@ -82,9 +85,14 @@ public sealed class Iw4ZoneReader
         return header;
     }
 
-    private (XAssetList list, XAssetType? stoppedType, int stoppedIndex, string? error) ParseXAssetList()
+    private (XAssetList list, XAssetType? stoppedType, int stoppedIndex, string? error) ParseXAssetList(int payloadSize)
     {
-        var context = new ZoneReadContext(_buffer, _position, _streamBlocks);
+        // Never allow a short payload to borrow bytes from block padding.
+        // Table-only callers can supply a buffer with an unset size. The inspector still flags it.
+        int limit = payloadSize == 0 ? _buffer.Length : (int)Math.Min(_buffer.Length, XFileSize + (long)payloadSize);
+        if (limit < XFileSize + 16)
+            return (new(), null, -1, "MW2 XFile payload is too short for the asset list.");
+        var context = new ZoneReadContext(_buffer.AsSpan(0, limit), _position, _streamBlocks);
         var assetList = ReadXAssetList(ref context);
 
         XAssetType? stoppedType = null;
@@ -99,6 +107,10 @@ public sealed class Iw4ZoneReader
         context.PushStreamBlock(ZoneStreamBlock.Large);
         try
         {
+            if (assetList.ScriptStringCount < 0 || assetList.AssetCount < 0 ||
+                assetList.ScriptStringCount > 0 && assetList.ScriptStringsPtr!.Kind != PointerKind.Inline ||
+                assetList.AssetCount > 0 && assetList.AssetsPtr!.Kind != PointerKind.Inline)
+                throw new InvalidDataException("Invalid MW2 asset list counts or pointers.");
             context.ResolveQueued();
         }
         catch (Exception ex)
@@ -196,18 +208,17 @@ public sealed class Iw4ZoneReader
         asset.XAssetPtr = context.ReadPointer<BaseAsset>(
             (ref ZoneReadContext pointerContext, ZonePointer<BaseAsset> pointer) =>
             {
-                if (type == XAssetType.XModel)
-                {
-                    var start = pointerContext.Position;
-                    asset.PartialModel = XModelReader.ReadSkeleton(ref pointerContext);
-                    throw new Iw4UnsupportedTypeException(type, index, start);
-                }
                 if (type == XAssetType.XAnim && !XAnimReader.Supports(pointerContext.Span[pointerContext.Position..]))
                     throw new Iw4UnsupportedTypeException(type, index, pointerContext.Position);
                 if (!XAssetReaderRegistry.TryGetReader(type, out var reader))
                     throw new Iw4UnsupportedTypeException(type, index, pointerContext.Position);
 
                 var value = reader(ref pointerContext);
+                if (value is XModel { NumLods: 0 } model)
+                {
+                    asset.PartialModel = model;
+                    throw new Iw4UnsupportedTypeException(type, index, model.Offset);
+                }
                 pointer.SetResult(value);
             });
 

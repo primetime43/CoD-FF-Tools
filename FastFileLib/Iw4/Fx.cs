@@ -116,8 +116,13 @@ internal static class FxReader
             ElemDefCountEmission = context.ReadInt32(),
         };
 
-        var elemDefCount = asset.ElemDefCountLooping + asset.ElemDefCountOneShot + asset.ElemDefCountEmission;
+        int elemDefCount = checked(asset.ElemDefCountLooping + asset.ElemDefCountOneShot + asset.ElemDefCountEmission);
+        if (asset.ElemDefCountLooping < 0 || asset.ElemDefCountOneShot < 0 || asset.ElemDefCountEmission < 0 ||
+            elemDefCount > (context.Span.Length - context.Position) / FxElemDefSize)
+            throw new InvalidDataException($"Invalid FX element counts at 0x{asset.Offset:X}.");
         asset.ElemDefs = context.ReadPointer<FxElemDef[]>();
+        if (elemDefCount > 0 && asset.ElemDefs.Kind == PointerKind.Null)
+            throw new InvalidDataException($"Missing FX element array at 0x{asset.Offset:X}.");
         context.ResolveInlinePointer(asset.ElemDefs, (ref ZoneReadContext pc, ZonePointer<FxElemDef[]> p) =>
             p.SetResult(pc.ReadPointerValue(p, (ref ZoneReadContext v) => ReadFxElemDefs(ref v, elemDefCount))));
 
@@ -197,9 +202,12 @@ internal static class FxReader
 
     private static void ResolveFxElemDefPointers(ref ZoneReadContext context, FxElemDef elem)
     {
-        ResolveVelSamples(ref context, elem.VelSamples!, elem.VelIntervalCount);
-        ResolveVisSamples(ref context, elem.VisSamples!, elem.VisStateIntervalCount);
-        ResolveVisuals(ref context, elem);
+        ResolveVelSamples(ref context, elem.VelSamples!, elem.VelIntervalCount + 1);
+        ResolveVisSamples(ref context, elem.VisSamples!, elem.VisStateIntervalCount + 1);
+        var visuals = context.ChildContext();
+        ResolveVisuals(ref visuals, elem);
+        visuals.ResolveQueued();
+        context.Position = visuals.Position;
         ResolveEffectDefRefPointer(ref context, elem.EffectOnImpact!);
         ResolveEffectDefRefPointer(ref context, elem.EffectOnDeath!);
         ResolveEffectDefRefPointer(ref context, elem.EffectEmitted!);
@@ -208,12 +216,18 @@ internal static class FxReader
 
     private static void ResolveVisuals(ref ZoneReadContext context, FxElemDef elem)
     {
+        // A single visual occupies the union itself. Decals always point to material pairs.
+        if (elem.VisualCount == 1 && elem.ElemType != 0xB)
+        {
+            elem.Visuals!.SetResult([ReadFxElemVisual(ref context, elem.ElemType, elem.Visuals.Raw)]);
+            return;
+        }
         if (elem.Visuals!.Kind != PointerKind.Inline) { elem.Visuals.SetResult(default); return; }
 
         context.ResolveInlinePointerNow(elem.Visuals, (ref ZoneReadContext pc, ZonePointer<FxElemVisual[]> pointer) =>
             pointer.SetResult(pc.ReadPointerValue(pointer, (ref ZoneReadContext v) =>
             {
-                var visualCount = elem.VisualCount == 1 ? 1 : elem.VisualCount;
+                int visualCount = elem.VisualCount;
                 var visuals = new FxElemVisual[visualCount];
                 if (elem.ElemType == 0xB)
                 {
@@ -226,25 +240,39 @@ internal static class FxReader
                     return visuals;
                 }
                 for (var i = 0; i < visuals.Length; i++)
-                    visuals[i] = ReadFxElemVisual(ref v, elem.ElemType);
+                    visuals[i] = ReadFxElemVisual(ref v, elem.ElemType, v.ReadInt32());
                 return visuals;
             })));
     }
 
-    private static FxElemVisual ReadFxElemVisual(ref ZoneReadContext context, byte elemType)
+    private static FxElemVisual ReadFxElemVisual(ref ZoneReadContext context, byte elemType, int raw)
     {
         var visual = new FxElemVisual();
         switch (elemType)
         {
-            case 0x7: visual.Model = XModelReader.ReadXModelPointer(ref context); break;
-            case 0xC: visual.EffectDef = ReadFxEffectDefRef(ref context); break;
-            case 0xA: visual.SoundName = GenericReader.ReadStringPointer(ref context); break;
+            case 0x7:
+                visual.Model = new(raw);
+                context.ResolveInlinePointer(visual.Model, (ref ZoneReadContext c, ZonePointer<XModel> p) =>
+                    p.SetResult(XModelReader.Read(ref c)));
+                break;
             case 0x8:
             case 0x9:
-                visual.Anonymous = context.ReadPointer<FxUnknownVisual>();
+                visual.Anonymous = new(raw);
                 visual.Anonymous.SetResult(default);
                 break;
-            default: visual.Material = MaterialReader.ReadMaterialPointer(ref context); break;
+            case 0xA:
+                visual.SoundName = new(raw);
+                context.ResolveInlinePointer(visual.SoundName, GenericReader.ReadStringPointerValue);
+                break;
+            case 0xC:
+                visual.EffectDef = new() { Name = new(raw), Handle = new(raw) };
+                context.ResolveInlinePointer(visual.EffectDef.Name, GenericReader.ReadStringPointerValue);
+                break;
+            default:
+                visual.Material = new(raw);
+                context.ResolveInlinePointer(visual.Material, (ref ZoneReadContext c, ZonePointer<Material> p) =>
+                    p.SetResult(MaterialReader.Read(ref c)));
+                break;
         }
         return visual;
     }
@@ -253,20 +281,11 @@ internal static class FxReader
     {
         if (pointer.Kind != PointerKind.Inline) { pointer.SetResult(default); return; }
         context.ResolveInlinePointerNow(pointer, (ref ZoneReadContext pc, ZonePointer<FxEffectDefRef> p) =>
-            p.SetResult(pc.ReadPointerValue(p, ReadFxEffectDefRef)));
-    }
-
-    private static FxEffectDefRef ReadFxEffectDefRef(ref ZoneReadContext context)
-    {
-        var handle = context.ReadPointer<FxEffectDef>();
-        var name = new ZonePointer<string>(handle.Raw);
-        var reference = new FxEffectDefRef { Handle = handle, Name = name };
-        if (name.Kind == PointerKind.Inline)
-            context.ResolveInlinePointer(name, GenericReader.ReadStringPointerValue);
-        else
-            name.SetResult(default);
-        handle.SetResult(default);
-        return reference;
+        {
+            var name = new ZonePointer<string>(p.Raw);
+            GenericReader.ResolveStringPointerNow(ref pc, name);
+            p.SetResult(new FxEffectDefRef { Name = name });
+        });
     }
 
     private static void ResolveExtended(ref ZoneReadContext context, FxElemDef elem)
@@ -297,6 +316,10 @@ internal static class FxReader
         trail.Verts = context.ReadPointer<FxTrailVertex[]>();
         trail.IndCount = context.ReadInt32();
         trail.Inds = context.ReadPointer<ushort[]>();
+        if (trail.VertCount < 0 || trail.IndCount < 0 ||
+            trail.Verts.Kind == PointerKind.Inline && trail.VertCount > (context.Span.Length - context.Position) / FxTrailVertexSize ||
+            trail.Inds.Kind == PointerKind.Inline && trail.IndCount > (context.Span.Length - context.Position) / 2)
+            throw new InvalidDataException($"Invalid FX trail counts at 0x{context.Position:X}.");
         ResolveTrailVertices(ref context, trail.Verts, trail.VertCount);
         ResolveInlineUShorts(ref context, trail.Inds, trail.IndCount);
         return trail;

@@ -1,0 +1,323 @@
+using System.Buffers.Binary;
+
+namespace FastFileLib.Iw4;
+
+public sealed record WorldSky(int[] SurfaceIndices, ZonePointer<GfxImage> Image, byte SamplerState);
+
+public sealed class GfxWorld(GfxWorldHeader header) : BaseAsset(XAssetType.GfxMap)
+{
+    public GfxWorldHeader Header { get; } = header;
+    public override string? GetDisplayName => Header.Name.Result ?? Header.BaseName.Result;
+}
+
+public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePointer<string> BaseName,
+    int PlaneCount, int NodeCount, int SurfaceCount, WorldSky[] Skies, int VertexCount, int IndexCount)
+{
+    public int CellCount { get; init; }
+    public int ReflectionProbeCount { get; init; }
+    public int LightmapCount { get; init; }
+    public int VertexOffset { get; private set; } = -1;
+    public int LayerOffset { get; private set; } = -1;
+    public int IndexOffset { get; private set; } = -1;
+    public int LayerBytes { get; init; }
+    public int ModelCount { get; init; }
+    public int MaterialCount { get; init; }
+    public int PrimaryLightCount { get; init; }
+    public int StaticModelCount { get; init; }
+    public int SurfaceOffset { get; private set; } = -1;
+    public int StaticModelOffset { get; private set; } = -1;
+    internal const int RootSize = 0x288;
+
+    internal static GfxWorld Read(ref ZoneReadContext context)
+    {
+        int start = context.Position;
+        var name = context.ReadPointer<string>();
+        var baseName = context.ReadPointer<string>();
+        context.Skip(RootSize - 8);
+        var root = context.Span.Slice(start, RootSize);
+        int surfaces = Count(root, 0x10);
+        // In both Rust and Boneyard the static surface range ends at surfaceCount.
+        if (Count(root, 0x1D8) != surfaces)
+            throw new InvalidDataException($"Inconsistent GfxWorld surface counts at 0x{start:X}.");
+        GenericReader.ResolveStringPointerNow(ref context, name);
+        GenericReader.ResolveStringPointerNow(ref context, baseName);
+        var skies = ReadSkies(ref context, Count(root, 0x14), BinaryPrimitives.ReadInt32BigEndian(root[0x18..]), surfaces);
+        var world = new GfxWorldHeader(start, name, baseName, Count(root, 8), Count(root, 12), surfaces,
+            skies, Count(root, 0x78), Count(root, 0x98))
+        {
+            CellCount = Count(root, 0x34),
+            ReflectionProbeCount = Count(root, 0x50),
+            LightmapCount = Count(root, 0x60),
+            LayerBytes = Count(root, 0x88),
+            ModelCount = Count(root, 0xDC),
+            MaterialCount = Count(root, 0x100),
+            PrimaryLightCount = Count(root, 0x20),
+            StaticModelCount = Count(root, 0x1D4)
+        };
+        world.ReadVisibility(ref context, root);
+        world.ReadLighting(ref context, root);
+        world.ReadGeometry(ref context, root);
+        world.ReadGrid(ref context, root);
+        world.ReadMaterials(ref context, root);
+        world.ReadShadows(ref context, root);
+        world.ReadDrawData(ref context, root);
+        return new GfxWorld(world) { Offset = start };
+    }
+
+    private void ReadVisibility(ref ZoneReadContext c, ReadOnlySpan<byte> root)
+    {
+        if (Inline(root, 0x38, PlaneCount)) c.Skip(checked(PlaneCount * 20));
+        if (Inline(root, 0x3C, NodeCount)) c.Skip(checked(NodeCount * 2));
+        // Scene entity bits at +0x40 are allocated at runtime.
+        if (CellCount == 0) return;
+        if (!Inline(root, 0x44, CellCount) || !Inline(root, 0x48, CellCount) || !Inline(root, 0x4C, CellCount))
+            throw new InvalidDataException($"Unsupported GfxWorld cell tables at 0x{c.Position:X}.");
+        int counts = c.Position;
+        c.Skip(checked(CellCount * 8));
+        for (int i = 0; i < CellCount; i++)
+        {
+            int nodes = Count(c.Span, counts + i * 4);
+            if (!Inline(c.Span, counts + (CellCount + i) * 4, nodes)) continue;
+            int tree = c.Position;
+            c.Skip(checked(nodes * 40));
+            for (int j = 0; j < nodes; j++)
+            {
+                int node = tree + j * 40;
+                int models = BinaryPrimitives.ReadUInt16BigEndian(c.Span[(node + 30)..]);
+                if (Inline(c.Span, node + 32, models)) c.Skip(models * 2);
+            }
+        }
+
+        int cells = c.Position;
+        c.Skip(checked(CellCount * 40));
+        for (int i = 0; i < CellCount; i++)
+        {
+            int cell = cells + i * 40;
+            int portals = Count(c.Span, cell + 24);
+            if (Inline(c.Span, cell + 28, portals))
+            {
+                int start = c.Position;
+                c.Skip(checked(portals * 60));
+                for (int j = 0; j < portals; j++)
+                {
+                    int portal = start + j * 60;
+                    int vertices = c.Span[portal + 34];
+                    if (Inline(c.Span, portal + 28, vertices)) c.Skip(vertices * 12);
+                }
+            }
+            int probes = c.Span[cell + 32];
+            if (Inline(c.Span, cell + 36, probes))
+                for (int j = 0; j < probes; j++)
+                    if (c.ReadByte() >= ReflectionProbeCount)
+                        throw new InvalidDataException($"Invalid reflection probe index at 0x{c.Position - 1:X}.");
+        }
+    }
+
+    private void ReadLighting(ref ZoneReadContext parent, ReadOnlySpan<byte> root)
+    {
+        var c = parent.ChildContext();
+        if (Inline(root, 0x54, ReflectionProbeCount))
+            ReadImages(ref c, ReflectionProbeCount);
+        if (Inline(root, 0x58, ReflectionProbeCount)) c.Skip(checked(ReflectionProbeCount * 12));
+        if (Inline(root, 0x64, LightmapCount))
+            ReadImages(ref c, checked(LightmapCount * 2));
+        ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x70..])));
+        ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x74..])));
+        c.ResolveQueued();
+        parent.Position = c.Position;
+    }
+
+    private void ReadGeometry(ref ZoneReadContext c, ReadOnlySpan<byte> root)
+    {
+        if (Inline(root, 0x7C, VertexCount))
+        {
+            VertexOffset = c.Position;
+            c.Skip(checked(VertexCount * 16));
+        }
+        if (Inline(root, 0x8C, LayerBytes))
+        {
+            LayerOffset = c.Position;
+            c.Skip(LayerBytes);
+        }
+        if (Inline(root, 0x9C, IndexCount))
+        {
+            IndexOffset = c.Position;
+            c.Skip(checked(IndexCount * 2));
+        }
+    }
+
+    private void ReadGrid(ref ZoneReadContext c, ReadOnlySpan<byte> root)
+    {
+        int axis = Count(root, 0xB8);
+        if (axis > 2) throw new InvalidDataException("Invalid light grid axis.");
+        int first = BinaryPrimitives.ReadUInt16BigEndian(root[(0xAC + axis * 2)..]);
+        int last = BinaryPrimitives.ReadUInt16BigEndian(root[(0xB2 + axis * 2)..]);
+        if (last < first) throw new InvalidDataException("Inverted light grid bounds.");
+        if (BinaryPrimitives.ReadInt32BigEndian(root[0xC0..]) is -1 or -2)
+            c.Skip((last - first + 1) * 2);
+        int bytes = Count(root, 0xC4), entries = Count(root, 0xCC), colors = Count(root, 0xD4);
+        if (Inline(root, 0xC8, bytes)) c.Skip(bytes);
+        if (Inline(root, 0xD0, entries)) c.Skip(checked(entries * 4));
+        if (Inline(root, 0xD8, colors)) c.Skip(checked(colors * 168));
+        if (Inline(root, 0xE0, ModelCount))
+        {
+            int models = c.Position;
+            c.Skip(checked(ModelCount * 56));
+            if (BinaryPrimitives.ReadUInt16BigEndian(c.Span[(models + 52)..]) != SurfaceCount)
+                throw new InvalidDataException($"Invalid world brush model at 0x{models:X}.");
+        }
+    }
+
+    private void ReadMaterials(ref ZoneReadContext parent, ReadOnlySpan<byte> root)
+    {
+        var c = parent.ChildContext();
+        if (Inline(root, 0x104, MaterialCount))
+        {
+            if (MaterialCount > (c.Span.Length - c.Position) / 8)
+                throw new InvalidDataException("Truncated GfxWorld material table.");
+            for (int i = 0; i < MaterialCount; i++)
+            {
+                MaterialReader.ReadMaterialPointer(ref c);
+                c.Skip(4);
+            }
+        }
+        foreach (int field in new[] { 0x10C, 0x110 })
+            QueueMaterial(ref c, root[field..]);
+        ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x1A8..])));
+        c.ResolveQueued();
+        parent.Position = c.Position;
+    }
+
+    private static void QueueMaterial(ref ZoneReadContext c, ReadOnlySpan<byte> field)
+    {
+        var material = new ZonePointer<Material>(BinaryPrimitives.ReadInt32BigEndian(field));
+        c.ResolveInlinePointer(material, (ref ZoneReadContext pc, ZonePointer<Material> p) => p.SetResult(MaterialReader.Read(ref pc)));
+    }
+
+    private void ReadShadows(ref ZoneReadContext c, ReadOnlySpan<byte> root)
+    {
+        if (Inline(root, 0x1CC, PrimaryLightCount))
+        {
+            int shadows = c.Position;
+            c.Skip(checked(PrimaryLightCount * 12));
+            for (int i = 0; i < PrimaryLightCount; i++)
+            {
+                int row = shadows + i * 12;
+                int surfaces = BinaryPrimitives.ReadUInt16BigEndian(c.Span[row..]);
+                int models = BinaryPrimitives.ReadUInt16BigEndian(c.Span[(row + 2)..]);
+                if (Inline(c.Span, row + 4, surfaces)) c.Skip(surfaces * 2);
+                if (Inline(c.Span, row + 8, models)) c.Skip(models * 2);
+            }
+        }
+        if (Inline(root, 0x1D0, PrimaryLightCount))
+        {
+            int regions = c.Position;
+            c.Skip(checked(PrimaryLightCount * 8));
+            for (int i = 0; i < PrimaryLightCount; i++)
+            {
+                int region = regions + i * 8;
+                int count = Count(c.Span, region);
+                if (!Inline(c.Span, region + 4, count)) continue;
+                int hulls = c.Position;
+                c.Skip(checked(count * 80));
+                for (int j = 0; j < count; j++)
+                {
+                    int field = hulls + j * 80 + 72;
+                    int axes = Count(c.Span, field);
+                    if (Inline(c.Span, field + 4, axes)) c.Skip(checked(axes * 20));
+                }
+            }
+        }
+    }
+
+    private void ReadDrawData(ref ZoneReadContext c, ReadOnlySpan<byte> root)
+    {
+        if (Inline(root, 0x21C, SurfaceCount)) c.Skip(checked(SurfaceCount * 2));
+        if (Inline(root, 0x220, StaticModelCount)) c.Skip(checked(StaticModelCount * 36));
+        if (Inline(root, 0x224, SurfaceCount))
+        {
+            SurfaceOffset = c.Position;
+            c.Skip(checked(SurfaceCount * 28));
+            var children = c.ChildContext();
+            for (int i = 0; i < SurfaceCount; i++)
+            {
+                var surface = c.Span.Slice(SurfaceOffset + i * 28, 28);
+                int vertices = BinaryPrimitives.ReadUInt16BigEndian(surface[12..]);
+                int triangles = BinaryPrimitives.ReadUInt16BigEndian(surface[14..]);
+                if (Count(surface, 8) > VertexCount - vertices || Count(surface, 16) > IndexCount - triangles * 3)
+                    throw new InvalidDataException($"Invalid GfxWorld surface {i} at 0x{SurfaceOffset + i * 28:X}.");
+                QueueMaterial(ref children, surface[20..]);
+            }
+            children.ResolveQueued();
+            c.Position = children.Position;
+        }
+        if (SurfaceCount > 0 && SurfaceOffset < 0)
+            throw new InvalidDataException("Unsupported shared GfxWorld surfaces.");
+        if (Inline(root, 0x228, SurfaceCount)) c.Skip(checked(SurfaceCount * 32));
+        if (Inline(root, 0x22C, StaticModelCount))
+        {
+            StaticModelOffset = c.Position;
+            c.Skip(checked(StaticModelCount * 44));
+            for (int i = 0; i < StaticModelCount; i++)
+            {
+                int field = StaticModelOffset + i * 44 + 28;
+                if (BinaryPrimitives.ReadInt32BigEndian(c.Span[field..]) is -1 or -2)
+                    XModelReader.Read(ref c);
+            }
+        }
+    }
+
+    private static void ReadImages(ref ZoneReadContext c, int count)
+    {
+        if (count > (c.Span.Length - c.Position) / 4)
+            throw new InvalidDataException("Truncated GfxWorld image table.");
+        for (int i = 0; i < count; i++) ImageReader.ReadImagePointer(ref c);
+        c.ResolveQueued();
+    }
+
+    private static bool Inline(ReadOnlySpan<byte> data, int field, int count)
+    {
+        int pointer = BinaryPrimitives.ReadInt32BigEndian(data[field..]);
+        if (pointer < -2 || (pointer == 0) != (count == 0))
+            throw new InvalidDataException($"Inconsistent GfxWorld array at 0x{field:X} (count {count}, pointer {pointer:X}).");
+        return pointer is -1 or -2;
+    }
+
+    private static WorldSky[] ReadSkies(ref ZoneReadContext parent, int count, int pointer, int surfaces)
+    {
+        var c = parent.ChildContext();
+        if (pointer != (count == 0 ? 0 : -1))
+            throw new InvalidDataException($"Unsupported GfxWorld sky table at 0x{c.Position:X}.");
+        int start = c.Position;
+        c.Skip(checked(count * 16));
+        var skies = new WorldSky[count];
+        for (int i = 0; i < count; i++)
+        {
+            var sky = c.Span.Slice(start + 16 * i, 16);
+            int n = Count(sky, 0);
+            if (n > surfaces || BinaryPrimitives.ReadInt32BigEndian(sky[4..]) != (n == 0 ? 0 : -1) ||
+                n > (c.Span.Length - c.Position) / 4)
+                throw new InvalidDataException($"Invalid GfxWorld sky surfaces at 0x{c.Position:X}.");
+            var indices = new int[n];
+            for (int j = 0; j < n; j++)
+            {
+                indices[j] = c.ReadInt32();
+                if ((uint)indices[j] >= surfaces)
+                    throw new InvalidDataException($"Invalid sky surface index at 0x{c.Position - 4:X}.");
+            }
+            var image = new ZonePointer<GfxImage>(BinaryPrimitives.ReadInt32BigEndian(sky[8..]));
+            ImageReader.ResolveImagePointer(ref c, image);
+            c.ResolveQueued();
+            skies[i] = new(indices, image, sky[12]);
+        }
+        parent.Position = c.Position;
+        return skies;
+    }
+
+    private static int Count(ReadOnlySpan<byte> root, int field)
+    {
+        int count = BinaryPrimitives.ReadInt32BigEndian(root[field..]);
+        if (count < 0) throw new InvalidDataException($"Negative GfxWorld count at +0x{field:X}.");
+        return count;
+    }
+}

@@ -1,0 +1,95 @@
+using System.Buffers.Binary;
+
+namespace FastFileLib.Iw4;
+
+internal static class XSurfaceReader
+{
+    private const int SurfaceSize = 0x54;
+
+    public static void ReadLods(ref ZoneReadContext context, XModel model)
+    {
+        foreach (var lod in model.LodInfo)
+        {
+            if (lod.SurfIndex + lod.NumSurfs > model.NumSurfs)
+                throw new InvalidDataException($"XModel LOD exceeds surface count at 0x{model.Offset:X}.");
+            context.ResolveInlinePointerNow(lod.ModelSurfs!, (ref ZoneReadContext c, ZonePointer<XModelSurfs> p) =>
+            {
+                int start = c.Position;
+                var name = c.ReadPointer<string>();
+                var surfaces = c.ReadPointer<XSurface[]>();
+                ushort count = c.ReadUInt16();
+                c.Skip(26); // padding and six part masks
+                GenericReader.ResolveStringPointerNow(ref c, name);
+                bool external = count == 0 && surfaces.Kind == PointerKind.Null && name.Result?.StartsWith(',') == true;
+                if (!external && (count != lod.NumSurfs || surfaces.Kind != PointerKind.Inline))
+                    throw new InvalidDataException($"Invalid XModelSurfs at 0x{start:X}, expected {lod.NumSurfs}, found {count}.");
+                c.ResolveInlinePointerNow(surfaces, (ref ZoneReadContext s, ZonePointer<XSurface[]> array) =>
+                {
+                    int roots = s.Position;
+                    s.Skip(count * SurfaceSize);
+                    var values = new XSurface[count];
+                    for (int i = 0; i < count; i++)
+                        values[i] = ReadSurface(ref s, roots + i * SurfaceSize);
+                    array.SetResult(values);
+                });
+                p.SetResult(new XModelSurfs { Offset = start, NamePtr = name, Count = count, Surfaces = surfaces });
+            });
+        }
+    }
+
+    private static XSurface ReadSurface(ref ZoneReadContext c, int offset)
+    {
+        var root = c.Span.Slice(offset, SurfaceSize);
+        int vertices = U16(root, 4), triangles = U16(root, 6);
+        // Each extra bone contributes a bone offset and a weight to the blend stream.
+        int one = U16(root, 12), two = U16(root, 14), three = U16(root, 16), four = U16(root, 18);
+        int blend = one + two + three + four;
+        int rigid = I32(root, 48);
+        if ((blend != 0 && blend != vertices) || rigid < 0 || rigid > vertices)
+            throw new InvalidDataException($"Unsupported XSurface at 0x{offset:X}, {vertices} vertices, {triangles} triangles, blend {blend}, rigid {rigid}.");
+
+        if (Inline(root, 20, blend)) c.Skip(2 * (one + 3 * two + 5 * three + 7 * four));
+        int vertexOffset = Inline(root, 24, vertices) ? c.Position : -1;
+        if (vertexOffset >= 0) c.Skip(vertices * 16);
+        int attributes = Inline(root, 36, vertices) ? c.Position : -1;
+        if (attributes >= 0) c.Skip(vertices * 16);
+        if (!Inline(root, 52, rigid)) rigid = 0;
+        int lists = c.Position;
+        c.Skip(rigid * 12);
+        for (int i = 0; i < rigid; i++)
+        {
+            int tree = I32(c.Span, lists + i * 12 + 8);
+            if (tree == 0) continue;
+            if (tree != -1) throw new InvalidDataException($"Unsupported collision tree at 0x{c.Position:X}.");
+            c.Skip(24);
+            int nodes = c.ReadInt32(), nodePtr = c.ReadInt32();
+            int leaves = c.ReadInt32(), leafPtr = c.ReadInt32();
+            if (nodePtr != -1 || leafPtr != -1 || nodes < 0 || leaves < 0)
+                throw new InvalidDataException($"Invalid XSurface tree at 0x{c.Position - 40:X}.");
+            c.Skip(checked(nodes * 16));
+            c.Skip(checked(leaves * 2));
+        }
+        int indices = Inline(root, 8, triangles) ? c.Position : -1;
+        if (indices >= 0)
+        {
+            c.Skip(triangles * 6);
+            for (int i = indices; i < c.Position; i += 2)
+                if (U16(c.Span, i) >= vertices)
+                    throw new InvalidDataException($"Invalid XSurface index at 0x{i:X} (root 0x{offset:X}).");
+        }
+        return new XSurface { TileMode = root[0], Offset = offset, VertexCount = (ushort)vertices,
+            TriangleCount = (ushort)triangles, VertexOffset = vertexOffset, AttributeOffset = attributes, IndexOffset = indices, EndOffset = c.Position };
+    }
+
+    private static bool Inline(ReadOnlySpan<byte> root, int field, int count)
+    {
+        var pointer = new Pointer(I32(root, field));
+        if ((count == 0) != (pointer.Kind == PointerKind.Null) ||
+            pointer.Kind == PointerKind.Offset && pointer.StreamBlockIndex is not (1 or 4))
+            throw new InvalidDataException($"Invalid XSurface pointer at +0x{field:X}: 0x{pointer.Raw:X8}.");
+        return pointer.Kind == PointerKind.Inline;
+    }
+
+    private static ushort U16(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadUInt16BigEndian(data[offset..]);
+    private static int I32(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadInt32BigEndian(data[offset..]);
+}

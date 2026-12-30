@@ -10,43 +10,52 @@ public sealed class XAnimParts : BaseAsset
     public byte Flags { get; init; }
     public float FrameRate { get; init; }
     public float Frequency { get; init; }
+    public required ushort[] BoneNameIds { get; init; }
+    public int TrackDataOffset { get; init; }
+    public int TrackDataLength { get; init; }
     public required XAnimNotify[] Notifications { get; init; }
     public override string? GetDisplayName => NamePtr.Result;
 }
 
 internal static class XAnimReader
 {
-    // PS3 code_post_gfx_mp: only the name and notify array have payloads.
     public static bool Supports(ReadOnlySpan<byte> data)
     {
         if (data.Length < 0x58)
             throw new InvalidDataException("Truncated XAnim root.");
-        return !data[4..0x0E].ContainsAnyExcept((byte)0)    // data counts
-            && !data[0x11..0x1D].ContainsAnyExcept((byte)0) // bone counts
-            && !data[0x20..0x28].ContainsAnyExcept((byte)0) // random shorts and indices
-            && !data[0x30..0x50].ContainsAnyExcept((byte)0) // track pointers
-            && !data[0x54..0x58].ContainsAnyExcept((byte)0); // delta
+        return System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(data[0x54..]) is 0 or -1;
     }
 
     public static XAnimParts Read(ref ZoneReadContext context)
     {
         int start = context.Position;
         var name = context.ReadPointer<string>();
-        context.Skip(10);
+        int bytes = context.ReadUInt16(), shorts = context.ReadUInt16(), ints = context.ReadUInt16();
+        int randomBytes = context.ReadUInt16(), randomInts = context.ReadUInt16();
         ushort frames = context.ReadUInt16();
         byte flags = context.ReadByte();
-        context.Skip(12);
+        context.Skip(11);
+        byte bones = context.ReadByte();
         byte count = context.ReadByte();
-        context.Skip(10);
+        context.Skip(2);
+        int randomShorts = context.ReadInt32(), indices = context.ReadInt32();
         float rate = context.ReadFloat();
         float frequency = context.ReadFloat();
-        context.Skip(32);
+        ReadOnlySpan<int> lengths = [bones, bytes, shorts, ints, randomShorts, randomBytes, randomInts, indices];
+        foreach (int length in lengths)
+        {
+            int pointer = context.ReadInt32();
+            if (length < 0 || pointer != (length == 0 ? 0 : -1))
+                throw new InvalidDataException($"Invalid XAnim array at 0x{context.Position - 4:X}, count {length}, pointer {pointer:X}.");
+        }
         int notify = context.ReadInt32();
-        context.Skip(4);
+        int delta = context.ReadInt32();
         if (notify != (count == 0 ? 0 : -1))
             throw new InvalidDataException($"Invalid XAnim notify pointer at 0x{start + 0x50:X}.");
 
         GenericReader.ResolveStringPointerNow(ref context, name);
+        var boneIds = new ushort[bones];
+        for (int i = 0; i < bones; i++) boneIds[i] = context.ReadUInt16();
         if (count > (context.Span.Length - context.Position) / 8)
             throw new InvalidDataException($"Truncated XAnim notifications at 0x{context.Position:X}.");
         var notifications = new XAnimNotify[count];
@@ -56,8 +65,19 @@ internal static class XAnimReader
             context.Skip(2);
             notifications[i] = new XAnimNotify(id, context.ReadFloat());
         }
+        if (delta == -1)
+        {
+            int offset = context.Position;
+            context.Skip(12);
+            if (context.Span.Slice(offset, 12).ContainsAnyExcept((byte)0))
+                throw new InvalidDataException($"Unsupported XAnim delta tracks at 0x{offset:X}.");
+        }
+        int tracks = context.Position;
+        context.Skip(checked(bytes + shorts * 2 + ints * 4 + randomShorts * 2 + randomBytes +
+            randomInts * 4 + indices * (frames < 256 ? 1 : 2)));
         return new XAnimParts
         {
+            BoneNameIds = boneIds, TrackDataOffset = tracks, TrackDataLength = context.Position - tracks,
             Offset = start, NamePtr = name, FrameCount = frames, Flags = flags,
             FrameRate = rate, Frequency = frequency, Notifications = notifications
         };

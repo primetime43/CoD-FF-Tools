@@ -18,6 +18,7 @@ public class FastFileInfo
     public string GameName { get; set; } = "Unknown";
     public string[] Platforms { get; set; } = Array.Empty<string>();
     public int HeaderSize { get; set; }
+    public Iw4.Mw2ConsoleHeader? Mw2Header { get; private set; }
 
     /// <summary>
     /// Gets the specific platform detected from the header (PS3, Xbox 360, PC, or Wii).
@@ -62,6 +63,11 @@ public class FastFileInfo
         using (var br = new BinaryReader(fs))
         {
             info = FromReader(br);
+            if (info.Version == MW2_Console_Version && !info.IsPC)
+            {
+                info.Mw2Header = Iw4.Mw2ConsoleHeader.Read(fs);
+                if (info.Mw2Header != null) info.HeaderSize = info.Mw2Header.HeaderEnd;
+            }
         }
 
         // Refine ambiguous unsigned BE console label by peeking into the zone.
@@ -109,7 +115,8 @@ public class FastFileInfo
                 bool has2C = Has(zoneHead, 0x2C);
                 bool has30 = Has(zoneHead, 0x30);
                 if (has24 && has2C && !has28) return "Xbox 360";
-                if (has28 && has30) return "PS3";
+                bool emptyScripts = zoneHead.Length >= 0x34 && !zoneHead.AsSpan(0x24, 8).ContainsAnyExcept((byte)0);
+                if ((has28 || emptyScripts) && has30 && !has2C) return "PS3";
             }
 
             // CoD4: zone MemAlloc and layout are identical between PS3 and Xbox 360. The
@@ -142,15 +149,9 @@ public class FastFileInfo
         using var fs = new FileStream(ffPath, FileMode.Open, FileAccess.Read);
         using var br = new BinaryReader(fs);
 
-        // FF header is 12 bytes. MW2 console (PS3/Xbox 360) adds a 25-byte DB_Header
-        // (allowOnlineUpdate + fileCreationTime + region + entryCount + fileSizes)
-        // before the compressed stream starts.
-        long startPos = 12;
-        if (info.GameVersion == GameVersion.MW2 && !info.IsPC && !info.IsWii)
-            startPos += 25;
-
-        if (startPos + 2 > fs.Length) return null;
-        fs.Position = startPos;
+        if (info.HeaderSize < 12) return null;
+        fs.Position = info.HeaderSize;
+        if (fs.Position + 2 > fs.Length) return null;
 
         // Read blocks until we have enough zone bytes for the header peek. Most FFs
         // give us 64 KB on the first block; the loop is here for WaW PS3 UI zones

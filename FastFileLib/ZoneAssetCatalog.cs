@@ -81,8 +81,12 @@ public sealed class ZoneAssetCatalog
     public WaWStringReferences? MenuReferences { get; private set; }
     private sealed record LayoutCheck(WeakReference<byte[]> Source, Platform Platform, byte[] Header, string? Issue);
     private LayoutCheck? _layout;
+    internal sealed record Iw4Coverage(int EndOffset, int StoppedAtIndex, Iw4.XAssetType? StoppedAtType, string? Error);
+    private Iw4Coverage? _iw4;
+    internal Iw4Coverage? GetIw4Coverage(byte[] zone) =>
+        MatchesNativeHeader(zone, Platform.PS3) ? _iw4 : null;
     /// <summary>A complete WaW Xbox 360, PC or Wii allocation walk. Individual assets can still be read-only.</summary>
-    public bool HasNativeLayout => _layout is { Issue: null };
+    public bool HasNativeLayout => _iw4 == null && _layout is { Issue: null };
     internal string? NativeLayoutIssue => _layout?.Issue;
 
     // The editor already walked this buffer on load. Never transfer that result
@@ -312,7 +316,12 @@ public sealed class ZoneAssetCatalog
         {
             iw4 ??= new Iw4.Iw4ZoneReader(zone).Read();
             if (iw4.AssetList.Assets is [var first, ..] && first.PoolOffset == start)
-                return Read(zone, start, count, game, bodies: Iw4Bodies(zone, iw4));
+            {
+                var result = Read(zone, start, count, game, bodies: Iw4Bodies(zone, iw4));
+                result._layout = new(new(zone), Platform.PS3, zone[..0x34], null);
+                result._iw4 = new(iw4.EndOffset, iw4.StoppedAtIndex, iw4.StoppedAtType, iw4.Error);
+                return result;
+            }
             return Read(zone, start, count, game);
         }
         if (game == GameVersion.WaW && (wii || pc && (inlineModels != null || collectDependencies)))

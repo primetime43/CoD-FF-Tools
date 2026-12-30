@@ -5,10 +5,7 @@
 // body readers RawFileReader / LocalizeReader / TechsetReader / StringTableReader,
 // plus XAssetReaderRegistry. Faithful ports.
 //
-// The heavy readers (Weapon, Menu, Material, StructuredData, …) are ported and registered
-// below. Remaining top-level types without a body reader (Image, XModel, Fx as a
-// pool entry, …) make the asset-body walk stop at the first asset of that type (see
-// Iw4ZoneReader) — add them to XAssetReaderRegistry to walk further.
+// Only register types whose inline children can be consumed in loader order.
 // =============================================================================
 
 using System.Buffers.Binary;
@@ -219,6 +216,18 @@ internal static class XAssetReaderRegistry
         new Dictionary<XAssetType, XAssetReader>
         {
             [XAssetType.XAnim] = XAnimReader.Read,
+            [XAssetType.PhysPreset] = PhysicsReader.ReadPreset,
+            [XAssetType.XModel] = XModelReader.Read,
+            [XAssetType.Fx] = FxReader.Read,
+            [XAssetType.Image] = ImageReader.Read,
+            [XAssetType.ImpactFx] = ReadImpactEffects,
+            [XAssetType.LightDef] = ReadLight,
+            [XAssetType.Tracer] = TracerReader.Read,
+            [XAssetType.FxMap] = FxWorldReader.Read,
+            [XAssetType.GfxMap] = GfxWorldHeader.Read,
+            [XAssetType.GameMapMp] = CollisionMapReader.ReadGameMap,
+            [XAssetType.ColMapMp] = CollisionMapReader.Read,
+            [XAssetType.ComMap] = ReadCommonWorld,
             [XAssetType.Sound] = SoundReader.Read,
             [XAssetType.SndCurve] = SoundReader.Curve,
             [XAssetType.LoadedSound] = SoundReader.Loaded,
@@ -234,6 +243,50 @@ internal static class XAssetReaderRegistry
             [XAssetType.Material] = MaterialReader.Read,
             [XAssetType.Font] = FontReader.Read, // 24-byte root; lets language zones walk past fonts to localize
         };
+
+    private static BaseAsset ReadImpactEffects(ref ZoneReadContext context)
+    {
+        int start = context.Position;
+        var name = context.ReadPointer<string>();
+        int table = context.ReadInt32();
+        GenericReader.ResolveStringPointerNow(ref context, name);
+        if (table == -1)
+        {
+            // PS3 code_post_gfx_mp has 15 rows of 35 effect slots.
+            for (int i = 0; i < 15 * 35; i++)
+                FxReader.ReadFxPointer(ref context);
+        }
+        else if (table != 0)
+            throw new InvalidDataException($"Unsupported impact table at 0x{start:X}.");
+        return new NamedAsset(XAssetType.ImpactFx, name.Result) { Offset = start };
+    }
+
+    private static BaseAsset ReadLight(ref ZoneReadContext context)
+    {
+        int start = context.Position;
+        var name = context.ReadPointer<string>();
+        ImageReader.ReadImagePointer(ref context);
+        context.Skip(8);
+        GenericReader.ResolveStringPointerNow(ref context, name);
+        return new NamedAsset(XAssetType.LightDef, name.Result) { Offset = start };
+    }
+
+    private static BaseAsset ReadCommonWorld(ref ZoneReadContext context)
+    {
+        int start = context.Position;
+        var name = context.ReadPointer<string>();
+        context.Skip(4);
+        int count = context.ReadInt32();
+        if (count < 0 || context.ReadInt32() != (count == 0 ? 0 : -1))
+            throw new InvalidDataException($"Invalid ComWorld primary lights at 0x{start:X}.");
+        GenericReader.ResolveStringPointerNow(ref context, name);
+        int lights = context.Position;
+        context.Skip(checked(count * 68));
+        for (int i = 0; i < count; i++)
+            if (BinaryPrimitives.ReadInt32BigEndian(context.Span[(lights + i * 68 + 64)..]) == -1)
+                context.ReadCString();
+        return new NamedAsset(XAssetType.ComMap, name.Result) { Offset = start };
+    }
 
     public static bool TryGetReader(XAssetType type, out XAssetReader reader)
         => Readers.TryGetValue(type, out reader!);

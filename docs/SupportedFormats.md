@@ -213,6 +213,9 @@ Leave the target base empty, choose **PS3**, **Xbox 360**, **PC** or **Wii**, th
 
 Output is unsigned. The converter checks the rebuilt [zone structure](ZoneFileFormat.md#waw-patch-rebuilds) and compares the decompressed output before replacing the destination. These checks do not compile scripts, resolve external providers, sign Xbox 360 files or establish in-game compatibility.
 
+### MW2 PS3 Notes
+
+The [IW4 reader](IW4_Zone_Read_Path.md#mw2-ps3-coverage-and-limits) reads variable-length console headers, script slots and asset bodies in pool order. It handles PS3 models, surfaces, effects, images, animation track ranges, lights and glass in the tested layouts. All 12 PS3 samples reached their declared payload ends, including Rust and Boneyard. The map readers follow graphics worlds, collision geometry, entity text and multiplayer glass data. Offline byte coverage does not validate memory allocations or enable structural editing.
 ### MW2 PC Notes
 - **Distinct from CoD4/WaW PC.** MW2 PC has:
   - A 9-byte preamble (`allowOnlineUpdate` + `fileCreationTime`) between the standard header and the zlib stream — *shorter* than the 25-byte MW2 PS3/Xbox 360 extended header.

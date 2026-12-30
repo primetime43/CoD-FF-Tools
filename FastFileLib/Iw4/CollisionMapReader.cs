@@ -1,0 +1,171 @@
+using System.Buffers.Binary;
+
+namespace FastFileLib.Iw4;
+
+public sealed class CollisionMap : BaseAsset
+{
+    public CollisionMap() : base(XAssetType.ColMapMp) { }
+    public required ZonePointer<string> NamePtr { get; init; }
+    public override string? GetDisplayName => NamePtr.Result;
+    public int VertexCount { get; init; }
+    public int TriangleCount { get; init; }
+    public int BrushCount { get; init; }
+    public int VertexOffset { get; internal set; }
+    public int IndexOffset { get; internal set; }
+    public int EntityTextOffset { get; internal set; } = -1;
+    public int EntityTextLength { get; internal set; }
+    public int DynamicModelCount { get; internal set; }
+}
+
+internal static class CollisionMapReader
+{
+    public static BaseAsset ReadGameMap(ref ZoneReadContext c)
+    {
+        int start = c.Position;
+        var name = c.ReadPointer<string>();
+        int glass = c.ReadInt32();
+        GenericReader.ResolveStringPointerNow(ref c, name);
+        if (glass is -1 or -2)
+        {
+            int data = c.Position;
+            c.Skip(128);
+            var root = c.Span.Slice(data, 128);
+            int count = Word(root, 4);
+            if (count < 0 || Word(root, 0) != (count == 0 ? 0 : -1) || Word(root, 12) != 0)
+                throw new InvalidDataException($"Unsupported glass data at 0x{data:X}.");
+            c.Skip(checked(count * 12));
+        }
+        else if (glass != 0)
+            throw new InvalidDataException($"Unsupported GameWorld glass pointer at 0x{start:X}.");
+        return new NamedAsset(XAssetType.GameMapMp, name.Result) { Offset = start };
+    }
+
+    public static CollisionMap Read(ref ZoneReadContext c)
+    {
+        int start = c.Position;
+        var name = c.ReadPointer<string>();
+        c.Skip(0xFC);
+        var root = c.Span.Slice(start, 0x100);
+        var map = new CollisionMap
+        {
+            Offset = start, NamePtr = name, VertexCount = Word(root, 0x58),
+            TriangleCount = Word(root, 0x60), BrushCount = U16(root, 0x8C)
+        };
+        GenericReader.ResolveStringPointerNow(ref c, name);
+        ReadArray(ref c, root, 8, 20); // shared world planes
+        int models = ReadArray(ref c, root, 0x10, 76);
+        for (int i = 0; i < models; i++)
+            if (Word(c.Span, c.Position - (models - i) * 76) is -1 or -2)
+                throw new InvalidDataException("Unsupported inline collision model.");
+        int materials = ReadArray(ref c, root, 0x18, 12);
+        ReadNames(ref c, materials, 12);
+        int sides = ReadArray(ref c, root, 0x20, 8);
+        int sideStart = c.Position - sides * 8;
+        for (int i = 0; i < sides; i++)
+            if (Word(c.Span, sideStart + i * 8) is -1 or -2) c.Skip(20);
+        ReadArray(ref c, root, 0x28, 1); // brush edges
+        ReadArray(ref c, root, 0x30, 8); // BSP nodes
+        ReadArray(ref c, root, 0x38, 40); // leaves
+
+        // The brush index list precedes the nodes that reference it.
+        ReadArray(ref c, root, 0x48, 2);
+        int nodes = ReadArray(ref c, root, 0x40, 20);
+        int nodeStart = c.Position - nodes * 20;
+        for (int i = 0; i < nodes; i++)
+        {
+            int node = nodeStart + i * 20;
+            int count = BinaryPrimitives.ReadInt16BigEndian(c.Span[(node + 2)..]);
+            if (count > 0 && Word(c.Span, node + 8) is -1 or -2) c.Skip(count * 2);
+        }
+        ReadArray(ref c, root, 0x50, 4);
+        map.VertexOffset = Word(root, 0x5C) is -1 or -2 ? c.Position : -1;
+        ReadArray(ref c, root, 0x58, 12);
+        int indexStart = c.Position;
+        map.IndexOffset = Word(root, 0x64) is -1 or -2 ? indexStart : -1;
+        ReadArray(ref c, root, 0x60, 6);
+        for (int i = indexStart; i < c.Position; i += 2)
+            if (U16(c.Span, i) >= map.VertexCount)
+                throw new InvalidDataException($"Invalid collision vertex at 0x{i:X}.");
+        if (Word(root, 0x68) is -1 or -2) c.Skip(checked((map.TriangleCount * 3 + 31) / 32 * 4));
+        ReadArray(ref c, root, 0x6C, 28); // borders
+        ReadArray(ref c, root, 0x74, 12); // partitions
+        ReadArray(ref c, root, 0x7C, 32); // AABB trees
+        ReadArray(ref c, root, 0x84, 68); // brush models
+        foreach (int field in new[] { 0x90, 0x94, 0x98 })
+        {
+            if (Word(root, field) != (map.BrushCount == 0 ? 0 : -1))
+                throw new InvalidDataException($"Invalid collision brush array at 0x{start + field:X}.");
+        }
+        c.Skip(map.BrushCount * (36 + 24 + 4)); // brushes, bounds and contents
+        int staticNodes = U16(root, 0xA0);
+        int nodePointer = Word(root, 0xA4);
+        if (nodePointer < -2 || (nodePointer == 0) != (staticNodes == 0))
+            throw new InvalidDataException($"Invalid static collision nodes at 0x{start + 0xA4:X}.");
+        if (nodePointer is -1 or -2) c.Skip(staticNodes * 28);
+        if (Word(root, 0x9C) is -1 or -2) ReadMapEntities(ref c, map);
+        for (int i = 0; i < 2; i++)
+        {
+            int count = U16(root, 0xA8 + i * 2);
+            if (Word(root, 0xAC + i * 4) != (count == 0 ? 0 : -1))
+                throw new InvalidDataException("Invalid dynamic entity array.");
+            int entities = c.Position;
+            c.Skip(count * 92);
+            for (int j = 0; j < count; j++)
+            {
+                int entity = entities + j * 92;
+                if (Word(c.Span, entity + 32) is -1 or -2)
+                    XModelReader.Read(ref c);
+                if (Word(c.Span, entity + 40) is -1 or -2 || Word(c.Span, entity + 44) is -1 or -2)
+                    throw new InvalidDataException($"Unsupported dynamic entity children at 0x{entity:X}.");
+            }
+            map.DynamicModelCount += count;
+        }
+        return map;
+    }
+
+    private static void ReadMapEntities(ref ZoneReadContext c, CollisionMap map)
+    {
+        int start = c.Position;
+        var name = c.ReadPointer<string>();
+        c.Skip(40);
+        var root = c.Span.Slice(start, 44);
+        GenericReader.ResolveStringPointerNow(ref c, name);
+        int length = Word(root, 8);
+        map.EntityTextOffset = c.Position;
+        if (Word(root, 4) != -1 || length < 1)
+            throw new InvalidDataException($"Invalid MapEnts at 0x{start:X}.");
+        c.Skip(length);
+        if (c.Span[c.Position - 1] != 0)
+            throw new InvalidDataException($"Unterminated entity text at 0x{map.EntityTextOffset:X}.");
+        map.EntityTextLength = length - 1;
+        ReadArray(ref c, root, 12, 8);
+        ReadArray(ref c, root, 20, 32);
+        ReadArray(ref c, root, 28, 20);
+        int stages = root[40];
+        if (Word(root, 36) != (stages == 0 ? 0 : -1))
+            throw new InvalidDataException($"Invalid MapEnts stages at 0x{start:X}.");
+        c.Skip(stages * 20);
+        ReadNames(ref c, stages, 20);
+    }
+
+    private static void ReadNames(ref ZoneReadContext c, int count, int stride)
+    {
+        int start = c.Position - count * stride;
+        for (int i = 0; i < count; i++)
+            if (Word(c.Span, start + i * stride) is -1 or -2) c.ReadCString();
+    }
+
+    private static int ReadArray(ref ZoneReadContext c, ReadOnlySpan<byte> root, int offset, int stride)
+    {
+        int count = Word(root, offset);
+        int ptr = Word(root, offset + 4);
+        if (count < 0 || ptr < -2 || (count == 0) != (ptr == 0))
+            throw new InvalidDataException($"Invalid collision array at +0x{offset:X}.");
+        if (ptr is not (-1 or -2)) return 0;
+        c.Skip(checked(count * stride));
+        return count;
+    }
+
+    private static int Word(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadInt32BigEndian(data[offset..]);
+    private static int U16(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadUInt16BigEndian(data[offset..]);
+}

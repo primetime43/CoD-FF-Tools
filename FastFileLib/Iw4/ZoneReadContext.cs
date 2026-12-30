@@ -417,6 +417,9 @@ internal ref struct ZoneReadContext
         return default!;
     }
 
+    // Share block positions but keep local fixups separate from the parent queue.
+    public ZoneReadContext ChildContext() => new(_span, Position, _streamBlocks, IsPC) { Trace = Trace };
+
     public void ResolveQueued()
     {
         var resolvedCount = 0;

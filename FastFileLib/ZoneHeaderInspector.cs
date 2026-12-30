@@ -94,6 +94,7 @@ public static class ZoneHeaderInspector
         uint Read(int offset) => FastFileConstants.ReadUInt32(zoneData, offset, littleEndian: isPC);
         uint assets = Read(assetCountOffset);
         uint scripts = Read(list);
+        bool mw2 = gv == GameVersion.MW2 && !isPC && !isWii && !isXbox360;
         bool wawConsole = gv == GameVersion.WaW && !isPC && !isWii;
         var check = wawConsole && !isXbox360 ? structure ?? WaWPs3Validator.VerifyStructure(zoneData) : null;
         bool native = gv == GameVersion.WaW && (isPC || isWii || isXbox360);
@@ -135,15 +136,27 @@ public static class ZoneHeaderInspector
         Section("Zone size", 8);
         uint size = Read(0);
         long end = (long)size + list;
-        string meaning = check == null && !traced ? "Payload size declared by the zone header." :
+        string meaning = check == null && !traced && !mw2 ? "Payload size declared by the zone header." :
             $"Starts after the {list}-byte XFile header and includes the 16-byte asset list header. End at 0x{end:X}.";
         var sizeIssue = check?.Issues.FirstOrDefault(i => i.Code is "zone-length" or "zone-size-layout" or "zone-size-legacy" or "stream-length");
         var sizeStatus = (Text: "Declared only", Severity: ZoneFieldSeverity.Normal);
         bool padding = false;
-        if (size == 0)
+        if (mw2 && size < 16)
+            sizeStatus = ("Payload cannot hold the asset list", ZoneFieldSeverity.Critical);
+        else if (size == 0)
             sizeStatus = ("Empty payload", ZoneFieldSeverity.Critical);
-        else if (size > zoneFileLength || (check != null || native) && end > zoneFileLength)
+        else if (size > zoneFileLength || (check != null || native || mw2) && end > zoneFileLength)
             sizeStatus = ("Extends beyond the zone", ZoneFieldSeverity.Critical);
+        else if (mw2 && zoneFileLength == zoneData.Length)
+        {
+            long extra = zoneFileLength - end;
+            padding = extra > 0 && extra < FastFileConstants.BlockSize &&
+                zoneData.Length % FastFileConstants.BlockSize == 0 &&
+                !zoneData.AsSpan((int)end).ContainsAnyExcept((byte)0);
+            sizeStatus = extra == 0 || padding
+                ? (padding ? $"{extra:N0} B of zero padding" : "Matches zone length", ZoneFieldSeverity.Good)
+                : ($"{extra:N0} unexplained trailing bytes", ZoneFieldSeverity.Warning);
+        }
         else if (sizeIssue != null)
             sizeStatus = (sizeIssue.Message, Severity(sizeIssue));
         else if (traced || check is { AssetDataEnd: > 0 } && check.VerifiedAssets == assets)
@@ -180,6 +193,7 @@ public static class ZoneHeaderInspector
         }
 
         Section("Asset list", headerSize);
+        ZoneAssetCatalog.Iw4Coverage? iw4 = null;
         bool located = ZoneAssetPool.TryLocate(zoneData, gv, isXbox360, isPC, isWii, out int strings, out int table);
         if (located)
         {
@@ -187,6 +201,16 @@ public static class ZoneHeaderInspector
             RangeTo("Script strings", table);
             int dataStart = table + (int)assets * ZoneAssetPool.RecordSize;
             RangeTo("Asset table", dataStart);
+            if (mw2 && end >= dataStart && end <= zoneData.Length && zoneFileLength == zoneData.Length &&
+                assets > 0 && !ZoneAssetCatalog.HasExtendedMw2Header(zoneData, table, (int)assets, false))
+            {
+                iw4 = catalog?.GetIw4Coverage(zoneData) ??
+                    ZoneAssetCatalog.FromTable(zoneData, table, (int)assets, gv, false, false, false).GetIw4Coverage(zoneData);
+                if (iw4 is { Error: null } && iw4.EndOffset <= end)
+                    RangeTo("Walked asset data", iw4.EndOffset);
+                RangeTo("Unverified payload", (int)end);
+                RangeTo(padding ? "Zero padding" : "Trailing bytes", zoneData.Length);
+            }
             if (traced)
             {
                 RangeTo("Asset data", (int)end);
@@ -215,13 +239,23 @@ public static class ZoneHeaderInspector
         var countStatus = (Text: "Declared only", Severity: ZoneFieldSeverity.Normal);
         if (impossible)
             countStatus = ("Tables exceed the zone length", ZoneFieldSeverity.Critical);
-        else if (wawConsole && !located)
+        else if (mw2 && located && table + (long)assets * ZoneAssetPool.RecordSize > end)
+            countStatus = ("Asset table exceeds the declared payload", ZoneFieldSeverity.Critical);
+        else if ((wawConsole || mw2) && !located)
             countStatus = ("Could not read the tables", ZoneFieldSeverity.Warning);
         else if (check != null)
             countStatus = ($"{check.VerifiedAssets:N0} of {assets:N0} records read",
                 check.VerifiedAssets == assets && check.AssetDataEnd > 0 ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Warning);
         else if (traced)
             countStatus = ($"{assets:N0} of {assets:N0} records read", ZoneFieldSeverity.Good);
+        else if (iw4?.Error is { } error)
+            countStatus = (error, ZoneFieldSeverity.Critical);
+        else if (iw4?.StoppedAtType is { } stopped)
+            countStatus = ($"Walk stopped at #{iw4.StoppedAtIndex} ({stopped})", ZoneFieldSeverity.Warning);
+        else if (iw4 != null)
+            countStatus = iw4.EndOffset == end
+                ? ("Walk reached the declared end", ZoneFieldSeverity.Good)
+                : ($"Walk ended at 0x{iw4.EndOffset:X}, expected 0x{end:X}", ZoneFieldSeverity.Critical);
         else if (parsedAssetCount is int parsed)
             countStatus = (parsed == assets ? "Matches asset pool" : $"Pool contains {parsed:N0} records",
                 parsed == assets ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Warning);
@@ -233,6 +267,11 @@ public static class ZoneHeaderInspector
         AddPointer("AssetsPtr", "Asset table", assetCountOffset + 4, assets, "asset table");
 
         Summarize(report, check);
+        if (iw4 != null && report.OverallSeverity == ZoneFieldSeverity.Normal)
+        {
+            report.Health = $"Walked {assets:N0} pool slots to 0x{end:X}. Block allocations remain unverified.";
+            report.OverallSeverity = ZoneFieldSeverity.Good;
+        }
         if (layout?.NativeLayoutIssue is { } issue && report.OverallSeverity == ZoneFieldSeverity.Normal)
         {
             report.Health = $"Memory layout unverified. {issue}";

@@ -83,7 +83,7 @@ public class XAssetList
 
 public class XAsset
 {
-    /// <summary>Standalone XModel through the base pose only. The body pointer stays unresolved.</summary>
+    /// <summary>A model with no supported LODs. The body pointer stays unresolved.</summary>
     public XModel? PartialModel { get; internal set; }
     public int PoolOffset { get; init; }
     public XAssetType Type { get; set; }

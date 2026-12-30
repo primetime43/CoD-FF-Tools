@@ -32,11 +32,10 @@ public static class FastFileProcessor
             if (pc) header += 9;
             else
             {
-                if (file.Length < basic + 25) return (basic, null, false);
-                uint entries = FastFileConstants.ReadUInt32(file, basic + 13, littleEndian: false);
-                long end = basic + 25 + entries * 0x14L;
-                if (end > file.Length) return (basic, null, false);
-                header = (int)end;
+                using var stream = new MemoryStream(file, writable: false);
+                var db = Iw4.Mw2ConsoleHeader.Read(stream);
+                if (db == null) return (basic, null, false);
+                header = db.HeaderEnd;
             }
         }
         if (header >= file.Length) return (basic, null, false);
@@ -1424,29 +1423,8 @@ public static class FastFileProcessor
 
         if (info.GameVersion == GameVersion.MW2 && !info.IsPC)
         {
-            // MW2 extended header structure:
-            // allowOnlineUpdate (1 byte)
-            // fileCreationTime (8 bytes)
-            // region (4 bytes)
-            // entryCount (4 bytes)
-            // entries (entryCount * 0x14 bytes for PS3)
-            // fileSizes (8 bytes)
-
-            br.ReadByte();           // allowOnlineUpdate
-            br.ReadBytes(8);         // fileCreationTime
-            br.ReadBytes(4);         // region
-
-            byte[] entryCountBytes = br.ReadBytes(4);
-            int entryCount = (entryCountBytes[0] << 24) | (entryCountBytes[1] << 16) |
-                            (entryCountBytes[2] << 8) | entryCountBytes[3];
-
-            // Skip entries (each entry is 0x14 = 20 bytes on PS3)
-            if (entryCount > 0 && entryCount < 10000) // Sanity check
-            {
-                br.ReadBytes(entryCount * 0x14);
-            }
-
-            br.ReadBytes(8);         // fileSizes
+            if (Iw4.Mw2ConsoleHeader.Read(br.BaseStream) == null)
+                throw new InvalidDataException("MW2 console header or entry table exceeds the FastFile.");
         }
         // For CoD4/WaW unsigned, we're already at the correct position (12)
     }
@@ -1775,32 +1753,17 @@ public static class FastFileProcessor
     {
         try
         {
-            using var reader = new BinaryReader(File.OpenRead(ffPath));
-            reader.BaseStream.Seek(12, SeekOrigin.Begin); // Skip magic (8) + version (4)
+            using var file = File.OpenRead(ffPath);
+            var db = Iw4.Mw2ConsoleHeader.Read(file);
+            if (db == null) return null;
 
-            byte allowOnlineUpdate = reader.ReadByte();
-            byte[] fileCreationTime = reader.ReadBytes(8);
-            byte[] region = reader.ReadBytes(4);
-            byte[] entryCountBytes = reader.ReadBytes(4);
-            int entryCount = (entryCountBytes[0] << 24) | (entryCountBytes[1] << 16) |
-                            (entryCountBytes[2] << 8) | entryCountBytes[3];
-
-            // Skip entries if any (each entry is 0x14 bytes)
-            if (entryCount > 0 && entryCount < 10000)
-            {
-                reader.ReadBytes(entryCount * 0x14);
-            }
-
-            byte[] fileSizes = reader.ReadBytes(8);
-
-            // Build the header: we preserve all fields but set entryCount to 0
-            using var ms = new MemoryStream();
-            ms.WriteByte(allowOnlineUpdate);
-            ms.Write(fileCreationTime, 0, 8);
-            ms.Write(region, 0, 4);
-            ms.Write(new byte[4], 0, 4); // entryCount = 0
-            ms.Write(fileSizes, 0, 8);
-            return ms.ToArray();
+            // Preserve the existing writer contract: omit entries and clear their count.
+            var header = new byte[25];
+            file.Position = 12;
+            file.ReadExactly(header.AsSpan(0, 13));
+            file.Position = db.HeaderEnd - 8;
+            file.ReadExactly(header.AsSpan(17));
+            return header;
         }
         catch
         {

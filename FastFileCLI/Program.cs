@@ -159,7 +159,7 @@ class Program
 
             case "zoneheader":
             case "zh":
-                Console.WriteLine("Usage: ffcli zoneheader <file.ff|.zone> [--json]");
+                Console.WriteLine("Usage: ffcli zoneheader <file.ff|.zone> [--json] [--mw2-ps3]");
                 Console.WriteLine();
                 Console.WriteLine("Validates the decompressed zone's XFile / XAssetList header and flags the");
                 Console.WriteLine("fields that black-screen the game when wrong:");
@@ -342,17 +342,12 @@ class Program
             if (!first) Console.WriteLine();
             first = false;
 
-            var (data, gv, isPC) = LoadZoneContext(path);
+            var (data, gv, isPC, xbox, wii) = LoadZoneContext(path, args.Contains("--mw2-ps3"));
             Console.WriteLine($"File: {Path.GetFileName(path)}");
-            if (gv == GameVersion.Unknown && !isPC && Path.GetExtension(path).Equals(".zone", StringComparison.OrdinalIgnoreCase)
-                && args.Contains("--mw2-ps3"))
+            if (gv != GameVersion.MW2 || isPC || xbox || wii)
             {
-                Console.WriteLine("  Using explicit MW2 PS3 zone layout.");
-                gv = GameVersion.MW2;
-            }
-            if (gv != GameVersion.MW2 || isPC)
-            {
-                Console.WriteLine($"  The IW4 zone reader is MW2 PS3 only (detected {gv}). Skipping.");
+                string platform = isPC ? " PC" : xbox ? " Xbox 360" : wii ? " Wii" : "";
+                Console.WriteLine($"  The IW4 zone reader is MW2 PS3 only (detected {gv}{platform}). Skipping.");
                 continue;
             }
 
@@ -374,6 +369,16 @@ class Program
 
         var bodies = assets.Where(a => a.XAssetPtr is { IsResolved: true, Result: not null }).ToList();
         Console.WriteLine($"  Bodies walked: {bodies.Count} / {assets.Length}");
+        Console.WriteLine($"  Walk end: 0x{r.EndOffset:X}   Declared end: 0x{r.PayloadEnd:X}" +
+            (r.ReachedPayloadEnd ? " [match]" : r.Error == null && r.StoppedAtType == null ? " [mismatch]" : " [incomplete]"));
+
+        foreach (var body in bodies)
+        {
+            if (body.XAssetPtr!.Result is FastFileLib.Iw4.GfxWorld { Header: var world })
+                Console.WriteLine($"  GfxWorld at 0x{world.Offset:X}: {world.SurfaceCount:N0} surfaces, {world.VertexCount:N0} vertices, {world.IndexCount:N0} indices.");
+            if (body.XAssetPtr.Result is FastFileLib.Iw4.CollisionMap collision)
+                Console.WriteLine($"  Collision at 0x{collision.Offset:X}: {collision.TriangleCount:N0} triangles, {collision.BrushCount:N0} brushes, {collision.EntityTextLength:N0} entity text bytes.");
+        }
 
         // Per-type: count + a couple of sample names from the parsed bodies.
         var counts = assets
@@ -400,7 +405,7 @@ class Program
             if (assets[r.StoppedAtIndex].PartialModel is { } model)
             {
                 string name = model.NamePtr!.Result ?? $"name pointer 0x{model.NamePtr.Raw:X8}";
-                Console.WriteLine($"  Partial XModel at 0x{model.Offset:X}: {name}, {model.NumBones} bones ({model.NumRootBones} roots), {model.NumSurfs} surfaces, {model.NumLods} LODs. Skeleton ends at 0x{r.EndOffset:X}.");
+                Console.WriteLine($"  Partial XModel at 0x{model.Offset:X}: {name}, {model.NumBones} bones ({model.NumRootBones} roots), {model.NumSurfs} surfaces, {model.NumLods} LODs. Partial body ends at 0x{r.EndOffset:X}.");
             }
         }
     }
@@ -413,7 +418,7 @@ class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: ffcli zoneheader <file.ff|.zone> [--json]");
+            Console.Error.WriteLine("Usage: ffcli zoneheader <file.ff|.zone> [--json] [--mw2-ps3]");
             return 1;
         }
 
@@ -429,7 +434,7 @@ class Program
         bool first = true;
         foreach (var path in paths)
         {
-            var report = BuildZoneHeaderReport(path);
+            var report = BuildZoneHeaderReport(path, args.Contains("--mw2-ps3"));
             if (json) { jsonResults.Add(BuildZoneHeaderJson(path, report)); continue; }
 
             if (!first) Console.WriteLine();
@@ -450,31 +455,9 @@ class Program
     /// Decompresses (if needed), detects game/platform, and runs the shared
     /// <see cref="ZoneHeaderInspector"/> with per-file measurements for WaW PS3, PC and Wii.
     /// </summary>
-    static ZoneHeaderReport BuildZoneHeaderReport(string path)
+    static ZoneHeaderReport BuildZoneHeaderReport(string path, bool mw2Ps3)
     {
-        string ext = Path.GetExtension(path).ToLowerInvariant();
-        byte[] data;
-        GameVersion gv;
-        bool isPC, isWii, isXbox360;
-
-        if (ext == ".ff" || ext == ".ffm")
-        {
-            var info = FastFileInfo.FromFile(path);
-            data = DecompressFf(path);
-            gv = info.GameVersion;
-            isPC = info.IsPC;
-            isWii = info.IsWii;
-            isXbox360 = info.Platform == "Xbox 360";
-        }
-        else
-        {
-            data = File.ReadAllBytes(path);
-            gv = FastFileInfo.DetectGameFromZoneData(data);
-            isPC = FastFileInfo.IsZoneDataPC(data);
-            isWii = FastFileInfo.IsZoneDataWii(data);
-            isXbox360 = FastFileInfo.IsZoneDataXbox360(data);
-        }
-
+        var (data, gv, isPC, isXbox360, isWii) = LoadZoneContext(path, mw2Ps3);
         bool isGhosts = gv == GameVersion.Ghosts;
         return ZoneHeaderInspector.Build(data, gv, isXbox360, isPC, isWii, isGhosts, data.LongLength, parsedAssetCount: null);
     }
@@ -600,32 +583,23 @@ class Program
 
         var issues = new List<string>();
 
-        // --- MW2 extended header ---
-        if (info.GameName.StartsWith("MW2") && ff.Length >= 12 + 25)
+        if (info.Version == FastFileInfo.MW2_Console_Version && !info.IsPC)
         {
             Console.WriteLine("== MW2 Extended Header (DB_Header) ==");
-            int pos = 12;
-            byte allowOnlineUpdate = ff[pos];
-            uint region = ReadU32BE(ff, pos + 9);
-            uint entryCount = ReadU32BE(ff, pos + 13);
-
-            Console.WriteLine($"  allowOnlineUpdate: 0x{allowOnlineUpdate:X2}");
-            Console.WriteLine($"  region:            0x{region:X8}");
-            Console.WriteLine($"  entryCount:        {entryCount}");
-
-            if (entryCount < 10000)
+            var db = info.Mw2Header;
+            if (db == null)
             {
-                int fileSizesOff = pos + 17 + (int)entryCount * 0x14;
-                if (fileSizesOff + 8 <= ff.Length)
-                {
-                    uint storedFileSize = ReadU32BE(ff, fileSizesOff);
-                    uint storedMaxFileSize = ReadU32BE(ff, fileSizesOff + 4);
-                    Console.WriteLine($"  fileSize (stored): 0x{storedFileSize:X} ({storedFileSize:N0} bytes)");
-                    Console.WriteLine($"  maxFileSize:       0x{storedMaxFileSize:X}");
-                    if (storedFileSize != 0 && storedFileSize != ff.Length)
-                        issues.Add($"MW2 stored fileSize (0x{storedFileSize:X}) != actual FF size (0x{ff.Length:X})");
-                }
+                Console.WriteLine("  Invalid or truncated console header or entry table.");
+                return;
             }
+            Console.WriteLine($"  allowOnlineUpdate: 0x{db.AllowOnlineUpdate:X2}");
+            Console.WriteLine($"  fileCreationTime:  0x{db.CreationTime:X16}");
+            Console.WriteLine($"  region:            0x{db.Region:X8}");
+            Console.WriteLine($"  entryCount:        {db.EntryCount}");
+            Console.WriteLine($"  fileSize (stored): 0x{db.FileSize:X} ({db.FileSize:N0} bytes)");
+            Console.WriteLine($"  maxFileSize:       0x{db.MaxFileSize:X}");
+            if (db.FileSize != 0 && db.FileSize != ff.Length)
+                issues.Add($"MW2 stored fileSize (0x{db.FileSize:X}) != actual FF size (0x{ff.Length:X})");
             Console.WriteLine();
         }
 
@@ -651,7 +625,11 @@ class Program
         // --- Compressed data ---
         int dataStart;
         if (hasStreaming) dataStart = FastFileConstants.Xbox360SignedZlibStart;
-        else if (info.GameName.StartsWith("MW2")) dataStart = 12 + 25;
+        else if (info.GameVersion == GameVersion.MW2)
+        {
+            var layout = FastFileProcessor.GetStoredLayout(ff, info.GameVersion, info.IsPC, info.IsSigned);
+            dataStart = layout.DataStart ?? layout.HeaderEnd;
+        }
         else dataStart = FastFileConstants.HeaderSize;
 
         Console.WriteLine("== Compressed Data ==");
@@ -1248,24 +1226,20 @@ class Program
         return File.ReadAllBytes(inputPath);
     }
 
-    /// <summary>
-    /// Loads zone bytes AND detects game/platform so the rawfile scanner picks
-    /// the right header layout. For .ff inputs we read the magic+version header;
-    /// for .zone inputs we sniff MemAlloc1 endianness.
-    /// </summary>
-    static (byte[] data, GameVersion gv, bool isPC) LoadZoneContext(string inputPath)
+    static (byte[] data, GameVersion game, bool pc, bool xbox, bool wii) LoadZoneContext(string path, bool mw2Ps3)
     {
-        string ext = Path.GetExtension(inputPath).ToLower();
-        if (ext == ".ff" || ext == ".ffm")
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is ".ff" or ".ffm")
         {
-            var info = FastFileInfo.FromFile(inputPath);
-            Console.WriteLine($"Decompressing {Path.GetFileName(inputPath)}...");
-            return (DecompressFf(inputPath), info.GameVersion, info.IsPC);
+            var info = FastFileInfo.FromFile(path);
+            return (DecompressFf(path), info.GameVersion, info.IsPC, info.Platform == "Xbox 360", info.IsWii);
         }
-        var bytes = File.ReadAllBytes(inputPath);
-        var gv = FastFileInfo.DetectGameFromZoneData(bytes);
-        var isPC = FastFileInfo.IsZoneDataPC(bytes);
-        return (bytes, gv, isPC);
+        var data = File.ReadAllBytes(path);
+        var game = FastFileInfo.DetectGameFromZoneData(data);
+        bool pc = FastFileInfo.IsZoneDataPC(data);
+        if (mw2Ps3 && ext == ".zone" && game == GameVersion.Unknown && !pc)
+            return (data, GameVersion.MW2, false, false, false);
+        return (data, game, pc, FastFileInfo.IsZoneDataXbox360(data), FastFileInfo.IsZoneDataWii(data));
     }
 
     static IReadOnlyList<RawFileLocation> ReadRawFiles(string inputPath, byte[] zone, out Platform? wawPlatform,
