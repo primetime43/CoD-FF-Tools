@@ -597,38 +597,12 @@ internal ref partial struct WaWPs3AssetReader
 
         // The sizing routine combines the base format with the channel remap.
         uint remap = Word(header + 8) & 0x00FF_FFFF;
-        int bytesPerUnit = (format, remap) switch
-        {
-            (0x81, 0x01A9FF) => 1, // B8
-            (0x8B, 0x01AAFE) => 2, // G8B8
-            (0x85 or 0x9E, 0x01AAE4) => 4, // A8R8G8B8 and D8R8G8B8
-            (0x86, 0x01AAE4) => 8, // DXT1
-            (0x87 or 0x88, 0x01AAE4) => 16, // DXT23 and DXT45
-            _ => 0
-        };
+        int bytesPerUnit = Ps3TextureLayout.BytesPerUnit(format, remap);
         if (bytesPerUnit == 0)
             return streamed && UnknownStreamedImage(header);
-        bool compressed = format is >= 0x86 and <= 0x88;
-
         bool cubemap = _zone[header + 7] != 0;
         var levels = _models == null ? null : new WaWImageMip[mipCount];
-        long faceSize = 0;
-        for (int mip = 0; mip < mipCount; mip++)
-        {
-            int columns = compressed ? (width + 3) / 4 : width;
-            int rows = compressed ? (height + 3) / 4 : height;
-            long levelSize = (long)columns * rows * depth * bytesPerUnit;
-            if (levels != null)
-                levels[mip] = new(width, height, depth, faceSize, levelSize);
-            faceSize += levelSize;
-            width = Math.Max(1, width / 2);
-            height = Math.Max(1, height / 2);
-            depth = Math.Max(1, depth / 2);
-        }
-
-        // Non-streaming blocks 5 and 6 read the packed payload. Alignment
-        // applies to the size of a mip chain per face, with no block 4 allocation.
-        long faceStride = (faceSize + 127) & ~127L;
+        long faceStride = Ps3TextureLayout.FaceStride(format, bytesPerUnit, width, height, depth, mipCount, levels);
         long size = faceStride * (cubemap ? 6 : 1);
         if (streamed && size > int.MaxValue)
             return UnknownStreamedImage(header);

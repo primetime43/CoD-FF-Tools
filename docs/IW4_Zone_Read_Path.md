@@ -104,6 +104,40 @@ The PS3 reader advances block 1 separately from the file cursor. Alignment affec
 
 Three 0x10 surfaces in the Defense Invasion weapon account for the last 48,256 bytes including changes to subsequent alignment. This is the only example of that variant in the sample set. The computed block size matches the header in all 12 files. The image-only estimate remains available separately. Only bind a shared attribute pointer to the exact start of an earlier block-1 attribute array with matching vertex count after both the payload end and PHYSICAL size match. All 350 sampled block-1 attribute references passed. Block-4 position, attribute and index offsets use the separate preview inference described below.
 
+### PS3 images and streaming metadata
+
+`Iw4ZoneReadResult.Images` contains image roots in loader order, including those embedded in materials and worlds. The reader records each material use only after its image pointer resolves. The Images tab lists the material name when available, the material offset and the texture semantic. It preserves comma-prefixed references and displays the root offset when the name pointer remains unresolved.
+
+The following interpretation comes from the 12 local PS3 FastFiles. All multibyte header fields are big-endian.
+
+| GfxImage offset | Field |
+| --- | --- |
+| +0x00 to +0x03 | GCM format, mip count, dimension and cubemap flag |
+| +0x04 | Channel remap in the low 24 bits |
+| +0x08 to +0x0D | Width, height and depth as three 16-bit values |
+| +0x10 | Pitch |
+| +0x1C | Inline resource size |
+| +0x27 | Observed storage flag. Inline data uses zero. Streamed examples use 1 or 2. |
+| +0x28 | Load definition pointer |
+| +0x2C to +0x4B | Four eight-byte streaming entries |
+| +0x4C | Name pointer |
+
+An inline image requires a complete pixel range of the declared size. Pack the mip levels of each face together, then round that face up to 128 bytes. A cubemap has six such faces. The decoder supports the observed B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT3 and DXT5 layouts. The extra IW4 channel remaps are inferred from the GCM fields. In-game shader output remains unverified.
+
+For a streamed image with a null load definition, each nonempty entry gives a 16-bit width and height followed by a 32-bit packed word. Its upper six bits give the mip count and its lower 26 bits give the full byte count at that resolution. Check the byte count against the same per-face calculation. The largest validated entry supplies the dimensions shown in the list. The editor displays the levels on double-click. These entries provide no local pixel offsets.
+
+| Offline observation | Count |
+| --- | ---: |
+| Image roots | 2,781 |
+| Inline previews | 124 |
+| Decoded face and mip combinations | 1,033 |
+| Streamed images | 2,627 |
+| Validated resolution entries | 7,318 |
+| Named references without pixels | 30 |
+| Material uses linked to an image | 2,759 |
+
+These counts include embedded objects and repeated uses across files. They do not change the XAsset pool count. Inline previews share the PS3 pixel decoder with WaW and are read-only. PNG export is available for the selected face and mip.
+
 ### Shared XModel geometry in LARGE
 
 The reader uses only typed fields of supported XSurface records and XModel LODs. A position reference at +24 or skinned attribute reference at +36 needs an earlier stream with the same vertex count. An index reference at +8 also needs the same triangle count. These buffers were 16-byte aligned in the samples. For a whole LOD, the candidate must have an insert marker, a four-byte alias cell and a matching surface count.

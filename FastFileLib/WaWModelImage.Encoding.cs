@@ -9,7 +9,7 @@ public sealed partial class WaWModelImage
     internal int ReplacementSize => ChainSize + PaletteBytes;
 
     public bool CanReplace(ReadOnlySpan<byte> zone) =>
-        NativePlatform is Platform.PS3 or Platform.Wii or Platform.PC && External == null &&
+        !PreviewOnly && NativePlatform is Platform.PS3 or Platform.Wii or Platform.PC && External == null &&
         Name?.StartsWith(',') != true && CanDecodeAllLevels(zone) && ChainSize <= FaceStride &&
         FileOffset <= zone.Length - PayloadSize;
 

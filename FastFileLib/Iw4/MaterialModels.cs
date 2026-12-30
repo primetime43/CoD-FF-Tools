@@ -108,6 +108,10 @@ public class MaterialInfo
     public int Padding; // PS3
 }
 
+public sealed record ImageStreamLevel(int Width, int Height, int MipCount, int ByteCount);
+
+public sealed record ImageMaterialUse(int Offset, string Name, MaterialTextureSemantic Semantic);
+
 public class GfxImage : BaseAsset
 {
     // PS3 EBOOT GfxImage root is 0x50: a 0x28 prefix (width/height/format/resourceSize/…), the
@@ -118,6 +122,11 @@ public class GfxImage : BaseAsset
 
     public GfxImage() : base(XAssetType.Image) { }
 
+    public WaWModelImage? Preview { get; internal set; }
+    public List<ImageMaterialUse> MaterialUses { get; } = [];
+    public string DisplayName => !string.IsNullOrEmpty(Name) ? Name : $"Image 0x{Offset:X}";
+    public IReadOnlyList<ImageStreamLevel> StreamLevels { get; internal set; } = [];
+    public int StorageFlag => EbootRootPrefix[0x27];
     public byte[] EbootRootPrefix { get; set; } = new byte[EBOOT_LOAD_DEF_POINTER_OFFSET];
     public ZonePointer<GfxImageLoadDef>? LoadDef { get; set; }
     public byte[] EbootRootSuffix { get; set; } = new byte[EBOOT_NAME_POINTER_OFFSET - EBOOT_LOAD_DEF_POINTER_OFFSET - 4];

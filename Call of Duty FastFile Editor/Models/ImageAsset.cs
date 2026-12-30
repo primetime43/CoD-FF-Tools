@@ -19,6 +19,9 @@ namespace Call_of_Duty_FastFile_Editor.Models
     /// </summary>
     public class ImageAsset
     {
+        public IReadOnlyList<FastFileLib.Iw4.ImageStreamLevel>? Iw4StreamLevels { get; init; }
+        public bool IsIw4 => Iw4StreamLevels != null;
+        public int FaceCount { get; init; }
         public FastFileLib.WaWModelImage? WaWImage { get; set; }
 
         /// <summary>
@@ -63,7 +66,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
         /// <summary>
         /// Texture format from CellGcmTexture header.
-        /// Common values: 0x85 = DXT1, 0x86 = DXT3, 0x88 = DXT5, 0x85 = A8R8G8B8
+        /// Common values: 0x86 = DXT1, 0x87 = DXT3, 0x88 = DXT5, 0x85 = A8R8G8B8
         /// </summary>
         public byte TextureFormat { get; set; }
 

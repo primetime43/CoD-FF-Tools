@@ -83,6 +83,7 @@ internal static class MaterialReader
                     GenericReader.ResolveStringPointerNow(ref c, v);
             });
 
+        context.Blocks?.Materials.Add(material);
         return material;
     }
 
@@ -258,6 +259,7 @@ internal static class ImageReader
 
         context.ResolvePointerInBlock(asset.NamePtr, ZoneStreamBlock.Large, GenericReader.ReadStringPointerValue);
         ResolveImageLoadDef(ref context, asset);
+        context.Blocks?.Images.Add(asset);
         return asset;
     }
 
@@ -315,7 +317,7 @@ internal static class ImageReader
         var prefix = asset.EbootRootPrefix;
         return new GfxImageLoadDef
         {
-            LevelCount = GetByte(prefix, 0),
+            LevelCount = GetByte(prefix, 1),
             Pad = GetBytes(prefix, 1, 3),
             Flags = ReadInt32(prefix, 4),
             Format = GetByte(prefix, 0), // PS3 packs the GCM format in byte 0

@@ -86,6 +86,6 @@ public partial class MainWindowForm
         _processResult.PcTextures = textures;
         _textureRevision++;
         ConfigurePcTextures();
-        PopulateWaWImageRows();
+        PopulateImageRows();
     }
 }

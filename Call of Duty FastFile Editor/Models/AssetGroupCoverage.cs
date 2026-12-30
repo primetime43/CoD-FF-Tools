@@ -42,6 +42,8 @@ internal sealed record AssetGroupCoverage(string[] Types, int Total, int Full, i
 
         // Embedded assets have no independent pool slot or full-parse rating. Only include
         // groups actually discovered, and keep standalone counts consistent with Asset Pool.
+        if (records.Images.Any(i => i.IsIw4) && !catalog.ByType.Any(c => c.TypeName == "image"))
+            yield return EmbeddedGroup("image", records.Images, image => image.Name, _ => false);
         if (records.Iw4Models.Count > 0 && !catalog.ByType.Any(c => c.TypeName == "xmodel"))
             yield return EmbeddedGroup("xmodel", records.Iw4Models.Values, model => model.Name, _ => false);
         var features = WaWEditorCapabilities.For(file);

@@ -12,6 +12,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
     {
         public static void Populate(ZoneFile zone, FastFileLib.Iw4.Iw4ZoneReadResult walk, AssetRecordCollection result)
         {
+            foreach (var image in walk.Images.OrderByDescending(i => i.Preview != null))
+                result.Images.Add(ToImage(image));
+
             foreach (var model in walk.Models)
                 result.Iw4Models.Add(model.Offset, model);
 
@@ -492,6 +495,33 @@ namespace Call_of_Duty_FastFile_Editor.Services
             };
         }
 
+        private static ImageAsset ToImage(FastFileLib.Iw4.GfxImage image)
+        {
+            var level = image.StreamLevels.MaxBy(l => l.ByteCount);
+            var preview = image.Preview;
+            string owners = string.Join(", ", image.MaterialUses.Select(use =>
+                $"{(string.IsNullOrEmpty(use.Name) ? "Material" : use.Name)} (0x{use.Offset:X}, {use.Semantic})"));
+            return new ImageAsset
+            {
+                Name = image.DisplayName,
+                StartOffset = image.Offset,
+                EndOffset = preview?.EndOffset ?? image.Offset + FastFileLib.Iw4.GfxImage.EBOOT_ROOT_SIZE,
+                Width = (ushort)(level?.Width ?? image.Width),
+                Height = (ushort)(level?.Height ?? image.Height),
+                Depth = image.Depth,
+                Category = image.Category,
+                TextureFormat = (byte)(image.EbootRootPrefix[0] & 0x9F),
+                MapType = image.MapType,
+                FaceCount = image.EbootRootPrefix[3] == 1 ? 6 : 1,
+                WaWImage = preview,
+                Iw4StreamLevels = image.StreamLevels,
+                IsStreaming = level != null,
+                DataOffset = preview?.FileOffset ?? -1,
+                DataSize = preview?.PayloadSize ?? level?.ByteCount ?? 0,
+                AdditionalData = owners
+            };
+        }
+
         private static MaterialAsset ToMaterial(FastFileLib.Iw4.Material m)
         {
             var mat = new MaterialAsset
@@ -517,7 +547,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 foreach (var t in table.Result)
                 {
                     string img =
-                        t.Info?.Image is { IsResolved: true, Result: not null } gi ? gi.Result.Name :
+                        t.Info?.Image is { IsResolved: true, Result: not null } gi ? gi.Result.DisplayName :
                         t.Info?.Water is { IsResolved: true } ? "<water>" : "<shared>";
                     mat.Textures.Add($"{t.Semantic} : {img}");
                 }

@@ -30,6 +30,8 @@ public sealed partial class WaWModelImage
         FaceStride = faceStride;
     }
 
+    internal bool PreviewOnly { get; init; }
+    internal uint ChannelRemap { get; init; }
     public string? Name { get; internal set; }
     internal uint NamePointer { get; }
     public int HeaderOffset { get; }
@@ -38,10 +40,12 @@ public sealed partial class WaWModelImage
     public int Height { get; private init; }
     public int Depth { get; private init; }
     public int Format { get; }
-    public string FormatName => NativePlatform != Platform.PS3 ? NativeFormatName : Format switch
+    public string FormatName => NativePlatform != Platform.PS3 ? NativeFormatName : Ps3FormatName(Format);
+
+    public static string Ps3FormatName(int format) => format switch
     {
         0x81 => "B8", 0x8B => "G8B8", 0x85 => "A8R8G8B8", 0x9E => "D8R8G8B8",
-        0x86 => "DXT1", 0x87 => "DXT3", 0x88 => "DXT5", _ => $"0x{Format:X2}"
+        0x86 => "DXT1", 0x87 => "DXT3", 0x88 => "DXT5", _ => $"0x{format:X2}"
     };
     private readonly IReadOnlyList<WaWImageMip> _mips;
     public IReadOnlyList<WaWImageMip> Mips => External?.Levels ?? _mips;
@@ -141,7 +145,22 @@ public sealed partial class WaWModelImage
         int width = mip.Width, height = mip.Height;
         var pixels = new int[width * height];
         if (BytesPerPixel == 0)
+        {
             DecodeBlocks(source, pixels, width, height, Format);
+            if (ChannelRemap is 0x01AA56 or 0x0156AA or 0x01A9AA)
+            {
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    int red = (pixels[i] >> 16) & 255, green = (pixels[i] >> 8) & 255;
+                    pixels[i] = ChannelRemap switch
+                    {
+                        0x01AA56 => Argb(green, red, red, red),
+                        0x0156AA => Argb(green, 255, 255, 255),
+                        _ => Argb(255, green, green, green)
+                    };
+                }
+            }
+        }
         else
             DecodeTexels(source, pixels, width, height, BytesPerPixel);
         return pixels;
@@ -158,6 +177,7 @@ public sealed partial class WaWModelImage
                 pixels[index] = Format switch
                 {
                     0x81 => Argb(255, source[offset], source[offset], source[offset]),
+                    0x8B when ChannelRemap == 0x01AAAB => Argb(source[offset + 1], source[offset], source[offset], source[offset]),
                     // The supported G8B8 remap (0x01AAFE) routes G to alpha and B to RGB.
                     0x8B => Argb(source[offset], source[offset + 1], source[offset + 1], source[offset + 1]),
                     _ => Argb(Format == 0x85 ? source[offset] : 255, source[offset + 1], source[offset + 2], source[offset + 3])

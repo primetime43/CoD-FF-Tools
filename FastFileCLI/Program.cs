@@ -378,6 +378,11 @@ class Program
         if (allocations.AliasCount > 0)
             Console.WriteLine($"  Typed aliases bound to pool slots: {allocations.ResolvedAliases:N0} / {allocations.AliasCount:N0}");
         Console.WriteLine($"  PHYSICAL: {allocations.PhysicalBytes:N0} / {r.Header.BlockSize[1]:N0} bytes. Shared attributes: {allocations.ResolvedAttributes:N0} / {allocations.SharedAttributeCount:N0}.");
+        if (r.Images.Count > 0)
+        {
+            int streamed = r.Images.Count(i => i.StreamLevels.Count > 0);
+            Console.WriteLine($"  Image headers: {r.Images.Count:N0}, previews: {r.Images.Count(i => i.Preview != null):N0}, streamed: {streamed:N0} ({r.Images.Sum(i => i.StreamLevels.Count):N0} levels), material links: {r.Images.Sum(i => i.MaterialUses.Count):N0}.");
+        }
         if (r.Models.Count > 0)
         {
             var lods = r.Models.SelectMany(model => model.Lods).ToArray();

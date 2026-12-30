@@ -589,6 +589,105 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
+    public void InlineCubemapUsesSeparateAlignedFacesAndPackedMips()
+    {
+        var image = ImageRoot(0x85, 0x01AAE4, 2, 2, 768);
+        image[3] = 1;
+        image[80 + 5 * 128 + 16] = 255;
+        image[80 + 5 * 128 + 17] = 123;
+        var zone = PairZone(XAssetType.Image, image, XAssetType.Localize, new byte[8], 100);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var preview = Assert.Single(read.Images).Preview!;
+        Assert.Equal(6, preview.FaceCount);
+        Assert.Equal(2, preview.Mips.Count);
+        Assert.Equal(128, preview.FaceStride);
+        Assert.Equal(75 + 80 + 5 * 128 + 16, preview.GetMipOffset(1, 5));
+        Assert.Equal(unchecked((int)0xFF7B0000), preview.DecodeMip(zone, 1, 5)!.Pixels.Span[0]);
+        Assert.False(preview.CanReplace(zone));
+        Assert.Null(preview.DecodeMip(zone, 0, 6));
+    }
+
+    [Theory]
+    [InlineData(0x01AAE4, 0xFFFF0000u)]
+    [InlineData(0x01AA56, 0x00FFFFFFu)]
+    [InlineData(0x0156AA, 0x00FFFFFFu)]
+    [InlineData(0x01A9AA, 0xFF000000u)]
+    public void Dxt1ImageRespectsThePs3ChannelRemap(int remap, uint expected)
+    {
+        var image = ImageRoot(0xA6, remap, 4, 1, 128);
+        image[81] = 0xF8;
+        var zone = PairZone(XAssetType.Image, image, XAssetType.Localize, new byte[8], 100);
+        var preview = Assert.Single(new Iw4ZoneReader(zone).Read().Images).Preview!;
+        Assert.Equal("DXT1", preview.FormatName);
+        Assert.Equal(expected, (uint)preview.DecodeMip(zone, 0)!.Pixels.Span[0]);
+    }
+
+    [Fact]
+    public void StreamedImageValidatesPackedMipCountsAndCompleteChainSizes()
+    {
+        var image = ImageRoot(0x86, 0x01AAE4, 1, 1, 0);
+        image[0x27] = 1;
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(44), 0x00400040);
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(48), 0x1C000B00);
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(52), 0x00800080);
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(56), 0x20002B00);
+        var loaded = Assert.Single(ReadFirstBody(XAssetType.Image, image).Images);
+        Assert.Null(loaded.Preview);
+        Assert.Equal(new ImageStreamLevel(64, 64, 7, 2816), loaded.StreamLevels[0]);
+        Assert.Equal(new ImageStreamLevel(128, 128, 8, 11008), loaded.StreamLevels[1]);
+        image[59]++;
+        Assert.Empty(Assert.Single(ReadFirstBody(XAssetType.Image, image).Images).StreamLevels);
+    }
+
+    [Fact]
+    public void AnUnsupportedImageLayoutCannotBorrowPixelsFromTheNextAsset()
+    {
+        var image = ImageRoot(0x85, 0x01AAE4, 8, 1, 128);
+        var read = ReadFirstBody(XAssetType.Image, image);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        Assert.Null(Assert.Single(read.Images).Preview);
+        image[9] = image[11] = 4;
+        image[7] = 0;
+        Assert.Null(Assert.Single(ReadFirstBody(XAssetType.Image, image).Images).Preview);
+    }
+
+    [Fact]
+    public void MaterialAliasReusesTheImageAndRecordsItsSemantic()
+    {
+        var image = ImageRoot(0x8B, 0x01AAAB, 1, 1, 128);
+        image[80] = 23;
+        image[81] = 200;
+        var material = new byte[168 + 12];
+        material[61] = 1;
+        material.AsSpan(152, 4).Fill(255);
+        material[175] = (byte)MaterialTextureSemantic.TS_COLOR_MAP;
+        BinaryPrimitives.WriteInt32BigEndian(material.AsSpan(176), 0x4000000D);
+        var zone = PairZone(XAssetType.Image, image, XAssetType.Material, material, 100);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var parsed = Assert.Single(read.Images);
+        var use = Assert.Single(parsed.MaterialUses);
+        Assert.Equal(MaterialTextureSemantic.TS_COLOR_MAP, use.Semantic);
+        Assert.Equal(75 + image.Length, use.Offset);
+        Assert.Equal(0xC8171717u, (uint)parsed.Preview!.DecodeMip(zone, 0)!.Pixels.Span[0]);
+    }
+
+    private static byte[] ImageRoot(byte format, int remap, byte side, byte mipCount, int size)
+    {
+        var image = new byte[80 + size];
+        image[0] = format;
+        image[1] = mipCount;
+        image[2] = 2;
+        BinaryPrimitives.WriteInt32BigEndian(image.AsSpan(4), remap);
+        image[9] = image[11] = side;
+        image[13] = 1;
+        BinaryPrimitives.WriteInt32BigEndian(image.AsSpan(28), size);
+        if (size > 0) image.AsSpan(40, 4).Fill(255);
+        return image;
+    }
+
+    [Fact]
     public void ImagePackingAlignsOnlyTheBlockAndRejectsNegativeLengths()
     {
         byte[] image = new byte[83];

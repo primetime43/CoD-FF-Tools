@@ -19,6 +19,7 @@ public sealed class Iw4ZoneReadResult
     public long PayloadEnd => Iw4ZoneReader.XFileSize + (long)Header.Size;
     public bool ReachedPayloadEnd => Error == null && StoppedAtType == null && EndOffset == PayloadEnd;
     public XAssetList AssetList { get; init; } = new();
+    public IReadOnlyList<GfxImage> Images { get; init; } = [];
     public IReadOnlyList<Iw4ModelGeometry> Models { get; init; } = [];
     public Iw4Allocations Allocations { get; init; } = new();
     public ZoneBlockLayout? Layout { get; init; }
@@ -57,6 +58,7 @@ public sealed class Iw4ZoneReader
 
         bool complete = error == null && stoppedType == null && _position == XFileSize + (long)header.Size;
         _streamBlocks.FinishPhysical(complete);
+        Iw4ImagePreview.Populate(_streamBlocks, _position);
         if (complete && _streamBlocks.Allocations.PhysicalBytes == header.BlockSize[(int)ZoneStreamBlock.Physical])
             LargeSurfaceBuffers.Infer(_buffer, _streamBlocks);
         return new Iw4ZoneReadResult
@@ -64,6 +66,7 @@ public sealed class Iw4ZoneReader
             Header = header,
             AssetList = assetList,
             EndOffset = _position,
+            Images = _streamBlocks.Images,
             Models = _streamBlocks.Models,
             Allocations = _streamBlocks.Allocations,
             Layout = new ZoneBlockLayout(header.Size, header.BlockSize),

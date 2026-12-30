@@ -2994,6 +2994,7 @@ namespace Call_of_Duty_FastFile_Editor
             // Check if we have any images in our processed results.
             if (_images == null || _images.Count <= 0)
             {
+                imagesListView.Items.Clear();
                 mainTabControl.TabPages.Remove(imagesTabPage); // hide the tab page if there's no data to show
                 return;
             }
@@ -3013,7 +3014,7 @@ namespace Call_of_Duty_FastFile_Editor
             imagesListView.FullRowSelect = true;
             imagesListView.GridLines = true;
 
-            bool imageViewer = WaWFeatures.HasViewer("image");
+            bool imageViewer = WaWFeatures.HasViewer("image") || _images.Any(i => i.IsIw4);
             imagesInstructionLabel.Visible = !imageViewer;
             ConfigurePcTextures();
             if (_imageFilter != null)
@@ -3027,7 +3028,7 @@ namespace Call_of_Duty_FastFile_Editor
                         Dock = DockStyle.Top, AccessibleName = "Filter images",
                         PlaceholderText = "Filter by image, format, storage or source asset. Double-click to preview or export a texture."
                     };
-                    _imageFilter.TextChanged += (_, _) => PopulateWaWImageRows();
+                    _imageFilter.TextChanged += (_, _) => PopulateImageRows();
                     imagesTabPage.Controls.Add(_imageFilter);
                 }
                 imagesListView.Columns.Add("Name", 290);
@@ -3042,7 +3043,7 @@ namespace Call_of_Duty_FastFile_Editor
                 imagesListView.Columns.Add("Source asset", 300);
                 if (WaWFeatures.Target == Platform.PC) imagesListView.Columns.Add("External source", 360);
                 if (_imageFilter.TextLength == 0)
-                    PopulateWaWImageRows();
+                    PopulateImageRows();
                 else
                     _imageFilter.Clear();
                 return;
@@ -3086,7 +3087,7 @@ namespace Call_of_Duty_FastFile_Editor
             imagesListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
         }
 
-        private void PopulateWaWImageRows()
+        private void PopulateImageRows()
         {
             string query = _imageFilter!.Text.Trim();
             imagesListView.BeginUpdate();
@@ -3096,9 +3097,11 @@ namespace Call_of_Duty_FastFile_Editor
                 foreach (var image in _images)
                 {
                     var data = image.WaWImage;
-                    string format = data?.FormatName ?? "—";
+                    var streamed = image.Iw4StreamLevels?.MaxBy(l => l.ByteCount);
+                    string format = data?.FormatName ?? (streamed != null ? FastFileLib.WaWModelImage.Ps3FormatName(image.TextureFormat) : "—");
                     string storage = data?.ExternalSource != null ? "External" :
                         data?.CanLoadExternal == true ? "Needs IWI" :
+                        streamed != null ? "Streamed" :
                         image.Name.StartsWith(',') ? "Reference" :
                         data == null || data.UnavailableReason != null ? "Header only" :
                         image.IsStreaming ? "Streamed" : "Inline";
@@ -3110,8 +3113,9 @@ namespace Call_of_Duty_FastFile_Editor
                         continue;
                     bool available = data is { UnavailableReason: null };
                     imagesListView.Items.Add(new ListViewItem([image.Name, format, image.Name.StartsWith(',') ? "—" : image.Resolution,
-                        available ? data!.Mips.Count.ToString() : "—", available ? data!.FaceCount.ToString() : "—",
-                        available && data!.ExternalSource == null ? image.FormattedSize : "—",
+                        available ? data!.Mips.Count.ToString() : streamed?.MipCount.ToString() ?? "—",
+                        available ? data!.FaceCount.ToString() : streamed != null ? image.FaceCount.ToString() : "—",
+                        streamed != null || available && data!.ExternalSource == null ? image.FormattedSize : "—",
                         storage,
                         $"0x{image.StartOffset:X}", image.DataOffset < 0 ? "—" : $"0x{image.DataOffset:X}",
                         image.AdditionalData, data?.ExternalSource ?? "—"]) { Tag = image });
@@ -3134,6 +3138,16 @@ namespace Call_of_Duty_FastFile_Editor
             var selectedItem = imagesListView.SelectedItems[0];
             if (selectedItem.Tag is ImageAsset image)
             {
+                if (image.IsIw4 && image.WaWImage == null)
+                {
+                    var levels = image.Iw4StreamLevels!;
+                    string text = levels.Count > 0
+                        ? "Streamed texture. Pixel data is external.\n\n" + string.Join("\n", levels.Select(l =>
+                            $"{l.Width} × {l.Height}    {l.MipCount} mips    {l.ByteCount:N0} bytes"))
+                        : "No supported pixel payload in this zone.";
+                    MessageBox.Show(this, text, image.Name);
+                    return;
+                }
                 if (IsWaWPs3Open && image.WaWImage == null)
                 {
                     MessageBox.Show(this, "This image has no decoded pixel payload in the current zone.", image.Name);
