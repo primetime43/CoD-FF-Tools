@@ -428,7 +428,12 @@ class Program
                 Console.WriteLine($"    Model placements: {models:N0} resolved, {inferred:N0} inferred, {world.Placements.Length - models - inferred:N0} unresolved.");
             }
             if (body.XAssetPtr.Result is FastFileLib.Iw4.CollisionMap collision)
+            {
                 Console.WriteLine($"  Collision at 0x{collision.Offset:X}: {collision.TriangleCount:N0} triangles, {collision.BrushCount:N0} brushes, {collision.EntityTextLength:N0} entity text bytes.");
+                var entities = collision.DynamicEntities;
+                Console.WriteLine($"    {collision.StaticInstances.Count(m => m.HasBounds):N0} static bounds, {entities.Count:N0} dynamic entities " +
+                    $"({entities.Count(e => e.ModelOffset.HasValue)} direct models, {entities.Count(e => e.InferredModelOffset.HasValue)} inferred links).");
+            }
         }
 
         // Per-type: count + a couple of sample names from the parsed bodies.

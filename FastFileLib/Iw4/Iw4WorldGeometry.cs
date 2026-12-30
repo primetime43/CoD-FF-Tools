@@ -11,7 +11,8 @@ public sealed class Iw4WorldGeometry
     private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred, byte Probe);
     private readonly WaWWorldLightGrid? _grid;
     private readonly Batch[] _batches;
-    private readonly Prop[] _props;
+    private readonly Prop[] _props, _dynamic;
+    public int DynamicCount => _dynamic.Length;
     private readonly int _vertices, _indices, _layerOffset, _layerSize;
     public bool HasLightGrid => _grid.HasValue;
     public IReadOnlyList<WaWReflectionProbe> ReflectionProbes { get; }
@@ -53,6 +54,8 @@ public sealed class Iw4WorldGeometry
             return new Batch(s.BaseVertex, s.FirstVertex, s.VertexCount, s.FirstIndex, s.TriangleCount, name,
                 sky.Contains(i), s.LayerOffset, s.LightmapIndex, s.ReflectionProbeIndex);
         }).ToArray();
+        _dynamic = world.DynamicEntities.Select(e => new Prop(e.ModelOffset ?? e.InferredModelOffset,
+            e.Transform, e.InferredModelOffset.HasValue, 0)).ToArray();
         _props = world.Placements.Select(p =>
         {
             var model = p.Model.Result ?? (p.InferredModelIndex is int slot ? world.Placements[slot].Model.Result : null);
@@ -61,9 +64,10 @@ public sealed class Iw4WorldGeometry
     }
 
     public Iw4WorldMesh ReadMesh(ReadOnlySpan<byte> zone, string? material = null,
-        IReadOnlyDictionary<int, Iw4ModelGeometry>? models = null, bool propsOnly = false, int probe = -1)
+        IReadOnlyDictionary<int, Iw4ModelGeometry>? models = null, bool propsOnly = false, int probe = -1,
+        bool dynamicEntities = false)
     {
-        if (probe < -1 || probe >= Probes) throw new ArgumentOutOfRangeException(nameof(probe));
+        if (probe < -1 || probe >= Probes || dynamicEntities && probe >= 0) throw new ArgumentOutOfRangeException(nameof(probe));
         var positions = new List<Vector3>();
         var indices = new List<int>();
         var ranges = new List<Iw4WorldLayerRange>();
@@ -120,7 +124,7 @@ public sealed class Iw4WorldGeometry
         {
             var sampler = _grid is { } grid ? new WaWLightGridSampler(zone, grid) : default;
             var cache = new Dictionary<int, Iw4Mesh>();
-            foreach (var prop in _props)
+            foreach (var prop in dynamicEntities ? _dynamic : _props)
             {
                 if (probe >= 0 && prop.Probe != probe) continue;
                 if (prop.Transform is not { } transform || prop.Model is not int offset ||

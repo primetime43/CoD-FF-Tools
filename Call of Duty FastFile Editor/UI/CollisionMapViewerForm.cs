@@ -87,11 +87,27 @@ internal sealed class CollisionMapPreviewControl : UserControl
         {
             Checked = indices.Length == 0, Enabled = brushes.Length > 0
         };
-        bounds.CheckedChanged += (_, _) => preview.ShowBrushes(bounds.Checked);
+        if (map is not FastFileLib.Iw4.CollisionMap { StaticInstances.Count: > 0 })
+            bounds.CheckedChanged += (_, _) => preview.ShowBrushes(bounds.Checked);
         preview.ShowBrushes(bounds.Checked);
         preview.Fit();
         var toolbar = _toolbar = new ToolStrip(views, fit, new ToolStripSeparator(), surface, bounds)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
+        if (map is FastFileLib.Iw4.CollisionMap { StaticInstances.Count: > 0 } collision)
+        {
+            var boxes = collision.StaticInstances.Where(m => m.HasBounds)
+                .Select(m => (m.Center - m.HalfSize, m.Center + m.HalfSize)).ToArray();
+            var models = new ToolStripCheckBox($"Static bounds ({boxes.Length:N0})");
+            toolbar.Items.Add(models);
+            bounds.CheckedChanged += (_, _) => UpdateBounds();
+            models.CheckedChanged += (_, _) => UpdateBounds();
+
+            void UpdateBounds()
+            {
+                preview.SetBrushBounds(models.Checked ? bounds.Checked ? [.. brushes, .. boxes] : boxes : brushes);
+                preview.ShowBrushes(models.Checked || bounds.Checked);
+            }
+        }
         var status = new StatusStrip { SizingGrip = false };
         var counts = new ToolStripStatusLabel(hasGeometry
             ? $"{map.TriangleCount:N0} triangles  •  {map.BrushCount:N0} brushes  •  {map.StaticModelCount:N0} static models"

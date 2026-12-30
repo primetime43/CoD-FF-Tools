@@ -57,6 +57,7 @@ public sealed class Iw4ZoneReader
         var (assetList, stoppedType, stoppedIndex, error) = ParseXAssetList(header.Size);
 
         bool complete = error == null && stoppedType == null && _position == XFileSize + (long)header.Size;
+        if (complete) CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
         _streamBlocks.FinishPhysical(complete);
         Iw4ImagePreview.Populate(_streamBlocks, _position);
         _streamBlocks.Models.AddRange(_streamBlocks.ModelDefinitions.Select(Iw4ModelGeometry.FromModel));

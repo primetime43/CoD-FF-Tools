@@ -710,6 +710,56 @@ public class Iw4ZoneReaderTests
         Assert.Contains("surface counts", ReadFirstBody(XAssetType.GfxMap, root).Error);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void DynamicPreviewRequiresMatchingWorldAndValidQuaternion(bool sameWorld, bool validRotation)
+    {
+        var world = new byte[0x288];
+        var root = new byte[256];
+        BinaryPrimitives.WriteInt32BigEndian(world, 0x40000021);
+        BinaryPrimitives.WriteInt32BigEndian(root, sameWorld ? 0x40000021 : 0x40000025);
+        root[0x13] = 1;
+        root.AsSpan(0x14, 4).Fill(255);
+        var instance = new byte[76];
+        BinaryPrimitives.WriteSingleBigEndian(instance.AsSpan(52), 20);
+        BinaryPrimitives.WriteSingleBigEndian(instance.AsSpan(64), 3);
+        root[0xAB] = 1; // Second dynamic entity group.
+        root.AsSpan(0xB0, 4).Fill(255);
+        var entity = new byte[92];
+        entity[3] = 2;
+        BinaryPrimitives.WriteSingleBigEndian(entity.AsSpan(16), validRotation ? 1 : 0);
+        BinaryPrimitives.WriteSingleBigEndian(entity.AsSpan(20), 10);
+        entity.AsSpan(32, 4).Fill(255);
+        entity[51] = 80;
+        entity[91] = 1;
+        byte[] body = [.. root, .. instance, .. entity, .. ModelBody(0x15, -1)];
+        var zone = PairZone(XAssetType.GfxMap, world, XAssetType.ColMapMp, body, 8192);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), 48);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var header = Assert.IsType<GfxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        var map = Assert.IsType<CollisionMap>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        var box = Assert.Single(map.StaticInstances);
+        Assert.True(box.HasBounds);
+        Assert.Equal(20f, box.Center.X);
+        Assert.Equal(3f, box.HalfSize.X);
+        Assert.False((box with { HalfSize = new(-1, 0, 0) }).HasBounds);
+        var row = Assert.Single(map.DynamicEntities);
+        Assert.Equal((1, 2, 80, 1), (row.Group, row.Type, row.Health, row.Contents));
+        Assert.Equal(Assert.Single(walk.Models).Offset, row.ModelOffset);
+        Assert.Null(row.InferredModelOffset);
+        Assert.Equal(validRotation, row.Transform.HasValue);
+        Assert.Equal(sameWorld ? 1 : 0, header.DynamicEntities.Count);
+        var mesh = new Iw4WorldGeometry(header).ReadMesh(zone, models: walk.Models.ToDictionary(m => m.Offset),
+            propsOnly: true, dynamicEntities: true);
+        if (sameWorld && validRotation)
+            Assert.Equal(new System.Numerics.Vector3(11, -2, 3), mesh.Positions[0]);
+        else
+            Assert.Empty(mesh.Indices);
+    }
+
     [Fact]
     public void CollisionPreviewUsesCompactPartitionsAndCenterHalfSizeBounds()
     {

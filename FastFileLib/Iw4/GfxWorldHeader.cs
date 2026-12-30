@@ -14,6 +14,7 @@ public sealed class GfxWorld(GfxWorldHeader header) : BaseAsset(XAssetType.GfxMa
 public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePointer<string> BaseName,
     int PlaneCount, int NodeCount, int SurfaceCount, WorldSky[] Skies, int VertexCount, int IndexCount)
 {
+    public IReadOnlyList<CollisionEntity> DynamicEntities { get; internal set; } = [];
     public int CellCount { get; init; }
     internal WaWWorldLightGrid? LightGrid { get; private set; }
     public int LightGridEntryCount => LightGrid?.EntryCount ?? 0;

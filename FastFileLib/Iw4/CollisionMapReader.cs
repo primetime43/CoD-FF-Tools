@@ -15,7 +15,9 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
     public int IndexOffset { get; internal set; }
     public int EntityTextOffset { get; internal set; } = -1;
     public int EntityTextLength { get; internal set; }
-    public int DynamicModelCount { get; internal set; }
+    public int DynamicModelCount => DynamicEntities.Count;
+    public IReadOnlyList<CollisionEntity> DynamicEntities { get; internal set; } = [];
+    public IReadOnlyList<CollisionInstance> StaticInstances { get; internal set; } = [];
     public uint StaticModelCount { get; internal set; }
     public int BoundsOffset { get; internal set; } = -1;
     internal WaWCollisionMaterial[] Materials { get; set; } = [];
@@ -104,9 +106,17 @@ internal static class CollisionMapReader
         GenericReader.ResolveStringPointerNow(ref c, name);
         ReadArray(ref c, root, 8, 20); // shared world planes
         int models = ReadArray(ref c, root, 0x10, 76);
+        var instances = new CollisionInstance[models];
         for (int i = 0; i < models; i++)
-            if (Word(c.Span, c.Position - (models - i) * 76) is -1 or -2)
-                throw new InvalidDataException("Unsupported inline collision model.");
+        {
+            int offset = c.Position - (models - i) * 76;
+            int pointer = Word(c.Span, offset);
+            if (pointer is -1 or -2) throw new InvalidDataException("Unsupported inline collision model.");
+            var row = c.Span[offset..];
+            instances[i] = new(offset, pointer, WaWGraphicsWorld.ReadVector(row[4..]),
+                WaWGraphicsWorld.ReadVector(row[52..]), WaWGraphicsWorld.ReadVector(row[64..]));
+        }
+        map.StaticInstances = instances;
         int materials = ReadArray(ref c, root, 0x18, 12);
         map.StaticModelCount = (uint)Word(root, 0x10);
         int materialStart = c.Position - materials * 12;
@@ -166,6 +176,7 @@ internal static class CollisionMapReader
             throw new InvalidDataException($"Invalid static collision nodes at 0x{start + 0xA4:X}.");
         if (nodePointer is -1 or -2) c.Skip(staticNodes * 28);
         if (Word(root, 0x9C) is -1 or -2) ReadMapEntities(ref c, map);
+        var dynamicEntities = new List<CollisionEntity>();
         for (int i = 0; i < 2; i++)
         {
             int count = U16(root, 0xA8 + i * 2);
@@ -176,13 +187,20 @@ internal static class CollisionMapReader
             for (int j = 0; j < count; j++)
             {
                 int entity = entities + j * 92;
-                if (Word(c.Span, entity + 32) is -1 or -2)
-                    XModelReader.Read(ref c);
+                var row = c.Span.Slice(entity, 92);
+                var model = new ZonePointer<XModel>(Word(row, 32));
+                c.Blocks?.Allocations.BindAlias(model);
+                c.ResolveInlinePointerNow(model, (ref ZoneReadContext pc, ZonePointer<XModel> p) =>
+                    p.SetResult(XModelReader.Read(ref pc)));
+                var rotation = new Quaternion(WaWGraphicsWorld.ReadVector(row[4..]),
+                    BinaryPrimitives.ReadSingleBigEndian(row[16..]));
+                dynamicEntities.Add(new(entity, i, Word(row, 0), rotation, WaWGraphicsWorld.ReadVector(row[20..]),
+                    model.Raw, model.Result?.Offset, Word(row, 48), Word(row, 88)));
                 if (Word(c.Span, entity + 40) is -1 or -2 || Word(c.Span, entity + 44) is -1 or -2)
                     throw new InvalidDataException($"Unsupported dynamic entity children at 0x{entity:X}.");
             }
-            map.DynamicModelCount += count;
         }
+        map.DynamicEntities = dynamicEntities;
         return map;
     }
 
