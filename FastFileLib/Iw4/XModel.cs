@@ -123,6 +123,17 @@ internal static class XModelReader
 
     public static XModel Read(ref ZoneReadContext context)
     {
+        var model = ReadSkeleton(ref context);
+        if (model.PhysPreset!.Kind == PointerKind.Inline || model.PhysCollmap!.Kind == PointerKind.Inline)
+            throw new InvalidDataException("Inline XModel physics parsing is not ported.");
+        ResolveMaterialHandleArray(ref context, model.MaterialHandles!, model.NumSurfs);
+        ResolveXModelCollSurfArray(ref context, model.CollSurfs!, model.NumCollSurfs);
+        ResolveXBoneInfoArray(ref context, model.BoneInfo!, model.NumBones);
+        return model;
+    }
+
+    public static XModel ReadSkeleton(ref ZoneReadContext context)
+    {
         var offset = context.Position;
         var name = GenericReader.ReadStringPointer(ref context, resolve: false);
         var numBones = context.ReadByte();
@@ -159,20 +170,19 @@ internal static class XModelReader
         var badPadding0 = context.ReadByte();
         var badPadding1 = context.ReadByte();
         var badPadding2 = context.ReadByte();
-        var physPreset = PhysicsReader.ReadPhysPresetPointer(ref context);
-        var physCollmap = PhysicsReader.ReadPhysCollmapPointer(ref context);
+        var physPreset = context.ReadPointer<PhysPreset>();
+        var physCollmap = context.ReadPointer<PhysCollmap>();
+
+        if (numRootBones > numBones || numLods > LodInfoCount || numCollSurfs < 0)
+            throw new InvalidDataException($"Invalid XModel counts at 0x{offset:X}.");
 
         GenericReader.ResolveStringPointerNow(ref context, name);
         ResolveInlineUShortArray(ref context, boneNames, numBones);
-        ResolveParentArray(ref context, parentList, Math.Max(0, numBones - numRootBones));
-        ResolveQuatArray(ref context, quats, Math.Max(0, numBones - numRootBones));
-        ResolveVec3Array(ref context, trans, Math.Max(0, numBones - numRootBones));
+        ResolveParentArray(ref context, parentList, numBones - numRootBones);
+        ResolveQuatArray(ref context, quats, numBones - numRootBones);
+        ResolveVec3Array(ref context, trans, numBones - numRootBones);
         ResolvePartClassificationArray(ref context, partClassification, numBones);
         ResolveDObjAnimMatArray(ref context, baseMat, numBones);
-        ResolveMaterialHandleArray(ref context, materialHandles, numSurfs);
-        ResolveXModelCollSurfArray(ref context, collSurfs, numCollSurfs);
-        ResolveXBoneInfoArray(ref context, boneInfo, numBones);
-
         return new XModel
         {
             Offset = offset, NamePtr = name, NumBones = numBones, NumRootBones = numRootBones,

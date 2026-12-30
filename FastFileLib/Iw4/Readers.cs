@@ -218,6 +218,7 @@ internal static class XAssetReaderRegistry
     private static readonly IReadOnlyDictionary<XAssetType, XAssetReader> Readers =
         new Dictionary<XAssetType, XAssetReader>
         {
+            [XAssetType.XAnim] = XAnimReader.Read,
             [XAssetType.Sound] = SoundReader.Read,
             [XAssetType.SndCurve] = SoundReader.Curve,
             [XAssetType.LoadedSound] = SoundReader.Loaded,

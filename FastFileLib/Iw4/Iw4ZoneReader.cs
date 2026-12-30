@@ -196,6 +196,14 @@ public sealed class Iw4ZoneReader
         asset.XAssetPtr = context.ReadPointer<BaseAsset>(
             (ref ZoneReadContext pointerContext, ZonePointer<BaseAsset> pointer) =>
             {
+                if (type == XAssetType.XModel)
+                {
+                    var start = pointerContext.Position;
+                    asset.PartialModel = XModelReader.ReadSkeleton(ref pointerContext);
+                    throw new Iw4UnsupportedTypeException(type, index, start);
+                }
+                if (type == XAssetType.XAnim && !XAnimReader.Supports(pointerContext.Span[pointerContext.Position..]))
+                    throw new Iw4UnsupportedTypeException(type, index, pointerContext.Position);
                 if (!XAssetReaderRegistry.TryGetReader(type, out var reader))
                     throw new Iw4UnsupportedTypeException(type, index, pointerContext.Position);
 

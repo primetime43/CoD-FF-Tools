@@ -54,19 +54,87 @@ public class Iw4ZoneReaderTests
     [Fact]
     public void BodyWalk_StopsAtFirstTypeWithoutReader()
     {
-        // XModel has no ported body reader, so an XModel at asset #0 halts the walk cleanly.
-        var zone = BuildSyntheticZone(firstAssetType: (int)XAssetType.XModel);
+        // Fx has no ported body reader, so an Fx at asset #0 halts the walk cleanly.
+        var zone = BuildSyntheticZone(firstAssetType: (int)XAssetType.Fx);
 
         var r = new Iw4ZoneReader(zone).Read();
 
-        Assert.Equal(XAssetType.XModel, r.AssetList.Assets[0].Type);
-        Assert.Equal(XAssetType.XModel, r.StoppedAtType);
+        Assert.Equal(XAssetType.Fx, r.AssetList.Assets[0].Type);
+        Assert.Equal(XAssetType.Fx, r.StoppedAtType);
         Assert.Equal(0, r.StoppedAtIndex);
         Assert.Null(r.Error);
         // the unread asset never got a resolved body
         Assert.False(r.AssetList.Assets[0].XAssetPtr!.IsResolved);
     }
 
+    [Fact]
+    public void UnknownZone_RequiresExplicitLayout()
+    {
+        using var dir = new TempDir();
+        var path = dir.Write("unknown.zone", BuildSyntheticZone());
+        Assert.Contains("detected Unknown", CliRunner.Run("assets", path).Stdout);
+        var result = CliRunner.Run("assets", path, "--mw2-ps3");
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("Bodies walked: 2 / 2", result.Stdout);
+    }
+
+    [Fact]
+    public void NotifyOnlyAnimation_LeavesFollowingBodyAligned()
+    {
+        var root = new byte[0x58];
+        System.Array.Fill(root, (byte)255, 0, 4);
+        root[15] = 1;
+        root[16] = 1;
+        root[0x1D] = 1;
+        root[0x28] = 0x3F;
+        root[0x29] = 0x80;
+        System.Array.Fill(root, (byte)255, 0x50, 4);
+        byte[] body = [.. root, .. "loop\0"u8, 0, 2, 0, 0, 0x3F, 0, 0, 0];
+        var result = ReadFirstBody(XAssetType.XAnim, body);
+        Assert.Null(result.Error);
+        var anim = Assert.IsType<XAnimParts>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal("loop", anim.GetDisplayName);
+        Assert.Equal(1, anim.FrameCount);
+        Assert.Equal(1, anim.Flags);
+        Assert.Equal(1f, anim.FrameRate);
+        Assert.Equal(new XAnimNotify(2, 0.5f), Assert.Single(anim.Notifications));
+        Assert.Equal("KEY", result.AssetList.Assets[1].XAssetPtr!.Result!.GetDisplayName);
+
+        root[0x50] = 0;
+        Assert.Contains("notify pointer", ReadFirstBody(XAssetType.XAnim, root).Error);
+        root[0x54] = 0xFF;
+        Assert.Equal(XAssetType.XAnim, ReadFirstBody(XAssetType.XAnim, root).StoppedAtType);
+    }
+
+    [Fact]
+    public void StandaloneModel_StopsAfterSkeletonWithoutResolvingBody()
+    {
+        var root = new byte[0x120];
+        System.Array.Fill(root, (byte)255, 0, 4);
+        root[4] = root[5] = 1;
+        System.Array.Fill(root, (byte)255, 0x24, 4);
+        byte[] body = [.. root, .. "model\0"u8, 0, 7, 0xAB];
+        var result = ReadFirstBody(XAssetType.XModel, body);
+        Assert.Null(result.Error);
+        Assert.Equal(XAssetType.XModel, result.StoppedAtType);
+        var asset = result.AssetList.Assets[0];
+        Assert.False(asset.XAssetPtr!.IsResolved);
+        var model = Assert.IsType<XModel>(asset.PartialModel);
+        Assert.Equal("model", model.Name);
+        Assert.Equal(7, Assert.Single(model.BoneNames!.Result!));
+        Assert.Equal(model.Offset + body.Length - 1, result.EndOffset);
+        root[5] = 2;
+        Assert.Contains("Invalid XModel counts", ReadFirstBody(XAssetType.XModel, root).Error);
+    }
+
+    private static Iw4ZoneReadResult ReadFirstBody(XAssetType type, byte[] body)
+    {
+        var template = BuildSyntheticZone((int)type);
+        // Replace the raw file at 0x4B, retaining the final 16-byte localize body.
+        byte[] zone = [.. template[..0x4B], .. body, .. template[^16..]];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length);
+        return new Iw4ZoneReader(zone).Read();
+    }
     /// <summary>
     /// Builds: [52-byte BE header][scriptStrings: 1 inline ptr + "hi\0"]
     ///         [pool: firstAssetType(-1), Localize(-1)]

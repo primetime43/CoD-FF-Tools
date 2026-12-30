@@ -116,7 +116,7 @@ class Program
         Console.WriteLine("Commands:");
         Console.WriteLine("  info <file.ff> [--json]                Print FastFile header info");
         Console.WriteLine("  zoneheader, zh <file.ff|.zone> [--json] Validate the zone header (MemAlloc, counts)");
-        Console.WriteLine("  assets <file.ff|.zone>                 Walk the IW4/MW2 PS3 asset pool (types, script strings)");
+        Console.WriteLine("  assets <file.ff|.zone> [--mw2-ps3]     Walk the IW4/MW2 PS3 asset pool (types, script strings)");
         Console.WriteLine("  report, r <file.ff> [--asset-ranges]    Full diagnostic report (for bug reports)");
         Console.WriteLine("  decompress, d <file.ff> [out.zone]     Decompress to a zone file");
         Console.WriteLine("  compress, c <file.zone> <out.ff>       Compress a zone into a FastFile");
@@ -148,14 +148,13 @@ class Program
                 break;
 
             case "assets":
-                Console.WriteLine("Usage: ffcli assets <file.ff|.zone>");
+                Console.WriteLine("Usage: ffcli assets <file.ff|.zone> [--mw2-ps3]");
                 Console.WriteLine();
                 Console.WriteLine("Walks an IW4 (MW2 PS3) zone the engine's way — following the IW pointer");
                 Console.WriteLine("conventions instead of pattern-scanning. Prints the XFile header, script");
                 Console.WriteLine("strings, and the full asset-pool type counts. Asset *bodies* are read in");
-                Console.WriteLine("pool order until the first type without a ported body reader (rawfile and");
-                Console.WriteLine("localize are implemented). Ported from Jacob Schroeder's FastFile.");
-                Console.WriteLine("MW2 PS3 only.");
+                Console.WriteLine("pool order until an unsupported layout. MW2 PS3 only.");
+                Console.WriteLine("Use --mw2-ps3 for a known PS3 .zone when detection returns Unknown.");
                 break;
 
             case "zoneheader":
@@ -326,7 +325,7 @@ class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: ffcli assets <file.ff|.zone>");
+            Console.Error.WriteLine("Usage: ffcli assets <file.ff|.zone> [--mw2-ps3]");
             return 1;
         }
 
@@ -343,9 +342,15 @@ class Program
             if (!first) Console.WriteLine();
             first = false;
 
-            var (data, gv, _) = LoadZoneContext(path);
+            var (data, gv, isPC) = LoadZoneContext(path);
             Console.WriteLine($"File: {Path.GetFileName(path)}");
-            if (gv != GameVersion.MW2)
+            if (gv == GameVersion.Unknown && !isPC && Path.GetExtension(path).Equals(".zone", StringComparison.OrdinalIgnoreCase)
+                && args.Contains("--mw2-ps3"))
+            {
+                Console.WriteLine("  Using explicit MW2 PS3 zone layout.");
+                gv = GameVersion.MW2;
+            }
+            if (gv != GameVersion.MW2 || isPC)
             {
                 Console.WriteLine($"  The IW4 zone reader is MW2 PS3 only (detected {gv}). Skipping.");
                 continue;
@@ -390,7 +395,14 @@ class Program
         if (r.Error != null)
             Console.WriteLine($"  Body walk error: {r.Error}");
         if (r.StoppedAtType is { } stopped)
-            Console.WriteLine($"  Body walk stopped at asset #{r.StoppedAtIndex} ({stopped}) — no body reader ported for it yet.");
+        {
+            Console.WriteLine($"  Body walk stopped at asset #{r.StoppedAtIndex} ({stopped}) — unsupported body layout.");
+            if (assets[r.StoppedAtIndex].PartialModel is { } model)
+            {
+                string name = model.NamePtr!.Result ?? $"name pointer 0x{model.NamePtr.Raw:X8}";
+                Console.WriteLine($"  Partial XModel at 0x{model.Offset:X}: {name}, {model.NumBones} bones ({model.NumRootBones} roots), {model.NumSurfs} surfaces, {model.NumLods} LODs. Skeleton ends at 0x{r.EndOffset:X}.");
+            }
+        }
     }
 
     // -----------------------------------------------------------------

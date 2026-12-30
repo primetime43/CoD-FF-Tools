@@ -89,3 +89,12 @@ Note many WeaponDef scalars the reader exposes (accuracy/aiSpread/playerSpread/m
 **TechSets** fill the technique-list column with the canonical IW4 technique-type slot name for each non-null technique slot (the shared technique bodies aren't dereferenced, so the name comes from the slot index).
 
 **StructuredDataDef** assets get a dedicated code-built **Struct Data** tab (`PopulateStructuredDataDefs`, lazily added) listing each DefSet, with a double-click `StructuredDataDefViewerForm` showing the read-only layout dump — enums (entry name = value), structs (`+offset  name : type`), indexed/enumed arrays, and root type — rendered by `Iw4AssetBridge` from the fully-parsed `StructuredDataReader` output. `MW2GameDefinition.IsStructuredDataDefType` (id PS3 `0x26`/Xbox360 `0x25`/PC `0x27`) makes the pool view name them. The original `raw/mp/*.def` source format isn't shipped, so this is a view/dump, not an editor.
+
+## MW2 PS3 partial walks
+
+Use `ffcli assets mp_rust.zone --mw2-ps3` for a known MW2 PS3 zone that reports Unknown. Several games share a 52-byte header. This option applies only to undetected non-PC zone files and leaves general detection unchanged.
+
+The following layouts are inferred from PS3 samples. They have not been confirmed against the executable.
+
+- In `code_post_gfx_mp`, `void` and `void_loop` have a 0x58-byte XAnim root, a name and an array of notifications. The frame count is at 0x0E, flags at 0x10, notification count at 0x1D, frame rate and frequency at 0x28 and 0x2C, and notification pointer at 0x50. Each notification contains a 16-bit script string ID, two padding bytes and a float time. Track data and delta animation remain unsupported. The walk reaches XModel at pool index 6479.
+- At the first standalone XModel, `XAsset.PartialModel` exposes the 0x120-byte root, inline name and skeleton through the base pose. The walk stops before material handles. The asset pointer stays unresolved and the model has no verified body range. In `mp_rust` the root starts at 0x7FDB8 and the material handles begin at 0x7FEFB. The name is an unresolved offset. The three Spec Ops samples have inline names.
