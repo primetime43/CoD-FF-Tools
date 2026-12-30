@@ -3,7 +3,7 @@
 //   https://github.com/jacob-schroeder/FastFile
 // This file ports: FastFile.Models/Data/PointerKind.cs and Pointer.cs
 //   (Pointer raw->kind/block/offset decode, and the generic ZonePointer<T>).
-// Faithful port; namespace + credit header are the only changes.
+// Adapted for the PS3 pointer bias and verified pool aliases.
 // =============================================================================
 
 namespace FastFileLib.Iw4;
@@ -22,10 +22,8 @@ public enum PointerKind
 /// <c>+1</c> bias, so <c>raw = stored - 1</c>, then <c>block = raw &gt;&gt; 28</c> (top nibble) and
 /// <c>offset = raw &amp; 0x0FFFFFFF</c> (low 28 bits). The earlier "&lt;&lt; 29 / 29-bit offset" and
 /// "no +1 bias" notes were superseded by the EBOOT trace (EBOOT helpers OffsetDirect @0x0011DC00 and
-/// OffsetAlias @0x0011DBD0 both decode this way). It doesn't change THIS reader's behavior because
-/// Offset pointers aren't dereferenced — real data is read by following inline (<c>-1</c>) / insert
-/// (<c>-2</c>) markers in stream order. Correctly resolving an Offset pointer still needs the zone
-/// demultiplexed into its block streams. See docs/MW2_PS3_EBOOT_Zone_Load_Model.md.
+/// OffsetAlias @0x0011DBD0 both decode this way). Only typed aliases to known pool cells are bound.
+/// Other offsets still need a verified mapping of their block allocations. See docs/MW2_PS3_EBOOT_Zone_Load_Model.md.
 /// </summary>
 public class Pointer
 {
@@ -100,6 +98,8 @@ public class Pointer
 /// <summary>Port of Jacob Schroeder's generic <c>ZonePointer&lt;T&gt;</c>.</summary>
 public class ZonePointer<T> : Pointer
 {
+    /// <summary>Target slot for a verified block-4 asset alias. Offset retains the decoded block address.</summary>
+    public int? PoolIndex { get; internal set; }
     public T? Result { get; private set; }
     public bool IsResolved { get; private set; }
 

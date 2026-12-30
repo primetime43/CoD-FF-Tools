@@ -24,6 +24,11 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     public int MaterialCount { get; init; }
     public int PrimaryLightCount { get; init; }
     public int StaticModelCount { get; init; }
+    public ZonePointer<Material>[] Materials { get; private set; } = [];
+    public WorldSurface[] Surfaces { get; private set; } = [];
+    public WorldPlacement[] Placements { get; private set; } = [];
+    public int? InferredMaterialBlockOffset { get; internal set; }
+    public int? InferredPlacementBlockOffset { get; internal set; }
     public int SurfaceOffset { get; private set; } = -1;
     public int StaticModelOffset { get; private set; } = -1;
     internal const int RootSize = 0x288;
@@ -61,6 +66,8 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         world.ReadMaterials(ref context, root);
         world.ReadShadows(ref context, root);
         world.ReadDrawData(ref context, root);
+        if (context.Blocks is { } blocks)
+            WorldReferences.Match(world, blocks.Allocations, blocks.LargeSize);
         return new GfxWorld(world) { Offset = start };
     }
 
@@ -175,9 +182,10 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         {
             if (MaterialCount > (c.Span.Length - c.Position) / 8)
                 throw new InvalidDataException("Truncated GfxWorld material table.");
+            Materials = new ZonePointer<Material>[MaterialCount];
             for (int i = 0; i < MaterialCount; i++)
             {
-                MaterialReader.ReadMaterialPointer(ref c);
+                Materials[i] = MaterialReader.ReadMaterialPointer(ref c);
                 c.Skip(4);
             }
         }
@@ -188,10 +196,12 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         parent.Position = c.Position;
     }
 
-    private static void QueueMaterial(ref ZoneReadContext c, ReadOnlySpan<byte> field)
+    private static ZonePointer<Material> QueueMaterial(ref ZoneReadContext c, ReadOnlySpan<byte> field)
     {
         var material = new ZonePointer<Material>(BinaryPrimitives.ReadInt32BigEndian(field));
+        c.Blocks?.Allocations.BindAlias(material);
         c.ResolveInlinePointer(material, (ref ZoneReadContext pc, ZonePointer<Material> p) => p.SetResult(MaterialReader.Read(ref pc)));
+        return material;
     }
 
     private void ReadShadows(ref ZoneReadContext c, ReadOnlySpan<byte> root)
@@ -238,15 +248,17 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         {
             SurfaceOffset = c.Position;
             c.Skip(checked(SurfaceCount * 28));
+            Surfaces = new WorldSurface[SurfaceCount];
             var children = c.ChildContext();
             for (int i = 0; i < SurfaceCount; i++)
             {
                 var surface = c.Span.Slice(SurfaceOffset + i * 28, 28);
                 int vertices = BinaryPrimitives.ReadUInt16BigEndian(surface[12..]);
                 int triangles = BinaryPrimitives.ReadUInt16BigEndian(surface[14..]);
-                if (Count(surface, 8) > VertexCount - vertices || Count(surface, 16) > IndexCount - triangles * 3)
+                int firstVertex = Count(surface, 8), firstIndex = Count(surface, 16);
+                if (firstVertex > VertexCount - vertices || firstIndex > IndexCount - triangles * 3)
                     throw new InvalidDataException($"Invalid GfxWorld surface {i} at 0x{SurfaceOffset + i * 28:X}.");
-                QueueMaterial(ref children, surface[20..]);
+                Surfaces[i] = new(firstVertex, vertices, firstIndex, triangles, QueueMaterial(ref children, surface[20..]));
             }
             children.ResolveQueued();
             c.Position = children.Position;
@@ -258,11 +270,17 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         {
             StaticModelOffset = c.Position;
             c.Skip(checked(StaticModelCount * 44));
+            Placements = new WorldPlacement[StaticModelCount];
             for (int i = 0; i < StaticModelCount; i++)
             {
-                int field = StaticModelOffset + i * 44 + 28;
-                if (BinaryPrimitives.ReadInt32BigEndian(c.Span[field..]) is -1 or -2)
-                    XModelReader.Read(ref c);
+                var row = c.Span.Slice(StaticModelOffset + i * 44, 44);
+                var model = new ZonePointer<XModel>(BinaryPrimitives.ReadInt32BigEndian(row[28..]));
+                c.Blocks?.Allocations.BindAlias(model);
+                c.ResolveInlinePointerNow(model, (ref ZoneReadContext pc, ZonePointer<XModel> p) =>
+                    p.SetResult(XModelReader.Read(ref pc)));
+                Placements[i] = new(new(BinaryPrimitives.ReadSingleBigEndian(row),
+                    BinaryPrimitives.ReadSingleBigEndian(row[4..]), BinaryPrimitives.ReadSingleBigEndian(row[8..])),
+                    BinaryPrimitives.ReadSingleBigEndian(row[24..]), model);
             }
         }
     }

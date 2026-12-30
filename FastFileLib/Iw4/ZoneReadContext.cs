@@ -90,6 +90,7 @@ internal ref struct ZoneReadContext
         Position = position;
     }
 
+    internal ZoneReadStreamBlocks? Blocks => _streamBlocks;
     public bool IsPC { get; }
     public int Position;
 
@@ -229,6 +230,13 @@ internal ref struct ZoneReadContext
         var value = _span.Read(ref Position, length);
         AdvanceStream(length);
         return value;
+    }
+
+    public ZonePointer<T> ReadAssetAlias<T>() where T : BaseAsset
+    {
+        var pointer = ReadPointer<T>();
+        _streamBlocks?.Allocations.BindAlias(pointer);
+        return pointer;
     }
 
     public ZonePointer<T> ReadPointer<T>()

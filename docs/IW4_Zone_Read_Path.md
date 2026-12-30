@@ -36,7 +36,7 @@ Faithful port of the reference `MaterialReader.cs` + `Material.cs` **PS3 branch*
 - `UshortArray` lives in an EBOOT-pushed block, so it can't be followed with the inline cursor — the pointer field is read and the table left **empty** (matches the reference, which `SetResult([])`). On real PS3 zones it's an Offset (block) pointer, so the inline engine never consumes bytes for it.
 - `MaterialTextureDef` is **12 bytes** on disk: `NameHash u32` + `NameStart`/`NameEnd`/`SampleState`/`Semantic` (4) + the 4-byte `Info` union (`GfxImage` vs `Water`, keyed by `Semantic == TS_WATER_MAP`). The reference model's `IsMatureContent`/`Pad[3]` are **not** on disk and are not read.
 - `GfxStateBits` (PS3) is a `LoadBits` pointer (`int[2]`) + an `Unknown i32`.
-- The walk only follows **inline** child pointers (`TechniqueSet`/`TextureTable`/`ConstantTable`/`StateBitTable`/`UnknownXStringArray`); offset/block pointers (shared images, techniques in other blocks) resolve to `default`, exactly like the rest of the local engine. `GfxImage`/`ImageReader` keep their existing (non-EBOOT) shape — the reference `ImageReader.cs` wasn't ported, and the reference `GfxImage` EBOOT root prefix/suffix is **not** modelled here; faithful EBOOT image reading is future work.
+- The reader consumes inline children in loader order. Selected asset aliases can reuse earlier pool entries without consuming bytes. Direct shared arrays still require independent block mappings.
 
 The walk **stops cleanly at the first asset type without a ported reader** (an adaptation via `Iw4UnsupportedTypeException` — an unread body would otherwise leave the stream position wrong) and returns partial results. On a real `patch_mp.ff` (a fat patch zone that bundles weapon sub-assets — xmodel/fx/tracer/material — **inline**) this reads the **entire zone: 431/431 bodies** with correct names (weapons `model1887_mp`, menus `ui_mp/main.menu`, localize `PATCH_CRASH`, etc.); per-type `EnsureFixedSize` checks (WeaponDef 0x684, FxElemDef 0xFC, …) validate the layout. Some nested pointer readers still reject unsupported inline variants. Add a reader to `XAssetReaderRegistry` to walk further. CLI: `ffcli assets <file>`.
 
@@ -76,6 +76,21 @@ Note many WeaponDef scalars the reader exposes (accuracy/aiSpread/playerSpread/m
 ## MW2 PS3 coverage and limits
 
 Use `ffcli assets mp_rust.zone --mw2-ps3` or `ffcli zoneheader mp_rust.zone --mw2-ps3` when the game is known and detection reports Unknown. The switch applies to undetected non-PC zone files. The header report compares the body cursor to the exclusive payload end and checks trailing block padding independently. Block allocations and external dependencies remain unverified.
+
+### Block 4 and shared assets
+
+The script pointer array starts at offset zero in LARGE. Each slot takes four bytes. Append the actual inline string bytes including NULs, then align the memory cursor to four bytes. The file cursor stays put. This places the pool at 0x18B4 on Rust and 0x2DD4 on Boneyard. Each eight-byte record has a type at +0 and an asset header cell at +4. The entire pool must fit in block 4. Insert markers in the prefix disable this mapping.
+
+After removing the stored +1 bias, a known asset alias must target exactly the header cell of an already loaded slot of the expected type. The reader keeps the raw pointer and records the target slot in `PoolIndex`. All 1,119 top-level material technique-set aliases in the 12 samples met these checks. The [IW4x material serializer](https://github.com/iw4x/iw4x-client/blob/main/src/Components/Modules/AssetInterfaces/IMaterial.cpp) also treats technique sets and images as asset dependencies. The PS3 block numbers and offsets come from the console samples and [PS3 loader notes](MW2_PS3_EBOOT_Zone_Load_Model.md).
+
+World table links have weaker evidence. The extreme non-pool surface aliases span the first and last cells of the eight-byte material rows. Every intermediate reference must land on an inline material cell. For 44-byte placements, the second row appears to reuse the first model at +28. Require another distinct provider and check all references in that range against earlier inline rows. Keep the inferred indexes separate from pointer results. These observations are for inspection only.
+
+| Map | Surface materials from pool | Inferred material links | Inline models | Inferred model links | Unresolved placements |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rust | 2,526 | 2,806 | 76 | 3,280 | 0 |
+| Boneyard | 1,995 | 3,896 | 249 | 5,253 | 5 |
+
+The image-only PHYSICAL estimate aligns each loaded pixel payload to 128 bytes in memory. It accounts for all 460,800 bytes on each of the four load screens. Other PHYSICAL allocations can intervene on larger maps, so packed image offsets are unsuitable for relocation.
 
 ### Sample results
 

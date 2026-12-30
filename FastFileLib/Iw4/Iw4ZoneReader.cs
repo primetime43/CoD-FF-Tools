@@ -19,6 +19,7 @@ public sealed class Iw4ZoneReadResult
     public long PayloadEnd => Iw4ZoneReader.XFileSize + (long)Header.Size;
     public bool ReachedPayloadEnd => Error == null && StoppedAtType == null && EndOffset == PayloadEnd;
     public XAssetList AssetList { get; init; } = new();
+    public Iw4Allocations Allocations { get; init; } = new();
     public ZoneBlockLayout? Layout { get; init; }
     /// <summary>First asset type that halted the body walk (no body reader ported); null if the walk completed.</summary>
     public XAssetType? StoppedAtType { get; init; }
@@ -58,6 +59,7 @@ public sealed class Iw4ZoneReader
             Header = header,
             AssetList = assetList,
             EndOffset = _position,
+            Allocations = _streamBlocks.Allocations,
             Layout = new ZoneBlockLayout(header.Size, header.BlockSize),
             StoppedAtType = stoppedType,
             StoppedAtIndex = stoppedIndex,
@@ -166,7 +168,14 @@ public sealed class Iw4ZoneReader
         var assetsPtr = context.ReadPointer<XAsset[]>(
             (ref ZoneReadContext pointerContext, ZonePointer<XAsset[]> pointer) =>
             {
+                // Align the LARGE allocation without skipping any serialized bytes.
+                pointerContext.AlignStreamOnly(sizeof(int));
+                int start = pointerContext.Blocks!.ActivePosition;
                 var assets = ReadAssets(ref pointerContext, assetCount);
+                // Insert cells in the prefix would move the table. None occur in the sampled zones.
+                if (!pointer.IsInsert && !scriptStringsPtr.IsInsert &&
+                    scriptStringsPtr.Result?.Any(p => p.IsInsert) != true)
+                    pointerContext.Blocks.RegisterPool(assets, start);
                 pointer.SetResult(assets);
             });
 

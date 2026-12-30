@@ -370,6 +370,105 @@ public class Iw4ZoneReaderTests
         Assert.True(ReadFirstBody(XAssetType.ComMap, [.. world, .. "light\0"u8]).ReachedPayloadEnd);
     }
 
+    [Theory]
+    [InlineData(0x4000000D, 24, true)] // 4 pointer bytes + "hi\0" aligned to 8, then the header cell at +4
+    [InlineData(0x4000000D, 23, false)] // pool exceeds LARGE
+    [InlineData(0x40000009, 24, false)] // type word
+    [InlineData(0x4000000E, 24, false)] // unaligned
+    [InlineData(0x3000000D, 24, false)] // wrong block
+    [InlineData(0x40000015, 24, false)] // current material slot
+    public void TechniqueAliasRequiresLoadedMatchingPoolCell(int encoded, int capacity, bool found)
+    {
+        var techset = new byte[156];
+        techset.AsSpan(0, 4).Fill(255);
+        var material = new byte[168];
+        BinaryPrimitives.WriteInt32BigEndian(material.AsSpan(148), encoded);
+        var result = ReadPair(XAssetType.Techset, [.. techset, .. "example\0"u8], XAssetType.Material, material, capacity);
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var slots = result.AssetList.Assets;
+        var pointer = Assert.IsType<Material>(slots[1].XAssetPtr!.Result).TechniqueSet!;
+        Assert.Equal(encoded, pointer.Raw);
+        Assert.Equal(found ? 1 : 0, result.Allocations.ResolvedAliases);
+        Assert.Equal(found ? 0 : (int?)null, pointer.PoolIndex);
+        Assert.Equal(found ? "example" : null, pointer.Result?.Name);
+        if (found) Assert.Same(slots[0].XAssetPtr!.Result, pointer.Result);
+        Assert.Equal(59, slots[0].PoolOffset);
+    }
+
+    [Fact]
+    public void MaterialCannotUseAnImageCellAsATechniqueSet()
+    {
+        var material = new byte[168];
+        BinaryPrimitives.WriteInt32BigEndian(material.AsSpan(148), 0x4000000D);
+        var result = ReadPair(XAssetType.Image, new byte[80], XAssetType.Material, material, 24);
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        Assert.Null(Assert.IsType<Material>(result.AssetList.Assets[1].XAssetPtr!.Result).TechniqueSet!.Result);
+        Assert.Equal(0, result.Allocations.ResolvedAliases);
+    }
+
+    [Fact]
+    public void ImagePackingAlignsOnlyTheBlockAndRejectsNegativeLengths()
+    {
+        byte[] image = new byte[83];
+        image[31] = 3;
+        image.AsSpan(40, 4).Fill(255);
+        var result = ReadPair(XAssetType.Image, image, XAssetType.Image, image, 100);
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var second = Assert.IsType<GfxImage>(result.AssetList.Assets[1].XAssetPtr!.Result);
+        Assert.Equal(75 + image.Length, second.Offset);
+        Assert.Equal(128, second.LoadDef!.Result!.PackedImageOffset);
+        Assert.Equal(131, result.Allocations.PackedImageBytes);
+        image[28] = 255;
+        Assert.Contains("Negative image resource", ReadFirstBody(XAssetType.Image, image).Error);
+    }
+
+    [Fact]
+    public void WorldLinksStayInferredAndRequireConsistentCellStrides()
+    {
+        var root = new byte[0x288];
+        root[0x13] = root[0x1DB] = root[0x103] = 2;
+        root[0x1D7] = 4;
+        foreach (int field in new[] { 0x104, 0x21C, 0x220, 0x224, 0x228, 0x22C })
+            root.AsSpan(field, 4).Fill(255);
+        var table = new byte[16];
+        table.AsSpan(0, 4).Fill(255);
+        table.AsSpan(8, 4).Fill(255);
+        var surfaces = new byte[56];
+        BinaryPrimitives.WriteInt32BigEndian(surfaces.AsSpan(20), 0x40000101);
+        BinaryPrimitives.WriteInt32BigEndian(surfaces.AsSpan(48), 0x40000109);
+        var placements = new byte[4 * 44];
+        placements.AsSpan(28, 4).Fill(255);
+        placements.AsSpan(116, 4).Fill(255);
+        BinaryPrimitives.WriteInt32BigEndian(placements.AsSpan(72), 0x4000101D);
+        BinaryPrimitives.WriteInt32BigEndian(placements.AsSpan(160), 0x40001075);
+        GfxWorldHeader Walk()
+        {
+            byte[] body = [.. root, .. table, .. new byte[336 + 4 + 144], .. surfaces, .. new byte[64],
+                .. placements, .. new byte[2 * 288]];
+            var read = ReadPair(XAssetType.GfxMap, body, XAssetType.Localize, new byte[8], 8192);
+            Assert.True(read.ReachedPayloadEnd, read.Error);
+            return Assert.IsType<GfxWorld>(read.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        }
+
+        var world = Walk();
+        Assert.Equal(1, world.Surfaces[1].InferredMaterialIndex);
+        Assert.Equal(2, world.Placements[3].InferredModelIndex);
+        Assert.Null(world.Placements[3].Model.Result);
+        placements[163]++;
+        Assert.Null(Walk().InferredPlacementBlockOffset);
+        surfaces[51]++;
+        Assert.Null(Walk().InferredMaterialBlockOffset);
+    }
+
+    private static Iw4ZoneReadResult ReadPair(XAssetType first, byte[] body, XAssetType second, byte[] next, int capacity)
+    {
+        byte[] zone = [.. BuildSyntheticZone((int)first)[..75], .. body, .. next];
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x18), capacity);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(67), (int)second);
+        return new Iw4ZoneReader(zone).Read();
+    }
+
     private static Iw4ZoneReadResult ReadFirstBody(XAssetType type, byte[] body)
     {
         var template = BuildSyntheticZone((int)type);

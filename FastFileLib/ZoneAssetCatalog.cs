@@ -81,7 +81,8 @@ public sealed class ZoneAssetCatalog
     public WaWStringReferences? MenuReferences { get; private set; }
     private sealed record LayoutCheck(WeakReference<byte[]> Source, Platform Platform, byte[] Header, string? Issue);
     private LayoutCheck? _layout;
-    internal sealed record Iw4Coverage(int EndOffset, int StoppedAtIndex, Iw4.XAssetType? StoppedAtType, string? Error);
+    internal sealed record Iw4Coverage(int EndOffset, int StoppedAtIndex, Iw4.XAssetType? StoppedAtType, string? Error,
+        int? PoolBlockOffset, int ResolvedAliases);
     private Iw4Coverage? _iw4;
     internal Iw4Coverage? GetIw4Coverage(byte[] zone) =>
         MatchesNativeHeader(zone, Platform.PS3) ? _iw4 : null;
@@ -319,7 +320,8 @@ public sealed class ZoneAssetCatalog
             {
                 var result = Read(zone, start, count, game, bodies: Iw4Bodies(zone, iw4));
                 result._layout = new(new(zone), Platform.PS3, zone[..0x34], null);
-                result._iw4 = new(iw4.EndOffset, iw4.StoppedAtIndex, iw4.StoppedAtType, iw4.Error);
+                result._iw4 = new(iw4.EndOffset, iw4.StoppedAtIndex, iw4.StoppedAtType, iw4.Error,
+                    iw4.Allocations.PoolBlockOffset, iw4.Allocations.ResolvedAliases);
                 return result;
             }
             return Read(zone, start, count, game);

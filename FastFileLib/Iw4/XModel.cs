@@ -99,7 +99,7 @@ internal static class XModelReader
 
     public static ZonePointer<XModel> ReadXModelPointer(ref ZoneReadContext context)
     {
-        var pointer = context.ReadPointer<XModel>();
+        var pointer = context.ReadAssetAlias<XModel>();
         context.ResolveInlinePointer(pointer, ReadXModelPointerValue);
         return pointer;
     }
@@ -112,14 +112,14 @@ internal static class XModelReader
             {
                 var values = new ZonePointer<XModel>[Math.Max(0, count)];
                 for (var i = 0; i < values.Length; i++)
-                    values[i] = pc.ReadPointer<XModel>();
+                    values[i] = pc.ReadAssetAlias<XModel>();
                 p.SetResult(values);
 
                 foreach (var value in values)
                 {
                     if (value.Kind == PointerKind.Inline)
                         pc.ResolveInlinePointerDeferred(value, ReadXModelPointerValue);
-                    else
+                    else if (!value.IsResolved)
                         value.SetResult(default);
                 }
             });
@@ -350,7 +350,7 @@ internal static class XModelReader
         {
             var values = new ZonePointer<Material>[count];
             for (var i = 0; i < values.Length; i++)
-                values[i] = pc.ReadPointer<Material>();
+                values[i] = pc.ReadAssetAlias<Material>();
             p.SetResult(values);
             foreach (var value in values)
                 pc.ResolveInlinePointer(value,

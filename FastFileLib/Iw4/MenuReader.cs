@@ -150,7 +150,7 @@ internal static class MenuReader
         window.BorderColor = context.ReadVec4();
         window.OutlineColor = context.ReadVec4();
         window.DisableColor = context.ReadVec4();
-        window.Background = context.ReadPointer<Material>();
+        window.Background = context.ReadAssetAlias<Material>();
         if (resolvePointers)
         {
             context.ResolveInlinePointer(

@@ -3,9 +3,8 @@
 //   https://github.com/jacob-schroeder/FastFile
 // Ports: FastFile.Logic/Assets/Readers/MaterialReader.cs and ImageReader.cs.
 // PS3 branch (the extra padding byte, the Ushorts[38] array + UshortArray pointer,
-// MaterialInfo.Padding, and the GfxStateBits LoadBits pointer). Reached only via inline
-// material references (e.g. a menu window background); the techset / image / water
-// sub-pointers are resolved only when they too are inline.
+// MaterialInfo.Padding, and the GfxStateBits LoadBits pointer). Standalone and nested
+// materials share this reader. Technique and image aliases can target loaded pool entries.
 // =============================================================================
 
 namespace FastFileLib.Iw4;
@@ -51,7 +50,7 @@ internal static class MaterialReader
         // Per-field stream blocks (reference ResolveMaterialChildren): TechniqueSet from TEMP, the
         // texture/constant/state tables + unknown-xstring array from LARGE. Read each pointer field
         // in root order, then queue its block-scoped resolver.
-        material.TechniqueSet = context.ReadPointer<MaterialTechniqueSet>();
+        material.TechniqueSet = context.ReadAssetAlias<MaterialTechniqueSet>();
         context.ResolvePointerInBlock(material.TechniqueSet, ZoneStreamBlock.Temp,
             (ref ZoneReadContext c, ZonePointer<MaterialTechniqueSet> p) =>
                 p.SetResult(c.ReadPointerValue(p, TechsetReader.Read)));
@@ -89,7 +88,7 @@ internal static class MaterialReader
 
     public static ZonePointer<Material> ReadMaterialPointer(ref ZoneReadContext context)
     {
-        var pointer = context.ReadPointer<Material>();
+        var pointer = context.ReadAssetAlias<Material>();
         context.ResolveInlinePointer(pointer,
             (ref ZoneReadContext pointerContext, ZonePointer<Material> p) =>
                 p.SetResult(pointerContext.ReadPointerValue(p, Read)));
@@ -271,8 +270,11 @@ internal static class ImageReader
 
     /// <summary>Image asset pointers are alias and resolve from the TEMP block.</summary>
     public static void ResolveImagePointer(ref ZoneReadContext context, ZonePointer<GfxImage> pointer)
-        => context.ResolvePointerInBlock(pointer, ZoneStreamBlock.Temp,
+    {
+        context.Blocks?.Allocations.BindAlias(pointer);
+        context.ResolvePointerInBlock(pointer, ZoneStreamBlock.Temp,
             (ref ZoneReadContext c, ZonePointer<GfxImage> p) => p.SetResult(c.ReadPointerValue(p, Read)));
+    }
 
     private static void ResolveImageLoadDef(ref ZoneReadContext context, GfxImage asset)
     {
@@ -289,12 +291,20 @@ internal static class ImageReader
     private static GfxImageLoadDef ReadImageLoadDefBytes(ref ZoneReadContext context, GfxImage asset)
     {
         var loadDef = CreateLoadDefFromRoot(asset);
+        if (loadDef.ResourceSize < 0)
+            throw new InvalidDataException($"Negative image resource size at 0x{asset.Offset:X}.");
         if (loadDef.ResourceSize > 0)
         {
             if (loadDef.ResourceSize > context.Span.Length - context.Position)
                 throw new InvalidDataException(
                     $"Image pixel payload size 0x{loadDef.ResourceSize:X8} is outside the remaining zone stream at image offset 0x{asset.Offset:X8} ({asset.Width}x{asset.Height}x{asset.Depth}, map={asset.MapType}).");
             loadDef.Data = context.ReadBytes(loadDef.ResourceSize);
+            if (context.Blocks is { ActiveBlockIndex: (int)ZoneStreamBlock.Physical } blocks)
+            {
+                loadDef.PackedImageOffset = blocks.ActivePosition - loadDef.ResourceSize;
+                blocks.Allocations.PackedImageBytes = blocks.ActivePosition;
+                blocks.Allocations.ImageCount++;
+            }
         }
         return loadDef;
     }

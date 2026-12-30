@@ -16,8 +16,7 @@ namespace FastFileLib.Iw4;
 
 internal sealed class ZoneReadStreamBlocks
 {
-    // XFileWriteRules.Ps3LargeBlockInitialOffset.
-    private const int Ps3LargeBlockInitialOffset = 0x16A;
+    public Iw4Allocations Allocations { get; } = new();
     private const int MinBlockCount = 8; // XFILE_BLOCK.MAX_XFILE_COUNT
 
     private readonly int[] _blockSizes;
@@ -34,10 +33,14 @@ internal sealed class ZoneReadStreamBlocks
             _blockSizes[i] = blockSizes[i];
 
         _positions[(int)ZoneStreamBlock.Temp] = BlockSize(ZoneStreamBlock.Temp);
-        _positions[(int)ZoneStreamBlock.Large] = Ps3LargeBlockInitialOffset;
+        // LARGE starts with the script pointer array and its inline strings at offset zero.
         _activeBlockIndex = (int)ZoneStreamBlock.Temp;
     }
 
+    public void RegisterPool(XAsset[] slots, int offset) =>
+        Allocations.RegisterPool(slots, offset, BlockSize(ZoneStreamBlock.Large));
+
+    public int LargeSize => BlockSize(ZoneStreamBlock.Large);
     public int ActiveBlockIndex => _activeBlockIndex;
     public int ActivePosition => _positions[_activeBlockIndex];
 

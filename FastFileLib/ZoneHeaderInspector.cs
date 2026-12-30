@@ -269,8 +269,16 @@ public static class ZoneHeaderInspector
         Summarize(report, check);
         if (iw4 != null && report.OverallSeverity == ZoneFieldSeverity.Normal)
         {
-            report.Health = $"Walked {assets:N0} pool slots to 0x{end:X}. Block allocations remain unverified.";
-            report.OverallSeverity = ZoneFieldSeverity.Good;
+            if (iw4.PoolBlockOffset is int pool)
+            {
+                report.Health = $"Walked {assets:N0} pool slots to 0x{end:X}. LARGE pool at 0x{pool:X}, {iw4.ResolvedAliases:N0} aliases bound. Full block allocations remain unverified.";
+                report.OverallSeverity = ZoneFieldSeverity.Good;
+            }
+            else
+            {
+                report.Health = "Could not establish the asset pool range in the declared LARGE block.";
+                report.OverallSeverity = ZoneFieldSeverity.Warning;
+            }
         }
         if (layout?.NativeLayoutIssue is { } issue && report.OverallSeverity == ZoneFieldSeverity.Normal)
         {

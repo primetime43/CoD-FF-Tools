@@ -372,10 +372,25 @@ class Program
         Console.WriteLine($"  Walk end: 0x{r.EndOffset:X}   Declared end: 0x{r.PayloadEnd:X}" +
             (r.ReachedPayloadEnd ? " [match]" : r.Error == null && r.StoppedAtType == null ? " [mismatch]" : " [incomplete]"));
 
+        var allocations = r.Allocations;
+        if (allocations.PoolBlockOffset is int pool)
+            Console.WriteLine($"  LARGE pool: 0x{pool:X} to 0x{pool + allocations.PoolBytes:X} (exclusive).");
+        if (allocations.AliasCount > 0)
+            Console.WriteLine($"  Typed aliases bound to pool slots: {allocations.ResolvedAliases:N0} / {allocations.AliasCount:N0}");
+        if (allocations.ImageCount > 0)
+            Console.WriteLine($"  PHYSICAL image-only packing: {allocations.PackedImageBytes:N0} bytes for {allocations.ImageCount:N0} images. Declared block: {r.Header.BlockSize[1]:N0} bytes.");
+
         foreach (var body in bodies)
         {
             if (body.XAssetPtr!.Result is FastFileLib.Iw4.GfxWorld { Header: var world })
+            {
                 Console.WriteLine($"  GfxWorld at 0x{world.Offset:X}: {world.SurfaceCount:N0} surfaces, {world.VertexCount:N0} vertices, {world.IndexCount:N0} indices.");
+                int surfaces = world.Surfaces.Count(s => s.Material.Result != null);
+                int models = world.Placements.Count(p => p.Model.Result != null);
+                int inferred = world.Placements.Count(p => p.InferredModelIndex.HasValue);
+                Console.WriteLine($"    Surface materials: {surfaces:N0} resolved, {world.Surfaces.Count(s => s.InferredMaterialIndex.HasValue):N0} inferred.");
+                Console.WriteLine($"    Model placements: {models:N0} resolved, {inferred:N0} inferred, {world.Placements.Length - models - inferred:N0} unresolved.");
+            }
             if (body.XAssetPtr.Result is FastFileLib.Iw4.CollisionMap collision)
                 Console.WriteLine($"  Collision at 0x{collision.Offset:X}: {collision.TriangleCount:N0} triangles, {collision.BrushCount:N0} brushes, {collision.EntityTextLength:N0} entity text bytes.");
         }
