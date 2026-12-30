@@ -16,6 +16,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
 {
     public int CellCount { get; init; }
     public int ReflectionProbeCount { get; init; }
+    public ZonePointer<GfxImage>[] LightmapImages { get; private set; } = [];
     public int LightmapCount { get; init; }
     public int VertexOffset { get; private set; } = -1;
     public int LayerOffset { get; private set; } = -1;
@@ -130,7 +131,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
             ReadImages(ref c, ReflectionProbeCount);
         if (Inline(root, 0x58, ReflectionProbeCount)) c.Skip(checked(ReflectionProbeCount * 12));
         if (Inline(root, 0x64, LightmapCount))
-            ReadImages(ref c, checked(LightmapCount * 2));
+            LightmapImages = ReadImages(ref c, checked(LightmapCount * 2));
         ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x70..])));
         ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x74..])));
         c.ResolveQueued();
@@ -280,7 +281,12 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
                 if ((long)baseVertex + firstVertex > VertexCount - vertices || firstIndex > IndexCount - triangles * 3)
                     throw new InvalidDataException($"Invalid GfxWorld surface {i} at 0x{SurfaceOffset + i * 28:X}.");
                 Surfaces[i] = new(firstVertex, vertices, firstIndex, triangles, QueueMaterial(ref children, surface[20..]))
-                    { BaseVertex = baseVertex };
+                {
+                    BaseVertex = baseVertex,
+                    LayerOffset = BinaryPrimitives.ReadUInt32BigEndian(surface),
+                    LightmapIndex = surface[24],
+                    ReflectionProbeIndex = surface[25]
+                };
             }
             children.ResolveQueued();
             c.Position = children.Position;
@@ -332,12 +338,14 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         static bool Unit(Vector3 v) => MathF.Abs(v.LengthSquared() - 1) < 0.01f;
     }
 
-    private static void ReadImages(ref ZoneReadContext c, int count)
+    private static ZonePointer<GfxImage>[] ReadImages(ref ZoneReadContext c, int count)
     {
         if (count > (c.Span.Length - c.Position) / 4)
             throw new InvalidDataException("Truncated GfxWorld image table.");
-        for (int i = 0; i < count; i++) ImageReader.ReadImagePointer(ref c);
+        var images = new ZonePointer<GfxImage>[count];
+        for (int i = 0; i < count; i++) images[i] = ImageReader.ReadImagePointer(ref c);
         c.ResolveQueued();
+        return images;
     }
 
     private static bool Inline(ReadOnlySpan<byte> data, int field, int count)

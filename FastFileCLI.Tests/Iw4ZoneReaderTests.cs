@@ -496,6 +496,58 @@ public class Iw4ZoneReaderTests
         Assert.Null(Mw2ConsoleHeader.Read(stream));
     }
 
+    [Theory]
+    [InlineData(28, 0, true, 0)]
+    [InlineData(40, 0, true, 0)]
+    [InlineData(28, 31, true, -1)]
+    [InlineData(28, 1, true, -1)]
+    [InlineData(28, 0, false, 0)]
+    public void WorldLayersUseLightmapPairsAndKeepInvalidLightingOffGeometry(int stride, int slot,
+        bool secondaryPresent, int expected)
+    {
+        var root = new byte[0x288];
+        root[0x13] = root[0x1DB] = root[0x63] = 1;
+        root[0x7B] = root[0x9B] = 3;
+        root[0x8B] = (byte)(stride * 3);
+        foreach (int field in new[] { 0x64, 0x7C, 0x8C, 0x9C, 0x21C, 0x224, 0x228 })
+            root.AsSpan(field, 4).Fill(255);
+        var pointers = new byte[8];
+        pointers.AsSpan(0, secondaryPresent ? 8 : 4).Fill(255);
+        var primary = ImageRoot(0x81, 0x01A9FF, 8, 1, 128);
+        var secondary = ImageRoot(0x85, 0x01AAE4, 8, 1, 128);
+        secondary[9] = 4;
+        var layers = new byte[stride * 3];
+        BinaryPrimitives.WriteSingleBigEndian(layers.AsSpan(stride + 4), -2);
+        BinaryPrimitives.WriteSingleBigEndian(layers.AsSpan(stride + 12), 0.25f);
+        BinaryPrimitives.WriteSingleBigEndian(layers.AsSpan(stride + 16), 0.75f);
+        var surface = new byte[28];
+        surface[13] = 3;
+        surface[15] = 1;
+        surface[24] = (byte)slot;
+        surface[25] = 2;
+        byte[] body = [.. root, .. pointers, .. primary, .. (secondaryPresent ? secondary : Array.Empty<byte>()),
+            .. new byte[48], .. layers, 0, 0, 0, 1, 0, 2, 0, 0, .. surface, .. new byte[32]];
+        var zone = PairZone(XAssetType.GfxMap, body, XAssetType.Localize, new byte[8], 8192);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var world = Assert.IsType<GfxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        Assert.Equal(2, Assert.Single(world.Surfaces).ReflectionProbeIndex);
+        var preview = new Iw4WorldGeometry(world);
+        var atlas = Assert.Single(preview.Atlases);
+        Assert.Equal(secondaryPresent, atlas.DecodePreview(zone) != null);
+        var mesh = preview.ReadMesh(zone);
+        Assert.Equal(-2f, mesh.TextureCoordinates[1].X);
+        Assert.Equal(new System.Numerics.Vector2(0.25f, 0.75f), mesh.LightmapCoordinates[1]);
+        Assert.Equal(expected, Assert.Single(mesh.LayerRanges).LightmapIndex);
+
+        BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(world.LayerOffset + 12), float.NaN);
+        Assert.Equal(-1, Assert.Single(preview.ReadMesh(zone).LayerRanges).LightmapIndex);
+        BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(world.LayerOffset + 4), float.PositiveInfinity);
+        var invalid = preview.ReadMesh(zone);
+        Assert.Empty(invalid.LayerRanges);
+        Assert.Equal(3, invalid.Indices.Length);
+    }
+
     [Fact]
     public void WorldPreviewRebasesGroupedIndicesAndMapsSkyThroughSurfaceOrder()
     {

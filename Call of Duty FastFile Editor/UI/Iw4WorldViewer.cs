@@ -1,3 +1,4 @@
+using FastFileLib;
 using FastFileLib.Iw4;
 using System.Numerics;
 using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
@@ -22,7 +23,12 @@ internal sealed class Iw4WorldViewer : Form
         var views = Picker("Camera", 120);
         views.Items.AddRange(["Top", "Front", "Side", "Isometric", "Free orbit"]);
         views.SelectedIndex = 3;
-        var mode = new PreviewSurfacePicker();
+        var mode = Picker("Display mode", 130);
+        mode.Items.AddRange(["Shaded", "Wireframe", "Baked lighting", "UV checker"]);
+        var atlases = world.Atlases.Select(pair => new Lazy<WaWModelTexture?>(() => pair.DecodePreview(zone))).ToArray();
+        var checker = new Lazy<WaWModelTexture>(WaWModelTexture.CreateUvChecker);
+        mode.SelectedIndex = atlases.Length > 0 ? 2 : 0;
+        Iw4WorldMesh? current = null;
         var fit = new ToolStripButton("Fit");
         var bounds = FocusBounds(world.PlacementOrigins.ToArray());
         var focus = new ToolStripCheckBox("Focus props") { Checked = bounds.HasValue, Enabled = bounds.HasValue };
@@ -44,14 +50,46 @@ internal sealed class Iw4WorldViewer : Form
         {
             if (views.SelectedIndex is >= 0 and <= 3) preview?.SetView(views.SelectedIndex);
         };
-        mode.SelectedIndexChanged += (_, _) => preview?.SetSurfaceMode(mode.Mode);
+        mode.SelectedIndexChanged += (_, _) => ApplyDisplay();
         fit.Click += (_, _) => preview?.Fit();
         layers.SelectedIndex = 0;
+
+        void ApplyDisplay()
+        {
+            if (preview == null || current == null) return;
+            var mesh = current;
+            bool baked = mode.SelectedIndex == 2;
+            bool check = mode.SelectedIndex == 3;
+            ModelTextureMapping? mapping = null;
+            int mapped = 0;
+            if ((baked || check) && mesh.LayerRanges.Length > 0)
+            {
+                var triangles = new WaWModelTexture?[mesh.Indices.Length / 3];
+                foreach (var range in mesh.LayerRanges)
+                {
+                    var texture = check ? checker.Value :
+                        range.LightmapIndex >= 0 ? atlases[range.LightmapIndex].Value : null;
+                    if (texture == null) continue;
+                    Array.Fill(triangles, texture, range.FirstTriangle, range.TriangleCount);
+                    mapped++;
+                }
+                if (mapped > 0)
+                    mapping = new ModelTextureMapping(check ? mesh.TextureCoordinates : mesh.LightmapCoordinates, triangles);
+            }
+            preview.SetTextures(check ? mapping : null);
+            preview.SetBakedLighting(baked ? mapping : null, null);
+            preview.SetSurfaceMode(mode.SelectedIndex == 1 ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
+            counts.Text = $"{mesh.Surfaces:N0} surfaces  •  {mesh.Indices.Length / 3:N0} triangles";
+            if (baked || check) counts.Text += $"  •  {mapped:N0} {(baked ? "lightmapped" : "UV surfaces")}";
+            if (layers.SelectedIndex != 0)
+                counts.Text += $"  •  {mesh.Props:N0}/{world.PlacementCount:N0} low-detail props ({mesh.InferredProps:N0} inferred)";
+        }
 
         void RefreshMesh()
         {
             while (host.Controls.Count > 0) host.Controls[0].Dispose();
             preview = null;
+            current = null;
             counts.Text = "";
             materials.Enabled = layers.SelectedIndex != 2;
             try
@@ -63,14 +101,12 @@ internal sealed class Iw4WorldViewer : Form
                     Message("No drawable geometry in this selection.");
                     return;
                 }
-                counts.Text = $"{mesh.Surfaces:N0} surfaces  •  {mesh.Indices.Length / 3:N0} triangles";
-                if (layers.SelectedIndex != 0)
-                    counts.Text += $"  •  {mesh.Props:N0}/{world.PlacementCount:N0} low-detail props ({mesh.InferredProps:N0} inferred)";
+                current = mesh;
                 focus.Enabled = bounds.HasValue && (!materials.Enabled || materials.SelectedIndex == 0);
                 preview = new CollisionPreview(mesh.Positions, mesh.Indices, [],
                     focusBounds: focus.Enabled && focus.Checked ? bounds : null, interactiveRendering: true)
                     { Dock = DockStyle.Fill };
-                preview.SetSurfaceMode(mode.Mode);
+                ApplyDisplay();
                 if (views.SelectedIndex == 4) views.SelectedIndex = 3;
                 preview.SetView(views.SelectedIndex);
                 preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;

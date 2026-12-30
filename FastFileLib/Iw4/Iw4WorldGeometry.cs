@@ -6,11 +6,13 @@ namespace FastFileLib.Iw4;
 /// <summary>Read-only draw metadata without the full world and material dependency graph.</summary>
 public sealed class Iw4WorldGeometry
 {
-    private readonly record struct Batch(int Base, int First, int Count, int Index, int Triangles, string Material, bool Sky);
+    private readonly record struct Batch(int Base, int First, int Count, int Index, int Triangles, string Material,
+        bool Sky, uint LayerOffset, byte LightmapIndex);
     private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred);
     private readonly Batch[] _batches;
     private readonly Prop[] _props;
-    private readonly int _vertices, _indices;
+    private readonly int _vertices, _indices, _layerOffset, _layerSize;
+    public IReadOnlyList<WaWWorldLightmap> Atlases { get; }
     public int VertexCount { get; }
     public int SurfaceCount => _batches.Length;
     public int PlacementCount => _props.Length;
@@ -24,6 +26,11 @@ public sealed class Iw4WorldGeometry
     {
         _vertices = world.VertexOffset;
         _indices = world.IndexOffset;
+        _layerOffset = world.LayerOffset;
+        _layerSize = world.LayerBytes;
+        var images = world.LightmapImages;
+        Atlases = Enumerable.Range(0, images.Length / 2).Select(i =>
+            new WaWWorldLightmap(images[2 * i].Result?.Preview, images[2 * i + 1].Result?.Preview)).ToArray();
         VertexCount = world.VertexCount;
         Lightmaps = world.LightmapCount;
         Probes = world.ReflectionProbeCount;
@@ -35,7 +42,8 @@ public sealed class Iw4WorldGeometry
             string name = material?.GetDisplayName ?? "";
             if (string.IsNullOrEmpty(name)) name = $"Material 0x{s.Material.Raw:X8}";
             if (s.InferredMaterialIndex.HasValue) name += " (inferred)";
-            return new Batch(s.BaseVertex, s.FirstVertex, s.VertexCount, s.FirstIndex, s.TriangleCount, name, sky.Contains(i));
+            return new Batch(s.BaseVertex, s.FirstVertex, s.VertexCount, s.FirstIndex, s.TriangleCount, name,
+                sky.Contains(i), s.LayerOffset, s.LightmapIndex);
         }).ToArray();
         _props = world.Placements.Select(p =>
         {
@@ -49,6 +57,8 @@ public sealed class Iw4WorldGeometry
     {
         var positions = new List<Vector3>();
         var indices = new List<int>();
+        var ranges = new List<Iw4WorldLayerRange>();
+        Vector2[] uv = [], lightUv = [];
         int surfaces = 0, drawn = 0, inferred = 0;
         if (!propsOnly)
         {
@@ -61,6 +71,11 @@ public sealed class Iw4WorldGeometry
                     throw new InvalidDataException($"Invalid world vertex {i}.");
                 positions.Add(v);
             }
+            uv = new Vector2[VertexCount];
+            if (Atlases.Count > 0) lightUv = new Vector2[VertexCount];
+            var groups = Ps3WorldVertexLayers.Read(zone, _layerOffset, _layerSize,
+                _batches.Select(b => ((uint)b.Base, b.LayerOffset, (ulong)b.First + (uint)b.Count)),
+                uv, lightUv, []);
             foreach (var batch in _batches)
             {
                 if (material == null ? batch.Sky : batch.Material != material) continue;
@@ -78,6 +93,12 @@ public sealed class Iw4WorldGeometry
                     if (index < batch.First || index >= batch.First + batch.Count || batch.Base + index >= VertexCount)
                         throw new InvalidDataException($"World index outside its surface at 0x{at:X}.");
                     indices.Add(batch.Base + index);
+                }
+                if (batch.Triangles > 0 && groups.Contains(((uint)batch.Base, batch.LayerOffset)))
+                {
+                    int atlas = lightUv.Length == 0 ? -1 : Ps3WorldVertexLayers.LightmapIndex(
+                        batch.LightmapIndex, Atlases.Count, lightUv.AsSpan(batch.Base + batch.First, batch.Count));
+                    ranges.Add(new(indices.Count / 3 - batch.Triangles, batch.Triangles, atlas));
                 }
                 surfaces++;
             }
@@ -113,8 +134,21 @@ public sealed class Iw4WorldGeometry
                 if (prop.Inferred || mesh.InferredSurfaces > 0) inferred++;
             }
         }
-        return new(positions.ToArray(), indices.ToArray(), surfaces, drawn, inferred);
+        return new(positions.ToArray(), indices.ToArray(), surfaces, drawn, inferred)
+        {
+            TextureCoordinates = uv,
+            LightmapCoordinates = lightUv,
+            LayerRanges = ranges.ToArray()
+        };
     }
 }
 
-public sealed record Iw4WorldMesh(Vector3[] Positions, int[] Indices, int Surfaces, int Props, int InferredProps);
+public readonly record struct Iw4WorldLayerRange(int FirstTriangle, int TriangleCount, int LightmapIndex);
+
+public sealed record Iw4WorldMesh(Vector3[] Positions, int[] Indices, int Surfaces, int Props, int InferredProps)
+{
+    // Only world vertices carry these coordinates. Appended props have no layer ranges.
+    public Vector2[] TextureCoordinates { get; init; } = [];
+    public Vector2[] LightmapCoordinates { get; init; } = [];
+    public Iw4WorldLayerRange[] LayerRanges { get; init; } = [];
+}

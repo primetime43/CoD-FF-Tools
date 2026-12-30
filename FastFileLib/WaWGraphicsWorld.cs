@@ -244,7 +244,9 @@ public sealed class WaWGraphicsWorld
         var blends = new List<int>();
         var water = new List<WaWWaterTriangle>();
         var shadowIndices = new List<int>();
-        var layerGroups = ReadLayerGroups(zone, coordinates, lightmapCoordinates, alpha);
+        var layerGroups = Ps3WorldVertexLayers.Read(zone, LayerOffset, LayerSize,
+            Surfaces.Select(s => (s.VertexBase, s.LayerOffset, (ulong)s.FirstVertex + (uint)s.VertexCount)),
+            coordinates, lightmapCoordinates, alpha);
         var indices = new List<int>(IndexCount);
         var materials = new List<WaWModelImage?>(IndexCount / 3);
         var ranges = new List<WaWMapMaterialRange>();
@@ -278,18 +280,10 @@ public sealed class WaWGraphicsWorld
             if (waterColor != 0 && !hasLayers) continue;
             bool blend = hasLayers && UsesLayerAlpha(surface.Material.Details);
             var texture = hasLayers ? surface.Material.ColorImage : null;
-            int lightmapIndex = -1;
-            if (hasLayers && surface.LightmapIndex != 0x1F && (uint)surface.LightmapIndex < Lightmaps.Count)
-            {
-                var surfaceUv = lightmapCoordinates.AsSpan((int)(surface.VertexBase + first), (int)count);
-                lightmapIndex = surface.LightmapIndex;
-                foreach (Vector2 uv in surfaceUv)
-                    if (!(uv.X is >= 0 and <= 1 && uv.Y is >= 0 and <= 1))
-                    {
-                        lightmapIndex = -1;
-                        break;
-                    }
-            }
+            int lightmapIndex = hasLayers && lightmapCoordinates.Length > 0
+                ? Ps3WorldVertexLayers.LightmapIndex(surface.LightmapIndex, Lightmaps.Count,
+                    lightmapCoordinates.AsSpan((int)(surface.VertexBase + first), (int)count))
+                : -1;
             bool any = false;
             int firstTriangle = materials.Count;
             int offset = IndexOffset + (int)surface.FirstIndex * 2;
@@ -598,55 +592,6 @@ public sealed class WaWGraphicsWorld
     {
         var name = material.Details?.Textures.Entries.FirstOrDefault(t => t.Semantic == 2).ImageName?.TrimStart(',');
         return string.IsNullOrEmpty(name) ? null : name;
-    }
-
-    private HashSet<(uint VertexBase, uint LayerOffset)> ReadLayerGroups(ReadOnlySpan<byte> zone, Span<Vector2> coordinates,
-        Span<Vector2> lightmapCoordinates, Span<byte> alpha)
-    {
-        var decoded = new HashSet<(uint, uint)>();
-        if (!WaWModel.Contains(zone, LayerOffset, LayerSize, 1))
-            return decoded;
-
-        var groups = Surfaces.GroupBy(s => (s.VertexBase, s.LayerOffset))
-            .OrderBy(group => group.Key.VertexBase).ToArray();
-        for (int i = 0; i < groups.Length; i++)
-        {
-            var group = groups[i];
-            uint vertexStart = group.Key.VertexBase;
-            uint layerStart = group.Key.LayerOffset;
-            uint vertexEnd = i + 1 < groups.Length ? groups[i + 1].Key.VertexBase : (uint)VertexCount;
-            uint layerEnd = i + 1 < groups.Length ? groups[i + 1].Key.LayerOffset : (uint)LayerSize;
-            if (vertexEnd <= vertexStart || vertexEnd > VertexCount || layerEnd <= layerStart || layerEnd > LayerSize ||
-                vertexEnd - vertexStart != group.Max(s => (ulong)s.FirstVertex + (uint)s.VertexCount))
-                continue;
-            uint count = vertexEnd - vertexStart;
-            uint length = layerEnd - layerStart;
-            uint stride = length / count;
-            if (length % count != 0 || stride < 28 || (stride & 3) != 0)
-                continue;
-
-            bool valid = true;
-            for (uint j = 0; j < count; j++)
-            {
-                var data = zone[(LayerOffset + (int)(layerStart + stride * j) + 4)..];
-                float u = BinaryPrimitives.ReadSingleBigEndian(data);
-                float v = BinaryPrimitives.ReadSingleBigEndian(data[4..]);
-                if (!float.IsFinite(u) || !float.IsFinite(v))
-                {
-                    valid = false;
-                    break;
-                }
-                int index = (int)(vertexStart + j);
-                alpha[index] = zone[LayerOffset + (int)(layerStart + stride * j) + 3];
-                coordinates[index] = new Vector2(u, v);
-                if (!lightmapCoordinates.IsEmpty)
-                    lightmapCoordinates[index] = new Vector2(BinaryPrimitives.ReadSingleBigEndian(data[8..]),
-                        BinaryPrimitives.ReadSingleBigEndian(data[12..]));
-            }
-            if (valid)
-                decoded.Add(group.Key);
-        }
-        return decoded;
     }
 
     internal static Vector3 ReadVector(ReadOnlySpan<byte> bytes) => new(BinaryPrimitives.ReadSingleBigEndian(bytes),

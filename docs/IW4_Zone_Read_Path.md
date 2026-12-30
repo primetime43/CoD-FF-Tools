@@ -220,7 +220,15 @@ The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All
 | Boneyard | 120,550 | 5,500 / 5,507 | 5,310 | 657,942 |
 | Rust | 128,535 | 3,344 / 3,356 | 3,281 | 302,027 |
 
-The preview is untextured and does not simulate in-game visibility or lighting. Expansion limits protect the software renderer from excessive repeated instances.
+The existing **Graphics World** tab and renderer are shared with WaW. MW2 opens a read-only viewer with Shaded, Wireframe, Baked lighting and UV checker modes. The preview omits external color textures and in-game visibility. Expansion limits protect the software renderer from excessive repeated instances.
+
+#### PS3 world layers and baked lighting
+
+The layer stream at root +0x8C has the byte count at +0x88. Each 28-byte surface names its layer byte offset at +0, lightmap slot at +24 and apparent reflection probe index at +25. Group by base vertex and layer offset before applying any material filter. The next group or stream end bounds both ranges. Require an exact vertex span and integral four-byte-aligned stride of at least 28 bytes. All 380 Boneyard and 177 Rust groups passed, with sampled strides from 28 to 60 bytes.
+
+The shared PS3 reader takes big-endian float pairs at +4 for material UVs and +12 for lightmap UVs. The checker uses material UVs. Lightmap slot 31 means no atlas. Missing pairs, out-of-range coordinates and unsupported layouts fall back to shaded geometry.
+
+Root +0x64 holds two image pointers per lightmap. The preview uses WaW's approximate combination of the two stacked RGB planes from the secondary image after checking the primary and secondary layout. Boneyard rendered 5,777 lightmapped surfaces from one pair and Rust rendered 5,330 from three pairs. These counts exclude the sky. Appended props receive no world lightmap. Exact retail lighting and the primary channel contribution remain unverified.
 
 ### Sample results
 

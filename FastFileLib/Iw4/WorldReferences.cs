@@ -5,6 +5,9 @@ namespace FastFileLib.Iw4;
 public sealed record WorldSurface(int FirstVertex, int VertexCount, int FirstIndex, int TriangleCount,
     ZonePointer<Material> Material)
 {
+    public uint LayerOffset { get; init; }
+    public byte LightmapIndex { get; init; }
+    public byte ReflectionProbeIndex { get; init; }
     public int BaseVertex { get; init; }
     public int? InferredMaterialIndex { get; internal set; }
 }
