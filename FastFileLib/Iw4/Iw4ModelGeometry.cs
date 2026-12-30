@@ -6,10 +6,35 @@ namespace FastFileLib.Iw4;
 /// <summary>Preview metadata for standalone and nested models. Does not retain the material or image graph.</summary>
 public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int SurfaceCount, Iw4ModelLod[] Lods)
 {
+    public WaWModelBone[] Skeleton { get; init; } = [];
+
+    private static WaWModelBone[] ReadSkeleton(XModel model, IReadOnlyList<string?> strings)
+    {
+        int roots = model.NumRootBones, count = model.NumBones;
+        if (roots == 0 || roots > count || model.BoneNames?.Result is not { } ids || ids.Length != count ||
+            model.BaseMat?.Result is not { } bind || bind.Length != count ||
+            model.ParentList?.Result is not { } parents || parents.Length != count - roots) return [];
+        var bones = new WaWModelBone[count];
+        for (int i = 0; i < count; i++)
+        {
+            int? parent = i < roots ? null : i - parents[i - roots].BoneIndex;
+            if (parent < 0 || parent >= i) return [];
+            var q = bind[i].Quat;
+            var rotation = new Quaternion(q.A, q.R, q.G, q.B);
+            var p = bind[i].Trans;
+            var position = new Vector3(p.X, p.Y, p.Z);
+            if (!float.IsFinite(position.LengthSquared()) || !(MathF.Abs(rotation.LengthSquared() - 1) < 0.01f))
+                return [];
+            bones[i] = new(i, parent, ids[i], ids[i] < strings.Count ? strings[ids[i]] : null, position)
+                { BindRotation = Quaternion.Normalize(rotation) };
+        }
+        return bones;
+    }
+
     public int? CollisionLod { get; init; }
     internal Iw4SurfaceMaterial[] Handles { get; init; } = [];
 
-    internal static Iw4ModelGeometry FromModel(XModel model)
+    internal static Iw4ModelGeometry FromModel(XModel model, IReadOnlyList<string?> strings)
     {
         var handles = model.MaterialHandles?.Result?.Select(Iw4SurfaceMaterial.FromHandle).ToArray() ?? [];
         var lods = model.LodInfo.Take(model.NumLods).Select(lod =>
@@ -26,7 +51,7 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
         int count = model.CollSurfs?.Result?.Length ?? 0;
         return new(model.Offset, model.Name, model.NumBones, model.NumSurfs, lods)
         {
-            Handles = handles,
+            Handles = handles, Skeleton = ReadSkeleton(model, strings),
             CollisionLod = collision < lods.Length && count > 0 && lods[collision].SurfaceCount == count ? collision : null
         };
     }

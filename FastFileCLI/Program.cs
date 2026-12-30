@@ -390,6 +390,13 @@ class Program
         Console.WriteLine($"  Walk end: 0x{r.EndOffset:X}   Declared end: 0x{r.PayloadEnd:X}" +
             (r.ReachedPayloadEnd ? " [match]" : r.Error == null && r.StoppedAtType == null ? " [mismatch]" : " [incomplete]"));
 
+        var aliases = bodies.Select(b => b.XAssetPtr!.Result).OfType<FastFileLib.Iw4.SoundList>()
+            .SelectMany(s => s.Aliases.Aliases).ToArray();
+        if (aliases.Length > 0)
+            Console.WriteLine($"  Sound aliases: {aliases.Length:N0}, embedded buffers: {aliases.Count(a => a.File?.EmbeddedBytes > 0):N0}, inferred archive ranges: {aliases.Count(a => a.File?.Iw4Stream != null):N0}.");
+        var animations = bodies.Select(b => b.XAssetPtr!.Result).OfType<FastFileLib.Iw4.XAnimParts>().ToArray();
+        if (animations.Length > 0)
+            Console.WriteLine($"  XAnims: {animations.Length}, with bone tracks: {animations.Count(a => a.BoneNameIds.Length > 0)}, notifications: {animations.Sum(a => a.Notifications.Length)}.");
         var allocations = r.Allocations;
         if (allocations.PoolBlockOffset is int pool)
             Console.WriteLine($"  LARGE pool: 0x{pool:X} to 0x{pool + allocations.PoolBytes:X} (exclusive).");

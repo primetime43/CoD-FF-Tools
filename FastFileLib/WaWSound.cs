@@ -126,6 +126,7 @@ public sealed record WaWSoundAlias(int Offset, string? Name, float VolumeMin, fl
 public sealed record WaWSoundFile(byte Type, string? Directory, string? Name, uint? EmbeddedBytes)
 {
     public bool Exists { get; init; }
+    public Iw4.AudioStreamRange? Iw4Stream { get; init; }
     public uint StreamHash { get; init; }
     public uint PrimePointer { get; init; }
     public WaWPrimedSound? Prime { get; init; }

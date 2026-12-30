@@ -83,13 +83,13 @@ internal static class WaWXAnimDecoder
     private static WaWXAnimPose ReadPose(WaWXAnim clip, ReadOnlySpan<byte> zone, WaWXAnimStreams streams)
     {
         bool pc = streams.Pc;
-        var header = zone.Slice(streams.Header, pc ? 0x58 : 0x5C);
-        var groups = header.Slice(0x12, pc ? 9 : 11);
+        var header = zone.Slice(streams.Header, pc || streams.Iw4 ? 0x58 : 0x5C);
+        var groups = header.Slice(streams.Iw4 ? 0x11 : 0x12, pc ? 9 : 11);
         var counts = new Cursor(header[4..], pc);
         var bytes = new Cursor(Slice(zone, streams.Bytes, counts.Half(), 1), pc, "byte");
         var shorts = new Cursor(Slice(zone, streams.Shorts, counts.Half(), 2), pc, "short");
         var ints = new Cursor(Slice(zone, streams.Ints, counts.Half(), 4), pc, "integer");
-        var sizes = new Cursor(header[(pc ? 0x20 : 0x24)..], pc);
+        var sizes = new Cursor(header[(pc || streams.Iw4 ? 0x20 : 0x24)..], pc);
         var randomShorts = new Cursor(Slice(zone, streams.RandomShorts, sizes.Word(), 2), pc, "short sample");
         var randomBytes = new Cursor(Slice(zone, streams.RandomBytes, counts.Half(), 1), pc, "byte sample");
         var randomInts = new Cursor(Slice(zone, streams.RandomInts, counts.Half(), 4), pc, "integer sample");
@@ -161,9 +161,9 @@ internal static class WaWXAnimDecoder
         if (Array.IndexOf(visited, false) >= 0)
             throw new InvalidDataException("The translation tracks do not cover the bones.");
 
-        if (pc && !(bytes.Empty && shorts.Empty && ints.Empty && randomShorts.Empty &&
+        if ((pc || streams.Iw4) && !(bytes.Empty && shorts.Empty && ints.Empty && randomShorts.Empty &&
             randomBytes.Empty && randomInts.Empty && indices.Empty))
-            throw new InvalidDataException("The PC animation tracks do not account for every declared sample.");
+            throw new InvalidDataException("The animation tracks do not account for every declared sample.");
 
         return new WaWXAnimPose(rotations, translations,
             ReadRootTranslation(clip.FrameCount, zone, streams.Translation, pc),

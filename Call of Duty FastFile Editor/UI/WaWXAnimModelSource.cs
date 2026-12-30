@@ -6,6 +6,7 @@ internal sealed class WaWXAnimModelSource
 {
     internal sealed record Model(string Name, WaWModel Asset, WaWModelBone[] Bones);
 
+    public IReadOnlyDictionary<int, FastFileLib.Iw4.Iw4ModelGeometry>? Iw4Models { get; }
     public string Path { get; }
     public Platform Target { get; }
     public string Filter => Target switch
@@ -22,7 +23,8 @@ internal sealed class WaWXAnimModelSource
     public IReadOnlyList<WaWAssetRange> Ranges { get; }
     public (string Name, WaWWeaponPreview Definition)[] Weapons { get; }
 
-    public WaWXAnimModelSource(string path, byte[] zone, IReadOnlyList<WaWAssetRange> ranges, Platform target = Platform.PS3)
+    public WaWXAnimModelSource(string path, byte[] zone, IReadOnlyList<WaWAssetRange> ranges, Platform target = Platform.PS3,
+        IReadOnlyDictionary<int, FastFileLib.Iw4.Iw4ModelGeometry>? iw4Models = null)
     {
         Path = path;
         Target = target;
@@ -36,7 +38,8 @@ internal sealed class WaWXAnimModelSource
                     _materials.TryAdd(name, material);
         Weapons = ranges.Where(asset => asset.WeaponPreview != null)
             .Select(asset => (asset.Name?.TrimStart(',') ?? $"{path} @ 0x{asset.StartOffset:X}", asset.WeaponPreview!)).ToArray();
-        Models = ZoneAssetPool.TryReadScriptStrings(zone, GameVersion.WaW, Target == Platform.Xbox360,
+        Iw4Models = iw4Models;
+        Models = iw4Models == null && ZoneAssetPool.TryReadScriptStrings(zone, GameVersion.WaW, Target == Platform.Xbox360,
             Target == Platform.PC, Target == Platform.Wii, out _, out _, out var strings)
             ? ranges.Where(asset => asset.Model != null)
                 .Select(asset => (Name: asset.Name ?? $"XModel at 0x{asset.StartOffset:X}", Model: asset.Model!))

@@ -14,6 +14,18 @@ public sealed class XAnimParts : BaseAsset
     public int TrackDataOffset { get; init; }
     public int TrackDataLength { get; init; }
     public required XAnimNotify[] Notifications { get; init; }
+    internal WaWXAnimStreams Streams { get; init; }
+    public WaWXAnim Preview(IReadOnlyList<string?> scriptStrings)
+    {
+        string? Resolve(ushort id) => id < scriptStrings.Count ? scriptStrings[id] : null;
+        return new WaWXAnim(FrameCount, FrameRate, (Flags & 1) != 0, (Flags & 2) != 0,
+            (byte)BoneNameIds.Length, (byte)Notifications.Length,
+            BoneNameIds.Select(id => new WaWXAnimBone(id, Resolve(id))).ToArray(),
+            Notifications.Select(n => new WaWXAnimNotify(n.NameId, n.Time, Resolve(n.NameId))).ToArray())
+        {
+            Frequency = Frequency, Streams = Streams, EmptyMotionStreams = TrackDataLength == 0
+        };
+    }
     public override string? GetDisplayName => NamePtr.Result;
 }
 
@@ -75,8 +87,13 @@ internal static class XAnimReader
         int tracks = context.Position;
         context.Skip(checked(bytes + shorts * 2 + ints * 4 + randomShorts * 2 + randomBytes +
             randomInts * 4 + indices * (frames < 256 ? 1 : 2)));
+        int shortStart = tracks + bytes, intStart = shortStart + shorts * 2;
+        int sampleShorts = intStart + ints * 4, sampleBytes = sampleShorts + randomShorts * 2;
+        int sampleInts = sampleBytes + randomBytes;
         return new XAnimParts
         {
+            Streams = new(start, tracks, shortStart, intStart, sampleShorts, sampleBytes,
+                sampleInts, sampleInts + randomInts * 4, default, default, Iw4: true),
             BoneNameIds = boneIds, TrackDataOffset = tracks, TrackDataLength = context.Position - tracks,
             Offset = start, NamePtr = name, FrameCount = frames, Flags = flags,
             FrameRate = rate, Frequency = frequency, Notifications = notifications

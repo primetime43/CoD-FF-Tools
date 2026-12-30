@@ -60,9 +60,9 @@ public sealed class Iw4ZoneReader
         if (complete) CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
         _streamBlocks.FinishPhysical(complete);
         Iw4ImagePreview.Populate(_streamBlocks, _position);
-        _streamBlocks.Models.AddRange(_streamBlocks.ModelDefinitions.Select(Iw4ModelGeometry.FromModel));
+        _streamBlocks.Models.AddRange(_streamBlocks.ModelDefinitions.Select(m => Iw4ModelGeometry.FromModel(m, assetList.ScriptStrings)));
         if (complete && _streamBlocks.Allocations.PhysicalBytes == header.BlockSize[(int)ZoneStreamBlock.Physical])
-            LargeSurfaceBuffers.Infer(_buffer, _streamBlocks);
+            LargeSurfaceBuffers.Infer(_buffer, _streamBlocks, assetList.ScriptStrings);
         return new Iw4ZoneReadResult
         {
             Header = header,

@@ -2809,9 +2809,11 @@ namespace Call_of_Duty_FastFile_Editor
         private void PopulateXAnims()
         {
             _editXAnimTiming.Visible = IsWaWPs3Open || WaWFeatures.FixedLayout && UsesWaWPendingEdits;
-            var verified = _processResult?.WaWAssetRanges.Where(range => range.Animation != null).ToArray() ?? [];
+            var verified = _processResult?.WaWAssetRanges.Concat(_processResult.Iw4Previews.Values)
+                .Where(range => range.Animation != null).ToArray() ?? [];
             if (verified.Length == 0)
             {
+                xAnimsListView.Items.Clear();
                 mainTabControl.TabPages.Remove(xAnimsTabPage); // hide the tab page if there's no data to show
                 return;
             }
@@ -2867,7 +2869,9 @@ namespace Call_of_Duty_FastFile_Editor
                         clip.IsEventOnly ? "Events only. Double-click to play the event timeline." :
                         "Double-click or press Enter to inspect this animation."
                 };
-                if (!reference && !(editableClips?.Contains(asset.PoolOffset) ?? WaWValueEditor.CanEditTiming(asset)))
+                if (_processResult?.Iw4Previews.Count > 0)
+                    row.ToolTipText += "\nMW2 PS3 animation preview is read-only.";
+                else if (!reference && !(editableClips?.Contains(asset.PoolOffset) ?? WaWValueEditor.CanEditTiming(asset)))
                     row.ToolTipText += clip.FrameCount == 0 ? "\nA zero-frame clip has no playback rate to adjust."
                         : !UsesWaWPendingEdits ? "\nThe asset walk is incomplete. This clip is read-only."
                         : "\nEditing requires a local clip with matching frame rate and frequency.";
@@ -5440,6 +5444,11 @@ namespace Call_of_Duty_FastFile_Editor
                 };
                 if (body == null)
                     lvi.ForeColor = SystemColors.GrayText;
+                else if (_processResult != null && _processResult.Iw4Previews.TryGetValue(asset.PoolOffset, out var media))
+                {
+                    lvi.Tag = media;
+                    lvi.ToolTipText += "\nDouble-click or press Enter to inspect.";
+                }
                 else if (_processResult != null && asset.TypeName == "col_map_mp" &&
                     _processResult.Iw4Collisions.TryGetValue(body.StartOffset, out var collision))
                 {
@@ -5537,7 +5546,7 @@ namespace Call_of_Duty_FastFile_Editor
                     _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone), OpenWaWMaterialInspector) :
                 range.Font is { } font ? new WaWFontViewerForm(range, font, zone) :
                 range.Sound != null || range.LoadedSound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone),
-                    apply: CanEditWaWSound(range) ? ApplyWaWSoundEdit : null) :
+                    apply: WaWFeatures.Target != null && CanEditWaWSound(range) ? ApplyWaWSoundEdit : null) :
                 range.Shader is { } shader ? new WaWShaderPassViewerForm(range.Name, shader, _processResult?.WaWTechniques, zone) :
                 range.ModelPieces != null || range.PackIndex != null ? WaWStandaloneTables.Create(range) :
                 range.SoundDriverGlobals is { } settings ? WaWSoundDriverView.CreateDialog(range, settings) :
@@ -5556,7 +5565,8 @@ namespace Call_of_Duty_FastFile_Editor
 
         private WaWXAnimModelSource AnimationSource(byte[] zone) => new(
             _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath,
-            zone, _processResult?.WaWAssetRanges ?? [], WaWFeatures.Target ?? Platform.PS3);
+            zone, _processResult?.WaWAssetRanges ?? [], WaWFeatures.Target ?? Platform.PS3,
+            _processResult?.Iw4Previews.Count > 0 ? _processResult.Iw4Models : null);
 
         private void RememberAnimationModelSource(WaWXAnimModelSource source)
         {
@@ -5571,7 +5581,8 @@ namespace Call_of_Duty_FastFile_Editor
         private WaWSoundPreviewSource GetSoundPreviewSource(byte[] zone)
         {
             if (_soundPreviewSource?.Zone != zone)
-                _soundPreviewSource = new WaWSoundPreviewSource(zone, _openedFastFile?.FfFilePath, WaWFeatures.Target ?? Platform.PS3);
+                _soundPreviewSource = new WaWSoundPreviewSource(zone, _openedFastFile?.FfFilePath, WaWFeatures.Target ?? Platform.PS3)
+                    { IsIw4 = _processResult?.Iw4Previews.Count > 0 };
             return _soundPreviewSource;
         }
 

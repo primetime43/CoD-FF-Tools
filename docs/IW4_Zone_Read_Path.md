@@ -316,3 +316,19 @@ The two counts at +0xA8 and +0xAA correspond to pointers at +0xAC and +0xB0. Eac
 Boneyard has 273 group-zero records. Of these, 31 contain inline models and 80 reference model fields in the inferred world placement array. Another 161 aliases fit a unique LARGE array origin with a 92-byte stride and model field at +32. This inference requires at least three distinct targets and every candidate alias must point to an earlier inline model field. It is disabled for multiple groups. In a temporary copy, shifting one such alias by a byte suppressed all 161 links while preserving the independent placement links. Inferred offsets remain separate from direct offsets.
 
 The 272 drawable models contribute 16,590 low-detail triangles. One model reference remains unresolved. The viewer includes inferred mesh buffers in its inferred count, so this count can exceed the CLI model link count. Rust has no dynamic records. These previews do not simulate physics or verify runtime behavior.
+
+### PS3 sound playback
+
+The 12-byte list root precedes 100-byte aliases. Read the five string fields in order, then the file pointer at +20, curve at +80 and speaker map at +96. The sampled ranges suggest volume at +28/+32, pitch at +36/+40, distance at +44/+48, flags at +56 and probability at +64. These values are for inspection only.
+
+A type-1 file can embed a 28-byte loaded sound through +4. Its byte length is at +4. The pairs of big-endian shorts at +8 and +12 appear to contain milliseconds, channels, sample rate and a reserved value. A count at +16 and pointer at +20 describe 32-bit seek offsets. The +24 pointer selects the audio buffer. Keep its packed file offset before aligning the PHYSICAL cursor to 64. Across 4,027 top-level lists there were 7,246 aliases. All 221 nonempty inline buffers passed the player’s MP3 header check and all 34,427 seek entries pointed to MP3 frame headers.
+
+For 5,600 type-2 records the three words at +4, +8 and +12 are interpreted provisionally as archive selector, absolute offset and byte length. The selector was 1 throughout. The reader checks the selected local archive extent and a 64 MiB preview limit, then the player checks the MP3 header. No matching archive was supplied. A playable interval alone cannot verify its identity. Shared file pointers without a verified provider stay unresolved.
+
+### PS3 animation playback
+
+The 0x58-byte root uses eleven track group counts at +0x11 and two 32-bit sample counts at +0x20. The bone and notification script IDs index the original script table directly. The shared PS3 decoder reads packed rotations, translations and key indices from seven bounded sample streams. A pose requires exact stream consumption, valid frame order and full bone coverage. The reader still rejects nonempty delta children.
+
+The preview builds skeletons from parent distances and absolute bind transforms. The shared skin reader checks 12-byte rigid records and blend groups of one to four influences with 64-byte bone offsets. The viewer ranks same-zone candidates by bone-name matches. Partial rigs can display only part of a clip. Multiple models may use the same names, so a match does not establish the intended model. Invalid or unavailable skin data can leave a skeleton-only preview.
+
+All 28 sampled motion clips decoded. Boneyard had 11 complete bone-name matches. Defense Invasion had 14 partial weapon matches and three clips with local track playback only. The other two XAnims in code_post_gfx_mp were an event-only clip and a zero-frame placeholder. No retail animation comparison or editing was performed.

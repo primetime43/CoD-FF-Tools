@@ -34,7 +34,7 @@ internal static class LargeSurfaceBuffers
         public List<Source> Candidates { get; } = [];
     }
 
-    internal static void Infer(byte[] zone, ZoneReadStreamBlocks blocks)
+    internal static void Infer(byte[] zone, ZoneReadStreamBlocks blocks, IReadOnlyList<string?> strings)
     {
         if (blocks.Materials.Any(m => m.TextureTable?.Result?.Any(t =>
             t.Semantic != MaterialTextureSemantic.TS_WATER_MAP && t.Info?.Image is { Kind: PointerKind.Offset, Result: null }) == true))
@@ -44,7 +44,7 @@ internal static class LargeSurfaceBuffers
             if (blocks.Allocations.InferredImageLinks > 0)
             {
                 blocks.Models.Clear();
-                blocks.Models.AddRange(blocks.ModelDefinitions.Select(Iw4ModelGeometry.FromModel));
+                blocks.Models.AddRange(blocks.ModelDefinitions.Select(m => Iw4ModelGeometry.FromModel(m, strings)));
             }
         }
         Infer(zone, blocks, Pass.Geometry);

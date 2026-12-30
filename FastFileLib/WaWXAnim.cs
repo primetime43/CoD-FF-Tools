@@ -65,7 +65,7 @@ public sealed record WaWXAnim(ushort FrameCount, float FrameRate, bool Loops, bo
 }
 
 internal readonly record struct WaWXAnimStreams(int Header, int Bytes, int Shorts, int Ints, int RandomShorts,
-    int RandomBytes, int RandomInts, int Indices, WaWXAnimRootStream Translation, WaWXAnimRootStream Rotation, bool Pc = false);
+    int RandomBytes, int RandomInts, int Indices, WaWXAnimRootStream Translation, WaWXAnimRootStream Rotation, bool Pc = false, bool Iw4 = false);
 
 internal readonly record struct WaWXAnimRootStream(int Header, int Indices, int Values, int Count, int Width);
 

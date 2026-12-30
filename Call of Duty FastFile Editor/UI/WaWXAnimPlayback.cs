@@ -115,6 +115,59 @@ internal sealed class WaWXAnimPlayback : UserControl
             return;
         }
 
+        if (current.Iw4Models != null)
+        {
+            var matches = current.Iw4Models.Values
+                .Select(m => (Model: m, Rig: WaWXAnimRig.Match(animation, m.Skeleton)))
+                .Where(m => m.Rig != null).OrderByDescending(m => m.Rig!.MatchedTrackCount)
+                .ThenBy(m => m.Model.Bones).ToArray();
+            var picker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 310,
+                AccessibleName = "MW2 PS3 model or local bone track" };
+            toolbar.Controls.AddRange([play, picker]);
+            play.Enabled = slider.Enabled && animation.Duration > 0;
+            if (matches.Length == 0)
+            {
+                var values = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
+                view.Controls.Add(values);
+                foreach (var track in animation.Bones) picker.Items.Add(track.Name ?? $"Script ID {track.ScriptString}");
+                void Sample()
+                {
+                    if (picker.SelectedIndex < 0) return;
+                    var sample = pose.SampleBone(picker.SelectedIndex, slider.Value);
+                    values.Text = $"Local rotation   {sample.Rotation?.ToString() ?? "—"}\n\nLocal translation   {sample.Translation?.ToString() ?? "—"}";
+                }
+                picker.SelectedIndexChanged += (_, _) => Sample();
+                slider.ValueChanged += (_, _) => Sample();
+                status.Text = "No compatible skeleton in this zone. Showing local track values.";
+            }
+            else
+            {
+                var overlay = new CheckBox { Text = "Bones", AutoSize = true, Anchor = AnchorStyles.Left };
+                overlay.CheckedChanged += (_, _) => view.SetShowBones(overlay.Checked);
+                toolbar.Controls.AddRange([direction, overlay]);
+                foreach (var match in matches) picker.Items.Add(match.Model.DisplayName);
+                picker.SelectedIndexChanged += (_, _) =>
+                {
+                    if (picker.SelectedIndex < 0) return;
+                    var (model, rig) = matches[picker.SelectedIndex];
+                    try
+                    {
+                        var mesh = WaWXAnimMesh.Create(model, current.Zone);
+                        view.SetRig(rig, mesh);
+                        string geometry = mesh == null ? "Skeleton only" : $"{mesh.TriangleCount:N0} triangles";
+                        status.Text = $"Bone-name match • {rig!.MatchedTrackCount}/{animation.BoneCount} tracks • {geometry}";
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        view.SetRig(rig, null);
+                        status.Text = ex.Message;
+                    }
+                };
+            }
+            picker.SelectedIndex = 0;
+            return;
+        }
+
         var models = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList, Width = 218, AccessibleName = "Compatible XModel"

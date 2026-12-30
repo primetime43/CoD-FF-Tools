@@ -39,6 +39,7 @@ internal sealed class WaWSoundViewerForm : Form
                 ("Audio file", 240), ("Zone bytes", 85), ("Flags", 86), ("Zone offset", 85),
                 ("Distance", 120), ("Probability", 85), ("Reverb send", 90)
             ];
+        if (preview.IsIw4 && sound != null) columns[^1] = ("Audio format", 190);
         foreach (var (column, width) in columns)
             aliases.Columns.Add(column, width);
 
@@ -63,7 +64,8 @@ internal sealed class WaWSoundViewerForm : Form
                 2 => "Streamed", 3 => "Primed", byte tag => $"Tag {tag}",
                 _ => alias.FilePointer == 0 ? "None" : "Unresolved"
             };
-            string path = audioPath ?? (alias.FilePointer != 0 && file == null ? $"Pointer 0x{alias.FilePointer:X8}" : "—");
+            string path = file?.Iw4Stream is { } range ? $"Archive {range.Archive} • 0x{range.Offset:X} + {range.Length:N0} bytes (inferred)" :
+                audioPath ?? (alias.FilePointer != 0 && file == null ? $"Pointer 0x{alias.FilePointer:X8}" : "—");
             string aliasName = alias.Name ?? listName ?? "—";
             string bytes = file?.EmbeddedBytes?.ToString("N0") ?? "—";
             string offset = $"0x{alias.Offset:X}";
@@ -73,12 +75,18 @@ internal sealed class WaWSoundViewerForm : Form
                     FormatRange(alias.PitchMin, alias.PitchMax), source, path, bytes, offset, distance]
                 : [(i + 1).ToString(), aliasName, FormatRange(alias.VolumeMin, alias.VolumeMax),
                     FormatRange(alias.PitchMin, alias.PitchMax), source, path, bytes, $"0x{alias.Flags:X8}", offset,
-                    distance, alias.Probability.ToString("R"), alias.ReverbSend.ToString("R")];
+                    distance, alias.Probability.ToString("R"), preview.IsIw4 ? FormatIw4(file) : alias.ReverbSend.ToString("R")];
             var item = new ListViewItem(cells) { ToolTipText = audioPath ?? "", Tag = (file, audioPath) };
             aliases.Items.Add(item);
             if (selected == null && selectedAlias != null && string.Equals(alias.Name, selectedAlias, StringComparison.OrdinalIgnoreCase))
                 selected = item;
         }
+        static string FormatIw4(WaWSoundFile? file)
+        {
+            if (file?.Loaded?.HeaderWords is not [var timing, var rate] || file.EmbeddedBytes is not > 0) return "—";
+            return $"{rate >> 16} Hz • {timing & 0xFFFF} ch • {timing >> 16} ms";
+        }
+
         var player = new SoundPreviewPlayer();
         var timer = new System.Windows.Forms.Timer { Interval = 150 };
         var play = new Button { Text = "Play", AutoSize = true, Enabled = false };
@@ -149,9 +157,10 @@ internal sealed class WaWSoundViewerForm : Form
             var selection = SelectedAudio();
             var file = selection.File;
             browse.Enabled = preview.SupportsPacks && file?.Type is 2 or 3;
-            export.Enabled = file?.EmbeddedBytes > 0 || browse.Enabled && selection.Path != null;
+            export.Enabled = file?.EmbeddedBytes > 0 || browse.Enabled && (selection.Path != null || file?.Iw4Stream != null);
             play.Enabled = !xbox && export.Enabled;
-            status.Text = !export.Enabled ? file?.Type is 2 or 3
+            status.Text = file?.Iw4Stream != null && preview.SoundPackPath == null ? "Select the matching MW2 PS3 sound archive to preview this inferred range." :
+                !export.Enabled ? file?.Type is 2 or 3
                     ? "External audio stream. No embedded audio is available for this variant."
                     : "No audio available for this variant in the loaded zone."
                 : xbox ? "Export the original XMA audio to play it in an XMA-compatible player."
@@ -171,7 +180,7 @@ internal sealed class WaWSoundViewerForm : Form
         };
         browse.Click += (_, _) =>
         {
-            using var dialog = new OpenFileDialog { Title = "Choose a WaW Sound Pack", Filter = "Sound Packs (*.pak)|*.pak" };
+            using var dialog = preview.CreatePackDialog();
             if (dialog.ShowDialog(this) == DialogResult.OK)
             {
                 preview.SoundPackPath = dialog.FileName;

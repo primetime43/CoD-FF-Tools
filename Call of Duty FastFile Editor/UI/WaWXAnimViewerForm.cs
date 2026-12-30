@@ -12,7 +12,7 @@ internal sealed partial class WaWXAnimViewerForm : Form
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(900, 590);
         MinimumSize = new Size(650, 410);
-        if (asset.Name is { Length: > 1 } name && name[0] == ',')
+        if (current.Iw4Models == null && asset.Name is { Length: > 1 } name && name[0] == ',')
             ResolveReference(asset, current, previous, recentPaths, rememberSource, dependencyFolders);
         else
             ShowClip(asset, current, previous, recentPaths, rememberSource, dependencyFolders);

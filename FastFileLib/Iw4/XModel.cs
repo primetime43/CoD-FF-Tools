@@ -24,6 +24,9 @@ public sealed class DObjAnimMat { public Vec4 Quat; public Vec3 Trans; public fl
 
 public sealed class XSurface
 {
+    internal WaWModelSkin Skin { get; init; }
+    public bool TryReadSkin(ReadOnlySpan<byte> zone, int bones, out WaWVertexSkin[] weights) =>
+        Skin.TryRead(zone, VertexCount, bones, out weights);
     public byte TileMode;
     public ushort VertexCount, TriangleCount;
     // Buffer offsets are -1 when no inline buffer was consumed.

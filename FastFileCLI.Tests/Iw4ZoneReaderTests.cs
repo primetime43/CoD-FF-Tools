@@ -81,6 +81,104 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
+    public void Iw4PoseReadsBigEndianKeysResolvesNamesAndRejectsInvalidFrameOrder()
+    {
+        var root = new byte[0x58];
+        root[5] = 3; // translation track index followed by two key frames
+        root[7] = 1;
+        root[9] = root[11] = 6;
+        root[15] = 2;
+        root[16] = root[17] = root[24] = root[28] = 1;
+        BinaryPrimitives.WriteSingleBigEndian(root.AsSpan(40), 30);
+        BinaryPrimitives.WriteSingleBigEndian(root.AsSpan(44), 15);
+        foreach (int field in new[] { 48, 52, 56, 60, 68 }) root.AsSpan(field, 4).Fill(255);
+        var vectors = new byte[24];
+        BinaryPrimitives.WriteSingleBigEndian(vectors, 10);
+        BinaryPrimitives.WriteSingleBigEndian(vectors.AsSpan(12), 2);
+        byte[] body = [.. root, 0, 1, 0, 0, 2, 0, 1, .. vectors, 0, 0, 0, 4, 0, 0];
+        var walk = ReadFirstBody(XAssetType.XAnim, body);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var parts = Assert.IsType<XAnimParts>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        var clip = parts.Preview([null, "root"]);
+        Assert.Equal("root", Assert.Single(clip.Bones).Name);
+        Assert.True(clip.Loops);
+        byte[] zone = [.. new byte[parts.Offset], .. body];
+        var pose = clip.DecodePose(zone, out var error);
+        Assert.Null(error);
+        Assert.NotNull(pose);
+        Assert.Equal(14f, pose.SampleBone(0, 1).Translation!.Value.X);
+        zone[parts.TrackDataOffset + 2] = 0;
+        Assert.Null(clip.DecodePose(zone, out error));
+        Assert.Contains("Invalid frame", error);
+        Assert.Null(clip.DecodePose(zone[..^1], out _));
+    }
+
+    [Fact]
+    public void SoundAliasesKeepSeekOffsetsSeparateFromArchiveOffsets()
+    {
+        var root = new byte[12];
+        root.AsSpan(0, 8).Fill(255);
+        root[11] = 2;
+        var rows = new byte[200];
+        rows.AsSpan(20, 4).Fill(255);
+        rows.AsSpan(120, 4).Fill(255);
+        BinaryPrimitives.WriteSingleBigEndian(rows.AsSpan(28), 0.75f);
+        var file = new byte[16];
+        file[0] = file[1] = 1;
+        file.AsSpan(4, 4).Fill(255);
+        file[7] = 254;
+        var sound = new byte[28];
+        sound.AsSpan(0, 4).Fill(255);
+        sound[7] = 4;
+        sound[19] = 1;
+        sound.AsSpan(20, 8).Fill(255);
+        var stream = new byte[16];
+        stream[0] = 2;
+        stream[1] = stream[7] = 1;
+        stream[11] = 8;
+        stream[15] = 4;
+        byte[] body = [.. root, .. "effect\0"u8, .. rows, .. file, .. sound, .. "click\0"u8,
+            0, 0, 0, 0, 255, 251, 176, 68, .. stream];
+        var result = ReadFirstBody(XAssetType.Sound, body);
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var list = Assert.IsType<SoundList>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        var aliases = list.Aliases.Aliases;
+        Assert.Equal(0.75f, aliases[0].VolumeMin);
+        var loaded = aliases[0].File!.Loaded!;
+        Assert.Equal("click", loaded.Name);
+        Assert.Equal(0u, Assert.Single(loaded.Table));
+        Assert.Equal(loaded.TableOffset + 4, loaded.EmbeddedOffset);
+        Assert.Equal(255, body[loaded.EmbeddedOffset!.Value - list.Offset]);
+        var range = aliases[1].File!.Iw4Stream!.Value;
+        Assert.Equal(new AudioStreamRange(1, 8, 4), range);
+        using var archive = new System.IO.MemoryStream([.. new byte[8], 1, 2, 3, 4]);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, range.Read(archive));
+        Assert.Throws<System.IO.InvalidDataException>(() => (range with { Offset = uint.MaxValue }).Read(archive));
+        Assert.Contains("seek table", ReadFirstBody(XAssetType.LoadedSound,
+            [.. sound[..16], 255, 255, 255, 255, .. sound[20..], 0]).Error);
+    }
+
+    [Fact]
+    public void Iw4RigidSkinValidatesBoneOffsets()
+    {
+        var model = ModelBody(0x15, -1);
+        int surface = 0x120 + 36;
+        model[surface + 51] = 1;
+        model.AsSpan(surface + 52, 4).Fill(255);
+        byte[] body = [.. model[..^6], 0, 64, 0, 3, .. new byte[8], .. model[^6..]];
+        var zone = ModelZone(body);
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var part = Assert.Single(Assert.Single(Assert.Single(result.Models).Lods).Surfaces);
+        Assert.True(part.TryReadSkin(zone, 2, out var weights));
+        Assert.Equal(3, weights.Length);
+        Assert.All(weights, w => Assert.Equal(1, w.Bone0));
+        Assert.False(part.TryReadSkin(zone, 1, out _));
+        zone[part.IndexOffset - 11] = 65;
+        Assert.False(part.TryReadSkin(zone, 2, out _));
+    }
+
+    [Fact]
     public void NotifyOnlyAnimation_LeavesFollowingBodyAligned()
     {
         var root = new byte[0x58];

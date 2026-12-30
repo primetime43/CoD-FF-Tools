@@ -48,7 +48,8 @@ internal static class XSurfaceReader
         if ((blend != 0 && blend != vertices) || rigid < 0 || rigid > vertices)
             throw new InvalidDataException($"Unsupported XSurface at 0x{offset:X}, {vertices} vertices, {triangles} triangles, blend {blend}, rigid {rigid}.");
 
-        if (Inline(root, 20, blend)) c.Skip(2 * (one + 3 * two + 5 * three + 7 * four));
+        int blendOffset = Inline(root, 20, blend) ? c.Position : -1;
+        if (blendOffset >= 0) c.Skip(2 * (one + 3 * two + 5 * three + 7 * four));
         int vertexOffset = Inline(root, 24, vertices) ? c.Position : -1;
         // The sampled 0x10 weapon surfaces place all three streams in PHYSICAL.
         // Other sampled layouts share positions and indices through LARGE.
@@ -91,7 +92,9 @@ internal static class XSurfaceReader
                 if (U16(c.Span, i) >= vertices)
                     throw new InvalidDataException($"Invalid XSurface index at 0x{i:X} (root 0x{offset:X}).");
         }
-        var surface = new XSurface { TileMode = root[0], Offset = offset, VertexCount = (ushort)vertices,
+        var surface = new XSurface {
+            Skin = new(blendOffset, (ushort)one, (ushort)two, (ushort)three, (ushort)four, lists, rigid),
+            TileMode = root[0], Offset = offset, VertexCount = (ushort)vertices,
             TriangleCount = (ushort)triangles, VertexOffset = vertexOffset, AttributeOffset = attributes, IndexOffset = indices, EndOffset = c.Position };
         if (root[1] == 0 && vertices > 0)
             c.Blocks?.RecordAttributes(surface, physical, new Pointer(I32(root, 36)));

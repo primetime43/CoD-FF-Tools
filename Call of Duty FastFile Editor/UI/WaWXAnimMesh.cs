@@ -34,6 +34,31 @@ internal sealed class WaWXAnimMesh : IDisposable
         PartNames = partNames;
     }
 
+    public static WaWXAnimMesh? Create(FastFileLib.Iw4.Iw4ModelGeometry model, byte[] zone)
+    {
+        foreach (var lod in model.Lods)
+        {
+            if (lod.AvailableSurfaces == 0) continue;
+            var weights = new List<WaWVertexSkin>();
+            foreach (var surface in lod.PreviewSurfaces)
+            {
+                if (!surface.HasGeometry) continue;
+                if (!surface.TryReadSkin(zone, model.Bones, out var skin))
+                {
+                    weights.Clear();
+                    break;
+                }
+                weights.AddRange(skin);
+            }
+            if (weights.Count == 0) continue;
+            var mesh = lod.ReadMesh(zone);
+            if (mesh.Positions.Length != weights.Count) continue;
+            return new(mesh.Positions, weights.ToArray(), mesh.Indices, null, model.Bones,
+                lod.AvailableSurfaces, lod.SurfaceCount, [model.DisplayName]);
+        }
+        return null;
+    }
+
     public static WaWXAnimMesh? Create(IReadOnlyList<Part> parts, int boneCount)
     {
         var vertices = new List<Vector3>();

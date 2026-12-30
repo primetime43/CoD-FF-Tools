@@ -14,11 +14,23 @@ internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath, P
     };
 
     public byte[] Zone { get; } = zone;
+    public bool IsIw4 { get; init; }
     public string? SoundPackPath { get; set; }
+
+    public OpenFileDialog CreatePackDialog() => IsIw4
+        ? new OpenFileDialog { Title = "Choose the matching MW2 PS3 sound archive", Filter = "Sound archive|*.*" }
+        : new OpenFileDialog { Title = "Choose a WaW Sound Pack", Filter = "Sound Packs (*.pak)|*.pak" };
 
     public (ReadOnlyMemory<byte> Data, string Source, bool IsPartial) ReadAudio(WaWSoundFile file, string? audioPath,
         IReadOnlyList<string>? soundPacks = null)
     {
+        if (file.Iw4Stream is { } range)
+        {
+            if (SoundPackPath == null)
+                return (default, $"Choose the MW2 PS3 archive for stream {range.Archive}.", false);
+            using var archive = File.OpenRead(SoundPackPath);
+            return (RequireMp3(range.Read(archive)), $"Inferred range in {Path.GetFileName(SoundPackPath)}", false);
+        }
         if (SupportsPacks && audioPath != null && file.Type is 2 or 3)
         {
             foreach (string path in soundPacks ?? GetSoundPacks())
@@ -51,7 +63,7 @@ internal sealed class WaWSoundPreviewSource(byte[] zone, string? fastFilePath, P
         return (default, message, false);
     }
 
-    public string[] GetSoundPacks() => SupportsPacks ? FindSoundPacks().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
+    public string[] GetSoundPacks() => SupportsPacks && !IsIw4 ? FindSoundPacks().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
 
     public static string? GetAudioPath(WaWSoundFile? file)
     {
