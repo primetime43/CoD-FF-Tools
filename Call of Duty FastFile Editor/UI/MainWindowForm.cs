@@ -468,20 +468,8 @@ namespace Call_of_Duty_FastFile_Editor
                 // Load & parse that zone in one go
                 _openedFastFile.LoadZone();
 
-                if (!SelectAssetTabs())
-                {
-                    SaveCloseFastFileAndCleanUp();
-                    return;
-                }
-
-                // Show loading indicator while parsing assets
                 ShowLoading($"Parsing {gameName} zone assets...");
-
-                // Here is where the asset records actual data is parsed throughout the zone.
-                // For Ghosts, GhostsGameDefinition returns null from all Parse* methods, so the
-                // parsed-content lists (rawfile/localize/menu/etc.) come back empty — but the
-                // asset-pool listing still works.
-                ApplyAssetRecords(ParseAssetRecords(_openedFastFile));
+                if (!ReviewAssetGroups(ParseAssetRecords(_openedFastFile))) return;
             }
             catch (Exception ex)
             {
@@ -591,25 +579,13 @@ namespace Call_of_Duty_FastFile_Editor
                     _openedFastFile.LoadZone();
                 });
 
-                bool selected = false;
-                RunOnUIThread(() =>
-                {
-                    HideLoading();
-                    selected = SelectAssetTabs();
-                });
-                if (!selected)
-                {
-                    SaveCloseFastFileAndCleanUp();
-                    return;
-                }
-
                 // Show loading indicator while parsing assets
                 RunOnUIThread(() => ShowLoading($"Parsing {gameName} zone assets..."));
 
                 // Only the parser runs on the worker. Menu text changes can trigger WinForms layout.
                 var file = _openedFastFile;
                 var records = await Task.Run(() => ParseAssetRecords(file));
-                ApplyAssetRecords(records);
+                if (IsDisposed || _openedFastFile != file || !ReviewAssetGroups(records)) return;
             }
             catch (Exception ex)
             {
@@ -6666,16 +6642,10 @@ namespace Call_of_Duty_FastFile_Editor
                 _openedFastFile = file;
                 UIManager.UpdateLoadedFileNameStatusStrip(loadedFileNameStatusLabel, file);
                 this.SetProgramTitle(file.ZoneFilePath + " (Zone File)");
-                if (!SelectAssetTabs())
-                {
-                    SaveCloseFastFileAndCleanUp();
-                    return;
-                }
-
                 _loadingLabel.Text = "Parsing zone assets...";
                 var records = await Task.Run(() => ParseAssetRecords(file));
-                if (IsDisposed || _openedFastFile != file) return;
-                ApplyAssetRecords(records);
+                if (IsDisposed || _openedFastFile != file || !ReviewAssetGroups(records)) return;
+                ShowLoading("Loading data to UI...");
                 LoadZoneDataToUI();
             }
             catch (Exception ex)

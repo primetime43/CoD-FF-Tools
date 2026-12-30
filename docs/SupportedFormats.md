@@ -282,6 +282,10 @@ CoD4 and WaW can preserve original streaming metadata on the signed save path. R
 
 ## Asset coverage
 
+When opening a file, **Asset coverage and selection** shows the results of parsing that file. The checkboxes only control visibility in Asset Explorer. **Parsing** separates named references from other partially parsed records. **Editable** counts records with at least one supported change, including groups where only some records can be edited. Raw file counts include the read-only zone footer when present.
+
+The header totals cover the Asset Pool. Script strings have their own table. When a supported group has no standalone records, the dialog lists any embedded images, materials or physics entries the reader found. Embedded entries have no separate pool coverage rating.
+
 Check **Asset Pool → Coverage** or `ffcli report file.ff` for the open file. **Full**, **Partial** and **Unsupported** count mutually exclusive pool entries. **Verified** means the byte range is established. **Editable** means at least one supported edit is available. See [pool identity and coverage](ZoneFileFormat.md#pool-identity-and-coverage) for how these overlap.
 
 | Reader | What establishes a body range |

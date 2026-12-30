@@ -23,16 +23,18 @@ public partial class MainWindowForm
     private string _assetPoolSummary = string.Empty;
     private IReadOnlySet<string>? _selectedAssetTypes;
 
-    private bool SelectAssetTabs()
+    private bool ReviewAssetGroups(AssetRecordCollection records)
     {
-        var fastFile = _openedFastFile!;
-        var zone = fastFile.OpenedFastFileZone;
-        int tagCount = fastFile.IsGhostsFile ? 0 : TagOperations.GetTagCount(zone);
-        using var dialog = new AssetSelectionDialog(zone.ZoneFileAssets.ZoneAssetRecords, fastFile, tagCount);
+        HideLoading();
+        using var dialog = new AssetSelectionDialog(records, _openedFastFile!);
         if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            SaveCloseFastFileAndCleanUp();
             return false;
+        }
 
         _selectedAssetTypes = dialog.SelectedTypes;
+        ApplyAssetRecords(records);
         return true;
     }
 
@@ -340,7 +342,7 @@ public partial class MainWindowForm
     private void ApplyAssetTabSelection()
     {
         bool showRawFiles = _openedFastFile?.IsGhostsFile == true
-            ? AssetSelectionDialog.GhostsRawFileTypes.Any(ShowAssetType)
+            ? AssetGroupCoverage.GhostsRawFileTypes.Any(ShowAssetType)
             : ShowAssetType("rawfile");
         if (showRawFiles && !mainTabControl.TabPages.Contains(rawFilesPage))
             mainTabControl.TabPages.Insert(0, rawFilesPage);

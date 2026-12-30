@@ -5,71 +5,62 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 public partial class AssetSelectionDialog : Form
 {
-    internal static readonly string[] GhostsRawFileTypes = ["rawfile", "scriptfile", "luafile"];
-    private sealed record AssetChoice(string Label, string[] Types, int? Count, string View);
-
     public IReadOnlySet<string> SelectedTypes { get; private set; } = new HashSet<string>();
 
-    public AssetSelectionDialog(IReadOnlyList<ZoneAssetRecord>? records, FastFile fastFile, int tagCount = 0)
+    public AssetSelectionDialog(AssetRecordCollection records, FastFile fastFile)
     {
         InitializeComponent();
-
         var definition = GameDefinitionFactory.GetDefinition(fastFile);
         ConfigureLayout(fastFile, fastFile.IsCod5File ? "World at War" : definition.ShortName);
-        var groups = (records ?? []).GroupBy(record => FastFileLib.ZoneAssetCatalog.TypeName(
-            (uint)Services.AssetRecordProcessor.GetAssetTypeValue(fastFile, record), fastFile.GameVersionEnum,
-            fastFile.IsXbox360, fastFile.IsPC, fastFile.IsWii), StringComparer.OrdinalIgnoreCase).ToArray();
-        var choices = new List<AssetChoice>();
-        var capabilities = WaWEditorCapabilities.For(fastFile);
-        var embedded = new[] { "physpreset", "physconstraints", "material", "image" }
-            .Where(capabilities.HasViewer).ToArray();
-        if (fastFile.IsGhostsFile)
-        {
-            int rawCount = groups.Where(group => GhostsRawFileTypes.Contains(group.Key, StringComparer.OrdinalIgnoreCase))
-                .Sum(group => group.Count());
-            if (rawCount > 0)
-                choices.Add(new AssetChoice("Raw Files and Scripts", GhostsRawFileTypes, rawCount, "Viewer"));
-        }
+        var total = records.Catalog.Total;
+        if (total.Total > 0)
+            infoLabel.Text += $"    ·    {total.Total:N0} pool records    ·    {total.Editable:N0} editable";
 
-        foreach (var group in groups)
+        static string Label(AssetGroupCoverage group) => group.Types.Length > 1 ? "Raw Files and Scripts" :
+            group.Types[0] == "tags" ? "Script Strings" : MainWindowForm.AssetTypeFilterLabel(group.Types[0]);
+        foreach (var group in AssetGroupCoverage.Read(records, fastFile).OrderBy(Label, StringComparer.OrdinalIgnoreCase))
         {
-            string type = group.Key.ToLowerInvariant();
-            if (fastFile.IsGhostsFile && GhostsRawFileTypes.Contains(type))
-                continue;
-
-            bool hasViewer = fastFile.IsCod5File ? capabilities.HasViewer(type) : definition.IsSupportedAssetTypeName(type);
-            choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], group.Count(),
-                hasViewer ? "Viewer" : "Asset list"));
-        }
-        foreach (string type in embedded)
-            if (!groups.Any(group => string.Equals(group.Key, type, StringComparison.OrdinalIgnoreCase)))
-                choices.Add(new AssetChoice(MainWindowForm.AssetTypeFilterLabel(type), [type], null, "Viewer"));
-        if (tagCount > 0)
-            choices.Add(new AssetChoice("Script Strings", ["tags"], tagCount, "Viewer"));
-
-        foreach (var choice in choices.OrderBy(choice => choice.View == "Asset list")
-                     .ThenBy(choice => choice.Label, StringComparer.OrdinalIgnoreCase))
-        {
-            var item = new ListViewItem(choice.Label) { Tag = choice, ToolTipText = string.Join(", ", choice.Types) };
-            item.SubItems.Add(choice.Count?.ToString("N0") ?? "—");
-            if (embedded.Contains(choice.Types[0]))
-                item.ToolTipText = "Includes inline definitions found while parsing asset bodies.";
-            item.SubItems.Add(choice.View);
+            string editing = group.Editable == 0 ? "Read-only" :
+                group.Editable == group.Total ? $"All {group.Total:N0}" : $"{group.Editable:N0} of {group.Total:N0}";
+            string parsing = ParsingStatus(group);
+            var item = new ListViewItem([Label(group), group.Total.ToString("N0"), parsing, editing])
+            {
+                Tag = group, ToolTipText = $"{Label(group)} · {parsing} · {editing}"
+            };
+            if (group.HasFooter)
+                item.ToolTipText += "\nIncludes one read-only zone footer.";
+            if (group.Embedded)
+                item.ToolTipText += "\nFound inside other assets. These have no separate Asset Pool records.";
             assetListView.Items.Add(item);
             item.Checked = true;
         }
         UpdateSummary();
     }
 
+    private static string ParsingStatus(AssetGroupCoverage group)
+    {
+        if (group.Full == group.Total) return "Fully parsed";
+        if (group.Partial == group.Total) return "Partially parsed";
+        if (group.Unparsed == group.Total) return "Unparsed";
+        if (group.References == group.Total) return "References only";
+        var parts = new List<string>();
+        if (group.Embedded) parts.Add($"{group.Total - group.References:N0} embedded");
+        if (group.Full > 0) parts.Add($"{group.Full:N0} full");
+        if (group.Partial > 0) parts.Add($"{group.Partial:N0} partial");
+        if (group.References > 0) parts.Add($"{group.References:N0} reference" + (group.References == 1 ? "" : "s"));
+        if (group.Unparsed > 0) parts.Add($"{group.Unparsed:N0} unparsed");
+        return string.Join("  ·  ", parts);
+    }
+
     private void ConfigureLayout(FastFile file, string game)
     {
         SuspendLayout();
-        Text = "Choose asset views";
+        Text = "Asset coverage and selection";
         FormBorderStyle = FormBorderStyle.Sizable;
         ShowInTaskbar = false;
         Padding = new Padding(18);
-        MinimumSize = LogicalToDeviceUnits(new Size(535, 430));
-        ClientSize = LogicalToDeviceUnits(new Size(590, 545));
+        MinimumSize = LogicalToDeviceUnits(new Size(650, 430));
+        ClientSize = LogicalToDeviceUnits(new Size(720, 555));
 
         string signature = file.FastFileMagic == FastFileLib.FastFileInfo.SignedMagic ? "Signed" : "Unsigned";
         titleLabel.Text = Path.GetFileName(file.IsFromZoneFile ? file.ZoneFilePath : file.FfFilePath);
@@ -86,21 +77,27 @@ public partial class AssetSelectionDialog : Form
         infoLabel.Height = Font.Height + 14;
         var hint = new Label
         {
-            Text = "Choose what appears in Asset Explorer. The Asset Pool still lists every asset.",
+            Text = "Choose what to show in Asset Explorer. The Asset Pool still lists every record.",
             Dock = DockStyle.Top, Height = Font.Height * 2, UseMnemonic = false
         };
 
         typeColumn.Text = "Asset group";
-        supportedColumn.Text = "View";
-        countColumn.Width = LogicalToDeviceUnits(96);
-        supportedColumn.Width = LogicalToDeviceUnits(118);
+        supportedColumn.Text = "Parsing";
+        var editingColumn = assetListView.Columns.Add("Editable", LogicalToDeviceUnits(110));
+        countColumn.Width = LogicalToDeviceUnits(72);
+        countColumn.TextAlign = HorizontalAlignment.Right;
         assetListView.Dock = DockStyle.Fill;
         assetListView.ShowItemToolTips = true;
         assetListView.GridLines = false;
         assetListView.HideSelection = false;
         assetListView.AccessibleName = "Asset groups";
-        assetListView.Resize += (_, _) => typeColumn.Width = Math.Max(LogicalToDeviceUnits(155),
-            assetListView.ClientSize.Width - countColumn.Width - supportedColumn.Width - SystemInformation.VerticalScrollBarWidth - 2);
+        assetListView.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        assetListView.Resize += (_, _) =>
+        {
+            int width = assetListView.ClientSize.Width - countColumn.Width - editingColumn.Width - 2;
+            typeColumn.Width = Math.Max(LogicalToDeviceUnits(172), width * 41 / 100);
+            supportedColumn.Width = Math.Max(LogicalToDeviceUnits(200), width - typeColumn.Width);
+        };
 
         selectAllButton.Text = "Select all";
         selectNoneButton.Text = "Select none";
@@ -117,7 +114,13 @@ public partial class AssetSelectionDialog : Form
         selection.Controls.AddRange([selectAllButton, selectNoneButton, summaryLabel]);
         okButton.Text = "Open";
         var actions = EditorStyle.Actions(okButton, cancelButton);
-        Controls.AddRange([selection, hint, actions]);
+        var legend = new Label
+        {
+            Dock = DockStyle.Bottom, Height = Font.Height * 2 + 12, Padding = new Padding(0, 8, 0, 0),
+            Text = "Editable counts assets with at least one field or file you can change.\n" +
+                "References point to other definitions. Embedded assets are stored inside another asset."
+        };
+        Controls.AddRange([legend, selection, hint, actions]);
         AcceptButton = okButton;
         CancelButton = cancelButton;
         assetListView.BringToFront();
@@ -131,7 +134,8 @@ public partial class AssetSelectionDialog : Form
     private void okButton_Click(object sender, EventArgs e)
     {
         SelectedTypes = assetListView.CheckedItems.Cast<ListViewItem>()
-            .SelectMany(item => ((AssetChoice)item.Tag!).Types).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .SelectMany(item => ((AssetGroupCoverage)item.Tag!).Types)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         DialogResult = DialogResult.OK;
     }
 
@@ -153,6 +157,6 @@ public partial class AssetSelectionDialog : Form
     {
         int selected = assetListView.Items.Cast<ListViewItem>().Count(item =>
             item.Index == pending?.Index ? pending.NewValue == CheckState.Checked : item.Checked);
-        summaryLabel.Text = selected == 0 ? "Asset Pool only" : $"{selected:N0} of {assetListView.Items.Count:N0} asset groups selected";
+        summaryLabel.Text = selected == 0 ? "Asset Pool only" : $"{selected:N0} of {assetListView.Items.Count:N0} groups selected";
     }
 }
