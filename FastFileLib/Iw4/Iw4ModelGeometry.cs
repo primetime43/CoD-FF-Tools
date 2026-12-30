@@ -13,6 +13,8 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
             var group = lod.ModelSurfs?.Result;
             return new Iw4ModelLod(group?.Name ?? "", lod.NumSurfs, group?.Surfaces?.Result ?? [])
             {
+                Materials = model.MaterialHandles?.Result?.Skip(lod.SurfIndex).Take(lod.NumSurfs)
+                    .Select(Iw4SurfaceMaterial.FromHandle).ToArray() ?? [],
                 RawPointer = lod.ModelSurfs?.Raw ?? 0,
                 GroupOffset = group?.Offset
             };
@@ -24,8 +26,23 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
         Lods.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l.Name))?.Name ?? $"XModel 0x{Offset:X}";
 }
 
+public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? ColorName,
+    ImageStreamLevel? StreamLevel, WaWModelImage? ColorImage)
+{
+    internal static Iw4SurfaceMaterial FromHandle(ZonePointer<Material> handle)
+    {
+        var material = handle.Result;
+        var colors = material?.TextureTable?.Result?
+            .Where(t => t.Semantic == MaterialTextureSemantic.TS_COLOR_MAP).ToArray();
+        var image = colors is { Length: 1 } ? colors[0].Info?.Image?.Result : null;
+        return new(handle.Raw, material?.GetDisplayName, image?.DisplayName,
+            image?.StreamLevels.MaxBy(l => l.ByteCount), image?.Preview);
+    }
+}
+
 public sealed record Iw4ModelLod(string Name, int SurfaceCount, XSurface[] Surfaces)
 {
+    public Iw4SurfaceMaterial[] Materials { get; init; } = [];
     public int RawPointer { get; init; }
     public int? GroupOffset { get; init; }
     public Iw4ModelLod? InferredProvider { get; internal set; }
@@ -41,10 +58,25 @@ public sealed record Iw4ModelLod(string Name, int SurfaceCount, XSurface[] Surfa
         var positions = new List<Vector3>();
         var indices = new List<int>();
         int decoded = 0;
-        foreach (var surface in selected)
+        var coordinates = new List<Vector2>();
+        var mapped = new List<Iw4UvRange>();
+        for (int part = 0; part < selected.Length; part++)
         {
+            var surface = selected[part];
             if (!surface.HasGeometry) continue;
             int start = positions.Count;
+            int attributes = surface.AttributeDataOffset >= 0 ? surface.AttributeDataOffset : surface.InferredAttributeOffset;
+            var layout = new WaWModelSurface(surface.VertexCount, surface.TriangleCount,
+                surface.PreviewVertexOffset, surface.PreviewIndexOffset, attributes);
+            if (layout.TryReadTextureCoordinates(zone, out var uv))
+            {
+                coordinates.AddRange(uv);
+                int index = surfaceIndex < 0 ? part : surfaceIndex;
+                mapped.Add(new(indices.Count / 3, surface.TriangleCount, Materials.ElementAtOrDefault(index),
+                    surface.AttributeDataOffset < 0 || InferredProvider != null));
+            }
+            else
+                coordinates.AddRange(new Vector2[surface.VertexCount]);
             var vertices = Buffer(zone, surface.PreviewVertexOffset, surface.VertexCount * 16);
             var triangles = Buffer(zone, surface.PreviewIndexOffset, surface.TriangleCount * 6);
             for (int i = 0; i < vertices.Length; i += 16)
@@ -67,6 +99,8 @@ public sealed record Iw4ModelLod(string Name, int SurfaceCount, XSurface[] Surfa
         }
         return new(positions.ToArray(), indices.ToArray(), decoded)
         {
+            TextureCoordinates = coordinates.ToArray(),
+            UvRanges = mapped.ToArray(),
             InferredSurfaces = InferredProvider != null ? decoded : selected.Count(s => s.UsesInferredGeometry)
         };
     }
@@ -79,7 +113,11 @@ public sealed record Iw4ModelLod(string Name, int SurfaceCount, XSurface[] Surfa
     }
 }
 
+public sealed record Iw4UvRange(int FirstTriangle, int TriangleCount, Iw4SurfaceMaterial? Material, bool Inferred);
+
 public sealed record Iw4Mesh(Vector3[] Positions, int[] Indices, int DecodedSurfaces)
 {
     public int InferredSurfaces { get; init; }
+    public Vector2[] TextureCoordinates { get; init; } = [];
+    public Iw4UvRange[] UvRanges { get; init; } = [];
 }

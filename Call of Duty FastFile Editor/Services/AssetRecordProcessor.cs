@@ -54,7 +54,12 @@ namespace Call_of_Duty_FastFile_Editor.Services
             FastFileLib.Iw4.Iw4ZoneReadResult? walk = null;
             if (file.IsMW2File && !file.IsXbox360 && !file.IsPC &&
                 !FastFileLib.ZoneAssetCatalog.HasExtendedMw2Header(zone.Data, zone.AssetPoolStartOffset, records.Count, false))
+            {
                 walk = new FastFileLib.Iw4.Iw4ZoneReader(zone.Data).Read();
+                if (!file.IsFromZoneFile && walk.ReachedPayloadEnd &&
+                    FastFileLib.Iw4.Iw4ImageStreams.AttachFile(walk, file.FfFilePath) is { } error)
+                    System.Diagnostics.Debug.WriteLine($"MW2 image stream table unavailable: {error}");
+            }
 
             List<FastFileLib.WaWAssetRange>? previews = file.IsCod5File && (file.IsWii || file.IsPC) ? [] : null;
             FastFileLib.WaWStringReferences? xbox = null;

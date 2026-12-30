@@ -652,6 +652,75 @@ public class Iw4ZoneReaderTests
         Assert.Null(Assert.Single(ReadFirstBody(XAssetType.Image, image).Images).Preview);
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(25)] // wrong count
+    [InlineData(29 + 20 + 8)] // conflicting end for the same logical block
+    [InlineData(29 + 20 + 12)] // inconsistent skip
+    [InlineData(29 + 40)] // unused slot
+    [InlineData(0)] // overlapping logical data within a shared block
+    public void StreamTableRequiresAllSlotsToAgree(int corrupt)
+    {
+        var image = ImageRoot(0x86, 0x01AAE4, 1, 1, 0);
+        image[0x27] = 1;
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(44), 0x00400040);
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(48), 0x1C000B00);
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(52), 0x00800080);
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(56), 0x20002B00);
+        var walk = ReadFirstBody(XAssetType.Image, image);
+        var levels = Assert.Single(walk.Images).StreamLevels;
+        var header = new byte[37 + 4 * Mw2ConsoleHeader.EntrySize];
+        header[28] = 4;
+        int[] fields = [3, 100, 500, 0, 65536, 3, 100, 500, 2816, 65536 + 2816];
+        for (int i = 0; i < fields.Length; i++)
+            BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(29 + i * 4), fields[i]);
+        if (corrupt == 0) header[29 + 20 + 14] = header[29 + 20 + 18] = 1;
+        else if (corrupt > 0) header[corrupt + 3]++;
+        var error = Iw4ImageStreams.Attach(walk, new MemoryStream(header));
+        if (corrupt >= 0)
+        {
+            Assert.NotNull(error);
+            Assert.All(levels, l => Assert.Null(l.Range));
+            return;
+        }
+        Assert.Null(error);
+        Assert.Equal(new ImageStreamRange(3, 100, 500, 0, 65536, 2816), levels[0].Range);
+        Assert.Equal(new ImageStreamRange(3, 100, 500, 2816, 68352, 8192), levels[1].Range);
+    }
+
+    [Fact]
+    public void ModelMapsLodMaterialSlotAndRejectsNonfiniteUvsWithoutLosingGeometry()
+    {
+        var model = ModelBody(0x15, -1);
+        model[6] = 2;
+        model[0x47] = 1;
+        model.AsSpan(0x3C, 4).Fill(255);
+        var material = new byte[168 + 12];
+        material[61] = 1;
+        material.AsSpan(152, 4).Fill(255);
+        material[175] = (byte)MaterialTextureSemantic.TS_COLOR_MAP;
+        material.AsSpan(176, 4).Fill(255);
+        var image = ImageRoot(0x8B, 0x01AAAB, 1, 1, 128);
+        byte[] body = [.. model[..0x120], 0, 0, 0, 0, 255, 255, 255, 255,
+            .. material, .. image, .. model[0x120..]];
+        var zone = PairZone(XAssetType.XModel, body, XAssetType.Localize, new byte[8], 100);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var lod = Assert.Single(Assert.Single(read.Models).Lods);
+        int offset = lod.Surfaces[0].AttributeDataOffset + 4;
+        BinaryPrimitives.WriteHalfBigEndian(zone.AsSpan(offset), (Half)0.25);
+        BinaryPrimitives.WriteHalfBigEndian(zone.AsSpan(offset + 2), (Half)(-2));
+        var mesh = lod.ReadMesh(zone, 0);
+        Assert.Equal(new System.Numerics.Vector2(0.25f, -2), mesh.TextureCoordinates[0]);
+        var range = Assert.Single(mesh.UvRanges);
+        Assert.NotNull(range.Material!.ColorImage!.DecodeBaseMip(zone));
+        Assert.False(range.Inferred);
+        BinaryPrimitives.WriteHalfBigEndian(zone.AsSpan(offset), Half.NaN);
+        mesh = lod.ReadMesh(zone);
+        Assert.Empty(mesh.UvRanges);
+        Assert.Equal(3, mesh.Positions.Length);
+    }
+
     [Fact]
     public void MaterialAliasReusesTheImageAndRecordsItsSemantic()
     {

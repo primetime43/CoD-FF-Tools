@@ -116,7 +116,7 @@ class Program
         Console.WriteLine("Commands:");
         Console.WriteLine("  info <file.ff> [--json]                Print FastFile header info");
         Console.WriteLine("  zoneheader, zh <file.ff|.zone> [--json] Validate the zone header (MemAlloc, counts)");
-        Console.WriteLine("  assets <file.ff|.zone> [--mw2-ps3]     Walk the IW4/MW2 PS3 asset pool (types, script strings)");
+        Console.WriteLine("  assets <file.ff|.zone> [--mw2-ps3] [--image-streams]     Walk the IW4/MW2 PS3 asset pool (types, script strings)");
         Console.WriteLine("  report, r <file.ff> [--asset-ranges]    Full diagnostic report (for bug reports)");
         Console.WriteLine("  decompress, d <file.ff> [out.zone]     Decompress to a zone file");
         Console.WriteLine("  compress, c <file.zone> <out.ff>       Compress a zone into a FastFile");
@@ -148,7 +148,7 @@ class Program
                 break;
 
             case "assets":
-                Console.WriteLine("Usage: ffcli assets <file.ff|.zone> [--mw2-ps3]");
+                Console.WriteLine("Usage: ffcli assets <file.ff|.zone> [--mw2-ps3] [--image-streams]");
                 Console.WriteLine();
                 Console.WriteLine("Walks an IW4 (MW2 PS3) zone the engine's way — following the IW pointer");
                 Console.WriteLine("conventions instead of pattern-scanning. Prints the XFile header, script");
@@ -325,7 +325,7 @@ class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: ffcli assets <file.ff|.zone> [--mw2-ps3]");
+            Console.Error.WriteLine("Usage: ffcli assets <file.ff|.zone> [--mw2-ps3] [--image-streams]");
             return 1;
         }
 
@@ -353,6 +353,24 @@ class Program
 
             var result = new FastFileLib.Iw4.Iw4ZoneReader(data).Read();
             PrintAssets(result);
+            if (Path.GetExtension(path).ToLowerInvariant() is ".ff" or ".ffm" && result.ReachedPayloadEnd)
+            {
+                if (FastFileLib.Iw4.Iw4ImageStreams.AttachFile(result, path) is { } error)
+                    Console.WriteLine($"  Image stream table unavailable: {error}");
+                else
+                {
+                    var levels = result.Images.SelectMany(i => i.StreamLevels.Select(l => (Image: i, Level: l)))
+                        .Where(x => x.Level.Range != null).ToArray();
+                    foreach (var group in levels.GroupBy(x => x.Level.Range!.ArchiveId).OrderBy(g => g.Key))
+                        Console.WriteLine($"  Inferred archive {group.Key}: {group.Count():N0} levels, {group.Sum(x => (long)x.Level.Range!.AddedBytes):N0} logical bytes.");
+                    if (args.Contains("--image-streams"))
+                        foreach (var (image, level) in levels)
+                        {
+                            var range = level.Range!;
+                            Console.WriteLine($"  {image.DisplayName} {level.Width}x{level.Height} archive {range.ArchiveId} stored [0x{range.StoredStart:X},0x{range.StoredEnd:X}) skip 0x{range.BlockSkip:X} logical 0x{range.LogicalStart:X} +{range.AddedBytes}");
+                        }
+                }
+            }
         }
         return 0;
     }

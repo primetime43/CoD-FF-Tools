@@ -59,6 +59,7 @@ public sealed class Iw4ZoneReader
         bool complete = error == null && stoppedType == null && _position == XFileSize + (long)header.Size;
         _streamBlocks.FinishPhysical(complete);
         Iw4ImagePreview.Populate(_streamBlocks, _position);
+        _streamBlocks.Models.AddRange(_streamBlocks.ModelDefinitions.Select(Iw4ModelGeometry.FromModel));
         if (complete && _streamBlocks.Allocations.PhysicalBytes == header.BlockSize[(int)ZoneStreamBlock.Physical])
             LargeSurfaceBuffers.Infer(_buffer, _streamBlocks);
         return new Iw4ZoneReadResult

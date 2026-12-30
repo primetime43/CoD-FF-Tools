@@ -3143,7 +3143,11 @@ namespace Call_of_Duty_FastFile_Editor
                     var levels = image.Iw4StreamLevels!;
                     string text = levels.Count > 0
                         ? "Streamed texture. Pixel data is external.\n\n" + string.Join("\n", levels.Select(l =>
-                            $"{l.Width} × {l.Height}    {l.MipCount} mips    {l.ByteCount:N0} bytes"))
+                            $"{l.Width} × {l.Height}    {l.MipCount} mips    {l.ByteCount:N0} bytes" +
+                            (l.Range is { } range
+                                ? $"\n    Inferred archive {range.ArchiveId}    [0x{range.StoredStart:X}, 0x{range.StoredEnd:X})" +
+                                  $"\n    Logical 0x{range.LogicalStart:X}    Skip {range.BlockSkip:N0}    Adds {range.AddedBytes:N0} bytes\n"
+                                : "")))
                         : "No supported pixel payload in this zone.";
                     MessageBox.Show(this, text, image.Name);
                     return;

@@ -1,3 +1,4 @@
+using FastFileLib;
 using FastFileLib.Iw4;
 using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
 
@@ -12,7 +13,12 @@ internal sealed class Iw4ModelViewer : UserControl
         var surface = Picker("Model surface");
         var mode = new PreviewSurfacePicker();
         var fit = new ToolStripButton("Fit");
-        var bar = new ToolStrip(lod, surface, mode, fit)
+        var texture = Picker("Texture preview");
+        texture.Items.AddRange(["Color maps", "UV checker", "No textures"]);
+        texture.SelectedIndex = 0;
+        var checker = new Lazy<WaWModelTexture>(WaWModelTexture.CreateUvChecker);
+        Iw4Mesh? current = null;
+        var bar = new ToolStrip(lod, surface, mode, texture, fit)
         {
             GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow
         };
@@ -45,16 +51,46 @@ internal sealed class Iw4ModelViewer : UserControl
             surface.SelectedIndex = 0;
         };
         surface.SelectedIndexChanged += (_, _) => RefreshMesh();
-        mode.SelectedIndexChanged += (_, _) => preview?.SetSurfaceMode(mode.Mode);
+        mode.SelectedIndexChanged += (_, _) =>
+        {
+            preview?.SetSurfaceMode(mode.Mode);
+            texture.Enabled = mode.Mode == SurfaceMode.Shaded && current?.UvRanges.Length > 0;
+        };
+        texture.SelectedIndexChanged += (_, _) => ApplyTextures();
         fit.Click += (_, _) => preview?.Fit();
         lod.SelectedIndex = Math.Max(0, Array.FindIndex(model.Lods, l => l.AvailableSurfaces > 0));
+
+        void ApplyTextures()
+        {
+            if (preview == null || current == null) return;
+            var triangles = new WaWModelTexture?[current.Indices.Length / 3];
+            var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
+            foreach (var range in current.UvRanges)
+            {
+                WaWModelTexture? map = null;
+                if (texture.SelectedIndex == 1) map = checker.Value;
+                else if (texture.SelectedIndex == 0 && range.Material?.ColorImage is { } image &&
+                         !decoded.TryGetValue(image, out map))
+                    decoded[image] = map = image.DecodeBaseMip(zone);
+                Array.Fill(triangles, map, range.FirstTriangle, range.TriangleCount);
+            }
+            preview.SetTextures(triangles.Any(t => t != null)
+                ? new ModelTextureMapping(current.TextureCoordinates, triangles) : null);
+        }
 
         void RefreshMesh()
         {
             if (surface.SelectedIndex < 0) return;
             while (host.Controls.Count > 0) host.Controls[0].Dispose();
             preview = null;
+            current = null;
+            texture.Enabled = false;
             var selected = model.Lods[lod.SelectedIndex];
+            var material = selected.Materials.ElementAtOrDefault(surface.SelectedIndex - 1);
+            surface.ToolTipText = material == null ? "Model surface" :
+                string.IsNullOrEmpty(material.Name) ? $"Material pointer 0x{material.Pointer:X8}" :
+                material.Name + (material.ColorName != null ? $" • {material.ColorName}" : "") +
+                (material.StreamLevel is { } level ? $" • external {level.Width} × {level.Height}" : "");
             counts.Text = $"0x{model.Offset:X}";
             try
             {
@@ -70,6 +106,12 @@ internal sealed class Iw4ModelViewer : UserControl
                 }
                 preview = new CollisionPreview(mesh.Positions, mesh.Indices, []) { Dock = DockStyle.Fill };
                 preview.SetSurfaceMode(mode.Mode);
+                current = mesh;
+                texture.Enabled = mode.Mode == SurfaceMode.Shaded && mesh.UvRanges.Length > 0;
+                counts.Text += $"  •  UV surfaces {mesh.UvRanges.Length}" +
+                    (mesh.UvRanges.Any(r => r.Inferred) ? " (includes inferred)" : "") +
+                    $"  •  Local maps {mesh.UvRanges.Count(r => r.Material?.ColorImage != null)}";
+                ApplyTextures();
                 host.Controls.Add(preview);
             }
             catch (InvalidDataException ex) { Message(ex.Message); }

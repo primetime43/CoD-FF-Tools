@@ -155,7 +155,7 @@ internal static class XModelReader
         context.ResolveInlinePointerNow(model.PhysCollmap!, PhysicsReader.ReadCollmap);
         parent.Position = context.Position;
         if (model.NumLods > 0 && context.Blocks is { } blocks)
-            blocks.Models.Add(Iw4ModelGeometry.FromModel(model));
+            blocks.ModelDefinitions.Add(model);
         return model;
     }
 

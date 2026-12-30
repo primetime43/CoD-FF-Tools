@@ -19,6 +19,7 @@ internal sealed class ZoneReadStreamBlocks
     public Iw4Allocations Allocations { get; } = new();
     internal List<Material> Materials { get; } = [];
     internal List<GfxImage> Images { get; } = [];
+    internal List<XModel> ModelDefinitions { get; } = [];
     internal List<Iw4ModelGeometry> Models { get; } = [];
     private readonly Dictionary<int, XSurface> _attributeBuffers = [];
     private readonly List<(XSurface Surface, int FileOffset)> _shared = [];

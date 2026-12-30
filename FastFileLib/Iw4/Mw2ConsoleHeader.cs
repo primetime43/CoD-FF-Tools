@@ -7,18 +7,18 @@ public sealed record Mw2ConsoleHeader(byte AllowOnlineUpdate, ulong CreationTime
     uint EntryCount, uint FileSize, uint MaxFileSize, int HeaderEnd)
 {
     public const int EntrySize = 0x14;
+    internal const int EntriesStart = 0x1D;
 
     /// <summary>Reads from a seekable FastFile and leaves it immediately after the two size words.</summary>
     public static Mw2ConsoleHeader? Read(Stream file)
     {
-        const int entriesStart = 0x1D;
-        if (file.Length < entriesStart + 8) return null;
+        if (file.Length < EntriesStart + 8) return null;
 
         file.Position = 12;
-        Span<byte> fields = stackalloc byte[entriesStart - 12];
+        Span<byte> fields = stackalloc byte[EntriesStart - 12];
         file.ReadExactly(fields);
         uint count = BinaryPrimitives.ReadUInt32BigEndian(fields[13..]);
-        long end = entriesStart + (long)count * EntrySize + 8;
+        long end = EntriesStart + (long)count * EntrySize + 8;
         if (end > file.Length || end > int.MaxValue) return null;
 
         file.Position = end - 8;

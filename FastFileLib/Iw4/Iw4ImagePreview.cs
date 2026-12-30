@@ -53,6 +53,7 @@ internal static class Iw4ImagePreview
             int height = BinaryPrimitives.ReadUInt16BigEndian(entry[2..]);
             uint packed = BinaryPrimitives.ReadUInt32BigEndian(entry[4..]);
             if (width == 0 && height == 0 && packed == 0) continue;
+            if (offset != levels.Count * 8) return []; // Header slots must retain their ordinal.
             int count = (int)(packed >> 26);
             int size = (int)(packed & 0x03FF_FFFF);
             if (width == 0 || height == 0 || count == 0 ||

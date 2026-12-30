@@ -124,7 +124,7 @@ The following interpretation comes from the 12 local PS3 FastFiles. All multibyt
 
 An inline image requires a complete pixel range of the declared size. Pack the mip levels of each face together, then round that face up to 128 bytes. A cubemap has six such faces. The decoder supports the observed B8, G8B8, A8R8G8B8, D8R8G8B8, DXT1, DXT3 and DXT5 layouts. The extra IW4 channel remaps are inferred from the GCM fields. In-game shader output remains unverified.
 
-For a streamed image with a null load definition, each nonempty entry gives a 16-bit width and height followed by a 32-bit packed word. Its upper six bits give the mip count and its lower 26 bits give the full byte count at that resolution. Check the byte count against the same per-face calculation. The largest validated entry supplies the dimensions shown in the list. The editor displays the levels on double-click. These entries provide no local pixel offsets.
+For a streamed image with a null load definition, each nonempty entry gives a 16-bit width and height followed by a 32-bit packed word. Its upper six bits give the mip count and its lower 26 bits give the full byte count at that resolution. Check the byte count against the same per-face calculation. The largest validated entry supplies the dimensions shown in the list. The editor displays the levels on double-click. These entries provide no local pixel offsets. With the original FF, the reader checks the [external ranges](MW2_PS3_FastFile_Format.md#image-stream-table) against every slot before attaching any. All 7,318 active slots agreed across six files.
 
 | Offline observation | Count |
 | --- | ---: |
@@ -137,6 +137,12 @@ For a streamed image with a null load definition, each nonempty entry gives a 16
 | Material uses linked to an image | 2,759 |
 
 These counts include embedded objects and repeated uses across files. They do not change the XAsset pool count. Inline previews share the PS3 pixel decoder with WaW and are read-only. PNG export is available for the selected face and mip.
+
+### XModel material previews
+
+The sampled attribute stream uses two big-endian half floats at +4 and +6 of each 16-byte record. All 3,388 drawable surface occurrences yielded finite coordinates, including 494 with inferred attribute or LOD providers. The UV checker is a generated test pattern. Missing or nonfinite UVs leave the geometry visible.
+
+For surface i, use the owning model's material handle at LOD SurfIndex + i even when another model supplies the geometry. Only a single resolved color-map semantic can supply a texture. The sample set yielded one drawable surface with a local color map (fx10). Rust and Boneyard have external textures. Unresolved material aliases stay untextured.
 
 ### Shared XModel geometry in LARGE
 

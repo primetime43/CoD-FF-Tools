@@ -284,6 +284,18 @@ public sealed class WaWModelTexture
     public ReadOnlyMemory<int> Pixels => _mips[0].Pixels;
     public ReadOnlySpan<Mip> MipLevels => _mips;
 
+    public static WaWModelTexture CreateUvChecker()
+    {
+        var pixels = new int[128 * 128];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            int x = i % 128, y = i / 128;
+            pixels[i] = x < 2 ? unchecked((int)0xFFEA8050) : y < 2 ? unchecked((int)0xFF60BF90) :
+                ((x / 16 + y / 16) & 1) == 0 ? unchecked((int)0xFFE5E8EC) : unchecked((int)0xFF526783);
+        }
+        return new(128, 128, pixels);
+    }
+
     internal WaWModelTexture(Mip[] mips)
     {
         _mips = mips;

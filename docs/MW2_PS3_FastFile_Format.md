@@ -88,7 +88,23 @@ MW2 PS3 uses an extended header format with additional fields beyond CoD4/WaW.
 | var | 4 | fileSize | Actual FF file size on disk (big-endian) |
 | var+4 | 4 | maxFileSize | Separate maximum size field (big-endian) |
 
-The first compressed block starts at `0x25 + entryCount * 0x14`. The load files have four entries (stream at 0x75), Rust has 3,896 and Boneyard has 6,596. `Mw2ConsoleHeader` bounds this table against the physical file length before reading the size words. Entry contents are still opaque. The maximum can exceed the stored size. Even the original patch sample differs from the stored size by two bytes, so report discrepancies separately from the stream offset.
+The first compressed block starts at `0x25 + entryCount * 0x14`. The load files have four entries (stream at 0x75), Rust has 3,896 and Boneyard has 6,596. `Mw2ConsoleHeader` bounds this table against the physical file length before reading the size words. The [image stream table](#image-stream-table) below describes the sampled entries. The maximum can exceed the stored size. Even the original patch sample differs from the stored size by two bytes, so report discrepancies separately from the stream offset.
+
+### Image stream table
+
+The following interpretation comes from comparing PS3 samples. It has not been confirmed against external archives. Each streamed GfxImage in loader order corresponds to four consecutive records. Unused trailing slots are zero. Each field is a big-endian 32-bit word.
+
+| Offset | Inferred meaning |
+| --- | --- |
+| +0x00 | Archive ID, observed 1 through 4 |
+| +0x04 | Start of stored blocks |
+| +0x08 | Exclusive end of stored blocks |
+| +0x0C | Skip within first expanded 64 KiB block |
+| +0x10 | Logical byte offset, low 16 bits equal the skip |
+
+Subtract the preceding resolution's full chain size from the current size to obtain this slot's contribution. The first slot contributes its full size. Stored ranges can share blocks. Logical contributions are disjoint in each sampled table. Rounding logical starts down and ends up to 64 KiB yields consistent stored offsets wherever a block boundary repeats. None of these addresses point into the zone or the containing FF.
+
+Run `ffcli assets sample.ff --image-streams` for the individual ranges. A standalone zone lacks this table. The archive filenames, compression and physical contents remain unverified.
 ### Example Header Hex Dump
 
 ```

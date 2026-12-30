@@ -108,7 +108,10 @@ public class MaterialInfo
     public int Padding; // PS3
 }
 
-public sealed record ImageStreamLevel(int Width, int Height, int MipCount, int ByteCount);
+public sealed record ImageStreamLevel(int Width, int Height, int MipCount, int ByteCount)
+{
+    public ImageStreamRange? Range { get; internal set; }
+}
 
 public sealed record ImageMaterialUse(int Offset, string Name, MaterialTextureSemantic Semantic);
 
