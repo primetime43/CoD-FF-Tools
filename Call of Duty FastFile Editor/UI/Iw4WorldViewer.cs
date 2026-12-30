@@ -27,12 +27,18 @@ internal sealed class Iw4WorldViewer : Form
         mode.Items.AddRange(["Shaded", "Wireframe", "Baked lighting", "UV checker"]);
         var atlases = world.Atlases.Select(pair => new Lazy<WaWModelTexture?>(() => pair.DecodePreview(zone))).ToArray();
         var checker = new Lazy<WaWModelTexture>(WaWModelTexture.CreateUvChecker);
-        mode.SelectedIndex = atlases.Length > 0 ? 2 : 0;
+        mode.SelectedIndex = atlases.Length > 0 || world.HasLightGrid ? 2 : 0;
         Iw4WorldMesh? current = null;
         var fit = new ToolStripButton("Fit");
         var bounds = FocusBounds(world.PlacementOrigins.ToArray());
         var focus = new ToolStripCheckBox("Focus props") { Checked = bounds.HasValue, Enabled = bounds.HasValue };
-        var toolbar = new ToolStrip(layers, materials, views, mode, focus, fit)
+        var probes = Picker("Reflection probe", 112);
+        probes.Items.Add("All probes");
+        for (int i = 0; i < world.ReflectionProbes.Count; i++) probes.Items.Add($"Probe {i}");
+        probes.SelectedIndex = 0;
+        probes.Enabled = world.ReflectionProbes.Count > 0;
+        var inspect = new ToolStripButton("Cubemap…") { Enabled = false };
+        var toolbar = new ToolStrip(layers, materials, views, mode, focus, fit, probes, inspect)
             { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var counts = new ToolStripStatusLabel();
         var status = new StatusStrip();
@@ -43,6 +49,20 @@ internal sealed class Iw4WorldViewer : Form
         Controls.Add(toolbar);
         Controls.Add(status);
         CollisionPreview? preview = null;
+        probes.SelectedIndexChanged += (_, _) =>
+        {
+            var probe = world.ReflectionProbes.ElementAtOrDefault(probes.SelectedIndex - 1);
+            inspect.Enabled = probe.Image != null;
+            probes.ToolTipText = probe.Image == null ? "Filter world surfaces and props by reflection probe" :
+                $"{probe.Image.Name}  •  Origin {probe.Origin}";
+            RefreshMesh();
+        };
+        inspect.Click += (_, _) =>
+        {
+            if (world.ReflectionProbes.ElementAtOrDefault(probes.SelectedIndex - 1).Image is not { } cube) return;
+            using var viewer = WaWImagePreview.CreateViewer(cube, zone);
+            viewer.ShowDialog(this);
+        };
         focus.CheckedChanged += (_, _) => RefreshMesh();
         layers.SelectedIndexChanged += (_, _) => RefreshMesh();
         materials.SelectedIndexChanged += (_, _) => RefreshMesh();
@@ -77,12 +97,17 @@ internal sealed class Iw4WorldViewer : Form
                     mapping = new ModelTextureMapping(check ? mesh.TextureCoordinates : mesh.LightmapCoordinates, triangles);
             }
             preview.SetTextures(check ? mapping : null);
-            preview.SetBakedLighting(baked ? mapping : null, null);
+            preview.SetBakedLighting(baked ? mapping : null, baked && mesh.PropLighting.Length > 0
+                ? new ModelBakedLighting(mesh.FirstPropTriangle, mesh.PropLighting) : null);
             preview.SetSurfaceMode(mode.SelectedIndex == 1 ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
             counts.Text = $"{mesh.Surfaces:N0} surfaces  •  {mesh.Indices.Length / 3:N0} triangles";
-            if (baked || check) counts.Text += $"  •  {mapped:N0} {(baked ? "lightmapped" : "UV surfaces")}";
+            if ((baked || check) && mesh.Surfaces > 0) counts.Text += $"  •  {mapped:N0} {(baked ? "lightmapped" : "UV surfaces")}";
             if (layers.SelectedIndex != 0)
-                counts.Text += $"  •  {mesh.Props:N0}/{world.PlacementCount:N0} low-detail props ({mesh.InferredProps:N0} inferred)";
+            {
+                string total = probes.SelectedIndex == 0 ? $"/{world.PlacementCount:N0}" : "";
+                counts.Text += $"  •  {mesh.Props:N0}{total} low-detail props ({mesh.InferredProps:N0} inferred)" +
+                    (baked ? $"  •  {mesh.GridLitProps:N0} grid-lit" : "");
+            }
         }
 
         void RefreshMesh()
@@ -95,14 +120,14 @@ internal sealed class Iw4WorldViewer : Form
             try
             {
                 var mesh = world.ReadMesh(zone, materials.SelectedIndex > 0 ? materials.Text : null,
-                    layers.SelectedIndex == 0 ? null : models, layers.SelectedIndex == 2);
+                    layers.SelectedIndex == 0 ? null : models, layers.SelectedIndex == 2, probes.SelectedIndex - 1);
                 if (mesh.Indices.Length == 0)
                 {
                     Message("No drawable geometry in this selection.");
                     return;
                 }
                 current = mesh;
-                focus.Enabled = bounds.HasValue && (!materials.Enabled || materials.SelectedIndex == 0);
+                focus.Enabled = bounds.HasValue && probes.SelectedIndex == 0 && (!materials.Enabled || materials.SelectedIndex == 0);
                 preview = new CollisionPreview(mesh.Positions, mesh.Indices, [],
                     focusBounds: focus.Enabled && focus.Checked ? bounds : null, interactiveRendering: true)
                     { Dock = DockStyle.Fill };

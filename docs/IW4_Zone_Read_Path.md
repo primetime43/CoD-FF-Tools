@@ -230,6 +230,19 @@ The shared PS3 reader takes big-endian float pairs at +4 for material UVs and +1
 
 Root +0x64 holds two image pointers per lightmap. The preview uses WaW's approximate combination of the two stacked RGB planes from the secondary image after checking the primary and secondary layout. Boneyard rendered 5,777 lightmapped surfaces from one pair and Rust rendered 5,330 from three pairs. These counts exclude the sky. Appended props receive no world lightmap. Exact retail lighting and the primary channel contribution remain unverified.
 
+#### Reflection probes and static prop lighting
+
+The probe count at +0x50 covers both the image pointer table at +0x54 and the array of 12-byte origins at +0x58. The viewer pairs these arrays by slot. It uses the stored indices at surface +25 and placement +36 to filter geometry. Probe zero is a valid slot. Select a probe and choose **Cubemap** to inspect its faces and mip levels in the shared image viewer. This filter does not simulate reflective material shaders.
+
+The light grid uses the WaW PS3 sampler. Bounds start at +0xAC and +0xB2, followed by the row and column axes at +0xB8 and +0xBC. The row table at +0xC0 holds 16-bit offsets in four-byte units. The count and pointer pairs at +0xC4, +0xCC and +0xD4 describe run bytes, four-byte entries and 168-byte palette records. Offline checks of both maps accounted for every entry from the row runs and found no out-of-range palette indices.
+
+In **Baked lighting** mode the preview samples the grid at each drawable placement origin and shades transformed triangles from the six directional colors. This is an approximation. Missing samples keep the ordinary geometry shading. Surface lightmaps remain separate. The lighting meaning of the placement bytes at +38 through +43 is unconfirmed.
+
+| Map | Cubemaps | Grid entries | Palette records | Props with a sample |
+| --- | ---: | ---: | ---: | ---: |
+| Boneyard | 8 | 56,934 | 44,095 | 5,256 / 5,500 |
+| Rust | 9 | 147,253 | 65,536 | 3,246 / 3,344 |
+
 ### Sample results
 
 The following observations come from offline PS3 sample walks. They have not been confirmed against the executable. A matching end establishes aggregate byte consumption. Individual fields, shared references and editability require separate evidence.

@@ -620,6 +620,68 @@ public class Iw4ZoneReaderTests
             Assert.Empty(mesh.Indices);
     }
 
+    [Theory]
+    [InlineData(0, 0, 1)]
+    [InlineData(0, 1, 0)] // Palette index outside the single stored color.
+    [InlineData(0xFFFF, 0, 0)] // Missing grid row.
+    [InlineData(6, 0, 0)] // Run header beyond the row data.
+    public void WorldProbeFilterKeepsPropLightingAligned(int row, int palette, int lit)
+    {
+        var root = new byte[0x288];
+        root[0x53] = 2;
+        root[0x13] = root[0x1DB] = root[0x1D7] = 1;
+        root[0x7B] = root[0x9B] = 3;
+        root[0xAC] = root[0xB2] = 0x10;
+        root[0xBF] = root[0xCF] = root[0xD7] = 1;
+        root[0xC7] = 16;
+        foreach (int field in new[] { 0x54, 0x58, 0x7C, 0x9C, 0xC0, 0xC8, 0xD0, 0xD8,
+            0x21C, 0x220, 0x224, 0x228, 0x22C })
+            root.AsSpan(field, 4).Fill(255);
+
+        var cube = ImageRoot(0x85, 0x01AAE4, 1, 1, 6 * 128);
+        cube[3] = 1;
+        var origins = new byte[24];
+        BinaryPrimitives.WriteSingleBigEndian(origins.AsSpan(12), -64);
+        byte[] grid = [(byte)(row >> 8), (byte)row,
+            16, 0, 0, 1, 8, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0,
+            0, (byte)palette, 0, 0, .. Enumerable.Repeat((byte)72, 168)];
+        var surface = new byte[28];
+        surface[13] = 3;
+        surface[15] = 1;
+        var placement = new byte[44];
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(12), 1023);
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(16), 1023 << 11);
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(20), 511 << 22);
+        BinaryPrimitives.WriteSingleBigEndian(placement.AsSpan(24), 1);
+        placement.AsSpan(28, 4).Fill(255);
+        placement[36] = 1;
+        var model = ModelBody(0x15, -1);
+        BinaryPrimitives.WriteSingleBigEndian(model.AsSpan(0x120 + 36 + 84 + 16), 1);
+        byte[] body = [.. root, 0, 0, 0, 0, 255, 255, 255, 255, .. cube, .. origins,
+            .. new byte[48], 0, 0, 0, 1, 0, 2, .. grid, .. new byte[2 + 36],
+            .. surface, .. new byte[32], .. placement, .. model];
+        var zone = PairZone(XAssetType.GfxMap, body, XAssetType.Localize, new byte[8], 8192);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var world = Assert.IsType<GfxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        var preview = new Iw4WorldGeometry(world);
+        Assert.Null(preview.ReflectionProbes[0].Image);
+        Assert.True(preview.ReflectionProbes[1].Image!.IsCubemap);
+        Assert.Equal(-64, preview.ReflectionProbes[1].Origin.X);
+        var models = walk.Models.ToDictionary(m => m.Offset);
+        var all = preview.ReadMesh(zone, models: models);
+        Assert.Equal(1, all.FirstPropTriangle);
+        Assert.Equal(lit, all.GridLitProps);
+        Assert.Equal(lit, all.PropLighting.Length);
+        if (lit == 1) Assert.Equal(0xFF484848u, (uint)all.PropLighting[0]);
+        var filtered = preview.ReadMesh(zone, models: models, probe: 1);
+        Assert.Equal(0, filtered.FirstPropTriangle);
+        Assert.Equal(1, filtered.Props);
+        Assert.Equal(all.PropLighting, filtered.PropLighting);
+        Assert.Equal(0, preview.ReadMesh(zone, models: models, probe: 0).Props);
+        Assert.Throws<ArgumentOutOfRangeException>(() => preview.ReadMesh(zone, probe: 2));
+    }
+
     [Fact]
     public void WorldWalkChecksSurfaceRangesBeforeContinuing()
     {

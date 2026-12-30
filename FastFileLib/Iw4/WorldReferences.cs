@@ -14,6 +14,7 @@ public sealed record WorldSurface(int FirstVertex, int VertexCount, int FirstInd
 
 public sealed record WorldPlacement(Vector3 Origin, float Scale, ZonePointer<XModel> Model)
 {
+    public byte ReflectionProbeIndex { get; init; }
     public Matrix4x4? Transform { get; init; }
     public WorldInstance? Instance { get; init; }
     public int? InferredModelIndex { get; internal set; }

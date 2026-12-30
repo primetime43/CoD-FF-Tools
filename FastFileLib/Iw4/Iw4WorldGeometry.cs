@@ -7,11 +7,14 @@ namespace FastFileLib.Iw4;
 public sealed class Iw4WorldGeometry
 {
     private readonly record struct Batch(int Base, int First, int Count, int Index, int Triangles, string Material,
-        bool Sky, uint LayerOffset, byte LightmapIndex);
-    private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred);
+        bool Sky, uint LayerOffset, byte LightmapIndex, byte Probe);
+    private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred, byte Probe);
+    private readonly WaWWorldLightGrid? _grid;
     private readonly Batch[] _batches;
     private readonly Prop[] _props;
     private readonly int _vertices, _indices, _layerOffset, _layerSize;
+    public bool HasLightGrid => _grid.HasValue;
+    public IReadOnlyList<WaWReflectionProbe> ReflectionProbes { get; }
     public IReadOnlyList<WaWWorldLightmap> Atlases { get; }
     public int VertexCount { get; }
     public int SurfaceCount => _batches.Length;
@@ -34,6 +37,11 @@ public sealed class Iw4WorldGeometry
         VertexCount = world.VertexCount;
         Lightmaps = world.LightmapCount;
         Probes = world.ReflectionProbeCount;
+        _grid = world.LightGrid;
+        ReflectionProbes = world.ProbeImages.Length == world.ProbeOrigins.Length
+            ? world.ProbeImages.Select((p, i) => new WaWReflectionProbe(world.ProbeOrigins[i], (uint)p.Raw,
+                p.Result?.Preview is { IsCubemap: true } cube ? cube : null)).ToArray()
+            : [];
         var sky = world.Skies.SelectMany(s => s.SurfaceIndices)
             .Where(i => i < world.SurfaceOrder.Length).Select(i => (int)world.SurfaceOrder[i]).ToHashSet();
         _batches = world.Surfaces.Select((s, i) =>
@@ -43,18 +51,19 @@ public sealed class Iw4WorldGeometry
             if (string.IsNullOrEmpty(name)) name = $"Material 0x{s.Material.Raw:X8}";
             if (s.InferredMaterialIndex.HasValue) name += " (inferred)";
             return new Batch(s.BaseVertex, s.FirstVertex, s.VertexCount, s.FirstIndex, s.TriangleCount, name,
-                sky.Contains(i), s.LayerOffset, s.LightmapIndex);
+                sky.Contains(i), s.LayerOffset, s.LightmapIndex, s.ReflectionProbeIndex);
         }).ToArray();
         _props = world.Placements.Select(p =>
         {
             var model = p.Model.Result ?? (p.InferredModelIndex is int slot ? world.Placements[slot].Model.Result : null);
-            return new Prop(model?.Offset, p.Transform, p.InferredModelIndex.HasValue);
+            return new Prop(model?.Offset, p.Transform, p.InferredModelIndex.HasValue, p.ReflectionProbeIndex);
         }).ToArray();
     }
 
     public Iw4WorldMesh ReadMesh(ReadOnlySpan<byte> zone, string? material = null,
-        IReadOnlyDictionary<int, Iw4ModelGeometry>? models = null, bool propsOnly = false)
+        IReadOnlyDictionary<int, Iw4ModelGeometry>? models = null, bool propsOnly = false, int probe = -1)
     {
+        if (probe < -1 || probe >= Probes) throw new ArgumentOutOfRangeException(nameof(probe));
         var positions = new List<Vector3>();
         var indices = new List<int>();
         var ranges = new List<Iw4WorldLayerRange>();
@@ -78,6 +87,7 @@ public sealed class Iw4WorldGeometry
                 uv, lightUv, []);
             foreach (var batch in _batches)
             {
+                if (probe >= 0 && batch.Probe != probe) continue;
                 if (material == null ? batch.Sky : batch.Material != material) continue;
                 int count = batch.Triangles * 3;
                 if (indices.Count + count > 12_000_000)
@@ -104,11 +114,15 @@ public sealed class Iw4WorldGeometry
             }
         }
 
+        int firstPropTriangle = indices.Count / 3, litProps = 0;
+        var lighting = new List<int>();
         if (models != null)
         {
+            var sampler = _grid is { } grid ? new WaWLightGridSampler(zone, grid) : default;
             var cache = new Dictionary<int, Iw4Mesh>();
             foreach (var prop in _props)
             {
+                if (probe >= 0 && prop.Probe != probe) continue;
                 if (prop.Transform is not { } transform || prop.Model is not int offset ||
                     !models.TryGetValue(offset, out var model)) continue;
                 if (!cache.TryGetValue(offset, out var mesh))
@@ -129,13 +143,29 @@ public sealed class Iw4WorldGeometry
                         throw new InvalidDataException($"Invalid prop transform for model 0x{offset:X}.");
                     positions.Add(transformed);
                 }
+                int start = indices.Count;
                 foreach (int index in mesh.Indices) indices.Add(first + index);
+                if (sampler.IsAvailable)
+                {
+                    bool sampled = sampler.TrySample(transform.Translation, out var light);
+                    if (sampled) litProps++;
+                    for (int i = start; i < indices.Count; i += 3)
+                    {
+                        var a = positions[indices[i]];
+                        var b = positions[indices[i + 1]];
+                        var c = positions[indices[i + 2]];
+                        lighting.Add(sampled ? light.Shade(Vector3.Cross(b - a, c - a)) : 0);
+                    }
+                }
                 drawn++;
                 if (prop.Inferred || mesh.InferredSurfaces > 0) inferred++;
             }
         }
         return new(positions.ToArray(), indices.ToArray(), surfaces, drawn, inferred)
         {
+            FirstPropTriangle = firstPropTriangle,
+            GridLitProps = litProps,
+            PropLighting = litProps > 0 ? lighting.ToArray() : [],
             TextureCoordinates = uv,
             LightmapCoordinates = lightUv,
             LayerRanges = ranges.ToArray()
@@ -147,6 +177,9 @@ public readonly record struct Iw4WorldLayerRange(int FirstTriangle, int Triangle
 
 public sealed record Iw4WorldMesh(Vector3[] Positions, int[] Indices, int Surfaces, int Props, int InferredProps)
 {
+    public int FirstPropTriangle { get; init; }
+    public int GridLitProps { get; init; }
+    public int[] PropLighting { get; init; } = [];
     // Only world vertices carry these coordinates. Appended props have no layer ranges.
     public Vector2[] TextureCoordinates { get; init; } = [];
     public Vector2[] LightmapCoordinates { get; init; } = [];

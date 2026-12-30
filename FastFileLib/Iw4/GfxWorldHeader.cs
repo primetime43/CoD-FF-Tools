@@ -15,6 +15,11 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     int PlaneCount, int NodeCount, int SurfaceCount, WorldSky[] Skies, int VertexCount, int IndexCount)
 {
     public int CellCount { get; init; }
+    internal WaWWorldLightGrid? LightGrid { get; private set; }
+    public int LightGridEntryCount => LightGrid?.EntryCount ?? 0;
+    public int LightGridColorCount => LightGrid?.ColorCount ?? 0;
+    public ZonePointer<GfxImage>[] ProbeImages { get; private set; } = [];
+    public Vector3[] ProbeOrigins { get; private set; } = [];
     public int ReflectionProbeCount { get; init; }
     public ZonePointer<GfxImage>[] LightmapImages { get; private set; } = [];
     public int LightmapCount { get; init; }
@@ -128,8 +133,15 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     {
         var c = parent.ChildContext();
         if (Inline(root, 0x54, ReflectionProbeCount))
-            ReadImages(ref c, ReflectionProbeCount);
-        if (Inline(root, 0x58, ReflectionProbeCount)) c.Skip(checked(ReflectionProbeCount * 12));
+            ProbeImages = ReadImages(ref c, ReflectionProbeCount);
+        if (Inline(root, 0x58, ReflectionProbeCount))
+        {
+            int start = c.Position;
+            c.Skip(checked(ReflectionProbeCount * 12));
+            ProbeOrigins = new Vector3[ReflectionProbeCount];
+            for (int i = 0; i < ProbeOrigins.Length; i++)
+                ProbeOrigins[i] = WaWGraphicsWorld.ReadVector(c.Span[(start + 12 * i)..]);
+        }
         if (Inline(root, 0x64, LightmapCount))
             LightmapImages = ReadImages(ref c, checked(LightmapCount * 2));
         ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x70..])));
@@ -164,12 +176,21 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         int first = BinaryPrimitives.ReadUInt16BigEndian(root[(0xAC + axis * 2)..]);
         int last = BinaryPrimitives.ReadUInt16BigEndian(root[(0xB2 + axis * 2)..]);
         if (last < first) throw new InvalidDataException("Inverted light grid bounds.");
-        if (BinaryPrimitives.ReadInt32BigEndian(root[0xC0..]) is -1 or -2)
-            c.Skip((last - first + 1) * 2);
+        int rows = last - first + 1;
+        int rowOffset = BinaryPrimitives.ReadInt32BigEndian(root[0xC0..]) is -1 or -2 ? c.Position : -1;
+        if (rowOffset >= 0) c.Skip(rows * 2);
         int bytes = Count(root, 0xC4), entries = Count(root, 0xCC), colors = Count(root, 0xD4);
-        if (Inline(root, 0xC8, bytes)) c.Skip(bytes);
-        if (Inline(root, 0xD0, entries)) c.Skip(checked(entries * 4));
-        if (Inline(root, 0xD8, colors)) c.Skip(checked(colors * 168));
+        int runOffset = Inline(root, 0xC8, bytes) ? c.Position : -1;
+        if (runOffset >= 0) c.Skip(bytes);
+        int entryOffset = Inline(root, 0xD0, entries) ? c.Position : -1;
+        if (entryOffset >= 0) c.Skip(checked(entries * 4));
+        int colorOffset = Inline(root, 0xD8, colors) ? c.Position : -1;
+        if (colorOffset >= 0) c.Skip(checked(colors * 168));
+        int column = BinaryPrimitives.ReadInt32BigEndian(root[0xBC..]);
+        if (rowOffset >= 0 && runOffset >= 0 && entryOffset >= 0 && colorOffset >= 0 &&
+            axis <= 1 && column == 1 - axis)
+            LightGrid = new WaWWorldLightGrid(axis, column, first, rows, rowOffset, runOffset,
+                bytes, entryOffset, entries, colorOffset, colors);
         if (Inline(root, 0xE0, ModelCount))
         {
             int models = c.Position;
@@ -310,6 +331,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
                 float scale = BinaryPrimitives.ReadSingleBigEndian(row[24..]);
                 Placements[i] = new(origin, scale, model)
                 {
+                    ReflectionProbeIndex = row[36],
                     Transform = ReadTransform(row, origin, scale),
                     Instance = instances < 0 ? null : ReadInstance(c.Span[(instances + 36 * i)..])
                 };

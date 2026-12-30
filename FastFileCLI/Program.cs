@@ -418,6 +418,8 @@ class Program
             if (body.XAssetPtr!.Result is FastFileLib.Iw4.GfxWorld { Header: var world })
             {
                 Console.WriteLine($"  GfxWorld at 0x{world.Offset:X}: {world.SurfaceCount:N0} surfaces, {world.VertexCount:N0} vertices, {world.IndexCount:N0} indices.");
+                Console.WriteLine($"    Reflection probes: {world.ProbeOrigins.Length:N0} origins, {world.ProbeImages.Count(p => p.Result?.Preview?.IsCubemap == true):N0} cubemaps.");
+                Console.WriteLine($"    Light grid: {world.LightGridEntryCount:N0} entries, {world.LightGridColorCount:N0} palette records.");
                 int surfaces = world.Surfaces.Count(s => s.Material.Result != null);
                 int models = world.Placements.Count(p => p.Model.Result != null);
                 int inferred = world.Placements.Count(p => p.InferredModelIndex.HasValue);
