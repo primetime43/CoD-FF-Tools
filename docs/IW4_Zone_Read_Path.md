@@ -144,6 +144,21 @@ The sampled attribute stream uses two big-endian half floats at +4 and +6 of eac
 
 For surface i, use the owning model's material handle at LOD SurfIndex + i even when another model supplies the geometry. Only a single resolved color-map semantic can supply a texture. The sample set yielded one drawable surface with a local color map (fx10). Rust and Boneyard have external textures. Unresolved material aliases stay untextured.
 
+#### Shared material handles in LARGE
+
+Each inline XModel material array reserves four bytes per slot before the LOD allocations. The reader tests the hypothesis that a shared handle names an earlier inline slot, possibly within this same array. It orders typed LARGE targets by decoded address and checks both directions against the geometry and array allocation order. Two slots in one array must have the exact serialized spacing. Material definitions outside model arrays leave a gap where other providers could exist. A gap can keep a handle ambiguous but can never provide a preview.
+
+This second pass requires a complete walk and matching PHYSICAL size. It publishes only unique candidates with consistent array bases, without changing geometry inference, raw pointers or confirmed alias counts. The editor labels inferred materials in the surface list and shows the original pointer and candidate definition offset in the tooltip. The CLI counts slots across LODs separately from distinct material definitions.
+
+| Sample | Confirmed slots | Inferred slots | Unresolved slots |
+| --- | ---: | ---: | ---: |
+| Boneyard | 453 | 1,584 | 246 |
+| Rust | 206 | 697 | 134 |
+| Three Special Ops files | 34 | 123 | 5 |
+| code_post_gfx_mp | 1 | 0 | 0 |
+
+Of the inferred slots, 1,842 lead to named color images. The addresses agree with the sampled layouts. The provider identities have not been verified in the running game.
+
 ### Shared XModel geometry in LARGE
 
 The reader uses only typed fields of supported XSurface records and XModel LODs. A position reference at +24 or skinned attribute reference at +36 needs an earlier stream with the same vertex count. An index reference at +8 also needs the same triangle count. These buffers were 16-byte aligned in the samples. For a whole LOD, the candidate must have an insert marker, a four-byte alias cell and a matching surface count.

@@ -41,12 +41,16 @@ internal sealed class Iw4ModelViewer : UserControl
             lod.ToolTipText = selected.InferredProvider is { } provider
                 ? $"Inferred from {provider.Name} at 0x{provider.GroupOffset:X}"
                 : selected.Name;
+            surface.DropDownWidth = 440;
             for (int i = 0; i < selected.PreviewSurfaces.Length; i++)
             {
                 var part = selected.PreviewSurfaces[i];
                 string suffix = !part.HasGeometry ? " (unavailable)" :
                     selected.InferredProvider != null || part.UsesInferredGeometry ? " (inferred)" : "";
-                surface.Items.Add($"Surface {i}{suffix}");
+                var handle = selected.Materials.ElementAtOrDefault(i);
+                string? name = handle?.GetPreviewMaterial().Name;
+                if (handle?.InferredProvider != null) suffix += " (inferred material)";
+                surface.Items.Add($"Surface {i}{suffix}" + (string.IsNullOrEmpty(name) ? "" : $"  •  {name}"));
             }
             surface.SelectedIndex = 0;
         };
@@ -69,7 +73,7 @@ internal sealed class Iw4ModelViewer : UserControl
             {
                 WaWModelTexture? map = null;
                 if (texture.SelectedIndex == 1) map = checker.Value;
-                else if (texture.SelectedIndex == 0 && range.Material?.ColorImage is { } image &&
+                else if (texture.SelectedIndex == 0 && range.Material?.GetPreviewMaterial().ColorImage is { } image &&
                          !decoded.TryGetValue(image, out map))
                     decoded[image] = map = image.DecodeBaseMip(zone);
                 Array.Fill(triangles, map, range.FirstTriangle, range.TriangleCount);
@@ -86,11 +90,14 @@ internal sealed class Iw4ModelViewer : UserControl
             current = null;
             texture.Enabled = false;
             var selected = model.Lods[lod.SelectedIndex];
-            var material = selected.Materials.ElementAtOrDefault(surface.SelectedIndex - 1);
+            var handle = selected.Materials.ElementAtOrDefault(surface.SelectedIndex - 1);
+            var material = handle?.GetPreviewMaterial();
             surface.ToolTipText = material == null ? "Model surface" :
                 string.IsNullOrEmpty(material.Name) ? $"Material pointer 0x{material.Pointer:X8}" :
                 material.Name + (material.ColorName != null ? $" • {material.ColorName}" : "") +
                 (material.StreamLevel is { } level ? $" • external {level.Width} × {level.Height}" : "");
+            if (handle?.InferredProvider is { } provider)
+                surface.ToolTipText += $" • inferred 0x{handle.Pointer:X8} → material at 0x{provider.DefinitionOffset:X}";
             counts.Text = $"0x{model.Offset:X}";
             try
             {
@@ -110,7 +117,7 @@ internal sealed class Iw4ModelViewer : UserControl
                 texture.Enabled = mode.Mode == SurfaceMode.Shaded && mesh.UvRanges.Length > 0;
                 counts.Text += $"  •  UV surfaces {mesh.UvRanges.Length}" +
                     (mesh.UvRanges.Any(r => r.Inferred) ? " (includes inferred)" : "") +
-                    $"  •  Local maps {mesh.UvRanges.Count(r => r.Material?.ColorImage != null)}";
+                    $"  •  Local maps {mesh.UvRanges.Count(r => r.Material?.GetPreviewMaterial().ColorImage != null)}";
                 ApplyTextures();
                 host.Controls.Add(preview);
             }

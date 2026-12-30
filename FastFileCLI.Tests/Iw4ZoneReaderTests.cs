@@ -317,6 +317,68 @@ public class Iw4ZoneReaderTests
         if (match) Assert.Same(result.Models[0].Lods[0], lod.InferredProvider);
     }
 
+    [Fact]
+    public void RepeatedMaterialAliasesKeepTheirRawPointersAndShareOnePreviewProvider()
+    {
+        const int pointer = 0x40000101;
+        var zone = ModelZone(WithHandles(-1, pointer), WithHandles(pointer));
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        Assert.Equal(2, result.Allocations.InferredMaterialHandles);
+        var first = result.Models[0].Lods[0].Materials[0];
+        var second = result.Models[1].Lods[0].Materials[0];
+        Assert.Equal(pointer, second.Pointer);
+        Assert.Null(second.DefinitionOffset);
+        Assert.Same(first.InferredProvider, second.InferredProvider);
+        Assert.NotNull(second.GetPreviewMaterial().DefinitionOffset);
+        var model = Assert.IsType<XModel>(result.AssetList.Assets[1].XAssetPtr!.Result);
+        Assert.Null(model.MaterialHandles!.Result![0].Result);
+        Assert.Equal(0, result.Allocations.ResolvedAliases);
+    }
+
+    [Theory]
+    [InlineData(0x40000105, 2)]
+    [InlineData(0x40000109, 0)]
+    [InlineData(0x40000106, 0)]
+    [InlineData(0x10000105, 0)]
+    [InlineData(0x40001001, 0)]
+    public void MaterialAliasesRequireExactInlineSlotSpacingAndValidBlock(int second, int count)
+    {
+        var zone = ModelZone(WithHandles(-1, -1, 0x40000101, second));
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        Assert.Equal(count, result.Allocations.InferredMaterialHandles);
+        Assert.Equal(count != 0, result.Models[0].Lods[0].Materials[0].InferredProvider != null);
+    }
+
+    [Fact]
+    public void AmbiguousFutureAndUnverifiedMaterialProvidersStayUnresolved()
+    {
+        var ambiguous = ModelZone(WithHandles(-1, -1, 0x40000101));
+        var future = ModelZone(WithHandles(0x40000101), WithHandles(-1));
+        var mismatch = ModelZone(WithHandles(-1, 0x40000101));
+        BinaryPrimitives.WriteInt32BigEndian(mismatch.AsSpan(12), 47);
+        foreach (var zone in new[] { ambiguous, future, mismatch })
+        {
+            var result = new Iw4ZoneReader(zone).Read();
+            Assert.True(result.ReachedPayloadEnd, result.Error);
+            Assert.Equal(0, result.Allocations.InferredMaterialHandles);
+            Assert.Null(result.Models[0].Lods[0].Materials[0].InferredProvider);
+        }
+    }
+
+    private static byte[] WithHandles(params int[] pointers)
+    {
+        var body = ModelBody(0x15, -1);
+        body[6] = (byte)pointers.Length;
+        body[0x47] = (byte)(pointers.Length - 1);
+        body.AsSpan(0x3C, 4).Fill(255);
+        var handles = new byte[4 * pointers.Length + 168 * pointers.Count(p => p == -1)];
+        for (int i = 0; i < pointers.Length; i++)
+            BinaryPrimitives.WriteInt32BigEndian(handles.AsSpan(i * 4), pointers[i]);
+        return [.. body[..0x120], .. handles, .. body[0x120..]];
+    }
+
     private static byte[] SharedMesh(int positions, int indices)
     {
         const int root = 0x120 + 36;

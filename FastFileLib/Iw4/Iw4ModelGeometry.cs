@@ -6,20 +6,22 @@ namespace FastFileLib.Iw4;
 /// <summary>Preview metadata for standalone and nested models. Does not retain the material or image graph.</summary>
 public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int SurfaceCount, Iw4ModelLod[] Lods)
 {
+    internal Iw4SurfaceMaterial[] Handles { get; init; } = [];
+
     internal static Iw4ModelGeometry FromModel(XModel model)
     {
+        var handles = model.MaterialHandles?.Result?.Select(Iw4SurfaceMaterial.FromHandle).ToArray() ?? [];
         var lods = model.LodInfo.Take(model.NumLods).Select(lod =>
         {
             var group = lod.ModelSurfs?.Result;
             return new Iw4ModelLod(group?.Name ?? "", lod.NumSurfs, group?.Surfaces?.Result ?? [])
             {
-                Materials = model.MaterialHandles?.Result?.Skip(lod.SurfIndex).Take(lod.NumSurfs)
-                    .Select(Iw4SurfaceMaterial.FromHandle).ToArray() ?? [],
+                Materials = handles.Skip(lod.SurfIndex).Take(lod.NumSurfs).ToArray(),
                 RawPointer = lod.ModelSurfs?.Raw ?? 0,
                 GroupOffset = group?.Offset
             };
         }).ToArray();
-        return new(model.Offset, model.Name, model.NumBones, model.NumSurfs, lods);
+        return new(model.Offset, model.Name, model.NumBones, model.NumSurfs, lods) { Handles = handles };
     }
 
     public string DisplayName => !string.IsNullOrWhiteSpace(Name) ? Name :
@@ -29,6 +31,10 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
 public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? ColorName,
     ImageStreamLevel? StreamLevel, WaWModelImage? ColorImage)
 {
+    public int? DefinitionOffset { get; init; }
+    public Iw4SurfaceMaterial? InferredProvider { get; internal set; }
+    public Iw4SurfaceMaterial GetPreviewMaterial() => InferredProvider ?? this;
+
     internal static Iw4SurfaceMaterial FromHandle(ZonePointer<Material> handle)
     {
         var material = handle.Result;
@@ -36,7 +42,7 @@ public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? Color
             .Where(t => t.Semantic == MaterialTextureSemantic.TS_COLOR_MAP).ToArray();
         var image = colors is { Length: 1 } ? colors[0].Info?.Image?.Result : null;
         return new(handle.Raw, material?.GetDisplayName, image?.DisplayName,
-            image?.StreamLevels.MaxBy(l => l.ByteCount), image?.Preview);
+            image?.StreamLevels.MaxBy(l => l.ByteCount), image?.Preview) { DefinitionOffset = material?.Offset };
     }
 }
 
