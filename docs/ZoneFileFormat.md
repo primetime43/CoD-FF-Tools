@@ -558,6 +558,30 @@ The [converter workflow](SupportedFormats.md#import-into-a-target-copy) calls [F
 
 The `WaWImportItem.IsScript` flag identifies raw GSC and CSC files. The preset changes the selection on **Changes** only. Configuration, localization, string tables and settings can be selected separately. A changed script replaces the payload at its existing slot. A new script gets a native raw file record. The converter leaves the destination script string table intact.
 
+[WaWConversionChecks](../FastFileLib/WaWConversionChecks.cs) parses verified GSC and CSC payloads with the editor's script reader. `WaWImportReview.AnalyzeCompatibility()` evaluates the current selection, combining incoming scripts with retained base versions and excluding checked removals. It also checks retained scripts for references to removed paths. The converter recomputes the report before applying imports. `ConversionResult.CompatibilityReport` exposes findings and function evidence. `CheckCompatibility()` and `ConversionResult.Compatibility` expose findings alone. The portable review callback runs for omissions, findings or function evidence. Canceling either review leaves the destination untouched.
+
+Both `ConvertPatch` and `ConvertWithBase` accept optional `referenceFiles`. The converter detects each WaW FastFile's platform, reads the asset catalog and uses verified raw file records. Source companions contribute control layouts. Target companions also contribute verified asset names, script definitions and examples of calls. They add no records to the output. Script paths use the caller's extension and case-insensitive slash normalization. Planned scripts take precedence over companions for the same path. Conflicting companion versions leave the path ambiguous.
+
+[WaWControlLayouts](../FastFileLib/WaWControlLayouts.cs) reads bind and unbind commands within each CFG separately. It compares keys by action, preferring a corresponding layout when available, and shows conflicts when different layouts disagree. It cannot determine the active runtime layout. Script checks skip comments and closed developer sections. [WaWConversionRules.json](../FastFileLib/WaWConversionRules.json) supplies review hints for platform calls and Dvars, control names, command arguments and asset calls. Asset checks correlate literal arguments such as the effect name in `loadfx` with verified definitions of the same type and name. A matching name alone cannot establish identical asset content. Computed values may be missed. Run the console validator with companions after building.
+
+### Target function profiles
+
+[WaWCompatibilityDatabase](../FastFileLib/WaWCompatibilityDatabase.cs) looks for a script definition first. An unresolved qualified call or function handle stays unknown. For unqualified calls it checks the supplied target profile, script events, then applicable PS3 binding tables. The built-in PS3 data combines BLUS30192 SP and MP names for GSC globals, GSC methods and CSC globals. It cannot establish the exact mode, signature or other platforms' registrations. A call seen in the target base or a target reference is reported as an observation only. Missing evidence never proves incompatibility.
+
+To supply additional research, select a JSON file alongside the references. This example uses a fictional name and evidence.
+
+```json
+{
+  "game": "WaW",
+  "platform": "Xbox360",
+  "functions": [
+    { "kind": "gsc.method", "name": "exampleOnly", "status": "supported", "evidence": "Example build and registration table" }
+  ]
+}
+```
+
+Use the exact target platform (`PS3`, `Xbox360`, `PC` or `Wii`). Each entry needs a kind (`gsc.global`, `gsc.method`, `csc.global` or `csc.method`), a name, a status (`supported` or `incompatible`) and evidence. Include the build, mode and research source in the evidence. The converter trusts this supplied assessment and rejects contradictory profile entries for the same name and kind. An explicit incompatibility is advisory. The converter leaves the scripts and controls unchanged.
+
 `WaWImportReview.BaseOnlyScripts` is offered only with complete source and target walks, all raw files accounted for, at least one source script and no blocked incoming scripts. A target script with known external allocation users cannot be removed. The script reader checks includes and explicit script paths in calls and function handles. `ReferencedBy` reports the first known incoming user. An empty result can also mean the reader missed a dynamic or external dependency.
 
 Each `WaWBaseScript.Remove` defaults to false. Selecting any removal requires all incoming scripts. After checking imports against their original pool slots, the converter removes the chosen records in descending index order. Each removal performs a fresh relocation. A final walk checks the remaining count, footer, every incoming script and all retained portable values. A failure stops the operation before publishing the copy.

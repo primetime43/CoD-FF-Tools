@@ -8,6 +8,35 @@ namespace FastFileCLI.Tests;
 public class WaWAssetDependenciesTests
 {
     [Fact]
+    public void ConversionIdentifiesAReferencedEffectLeftOutOfAPortablePatch()
+    {
+        using var dir = new TempDir();
+        var script = "main() { level.spark = loadfx(\"fx/spark\"); }"u8.ToArray();
+        byte[] raw = Named(12, "maps/demo.gsc");
+        Write(raw, 4, (uint)script.Length);
+        Write(raw, 8, uint.MaxValue);
+        var zone = Build((CoD5AssetTypePS3.rawfile, [.. raw, .. script, 0]),
+            (CoD5AssetTypePS3.fx, Named(0x24, "fx/spark")));
+        string input = Path.Combine(dir.Path, "mod.ff");
+        FastFileSaveService.Save(dir.Write("patch_mp.zone", zone), input, GameVersion.WaW, "PS3");
+        var result = FastFileConverter.ConvertPatch(input, Path.Combine(dir.Path, "out.ff"), Platform.Xbox360,
+            confirmOmissions: _ => false);
+        Assert.True(result.Cancelled, result.Message);
+        Assert.Contains(result.Compatibility, f => f.Category == "Asset" && f.Detail.Contains("fx/spark") &&
+            f.File == "maps/demo.gsc" && f.Line == 1);
+        foreach (string name in new[] { ",fx/spark", "fx/spark" })
+        {
+            var companion = Path.Combine(dir.Path, "companion.ff");
+            var provider = Build((CoD5AssetTypePS3.fx, Named(0x24, name)));
+            FastFileSaveService.Save(dir.Write("companion.zone", provider), companion, GameVersion.WaW, "PS3");
+            var review = FastFileConverter.ConvertPatch(input, Path.Combine(dir.Path, "out.ff"), Platform.PS3,
+                confirmOmissions: _ => false, referenceFiles: [companion]);
+            Assert.True(review.Cancelled, review.Message);
+            Assert.Equal(name.StartsWith(','), review.Compatibility.Any(f => f.Category == "Asset"));
+        }
+    }
+
+    [Fact]
     public void MatchesNamesByAssetTypeAndReadsNestedTechSets()
     {
         var active = Read(

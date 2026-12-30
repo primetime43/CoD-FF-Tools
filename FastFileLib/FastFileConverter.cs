@@ -30,6 +30,8 @@ public class ConversionResult
     public long OriginalSize { get; set; }
     public long ConvertedSize { get; set; }
     public List<string> Warnings { get; set; } = new();
+    public WaWConversionAnalysis CompatibilityReport { get; internal set; } = new([], []);
+    public IReadOnlyList<WaWConversionFinding> Compatibility => CompatibilityReport.Findings;
     public List<string> ReplacedFiles { get; set; } = new();
     public List<string> SkippedFiles { get; set; } = new();
     public int RawFileCount { get; internal set; }
@@ -158,21 +160,24 @@ public static class FastFileConverter
         ConvertPatch(sourceModPath, outputPath, targetPlatform, zoneName);
 
     /// <summary>Build a patch for the selected platform. WaW omissions require explicit
-    /// acceptance after the source walk and before any output is written.</summary>
+    /// acceptance after the source walk and before any output is written. When supplied,
+    /// the callback also reviews compatibility findings on otherwise complete patches.</summary>
     public static ConversionResult ConvertPatch(string sourceModPath, string outputPath, Platform targetPlatform,
-        string? zoneName = null, Func<ConversionResult, bool>? confirmOmissions = null) =>
-        ConvertPatchCore(sourceModPath, outputPath, targetPlatform, zoneName, confirmOmissions, null, null);
+        string? zoneName = null, Func<ConversionResult, bool>? confirmOmissions = null,
+        IEnumerable<string>? referenceFiles = null) =>
+        ConvertPatchCore(sourceModPath, outputPath, targetPlatform, zoneName, confirmOmissions, null, null, referenceFiles);
 
     /// <summary>Import reviewed WaW scripts, portable assets, native data and settings into a copy of a target-platform FastFile.</summary>
     public static ConversionResult ConvertWithBase(string sourceModPath, string baseFastFilePath,
-        string outputPath, Platform targetPlatform, Func<WaWImportReview, bool> review) =>
+        string outputPath, Platform targetPlatform, Func<WaWImportReview, bool> review,
+        IEnumerable<string>? referenceFiles = null) =>
         ConvertPatchCore(sourceModPath, outputPath, targetPlatform, null, null,
             baseFastFilePath ?? throw new ArgumentNullException(nameof(baseFastFilePath)),
-            review ?? throw new ArgumentNullException(nameof(review)));
+            review ?? throw new ArgumentNullException(nameof(review)), referenceFiles);
 
     private static ConversionResult ConvertPatchCore(string sourceModPath, string outputPath,
         Platform targetPlatform, string? zoneName, Func<ConversionResult, bool>? confirmOmissions,
-        string? basePath, Func<WaWImportReview, bool>? review)
+        string? basePath, Func<WaWImportReview, bool>? review, IEnumerable<string>? referenceFiles)
     {
         var result = new ConversionResult();
         result.TargetPlatform = targetPlatform.ToString();
@@ -185,6 +190,11 @@ public static class FastFileConverter
             if (string.Equals(Path.GetFullPath(sourceModPath), Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Choose a different file for the converted patch.");
             if (!Enum.IsDefined(targetPlatform)) throw new ArgumentOutOfRangeException(nameof(targetPlatform));
+
+            var referencePaths = (referenceFiles ?? []).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (new[] { sourceModPath, basePath, outputPath }.OfType<string>().Select(Path.GetFullPath)
+                .Intersect(referencePaths, StringComparer.OrdinalIgnoreCase).Any())
+                throw new InvalidOperationException("Choose reference files separate from the source, base and output.");
 
             // Read source mod info
             var sourceInfo = FastFileInfo.FromFile(sourceModPath);
@@ -228,7 +238,7 @@ public static class FastFileConverter
                     if (patch == null)
                         throw new InvalidOperationException("Target base conversion requires a World at War source.");
                     WaWTargetPatch.Convert(patch, sourceModPath, basePath, outputPath, targetPlatform,
-                        tempNewZonePath, review!, result);
+                        tempNewZonePath, review!, result, referencePaths);
                     return result;
                 }
                 var rawFiles = patch?.Raw ?? RawFileScanner.ReadForRebuild(sourceZoneData, sourceInfo, catalog)
@@ -241,25 +251,28 @@ public static class FastFileConverter
                 result.ReplacedFiles = rawFiles.Select(f => f.Name)
                     .Concat(localizedEntries.Select(e => $"localize:{e.Reference}"))
                     .Concat(tables.Select(t => $"stringtable:{t.Name}")).ToList();
-                if (patch != null) result.SkippedFiles.AddRange(patch.Skipped);
+                if (patch != null)
+                {
+                    result.SkippedFiles.AddRange(patch.Skipped);
+                    result.CompatibilityReport = new WaWConversionChecks(patch, null, targetPlatform, referencePaths).Analyze();
+                }
                 if (result.ReplacedFiles.Count == 0)
                 {
                     string stop = catalog.Entries.FirstOrDefault(e => !e.Verified) is { } first
                         ? $" The first unverified record is #{first.Index + 1} ({first.TypeName})." : "";
                     throw new InvalidOperationException("No raw files, localized strings or string tables could be verified for conversion." + stop);
                 }
-                if (result.SkippedFiles.Count != 0)
+                if (result.SkippedFiles.Count != 0 && confirmOmissions == null)
+                    throw new InvalidDataException($"Cannot convert {result.SkippedFiles.Count} records. First omission · {result.SkippedFiles[0]}");
+                if ((result.SkippedFiles.Count != 0 || result.Compatibility.Count != 0 || result.CompatibilityReport.Functions.Count != 0) &&
+                    confirmOmissions != null && !confirmOmissions(result))
                 {
-                    if (confirmOmissions == null)
-                        throw new InvalidDataException($"Cannot convert {result.SkippedFiles.Count} records. First omission · {result.SkippedFiles[0]}");
-                    if (!confirmOmissions(result))
-                    {
-                        result.Cancelled = true;
-                        result.Message = "Conversion cancelled. No output was written.";
-                        return result;
-                    }
-                    result.Warnings.Add($"Partial patch · {result.SkippedFiles.Count} records omitted.");
+                    result.Cancelled = true;
+                    result.Message = "Conversion cancelled. No output was written.";
+                    return result;
                 }
+                if (result.SkippedFiles.Count != 0)
+                    result.Warnings.Add($"Partial patch · {result.SkippedFiles.Count} records omitted.");
 
                 // Step 3: Build a fresh zone for the target platform using ZoneBuilder.
                 string targetPlatformStr = PlatformToString(targetPlatform);

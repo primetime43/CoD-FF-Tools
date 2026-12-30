@@ -27,10 +27,10 @@ public sealed class WaWScriptWorkspace
         _paths.GetValueOrDefault(path + Path.GetExtension(from.Name));
 
     internal WaWScriptFunction? Resolve(WaWScriptDocument from, WaWScriptCall call, out WaWScriptDocument? owner,
-        List<WaWValidationIssue>? issues = null, HashSet<string>? reported = null)
+        List<WaWValidationIssue>? issues = null, HashSet<string>? reported = null, bool checkBuiltins = true)
     {
         owner = null;
-        if (call.Path == null && call.Arguments != null && WaWScriptLoad.IsBuiltin(from.Reader, call, issues))
+        if (checkBuiltins && call.Path == null && call.Arguments != null && WaWScriptLoad.IsBuiltin(from.Reader, call, issues))
             return null;
         var target = call.Path == null ? from : Lookup(from, call.Path);
         if (target == null) return null;

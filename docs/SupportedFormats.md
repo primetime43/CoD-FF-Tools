@@ -174,6 +174,22 @@ Menu imports include window rectangles, colors, full-screen flags, item labels, 
 
 Start with a modified patch and a clean copy of the corresponding destination patch, for example `patch_mp.ff` on both platforms. Many mod menus are GSC scripts. The **Menu settings** tab handles native menu definitions separately. Script imports preserve the source bytes, including console checks, button names and calls to other scripts. Review any platform-specific code in the editor.
 
+Choose **Review compatibility…** to inspect the selected scripts and configs before building. In a portable conversion, **Compatibility** opens alongside any excluded items when the checker finds something to review. Filter by category or search for a script, button or asset. Select a row to see the file, line number and suggested action. With a base, return to **Changes** or **Base-only scripts** to adjust the selection and check it again.
+
+Use **Add references…** to select optional WaW FastFiles from the source or target platform. For example, add each platform's `code_post_gfx_mp.ff` if it contains the controller layouts you want to compare. Target companions can also supply script declarations and named asset definitions. These files stay read-only and must still be available to the game if the patch depends on them.
+
+Open **Function evidence** for the first use of each distinct call in each imported script. Select a row to see the declaration, engine research or target example. An observed call only shows that another script uses that name. **Unknown** means there is insufficient evidence. **Incompatible** requires an explicit entry in a [target research profile](ZoneFileFormat.md#target-function-profiles).
+
+| Check | What to look for |
+| --- | --- |
+| Platform and Function | Platform Dvar reads, unresolved platform calls or a missing declaration in a script that is present. Check the destination API and any includes. |
+| Incompatible | A selected research profile flags this exact function and call context. Verify the cited build before changing the script. |
+| Binding | Controller names, mouse controls, bind commands and literal player commands. PS3 and Xbox 360 scripts can both use names such as `BUTTON_A`. Check the intended action before changing anything. |
+| Script | Includes, qualified calls and function handles whose scripts are absent from the planned copy. A companion may supply them. Also check any source parsing errors. |
+| Asset | A script uses a literal asset name defined in the source but absent from the target definitions. Review **Excluded source items** for unsupported records and reasons. |
+
+Findings are advisory. The converter leaves scripts and button names intact. Dynamic calls, constructed names and externally loaded definitions can escape static checks. See [how conversion checks work](ZoneFileFormat.md#porting-mod-menu-scripts).
+
 **Base-only scripts** appears when the converter can safely offer removals. It lists GSC and CSC paths absent from the source. By default the copy keeps them all. If you reuse a base with an older mod, check only the files you want to remove. Each check selects all incoming script changes. Unchecking any incoming script clears the removal selections. The second column identifies an incoming script that includes or calls the file directly, when found. Keep dependencies unless another loaded FastFile supplies them. Static checks can miss dynamic calls, external callers and code that could not be parsed.
 
 The **Changes** tab also lists compatible native data, unchecked by default. Console XAnims can be added or replaced when bone and event names resolve. Matching console XModels can receive vertex data with compatible topology and skinning. Image changes require locally stored pixels and a compatible encoder on the destination (PS3, PC or Wii). The Xbox 360 patches tested here contain no writable local image payloads. The converter leaves target materials, collision, sounds, effects, accuracy curves and references in place. New weapons, new model definitions, new menus and new controls stay excluded.

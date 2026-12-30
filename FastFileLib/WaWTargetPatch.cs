@@ -22,6 +22,9 @@ public sealed record WaWImportReview(string? SourceZone, string? TargetZone, int
     public IReadOnlyList<WaWMenuSetting> MenuSettings { get; init; } = [];
     public int MatchedWeapons { get; init; }
     public IReadOnlyList<WaWWeaponSetting> WeaponSettings { get; init; } = [];
+    internal WaWConversionChecks? Checks { get; init; }
+    public WaWConversionAnalysis AnalyzeCompatibility() => Checks?.Analyze(this) ?? new([], []);
+    public IReadOnlyList<WaWConversionFinding> CheckCompatibility() => AnalyzeCompatibility().Findings;
 }
 
 internal static class WaWTargetPatch
@@ -97,7 +100,7 @@ internal static class WaWTargetPatch
     }
 
     internal static void Convert(WaWPatch source, string input, string basePath, string output, Platform platform,
-        string tempZone, Func<WaWImportReview, bool> review, ConversionResult result)
+        string tempZone, Func<WaWImportReview, bool> review, ConversionResult result, IEnumerable<string> referenceFiles)
     {
         if (!File.Exists(basePath)) throw new FileNotFoundException("Choose a target base FastFile.", basePath);
         if (new[] { input, output }.Any(path => string.Equals(Path.GetFullPath(path), Path.GetFullPath(basePath),
@@ -172,12 +175,14 @@ internal static class WaWTargetPatch
         }
         if (changes.Count == 0 && settings.Count == 0 && menuSettings.Count == 0 && removals.Count == 0)
             throw new InvalidDataException($"No eligible changes. {identical} records match on supported values. {matched} weapons and {matchedMenus} menus matched.");
-        var users = FindScriptUsers(source, removals);
+        var checks = new WaWConversionChecks(source, original, platform, referenceFiles);
+        var users = checks.ScriptUsers();
         var preview = new WaWImportReview(source.Footer, original.Footer, catalog.Entries.Count, identical,
             changes.AsReadOnly(), result.SkippedFiles.AsReadOnly())
         {
+            Checks = checks,
             BaseOnlyScripts = removals.Select(s => new WaWBaseScript(s.Body!.Name!,
-                users.GetValueOrDefault(s.Body.Name!))).ToList().AsReadOnly(),
+                users.GetValueOrDefault(WaWScriptDocument.Normalize(s.Body.Name!)))).ToList().AsReadOnly(),
             MatchedWeapons = matched, WeaponSettings = settings, MatchedMenus = matchedMenus, MenuSettings = menuSettings
         };
         if (!review(preview) || (!changes.Any(c => c.Selected) && !settings.Any(s => s.Selected) &&
@@ -188,6 +193,7 @@ internal static class WaWTargetPatch
             return;
         }
 
+        result.CompatibilityReport = preview.AnalyzeCompatibility();
         removals = removals.Where((_, i) => preview.BaseOnlyScripts[i].Remove).ToList();
         if (removals.Count > 0 && changes.Any(c => c.IsScript && !c.Selected))
             throw new InvalidDataException("Removing base scripts requires selecting all source script changes.");
@@ -240,7 +246,7 @@ internal static class WaWTargetPatch
             {
                 string name = slot.Body!.Name!;
                 expected.Remove(KeyFor("rawfile", name));
-                if (users.TryGetValue(name, out string? user))
+                if (users.TryGetValue(WaWScriptDocument.Normalize(name), out string? user))
                     result.Warnings.Add($"{user} references removed script {name}. Check for an external provider.");
             }
             var remaining = Assets(saved);
@@ -275,24 +281,6 @@ internal static class WaWTargetPatch
         result.Success = true;
         result.Message = $"Imported {result.ReplacedFiles.Count} {(result.ReplacedFiles.Count == 1 ? "change" : "changes")} into a copy of {Path.GetFileName(basePath)}. " +
             $"Verified {after.Entries.Count} target records. Output is unsigned.";
-    }
-
-    // A path may be supplied by another FastFile. Flag explicit calls and includes
-    // for review without treating absent provider files as a compile failure.
-    private static Dictionary<string, string> FindScriptUsers(WaWPatch source, List<ZoneAssetEntry> removals)
-    {
-        var users = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (removals.Count == 0) return users;
-        var paths = removals.ToLookup(s => WaWScriptDocument.Normalize(s.Body!.Name!),
-            s => s.Body!.Name!, StringComparer.OrdinalIgnoreCase);
-        foreach (var file in source.Raw.Where(f => WaWScriptDocument.IsScript(f.Name)))
-        {
-            var doc = new WaWScriptDocument(file.Name, System.Text.Encoding.Latin1.GetString(file.Data));
-            foreach (string path in doc.Reader.Includes.Keys.Concat(doc.Reader.Calls.Select(c => c.Path).OfType<string>()))
-                foreach (string name in paths[path + Path.GetExtension(doc.Name)])
-                    users.TryAdd(name, doc.Name);
-        }
-        return users;
     }
 
     private static byte[] Apply(byte[] zone, Platform platform, Dictionary<string, ZoneAssetEntry> slots,

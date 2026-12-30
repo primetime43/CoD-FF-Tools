@@ -6,6 +6,7 @@ namespace FastFileLib;
 /// <summary>Portable WaW definitions. No platform pointers or platform-specific bodies are copied.</summary>
 internal sealed class WaWPatch
 {
+    internal Platform Platform { get; private init; }
     internal bool AllRawFilesVerified { get; private set; }
     internal WaWVisualAssets? Visuals { get; private set; }
     internal List<WaWAnimationImport> Animations { get; } = [];
@@ -15,6 +16,10 @@ internal sealed class WaWPatch
     internal List<WaWImportMenu> Menus { get; } = [];
     internal List<WaWImportWeapon> Weapons { get; } = [];
     internal List<string> Skipped { get; } = [];
+    internal HashSet<string> Definitions { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal static string? DefinitionKey(ZoneAssetEntry entry) =>
+        !entry.IsZoneFooter && !entry.IsReference && entry.Body is { Verified: true, Name: { Length: > 0 } name }
+            ? $"{entry.TypeName}:{name}" : null;
     internal string? Footer { get; private set; }
 
     internal static WaWPatch Read(byte[] zone, ZoneAssetCatalog catalog, bool pc, bool wii, bool xbox,
@@ -23,8 +28,8 @@ internal sealed class WaWPatch
         if (catalog.Entries.Count == 0 || catalog.Entries.Any(e => !e.TypeId.HasValue))
             throw new InvalidDataException("No raw files could be verified. The asset table is empty or unreadable.");
 
-        var patch = new WaWPatch();
         var platform = pc ? Platform.PC : wii ? Platform.Wii : xbox ? Platform.Xbox360 : Platform.PS3;
+        var patch = new WaWPatch { Platform = platform };
         if (targetBaseMode && strings == null && catalog.Entries.Any(e => e.TypeName is "menu" or "menufile"))
         {
             strings = catalog.MenuReferences;
@@ -45,6 +50,7 @@ internal sealed class WaWPatch
                 patch.Footer = entry.Body!.Name;
                 continue;
             }
+            if (DefinitionKey(entry) is string key) patch.Definitions.Add(key);
             bool portable = entry.TypeName is "rawfile" or "localize" or "stringtable";
             string reason = entry.IsReference ? "external reference" : portable ? "unresolved data" : "platform-specific";
             if (entry.Body is not { Verified: true, Name: { Length: > 0 } name } body)

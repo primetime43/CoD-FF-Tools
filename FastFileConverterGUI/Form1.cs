@@ -326,6 +326,7 @@ public partial class Form1 : Form
 
     private void LoadFile(string path)
     {
+        _referencePaths.Clear();
         _basePath.Clear();
         _baseGroup.Visible = false;
         _inputPathTextBox.Text = path;
@@ -483,18 +484,20 @@ public partial class Form1 : Form
         try
         {
             ConversionResult result;
+            var references = _referenceFiles;
+            foreach (var reference in references) Log($"  Read-only reference · {reference}");
 
             if (useBase)
             {
                 Log($"Reading target base {basePath}…");
                 result = await Task.Run(() => FastFileConverter.ConvertWithBase(input, basePath, output, targetPlatform,
-                    preview => (bool)Invoke(() => ReviewImports(preview))));
+                    preview => (bool)Invoke(() => ReviewImports(preview)), references));
             }
             else if (_currentAnalysis?.GameVersion == GameVersion.WaW)
             {
                 Log("Building a portable WaW patch and checking each converted asset…");
                 result = await Task.Run(() => FastFileConverter.ConvertPatch(input, output, targetPlatform, zoneName,
-                    preview => (bool)Invoke(() => ReviewPatch(preview))));
+                    preview => (bool)Invoke(() => ReviewPatch(preview)), references));
             }
             else if (targetPlatform != Platform.Xbox360 || _currentAnalysis?.DetectedPlatform is "PC" or "Wii")
             {
@@ -534,6 +537,13 @@ public partial class Form1 : Form
                 Log($"  Converted size: {FastFileInfo.FormatFileSize(result.ConvertedSize)}");
 
                 if (result.ReplacedFiles.Count > 0) LogSuccess(Included(result));
+                if (result.CompatibilityReport.Functions.Count > 0)
+                    Log($"Function evidence · {result.CompatibilityReport.Functions.Count:N0} entries");
+                if (result.Compatibility.Count > 0)
+                {
+                    LogWarning($"Compatibility · {result.Compatibility.Count:N0} findings");
+                    _logTextBox.AppendText(string.Join(Environment.NewLine, result.Compatibility) + Environment.NewLine);
+                }
 
                 foreach (var warning in result.Warnings)
                 {
@@ -615,28 +625,50 @@ public partial class Form1 : Form
     private bool ReviewPatch(ConversionResult preview)
     {
         var omitted = preview.SkippedFiles;
-        LogWarning($"Omitted from this build · {omitted.Count:N0} records");
-        _logTextBox.AppendText(string.Join(Environment.NewLine, omitted) + Environment.NewLine);
+        if (omitted.Count > 0)
+        {
+            LogWarning($"Omitted from this build · {omitted.Count:N0} records");
+            _logTextBox.AppendText(string.Join(Environment.NewLine, omitted) + Environment.NewLine);
+        }
         using var dialog = new Form
         {
-            Text = "Review partial WaW patch", StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(680, 440), MinimumSize = new Size(560, 380),
+            Text = $"Review WaW patch · {preview.SourcePlatform} → {preview.TargetPlatform}", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(820, 530), MinimumSize = new Size(640, 420),
             Padding = new Padding(14), MinimizeBox = false, ShowInTaskbar = false
         };
         var summary = new Label
         {
-            Dock = DockStyle.Top, Height = 86,
-            Text = $"Included · {Included(preview)}\n\n" +
-                $"The {omitted.Count:N0} records below will be left out. Missing scripts or assets can prevent the patch from working."
+            Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 8),
+            Text = $"Included · {Included(preview)}" + (omitted.Count == 0 ? "" :
+                $"\n{omitted.Count:N0} records will be left out. Check excluded items before building.")
         };
-        var list = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true, IntegralHeight = false };
-        list.Items.AddRange(omitted.ToArray());
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        if (preview.Compatibility.Count > 0)
+        {
+            var compatibility = new CompatibilityPage();
+            tabs.TabPages.Add(compatibility);
+            compatibility.ShowFindings(preview.Compatibility);
+        }
+        if (preview.CompatibilityReport.Functions.Count > 0)
+        {
+            var functions = new CompatibilityPage(functions: true);
+            tabs.TabPages.Add(functions);
+            functions.ShowFindings(preview.CompatibilityReport.Functions);
+        }
+        if (omitted.Count > 0)
+        {
+            var excluded = new TabPage($"Excluded source items ({omitted.Count:N0})");
+            var list = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true, IntegralHeight = false };
+            list.Items.AddRange(omitted.ToArray());
+            excluded.Controls.Add(list);
+            tabs.TabPages.Add(excluded);
+        }
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Bottom,
             Height = 42, Padding = new Padding(0, 8, 0, 0) };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var build = new Button { Text = "Build partial patch", AutoSize = true, DialogResult = DialogResult.OK };
+        var build = new Button { Text = omitted.Count == 0 ? "Build patch" : "Build partial patch", AutoSize = true, DialogResult = DialogResult.OK };
         buttons.Controls.AddRange([cancel, build]);
-        dialog.Controls.AddRange([list, summary, buttons]);
+        dialog.Controls.AddRange([tabs, summary, buttons]);
         dialog.CancelButton = cancel;
         dialog.AcceptButton = cancel;
         return dialog.ShowDialog(this) == DialogResult.OK;

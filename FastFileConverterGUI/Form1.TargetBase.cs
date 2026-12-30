@@ -10,10 +10,13 @@ public partial class Form1
         Padding = new Padding(10), Visible = false
     };
     private readonly TextBox _basePath = new() { ReadOnly = true, Dock = DockStyle.Fill };
+    private readonly TextBox _referencePaths = new() { ReadOnly = true, Dock = DockStyle.Fill,
+        PlaceholderText = "Optional · WaW FastFiles with scripts or controls, or a target function profile (.json)" };
+    private string[] _referenceFiles = [];
 
     private GroupBox CreateBasePanel()
     {
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 2 };
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 3 };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -50,6 +53,28 @@ public partial class Form1
         panel.Controls.Add(clear, 2, 0);
         panel.Controls.Add(note, 0, 1);
         panel.SetColumnSpan(note, 3);
+        var add = new Button { Text = "Add references…", AutoSize = true };
+        var reset = new Button { Text = "Clear", AutoSize = true, Enabled = false };
+        add.Click += (_, _) =>
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Title = "Add read-only references for compatibility checks", Multiselect = true,
+                Filter = "WaW FastFiles and target function profiles|*.ff;*.json|FastFiles|*.ff|Function profiles|*.json"
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            _referenceFiles = _referenceFiles.Concat(dialog.FileNames).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            _referencePaths.Text = string.Join("  ·  ", _referenceFiles.Select(Path.GetFileName));
+        };
+        _referencePaths.TextChanged += (_, _) =>
+        {
+            reset.Enabled = _referencePaths.TextLength > 0;
+            if (!reset.Enabled) _referenceFiles = [];
+        };
+        reset.Click += (_, _) => _referencePaths.Clear();
+        panel.Controls.Add(_referencePaths, 0, 2);
+        panel.Controls.Add(add, 1, 2);
+        panel.Controls.Add(reset, 2, 2);
         _baseGroup.Controls.Add(panel);
         return _baseGroup;
     }
@@ -78,7 +103,7 @@ public partial class Form1
                    (mismatch ? "Zone names differ or are missing. Check the base before selecting changes." :
                        "Differences can include platform defaults. The converter cannot identify which changes are mods.")
         };
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var tabs = new TabControl { Dock = DockStyle.Fill, Multiline = true };
         var changes = new TabPage($"Changes ({review.Changes.Count:N0})");
         var list = new ListView
         {
@@ -105,6 +130,14 @@ public partial class Form1
         details.Items.AddRange(review.Excluded.ToArray());
         excluded.Controls.Add(details);
         tabs.TabPages.Add(changes);
+        using var compatibility = new CompatibilityPage();
+        using var functions = new CompatibilityPage(functions: true);
+        WaWConversionAnalysis? report = null;
+        static bool CheckFile(WaWImportItem c) => c.IsScript ||
+            c.Type == "rawfile" && c.Name.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase);
+        bool checkScripts = review.BaseOnlyScripts.Count > 0 || review.Changes.Any(CheckFile);
+        if (checkScripts) tabs.TabPages.AddRange([compatibility, functions]);
+        bool reviewed = false;
         using var baseScripts = new TabPage($"Base-only scripts ({review.BaseOnlyScripts.Count:N0})");
         var paths = new ListView
         {
@@ -126,9 +159,11 @@ public partial class Form1
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Bottom, Padding = new Padding(0, 6, 0, 0) };
         var all = new Button { Text = "Select all", AutoSize = true };
         var none = new Button { Text = "Select none", AutoSize = true };
-        var build = new Button { DialogResult = DialogResult.OK, AutoSize = true };
+        var build = new Button { AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         bool updating = false;
+        bool NeedsReview() => checkScripts && !reviewed && (paths.CheckedItems.Count > 0 ||
+            list.CheckedItems.Cast<ListViewItem>().Any(row => CheckFile((WaWImportItem)row.Tag!)));
         void UpdateCount()
         {
             if (updating) return;
@@ -137,6 +172,15 @@ public partial class Form1
             build.Text = count == 1 ? "Build copy with 1 change" : $"Build copy with {count:N0} changes";
             if (paths.CheckedItems.Count > 0)
                 build.Text += paths.CheckedItems.Count == 1 ? " (1 removal)" : $" ({paths.CheckedItems.Count:N0} removals)";
+            if (checkScripts && report == null)
+            {
+                compatibility.Text = "Compatibility";
+                functions.Text = "Function evidence";
+            }
+            if (NeedsReview())
+            {
+                build.Text = "Review compatibility…";
+            }
             build.Enabled = count > 0;
             bool filtered = tabs.SelectedTab != changes;
             all.Text = filtered ? "Select visible" : "Select all";
@@ -242,6 +286,8 @@ public partial class Form1
             tabs.SelectedTab = review.WeaponSettings.Count > 0 ? weapons : review.MenuSettings.Count > 0 ? menus : baseScripts;
         paths.ItemChecked += (_, e) =>
         {
+            report = null;
+            reviewed = false;
             if (e.Item.Checked)
                 foreach (ListViewItem row in list.Items)
                     if (row.Tag is WaWImportItem { IsScript: true }) row.Checked = true;
@@ -249,6 +295,8 @@ public partial class Form1
         };
         list.ItemChecked += (_, e) =>
         {
+            report = null;
+            reviewed = false;
             if (!e.Item.Checked && e.Item.Tag is WaWImportItem { IsScript: true } && paths.CheckedItems.Count > 0)
                 foreach (ListViewItem path in paths.Items) path.Checked = false;
             UpdateCount();
@@ -266,16 +314,42 @@ public partial class Form1
             });
             changes.Controls.Add(scripts);
         }
-        tabs.SelectedIndexChanged += (_, _) => UpdateCount();
+        void ReadSelection()
+        {
+            foreach (ListViewItem row in paths.Items) ((WaWBaseScript)row.Tag!).Remove = row.Checked;
+            foreach (ListViewItem row in list.Items) ((WaWImportItem)row.Tag!).Selected = row.Checked;
+        }
+        tabs.SelectedIndexChanged += (_, _) =>
+        {
+            if (tabs.SelectedTab == compatibility || tabs.SelectedTab == functions)
+            {
+                if (report == null)
+                {
+                    ReadSelection();
+                    report = review.AnalyzeCompatibility();
+                    compatibility.ShowFindings(report.Findings);
+                    functions.ShowFindings(report.Functions);
+                }
+                if (tabs.SelectedTab == compatibility) reviewed = true;
+            }
+            UpdateCount();
+        };
+        build.Click += (_, _) =>
+        {
+            ReadSelection();
+            if (NeedsReview())
+            {
+                tabs.SelectedTab = compatibility;
+                return;
+            }
+            dialog.DialogResult = DialogResult.OK;
+        };
         all.Click += (_, _) => CheckRows(_ => true);
         none.Click += (_, _) => CheckRows(_ => false);
         buttons.Controls.AddRange([all, none, build, cancel]);
         dialog.Controls.AddRange([tabs, buttons, summary]);
         dialog.CancelButton = cancel;
         UpdateCount();
-        if (dialog.ShowDialog(this) != DialogResult.OK) return false;
-        foreach (ListViewItem row in paths.Items) ((WaWBaseScript)row.Tag!).Remove = row.Checked;
-        foreach (ListViewItem row in list.Items) ((WaWImportItem)row.Tag!).Selected = row.Checked;
-        return true;
+        return dialog.ShowDialog(this) == DialogResult.OK;
     }
 }

@@ -9,4 +9,7 @@
     <FileVersion>4.0.0</FileVersion>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="WaWConversionRules.json" />
+  </ItemGroup>
 </Project>

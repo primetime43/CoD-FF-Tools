@@ -85,6 +85,15 @@ public sealed class WaWScriptDocument
     internal void Ignore(int start, int end) => _ignored.Add((start, end));
     internal bool IsIgnored(int offset) => _ignored.Any(s => s.Start < offset && offset < s.End);
 
+    // The lexer records both comments and quoted literals. Ignore unfinished tokens.
+    internal IEnumerable<(string Value, int Position)> StringLiterals()
+    {
+        foreach (var (start, end) in _ignored)
+            if (Text[start] == '"' && end <= Text.Length && end > start + 1 && Text[end - 1] == '"' &&
+                !Reader.DeveloperBlocks.Any(block => start >= block.Start && start < block.End))
+                yield return (Text[(start + 1)..(end - 1)], start);
+    }
+
     public WaWScriptFunction? FunctionAt(int offset) => _functions.LastOrDefault(f => f.Offset <= offset && offset < f.End);
 
     public int LineAt(int offset)

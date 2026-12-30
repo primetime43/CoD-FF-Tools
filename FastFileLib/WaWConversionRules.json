@@ -1,0 +1,12 @@
+{
+  "platformHints": ["isxenon", "isxbox", "isxbox360", "isps3", "ispc", "iswii", "isconsole", "getpsnid"],
+  "platformDvars": ["xenongame", "ps3game", "pcgame", "wiigame"],
+  "commandArguments": { "notifyonplayercommand": 1, "getkeybinding": 0 },
+  "assetCalls": {
+    "precachemodel": "xmodel", "setmodel": "xmodel",
+    "precacheitem": "weapon", "giveweapon": "weapon", "switchtoweapon": "weapon",
+    "loadfx": "fx", "precacheshader": "material", "setshader": "material",
+    "precachemenu": "menu", "openmenu": "menu", "playsound": "sound", "playlocalsound": "sound"
+  },
+  "keyPrefixes": ["BUTTON_", "DPAD_", "MOUSE", "MWHEEL", "WII_"]
+}
