@@ -20,6 +20,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public class ImageAsset
     {
         public IReadOnlyList<FastFileLib.Iw4.ImageStreamLevel>? Iw4StreamLevels { get; init; }
+        public string Iw4Role { get; init; } = string.Empty;
         public bool IsIw4 => Iw4StreamLevels != null;
         public int FaceCount { get; init; }
         public FastFileLib.WaWModelImage? WaWImage { get; set; }

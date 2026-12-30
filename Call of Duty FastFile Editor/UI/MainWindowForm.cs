@@ -3041,7 +3041,8 @@ namespace Call_of_Duty_FastFile_Editor
                 imagesListView.Columns.Add("Header", 90);
                 imagesListView.Columns.Add("Pixels", 90);
                 imagesListView.Columns.Add("Source asset", 300);
-                if (WaWFeatures.Target == Platform.PC) imagesListView.Columns.Add("External source", 360);
+                if (_images.Any(i => i.IsIw4)) imagesListView.Columns.Add("Image role", 100).DisplayIndex = 2;
+                else if (WaWFeatures.Target == Platform.PC) imagesListView.Columns.Add("External source", 360);
                 if (_imageFilter.TextLength == 0)
                     PopulateImageRows();
                 else
@@ -3109,6 +3110,7 @@ namespace Call_of_Duty_FastFile_Editor
                         !image.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                         !format.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                         data?.ExternalSource?.Contains(query, StringComparison.OrdinalIgnoreCase) != true &&
+                        !image.Iw4Role.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                         !image.AdditionalData.Contains(query, StringComparison.OrdinalIgnoreCase))
                         continue;
                     bool available = data is { UnavailableReason: null };
@@ -3118,7 +3120,7 @@ namespace Call_of_Duty_FastFile_Editor
                         streamed != null || available && data!.ExternalSource == null ? image.FormattedSize : "—",
                         storage,
                         $"0x{image.StartOffset:X}", image.DataOffset < 0 ? "—" : $"0x{image.DataOffset:X}",
-                        image.AdditionalData, data?.ExternalSource ?? "—"]) { Tag = image });
+                        image.AdditionalData, image.IsIw4 ? image.Iw4Role : data?.ExternalSource ?? "—"]) { Tag = image });
                 }
             }
             finally

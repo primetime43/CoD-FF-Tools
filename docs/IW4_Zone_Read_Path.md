@@ -116,6 +116,10 @@ The following interpretation comes from the 12 local PS3 FastFiles. All multibyt
 | +0x04 | Channel remap in the low 24 bits |
 | +0x08 to +0x0D | Width, height and depth as three 16-bit values |
 | +0x10 | Pitch |
+| +0x18 | Map type. Observed 3 for 2D and 5 for cubemaps |
+| +0x19 | Texture semantic. Observed 2 for color, 5 for normal and 8 for specular |
+| +0x1A | Inferred category. Observed 1 on generated images, 2 on lightmaps and 3 on ordinary textures |
+| +0x1B | Reserved or unknown. Zero in the samples |
 | +0x1C | Inline resource size |
 | +0x27 | Observed storage flag. Inline data uses zero. Streamed examples use 1 or 2. |
 | +0x28 | Load definition pointer |
@@ -135,7 +139,7 @@ For a streamed image with a null load definition, each nonempty entry gives a 16
 | Validated resolution entries | 7,318 |
 | Named references without pixels | 30 |
 | Confirmed material uses linked to an image | 2,759 |
-| Inferred material uses linked to an image | 480 |
+| Inferred material uses linked to an image | 710 |
 
 These counts include embedded objects and repeated uses across files. They do not change the XAsset pool count. Inline previews share the PS3 pixel decoder with WaW and are read-only. PNG export is available for the selected face and mip.
 
@@ -143,9 +147,11 @@ These counts include embedded objects and repeated uses across files. They do no
 
 Each 12-byte material texture entry has a pointer at +8. The PS3 reader tests whether unresolved LARGE aliases address earlier inline image cells. Within one table the distance is exact. The lower bound between tables includes the array, inline names, 32-byte constants and 8-byte state entries. Image names follow the entire array. Water uses a different union member and is excluded. Texture semantics alone cannot establish identity.
 
+All 1,843 confirmed material uses with a nonzero image semantic agreed with the byte at +0x19. The reader excludes incompatible nonzero candidates only for an address used consistently as color, normal or specular. Zero is common on default images and comma-prefixed references. Mixed uses stay unconstrained. The Images tab shows the role from the image header independently of the material use list. Neither the track nor an sRGB flag has been established from these bytes.
+
 The reader retains possible gaps for image definitions outside these tables. Plain inline pool entries already have known alias cells and do not introduce another candidate. Insert markers require separate allocation handling. A conflicting chain leaves the links unresolved. Inferred uses are labeled in the editor and CLI and preserve the original pointer and confirmed pool counts.
 
-Offline checks yielded 336 inferred uses in Boneyard, 139 in Rust and five in code_post_gfx_mp. Across the two maps, 397 model slots have inferred color maps including repeated uses. These figures describe references, not additional image payloads.
+Offline checks yielded 553 inferred uses in Boneyard, 152 in Rust and five in code_post_gfx_mp. Across the two maps, 414 model slots have inferred color maps including repeated uses. These figures describe references, not additional image payloads.
 
 ### XModel material previews
 
@@ -157,16 +163,18 @@ For surface i, use the owning model's material handle at LOD SurfIndex + i even 
 
 Each inline XModel material array reserves four bytes per slot before the LOD allocations. The reader tests the hypothesis that a shared handle names an earlier inline slot, possibly within this same array. It orders typed LARGE targets by decoded address and checks both directions against the geometry and array allocation order. Two slots in one array must have the exact serialized spacing. Material definitions outside model arrays leave a gap where other providers could exist. A gap can keep a handle ambiguous but can never provide a preview.
 
+When both world table origins can be inferred, the material and image passes reserve the eight-byte material rows and 44-byte placement rows in loader order. Their known addresses separate earlier providers from later ones. If either origin remains ambiguous, both boundaries are omitted.
+
 The material pass uses the extra texture-table constraints when the image pass succeeds. It requires a complete walk and matching PHYSICAL size. It publishes only unique candidates with consistent array bases, without changing geometry inference, raw pointers or confirmed alias counts. The editor labels inferred materials in the surface list and shows the original pointer and candidate definition offset in the tooltip. The CLI counts slots across LODs separately from distinct material definitions.
 
 | Sample | Confirmed slots | Inferred slots | Unresolved slots |
 | --- | ---: | ---: | ---: |
-| Boneyard | 453 | 1,752 | 78 |
-| Rust | 206 | 814 | 17 |
+| Boneyard | 453 | 1,753 | 77 |
+| Rust | 206 | 815 | 16 |
 | Three Special Ops files | 34 | 123 | 5 |
 | code_post_gfx_mp | 1 | 0 | 0 |
 
-Of the inferred slots, 2,397 lead to named color images. The addresses agree with the sampled layouts. The provider identities have not been verified in the running game.
+Of the inferred slots, 2,404 lead to named color images. The addresses agree with the sampled layouts. The provider identities have not been verified in the running game.
 
 ### Shared XModel geometry in LARGE
 

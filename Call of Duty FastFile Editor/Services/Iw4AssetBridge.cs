@@ -515,6 +515,15 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 FaceCount = image.EbootRootPrefix[3] == 1 ? 6 : 1,
                 WaWImage = preview,
                 Iw4StreamLevels = image.StreamLevels,
+                Iw4Role = (FastFileLib.Iw4.MaterialTextureSemantic)image.Semantic switch
+                {
+                    FastFileLib.Iw4.MaterialTextureSemantic.TS_COLOR_MAP => "Color",
+                    FastFileLib.Iw4.MaterialTextureSemantic.TS_NORMAL_MAP => "Normal",
+                    FastFileLib.Iw4.MaterialTextureSemantic.TS_SPECULAR_MAP => "Specular",
+                    FastFileLib.Iw4.MaterialTextureSemantic.TS_FUNCTION => "Function",
+                    FastFileLib.Iw4.MaterialTextureSemantic.TS_2D => "—",
+                    _ => $"0x{image.Semantic:X2}"
+                },
                 IsStreaming = level != null,
                 DataOffset = preview?.FileOffset ?? -1,
                 DataSize = preview?.PayloadSize ?? level?.ByteCount ?? 0,

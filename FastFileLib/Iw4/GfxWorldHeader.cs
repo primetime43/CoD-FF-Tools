@@ -29,6 +29,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     public WorldPlacement[] Placements { get; private set; } = [];
     public int? InferredMaterialBlockOffset { get; internal set; }
     public int? InferredPlacementBlockOffset { get; internal set; }
+    internal int MaterialOffset { get; private set; } = -1;
     public int SurfaceOffset { get; private set; } = -1;
     public int StaticModelOffset { get; private set; } = -1;
     internal const int RootSize = 0x288;
@@ -182,6 +183,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         {
             if (MaterialCount > (c.Span.Length - c.Position) / 8)
                 throw new InvalidDataException("Truncated GfxWorld material table.");
+            MaterialOffset = c.Position;
             Materials = new ZonePointer<Material>[MaterialCount];
             for (int i = 0; i < MaterialCount; i++)
             {

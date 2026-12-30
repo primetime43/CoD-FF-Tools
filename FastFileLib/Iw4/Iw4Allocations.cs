@@ -21,11 +21,11 @@ public sealed class Iw4Allocations
 
     // Plain inline pool definitions already have an alias cell in the pool. Only the
     // insert marker can reserve another cell outside it.
-    internal IEnumerable<int> PoolDefinitions<T>() where T : BaseAsset
+    internal IEnumerable<T> PoolDefinitions<T>() where T : BaseAsset
     {
         foreach (var slot in _slots)
             if (slot.XAssetPtr is { Raw: -1, Result: T asset } && slot.Type == asset.Type)
-                yield return asset.Offset;
+                yield return asset;
     }
 
     internal void RegisterPool(XAsset[] slots, int offset, int capacity)

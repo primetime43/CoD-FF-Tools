@@ -857,6 +857,35 @@ public class Iw4ZoneReaderTests
         Assert.Equal(linked ? walk.Images[0].DisplayName : null, preview.ColorName);
     }
 
+    [Theory]
+    [InlineData(5, 2, 2, true)] // Only the second image can supply a color map.
+    [InlineData(0, 2, 2, false)] // Zero does not exclude a default image.
+    [InlineData(5, 2, 5, false)] // Mixed uses of one address.
+    [InlineData(2, 2, 2, false)] // Both providers fit.
+    public void Ps3ImageRoleCanExcludeIncompatibleProviders(int firstRole, int secondRole, int lastUse, bool match)
+    {
+        var source = TextureMaterial(-1, -1);
+        const int image = 168 + 2 * 12;
+        source[image + 0x18] = 3;
+        source[image + 0x19] = (byte)firstRole;
+        source[image + 0x1A] = 1;
+        source[image + 80 + 0x19] = (byte)secondRole;
+        var target = TextureMaterial(0x40000101, 0x40000101);
+        target[175 + 12] = (byte)lastUse;
+        var walk = ReadPair(XAssetType.Material, source, XAssetType.Material, target, 4096);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal(3, walk.Images[0].MapType);
+        Assert.Equal(firstRole, walk.Images[0].Semantic);
+        Assert.Equal(1, walk.Images[0].Category);
+        Assert.Equal(match ? 2 : 0, walk.Allocations.InferredImageLinks);
+        var material = Assert.IsType<Material>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        foreach (var texture in material.TextureTable!.Result!)
+        {
+            Assert.Null(texture.Info!.Image!.Result);
+            Assert.Same(match ? walk.Images[1] : null, texture.InferredImage);
+        }
+    }
+
     private static byte[] TextureMaterial(params int[] pointers)
     {
         var body = new byte[168 + 12 * pointers.Length];
@@ -921,8 +950,7 @@ public class Iw4ZoneReaderTests
         Assert.Contains("Negative image resource", ReadFirstBody(XAssetType.Image, image).Error);
     }
 
-    [Fact]
-    public void WorldLinksStayInferredAndRequireConsistentCellStrides()
+    private static (byte[] Root, byte[] Table, byte[] Surfaces, byte[] Placements) WorldWithSharedCells()
     {
         var root = new byte[0x288];
         root[0x13] = root[0x1DB] = root[0x103] = 2;
@@ -940,6 +968,32 @@ public class Iw4ZoneReaderTests
         placements.AsSpan(116, 4).Fill(255);
         BinaryPrimitives.WriteInt32BigEndian(placements.AsSpan(72), 0x4000101D);
         BinaryPrimitives.WriteInt32BigEndian(placements.AsSpan(160), 0x40001075);
+        return (root, table, surfaces, placements);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PlacementTableSeparatesModelHandleFromEarlierWorldMaterials(bool valid)
+    {
+        var (root, table, surfaces, placements) = WorldWithSharedCells();
+        if (!valid) placements[163]++;
+        byte[] body = [.. root, .. table, .. new byte[336 + 4 + 144], .. surfaces, .. new byte[64],
+            .. placements, .. WithHandles(-1, 0x40001201), .. new byte[288]];
+        var zone = PairZone(XAssetType.GfxMap, body, XAssetType.Localize, new byte[8], 8192);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), 48);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var handle = Assert.Single(walk.Models[0].Lods[0].Materials);
+        Assert.Equal(0x40001201, handle.Pointer);
+        Assert.Equal(valid, handle.InferredProvider != null);
+        Assert.Equal(0, walk.Allocations.ResolvedAliases);
+    }
+
+    [Fact]
+    public void WorldLinksStayInferredAndRequireConsistentCellStrides()
+    {
+        var (root, table, surfaces, placements) = WorldWithSharedCells();
         GfxWorldHeader Walk()
         {
             byte[] body = [.. root, .. table, .. new byte[336 + 4 + 144], .. surfaces, .. new byte[64],

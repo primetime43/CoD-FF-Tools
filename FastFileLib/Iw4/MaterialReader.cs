@@ -240,7 +240,7 @@ internal static class MaterialReader
 internal static class ImageReader
 {
     private const int WidthOffset = 0x08, HeightOffset = 0x0A, DepthOffset = 0x0C;
-    private const int UseSrgbReadsOffset = 0x18, MapTypeOffset = 0x19, SemanticOffset = 0x1A, CategoryOffset = 0x1B;
+    private const int MapTypeOffset = 0x18, SemanticOffset = 0x19, CategoryOffset = 0x1A;
     private const int ResourceSizeOffset = 0x1C, CardMemoryOffset = 0x20;
 
     public static GfxImage Read(ref ZoneReadContext context)
@@ -331,13 +331,12 @@ internal static class ImageReader
         asset.Width = ReadUInt16(prefix, WidthOffset);
         asset.Height = ReadUInt16(prefix, HeightOffset);
         asset.Depth = ReadUInt16(prefix, DepthOffset);
-        asset.UseSrgbReads = GetByte(prefix, UseSrgbReadsOffset);
+        // No verified PS3 track or sRGB flag. +0x18 is the map type.
         asset.MapType = GetByte(prefix, MapTypeOffset);
         asset.Semantic = GetByte(prefix, SemanticOffset);
         asset.Category = GetByte(prefix, CategoryOffset);
         asset.Picmip = GetBytes(prefix, 1, 2);
         asset.NoPicmip = GetByte(prefix, 3);
-        asset.Track = GetByte(prefix, UseSrgbReadsOffset);
         asset.CardMemory = new[] { ReadInt32(prefix, CardMemoryOffset), ReadInt32(prefix, CardMemoryOffset + 4) };
         asset.DelayLoadPixels = GetByte(prefix, 0x26);
         asset.Pad = GetBytes(prefix, 0x15, 3);
