@@ -386,7 +386,9 @@ For WaW PS3 and Xbox 360, the Raw Files tab and CLI use verified rawfile records
 
 On WaW PS3, **Tools → Raw Files → Inject/Update File…** saves an existing path immediately. Use **Save As** first to keep the original. The [editing walkthrough](WaW_PS3_Editing.md) explains how to add a custom GSC, how the pool and payloads shift, and which edits stay pending.
 
-For WaW PC and Wii, the same controls work across the asset list when the [block 4 layout](ZoneFileFormat.md#waw-fixed-layout-saves) is verified. This includes all 50 raw files in the PC Factory patch, 19 in the Asylum patch and 23 in `patch.ff`. PC `credits.ff` supports 13, and `intro_pac.ff` and `outro.ff` each support one. Wii `code_post_gfx.ff` supports 144, `code_post_gfx_mp.ff` supports 120, `common.ff` supports 59 and `common_mp.ff` supports 160. Wii maps also support growth before world data, including 55 files in `ber1.ff` and 31 in `mp_makin.ff`. **Zone Header** and `ffcli zoneheader` identify the blocks checked for each file. The Wii map walk requires both the asset and collision allocations to match. Without a complete allocation walk only a verified final run of inline raw files can grow or shrink. The editor labels each file **Resizable** or **Fixed size**. The transfer dialog lists only eligible files.
+For WaW PC and Wii, the same controls work across the asset list when the [block 4 layout](ZoneFileFormat.md#waw-fixed-layout-saves) is verified. This includes all 50 raw files in the PC Factory patch, 19 in the Asylum patch and 23 in `patch.ff`. PC `credits.ff` supports 13, and `intro_pac.ff` and `outro.ff` each support one. Wii `code_post_gfx.ff` supports 144, `code_post_gfx_mp.ff` supports 120, `common.ff` supports 59 and `common_mp.ff` supports 160. Wii maps also support growth before world data, including 55 files in `ber1.ff` and 32 in `mp_makin.ff`. **Zone Header** and `ffcli zoneheader` identify the blocks checked for each file. The Wii map walk requires both the asset and collision allocations to match. Without a complete allocation walk only a verified final run of inline raw files can grow or shrink. The editor labels each file **Resizable** or **Fixed size**. The transfer dialog lists only eligible files.
+
+When a raw file shares its name with another record, the editor can change the payload after verifying the name pointer. **Export (With Header)** embeds a copy of the name so the record can be injected independently. For PC `ui.ff` use **Tools → Raw Files → Inject/Update File…** to replace an existing `.bik` with a Bink file of the same byte length. The editor checks the signature and internal length. It does not decode video frames.
 
 **Localize** supports longer and shorter translations on Xbox 360, PC and Wii when the allocation walk is complete. Double-click a row to see the original byte count and whether the text resizes on save. The same rules apply when importing existing keys. Use **Review changes** to compare or revert translations before **Save** or **Save As**. Shared values and keys stay read-only. On PC, `ui.ff` contains 2,297 localized strings, including 1,887 editable entries and 410 shared entries.
 
@@ -394,7 +396,20 @@ Offline checks resized 16,102 entries across 27 FastFiles and restored the origi
 
 PC `mp/zombiemode.csv` and Wii `mp/didyouknow.csv` support longer cell values, including edits before later assets. Changing a shared cell gives it its own text. Use **Revert** before saving to retain the original sharing.
 
-Offline tests resized and reversed 151 raw files across ten PC FastFiles, 2,329 across 50 Wii FastFiles and 192 across four Xbox 360 FastFiles. The Wii total includes 989 raw files in 26 maps. Each original decompressed zone was restored exactly. The editor workflow covered PC `patch_mp (1).ff`, `patch.ff`, `credits.ff` and `nazi_zombie_factory_patch.ff`, Wii `common_level_temp.ff`, `common.ff`, `common_mp.ff`, `ber1.ff` and `mp_makin.ff`, and Xbox 360 `patch_mp.ff`, including undo, redo, Save As, transfer, automatic growth, injection and reload.
+Offline checks covered 142 WaW FastFiles. Of these, 98 contained raw files other than zone footers. The check edited all 3,719 payloads in temporary copies, saved and reopened each FastFile, compared names and bytes, then reversed the edits.
+
+| Platform | FastFiles with payloads | Raw files checked | Operation |
+| --- | ---: | ---: | --- |
+| PS3 | 33 | 1,030 | Grow and restore |
+| Xbox 360 | 4 | 192 | Grow and restore across four patch variants |
+| PC | 11 | 153 | Grow and restore 151 files and replace two Bink movies at fixed size |
+| Wii | 50 | 2,344 | Grow and restore, including 15 files with shared names |
+
+Restoring the payloads recovered the exact decompressed bytes in 97 zones. In one legacy PS3 raw-only patch, the writer corrected a 700-byte block 4 overcount. All bytes outside that header field matched. These checks cover serialization and offline reopening. In-game execution remains unverified.
+
+Separate editor checks verified the refreshed bytes after growing a GSC on PS3, Xbox 360 and PC, growing the shared-name `mp_makin` payload on Wii and replacing the 39,003,808-byte movie in PC `ui.ff` at its original size.
+
+The editor workflow covered PC `patch_mp (1).ff`, `patch.ff`, `credits.ff` and `nazi_zombie_factory_patch.ff`, Wii `common_level_temp.ff`, `common.ff`, `common_mp.ff`, `ber1.ff` and `mp_makin.ff`, and Xbox 360 `patch_mp.ff`, including undo, redo, Save As, transfer, automatic growth, injection and reload.
 
 `ffcli patch` requests the exact replacement size. On WaW PS3, Xbox 360, PC and Wii, pass `--keep-allocation` to pad a shorter replacement and keep the original size. This is required for shorter replacements in fixed-size records.
 

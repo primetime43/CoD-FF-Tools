@@ -233,13 +233,20 @@ public static class WaWFixedLayoutSave
                 entry.TypeName != "rawfile" || RawFileScanner.ReadBody(source, entry.Body!, GameVersion.WaW, pc) is not { } raw)
                 throw new InvalidDataException($"No editable raw file at 0x{header:X}.");
             int size = rawAllocations?.GetValueOrDefault(header, raw.DataSize) ?? raw.DataSize;
-            if (size is < 0 or > RawFileScanner.MaxRawFileSize)
-                throw new InvalidDataException($"Invalid allocation for {raw.Name}. The maximum is {RawFileScanner.MaxRawFileSize:N0} bytes.");
             var content = rawByHeader.GetValueOrDefault(header, raw.Data);
+            if (pc && raw.Name.EndsWith(".bik", StringComparison.OrdinalIgnoreCase))
+            {
+                if (size != raw.DataSize || content.Length != size || !RawFileScanner.IsBinkPayload(content))
+                    throw new InvalidDataException($"Replace {raw.Name} with a Bink file of exactly {raw.DataSize:N0} bytes and a matching internal length.");
+            }
+            else if (size is < 0 or > RawFileScanner.MaxRawFileSize)
+                throw new InvalidDataException($"Invalid allocation for {raw.Name}. The maximum is {RawFileScanner.MaxRawFileSize:N0} bytes.");
             if (content.Length > size && (rawByHeader.ContainsKey(header) || content.AsSpan(size).ContainsAnyExcept((byte)0)))
                 throw new InvalidDataException($"{raw.Name} cannot fit in {size:N0} bytes. Shrinking can remove only trailing zero padding.");
             if (size != raw.DataSize)
             {
+                if (size == 0 && entry.Index == before.Entries.Count - 1 && !Path.HasExtension(raw.Name))
+                    throw new InvalidDataException($"Keep at least one byte allocated for {raw.Name}. An empty final record without an extension is a zone footer.");
                 if (!entry.Body!.CanResizeRawFile)
                     throw new InvalidDataException(xbox ? $"Cannot resize {raw.Name} without verified Xbox 360 allocations and references." :
                         $"Cannot verify relocation for {raw.Name} on {platform}. Keep it within {raw.DataSize:N0} bytes.");

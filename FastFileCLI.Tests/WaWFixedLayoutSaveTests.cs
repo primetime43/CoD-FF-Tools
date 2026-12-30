@@ -988,6 +988,101 @@ public class WaWFixedLayoutSaveTests
     [Theory]
     [InlineData(Platform.PC)]
     [InlineData(Platform.Wii)]
+    public void SharedRawNameFollowsItsOwnerAndPayloadEditsIndependently(Platform platform)
+    {
+        using var dir = new TempDir();
+        bool pc = platform == Platform.PC;
+        int pool = pc ? 52 : 56;
+        int first = pool + 24, local = first + 22, shared = local + 26;
+        byte[] source = new byte[shared + 16];
+        void Word(int offset, uint value) => FastFileConstants.WriteUInt32(source, offset, value, pc);
+        Word(0, (uint)(source.Length - pool + 16));
+        Word(24, 24 + 10 + 18 + 4);
+        Word(pool - 8, 3);
+        Word(pool, (uint)CoD5AssetTypePC.rawfile);
+        Word(pool + 8, (uint)CoD5AssetTypePC.localize);
+        Word(pool + 16, (uint)CoD5AssetTypePC.rawfile);
+        foreach (int field in new[] { pool - 4, pool + 4, pool + 12, pool + 20, first, first + 8, local, local + 4, shared + 8 })
+            Word(field, uint.MaxValue);
+        Word(first + 4, 3);
+        "a.cfg\0abc\0"u8.CopyTo(source.AsSpan(first + 12));
+        "maps/test.gsc\0KEY\0"u8.CopyTo(source.AsSpan(local + 8));
+        const uint pointer = 0x80000001 + 34;
+        Word(shared, pointer);
+        Word(shared + 4, 3);
+        source[shared + 13] = 0xff;
+        string path = dir.Write("shared.zone", source);
+
+        RawFileLocation Read(byte[] data)
+        {
+            var catalog = ZoneAssetCatalog.FromZone(data, GameVersion.WaW, false, pc, !pc);
+            var entry = catalog.Entries[^1];
+            Assert.Equal(AssetParseLevel.Full, entry.Level);
+            Assert.True(entry.Editable && entry.Body!.CanResizeRawFile);
+            Assert.False(catalog.Entries[1].Editable);
+            var files = RawFileScanner.ReadVerified(data, catalog, GameVersion.WaW, pc, includeFooter: false);
+            Assert.Equal(2, files.Count);
+            var file = files[^1];
+            Assert.Equal("maps/test.gsc", file.Name);
+            Assert.Equal(-1, file.NameOffset);
+            Assert.Equal(file.HeaderOffset + 12, file.DataOffset);
+            return file;
+        }
+
+        void Save(byte[] data, int firstSize, int header, byte[] content) =>
+            WaWFixedLayoutSave.Save(data, platform, path, null,
+                new Dictionary<int, byte[]> { [header] = content }, new Dictionary<int, string>(), [],
+                rawAllocations: new Dictionary<int, int> { [first] = firstSize, [header] = content.Length });
+        var original = Read(source);
+        var exported = WaWZoneRebuilder.SerializeRawFile(original.Name, original.Data, pc);
+        var standalone = RawFileScanner.TryParseAt(exported, 0, GameVersion.WaW, pc);
+        Assert.NotNull(standalone);
+        Assert.Equal(original.Name, standalone.Name);
+        Assert.Equal(original.Data, standalone.Data);
+        Assert.Equal(exported.Length, standalone.EndOffset);
+        byte[] replacement = [0xff, 0, 3, 1, 0];
+        Save(source, 6, shared, replacement);
+        var updated = File.ReadAllBytes(path);
+        var reopened = Read(updated);
+        Assert.Equal(replacement, reopened.Data);
+        Assert.Equal(pointer + 3, FastFileConstants.ReadUInt32(updated, reopened.HeaderOffset, pc));
+        Save(updated, 3, reopened.HeaderOffset, original.Data);
+        Assert.Equal(source, File.ReadAllBytes(path));
+
+        "test_nosuffix"u8.CopyTo(source.AsSpan(local + 8));
+        Assert.Contains("footer", Assert.Throws<InvalidDataException>(() => Save(source, 3, shared, [])).Message);
+        Word(shared, pointer + 1);
+        Assert.False(ZoneAssetCatalog.FromZone(source, GameVersion.WaW, false, pc, !pc).Entries[^1].Editable);
+        Assert.Throws<InvalidDataException>(() => Save(source, 6, shared, replacement));
+    }
+
+    [Fact]
+    public void PcBinkReplacementMustMatchBothLengths()
+    {
+        using var dir = new TempDir();
+        byte[] video = "BIKi\x04\0\0\0abcd"u8.ToArray();
+        var source = new ZoneBuilder(GameVersion.WaW, "patch", "PC")
+            .AddRawFile(new RawFile("intro.bik", video)).Build();
+        string zone = dir.Write("video.zone", source);
+        var catalog = ZoneAssetCatalog.FromZone(source, GameVersion.WaW, false, true, false);
+        var file = RawFileScanner.ReadVerified(source, catalog, GameVersion.WaW, true, includeFooter: false).Single();
+        Assert.False(catalog.CanResizeRawFile(file.HeaderOffset));
+        void Replace(byte[] data) => WaWFixedLayoutSave.Save(source, Platform.PC, zone, null,
+            new Dictionary<int, byte[]> { [file.HeaderOffset] = data }, new Dictionary<int, string>(), []);
+        Assert.Throws<InvalidDataException>(() => Replace(video[..^1]));
+        Assert.Throws<InvalidDataException>(() => Replace(new byte[video.Length]));
+        video[4]++;
+        Assert.Throws<InvalidDataException>(() => Replace(video));
+        Assert.Equal(source, File.ReadAllBytes(zone));
+        video[4]--;
+        video[^1]++;
+        Replace(video);
+        Assert.Equal(video, File.ReadAllBytes(zone).AsSpan(file.DataOffset, video.Length).ToArray());
+    }
+
+    [Theory]
+    [InlineData(Platform.PC)]
+    [InlineData(Platform.Wii)]
     public void NativeResizeRelocatesSoundNamesAndSharedFooterButLeavesSamplesIntact(Platform platform)
     {
         using var dir = new TempDir();
@@ -1024,6 +1119,11 @@ public class WaWFixedLayoutSaveTests
         Assert.True(catalog.Entries[^1].IsZoneFooter);
         Assert.False(catalog.Entries[^1].Editable);
         Assert.Equal("tick", catalog.Entries[^1].Body!.Name);
+        Assert.Equal(AssetParseLevel.Full, catalog.Entries[^1].Level);
+        var marker = RawFileScanner.ReadVerified(source, catalog, GameVersion.WaW, pc)[^1];
+        Assert.Equal(footer, marker.HeaderOffset);
+        Assert.Equal(-1, marker.NameOffset);
+        Assert.Empty(marker.Data);
         string path = dir.Write("sound.zone", source);
         void Resize(byte[] data, int size) => WaWFixedLayoutSave.Save(data, platform, path, null,
             new Dictionary<int, byte[]>(), new Dictionary<int, string>(), [],

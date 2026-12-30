@@ -67,15 +67,19 @@ public class WaWZoneRebuilder
         throw new InvalidDataException($"This {_platform} asset cannot be rebuilt independently.");
     }
 
-    public byte[] AddRawFile(string name, byte[] content)
+    public byte[] AddRawFile(string name, byte[] content) =>
+        Add(CoD5AssetTypePS3.rawfile, SerializeRawFile(name, content, Pc));
+
+    /// <summary>Build a standalone WaW record with an inline name for import into another zone.</summary>
+    public static byte[] SerializeRawFile(string name, byte[] content, bool pc)
     {
         if (content.Length > RawFileScanner.MaxRawFileSize)
             throw new InvalidDataException("The raw file exceeds the size limit.");
         var header = new byte[12];
         WriteUInt32BigEndian(header, 0, uint.MaxValue);
-        WriteUInt32(header, 4, (uint)content.Length, Pc);
+        WriteUInt32(header, 4, (uint)content.Length, pc);
         WriteUInt32BigEndian(header, 8, uint.MaxValue);
-        return Add(CoD5AssetTypePS3.rawfile, [.. header, .. Text(name), .. content, 0]);
+        return [.. header, .. Text(name), .. content, 0];
     }
 
     public byte[] AddLocalized(string key, string value) =>

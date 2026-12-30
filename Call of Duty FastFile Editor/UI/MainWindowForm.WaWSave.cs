@@ -568,7 +568,8 @@ public partial class MainWindowForm
                 else weaponEdits.Add(new(pool, offset - field, field, bits));
             }
             var rawEdits = injected ?? _rawFileNodes.Where(n => n.HasUnsavedChanges)
-                .ToDictionary(n => n.StartOfFileHeader, n => Encoding.UTF8.GetBytes(n.RawFileContent.TrimEnd('\0')));
+                .ToDictionary(n => n.StartOfFileHeader, n => n.IsMedia
+                    ? n.GetContentBytes() : Encoding.UTF8.GetBytes(n.RawFileContent.TrimEnd('\0')));
             var allocations = new Dictionary<int, int>();
             if (transfer == null && CanResizeWaWRawFiles)
             {

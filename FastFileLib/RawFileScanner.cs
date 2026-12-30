@@ -12,7 +12,7 @@ public sealed class RawFileLocation
 {
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>Offset of the first 0xFF marker byte (start of the entry header).</summary>
+    /// <summary>Offset of the entry header, including a packed name pointer when present.</summary>
     public int HeaderOffset { get; set; }
 
     /// <summary>Offset of the uncompressed-length size field.</summary>
@@ -80,8 +80,10 @@ public static class RawFileScanner
     internal static RawFileLocation? ReadBody(byte[] zone, ZoneAssetBody body, GameVersion game, bool pc)
     {
         if (body is not { Verified: true, Name: { Length: > 0 } name }) return null;
-        var file = game == GameVersion.WaW && !pc
-            ? ReadWaWLocation(zone, body.StartOffset, name)
+        // PC inline records use the standard reader, including its large Bink checks.
+        // A packed name is available only after the catalog resolves it through block 4.
+        var file = game == GameVersion.WaW && (!pc || !IsFfMarker(zone, body.StartOffset))
+            ? ReadWaWLocation(zone, body.StartOffset, name, pc)
             : TryParseAt(zone, body.StartOffset, game, pc);
         return file != null && file.HeaderOffset == body.StartOffset && file.Name == name &&
             file.EndOffset == body.EndOffset ? file : null;
@@ -118,10 +120,10 @@ public static class RawFileScanner
         return files;
     }
 
-    private static RawFileLocation? ReadWaWLocation(byte[] zone, int start, string name)
+    private static RawFileLocation? ReadWaWLocation(byte[] zone, int start, string name, bool pc = false)
     {
         if (!IsSerializedName(name) ||
-            !TryReadWaWRawFile(zone, start, out uint pointer, out int dataOffset, out int length))
+            !TryReadWaWRawFile(zone, start, out uint pointer, out int dataOffset, out int length, out _, pc))
             return null;
         if (pointer == uint.MaxValue && Encoding.Latin1.GetString(zone, start + 12, dataOffset - start - 13) != name)
             return null;
@@ -138,7 +140,7 @@ public static class RawFileScanner
         TryReadWaWRawFile(zone, start, out namePointer, out dataOffset, out length, out _);
 
     internal static bool TryReadWaWRawFile(byte[] zone, int start, out uint namePointer, out int dataOffset, out int length,
-        out string? failure)
+        out string? failure, bool pc = false)
     {
         failure = null;
         namePointer = 0;
@@ -150,8 +152,8 @@ public static class RawFileScanner
         }
         if (!IsFfMarker(zone, start + 8))
             return false;
-        namePointer = unchecked((uint)ReadInt32BigEndian(zone, start));
-        length = ReadInt32BigEndian(zone, start + 4);
+        namePointer = FastFileConstants.ReadUInt32(zone, start, pc);
+        length = unchecked((int)FastFileConstants.ReadUInt32(zone, start + 4, pc));
         if (length < 0 || length >= zone.Length - start - 12)
         {
             failure = $"Invalid RawFile length {length} at 0x{start + 4:X}. The payload and terminator must fit in the zone.";
@@ -348,8 +350,7 @@ public static class RawFileScanner
 
         int dataOffset = nameEnd + 1;
         if (size > data.Length - dataOffset) return null;
-        if (size > MaxRawFileSize && (!data.AsSpan(dataOffset, 3).SequenceEqual("BIK"u8) ||
-            ReadInt32LittleEndian(data, dataOffset + 4) != size - 8)) return null;
+        if (size > MaxRawFileSize && !IsBinkPayload(data.AsSpan(dataOffset, size))) return null;
         if (size == 0 && (dataOffset >= data.Length || data[dataOffset] != 0)) return null;
 
         byte[] payload = includeData ? data.AsSpan(dataOffset, size).ToArray() : [];
@@ -495,6 +496,10 @@ public static class RawFileScanner
                (data[offset + 2] << 16) |
                (data[offset + 3] << 24);
     }
+
+    internal static bool IsBinkPayload(ReadOnlySpan<byte> payload) =>
+        payload.Length >= 8 && payload.StartsWith("BIK"u8) &&
+        System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(payload[4..]) == payload.Length - 8;
 
     // A declared slot establishes the type. Numeric, short and extensionless names are allowed.
     internal static bool IsSerializedName(string name) =>

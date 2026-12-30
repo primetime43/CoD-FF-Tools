@@ -46,10 +46,15 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
             try
             {
-                byte[] zoneData = RawFileNode.CurrentZone.Data;
+                var zone = RawFileNode.CurrentZone;
                 int start = exportedRawFile.StartOfFileHeader;
                 int length = exportedRawFile.RawFileEndPosition - start;
-                byte[] slice = zoneData.Skip(start).Take(length).ToArray();
+                // A packed name pointer is valid only inside its original zone.
+                bool sharedName = zone.ParentFastFile.GameVersionEnum == FastFileLib.GameVersion.WaW &&
+                    exportedRawFile.CodeStartPosition == start + exportedRawFile.HeaderSize;
+                byte[] slice = sharedName
+                    ? WaWZoneRebuilder.SerializeRawFile(exportedRawFile.FileName, exportedRawFile.RawFileBytes, zone.ParentFastFile.IsPC)
+                    : zone.Data.AsSpan(start, length).ToArray();
 
                 File.WriteAllBytes(save.FileName, slice);
 

@@ -266,13 +266,19 @@ internal sealed class WaWNativeBlock(byte[] zone, bool pc, WaWBlock4Relocation? 
             }
             if (entry.TypeName == "rawfile" && !body.Full)
             {
+                // The name belongs to a previous allocation. The payload is inline and
+                // independently editable once both walks agree on its bounds and name.
                 string? name = walk.AssetRanges[entry.Index].Name;
-                bool footer = entry.Index == entries.Length - 1 && !string.IsNullOrEmpty(name) &&
-                    !name.StartsWith(',') && !Path.HasExtension(name) && body.EndOffset == body.StartOffset + 13;
-                string description = footer ? "Zone footer (shared name)" : "Resolved shared name (read-only)";
+                if (name == null || !RawFileScanner.IsSerializedName(name) ||
+                    !RawFileScanner.TryReadWaWRawFile(zone, body.StartOffset, out _, out int data, out int length, out _, pc) ||
+                    data != body.StartOffset + 12 || data + length + 1 != body.EndOffset) continue;
+                bool footer = entry.Index == entries.Length - 1 && !name.StartsWith(',') &&
+                    !Path.HasExtension(name) && length == 0;
+                string description = footer ? "Zone footer (shared name)" : "Inline payload with resolved shared name";
                 entries[entry.Index] = entry with
                 {
-                    IsZoneFooter = footer, Detail = description, Body = body with { Name = name, Detail = description }
+                    IsZoneFooter = footer, Detail = description,
+                    Body = body with { Name = name, Full = true, Editable = !footer && !name.StartsWith(','), Detail = description }
                 };
                 continue;
             }

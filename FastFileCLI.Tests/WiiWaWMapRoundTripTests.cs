@@ -184,9 +184,10 @@ public class WiiWaWMapRoundTripTests
     [InlineData("ber1.ff", 55, 0)]
     [InlineData("ber3.ff", 46, 0)]
     [InlineData("ber3b.ff", 34, 0)]
-    [InlineData("mp_castle.ff", 32, 0)]
-    [InlineData("mp_hangar.ff", 22, 0)]
-    [InlineData("mp_makin.ff", 31, 0)]
+    // Includes the final nonempty raw file with a shared map name.
+    [InlineData("mp_castle.ff", 33, 0)]
+    [InlineData("mp_hangar.ff", 23, 0)]
+    [InlineData("mp_makin.ff", 32, 0)]
     public void MixedZoneResizeRestoresEveryByte(string name, int expectedFiles, int expectedTables)
     {
         string? folder = Environment.GetEnvironmentVariable("WAW_WII_SAMPLES");
