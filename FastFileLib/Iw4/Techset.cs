@@ -122,8 +122,8 @@ internal static class TechniqueReader
         {
             Offset = context.Position,
             VertexDecl = context.ReadPointer<MaterialVertexDeclaration>(),
-            VertexShader = context.ReadPointer<MaterialVertexShader>(),
-            PixelShader = context.ReadPointer<MaterialPixelShader>(),
+            VertexShader = context.ReadAssetAlias<MaterialVertexShader>(),
+            PixelShader = context.ReadAssetAlias<MaterialPixelShader>(),
             PerPrimArgCount = context.ReadByte(),
             PerObjArgCount = context.ReadByte(),
             StableArgCount = context.ReadByte(),

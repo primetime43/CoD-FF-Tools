@@ -113,7 +113,7 @@ internal sealed class Iw4WorldViewer : Form
             counts.Text = $"{mesh.Surfaces:N0} surfaces  •  {mesh.Indices.Length / 3:N0} triangles";
             if (baked && mesh.Surfaces > 0) counts.Text += $"  •  {mapped:N0} lightmapped";
             if (check || color) counts.Text += $"  •  {textured:N0}/{mesh.ColorRanges.Length:N0} {(check ? "UV" : "textured")} surfaces";
-            if (color && colors.Failed > 0) counts.Text += $"  •  {colors.Failed} PNGs skipped";
+            if (color && colors.Failed > 0) counts.Text += $"  •  {colors.Failed} sources skipped";
             if (layers.SelectedIndex != 0)
             {
                 bool collision = layers.SelectedIndex == collisionIndex;

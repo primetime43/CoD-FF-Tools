@@ -78,19 +78,29 @@ internal static class LargeSurfaceBuffers
                 anchors.Enqueue((world.StaticModelOffset, second, world.Placements.Length * 44));
             }
         }
+        var definitions = blocks.ModelDefinitions.ToDictionary(m => m.Offset);
         foreach (var model in blocks.Models.OrderBy(m => m.Offset))
         {
             if (!RecordWorldTables(model.Offset)) return;
             if (images && !RecordTextures(model.Offset)) return;
+            // These inline children precede the handle array in LARGE. Count their
+            // actual serialized spans, never the TEMP model root or shared arrays.
+            var def = definitions[model.Offset];
+            minimum += InlineLength(def.NamePtr) + InlineLength(def.BoneNames) + InlineLength(def.ParentList)
+                + InlineLength(def.Quats) + InlineLength(def.Trans) + InlineLength(def.PartClassification)
+                + InlineLength(def.BaseMat);
+            if (model.Handles.Length > 0) minimum = (minimum + 3) & ~3L;
             if (materials && !RecordHandles(model)) return;
             if (images && !RecordTextures(model.Handles.Where(h => h.Pointer == -1)
                 .Max(h => h.DefinitionOffset) ?? model.Offset)) return;
-            foreach (var lod in model.Lods)
+            for (int level = 0; level < model.Lods.Length; level++)
             {
+                var lod = model.Lods[level];
                 // An insert reserves a four-byte cell before its group. A plain inline group
                 // consumes its children without creating an addressable alias cell.
                 var cell = new Shape(StreamKind.LodCell, lod.SurfaceCount);
                 var pointer = new Pointer(lod.RawPointer);
+                if (pointer.Kind == PointerKind.Offset && lod.GroupOffset.HasValue) continue;
                 if (pointer.IsInsert)
                     AddSource(cell, -1, lod);
                 else if (pointer.Kind == PointerKind.Offset &&
@@ -101,18 +111,27 @@ internal static class LargeSurfaceBuffers
                         allocations.InferredLodGroups++;
                     })) return;
 
+                minimum += InlineLength(def.LodInfo[level].ModelSurfs?.Result?.NamePtr);
+                if (lod.Surfaces.Length > 0) minimum = (minimum + 3) & ~3L;
                 minimum += (long)lod.Surfaces.Length * XSurfaceReader.SurfaceSize;
                 foreach (var surface in lod.Surfaces)
                 {
                     var root = zone.AsSpan(surface.Offset, XSurfaceReader.SurfaceSize);
                     if (root[2] == 0x10 && root[1] == 0) continue; // all streams in PHYSICAL
                     if (root[2] is not (5 or 7 or 13 or 15 or 21 or 23)) return;
+                    var skin = surface.Skin;
+                    if (skin.BlendOffset >= 0)
+                        minimum += 2 * (skin.One + 3 * skin.Two + 5 * skin.Three + 7 * skin.Four);
                     if (!Record(StreamKind.Position, surface, 24, surface.VertexOffset) ||
-                        root[1] != 0 && !Record(StreamKind.Attributes, surface, 36, surface.AttributeOffset) ||
-                        !Record(StreamKind.Indices, surface, 8, surface.IndexOffset))
+                        root[1] != 0 && !Record(StreamKind.Attributes, surface, 36, surface.AttributeOffset)) return;
+                    // Rigid lists and trees are serialized between the attributes and indices.
+                    int end = surface.IndexOffset >= 0 ? surface.IndexOffset : surface.EndOffset;
+                    minimum += end - skin.RigidOffset;
+                    if (!Record(StreamKind.Indices, surface, 8, surface.IndexOffset))
                         return;
                 }
             }
+            minimum += InlineLength(def.CollSurfs) + InlineLength(def.BoneInfo) + InlineLength(def.SurfaceValues);
         }
         if (!RecordWorldTables(int.MaxValue)) return;
         if (images && !RecordTextures(int.MaxValue)) return;
@@ -191,11 +210,12 @@ internal static class LargeSurfaceBuffers
             while (tables.TryPeek(out var nextMaterial) && nextMaterial.Offset <= through)
             {
                 var material = tables.Dequeue();
-                if (material.TextureTable?.Result is not { Length: > 0 } textures) continue;
+                var textures = material.TextureTable?.Result ?? [];
                 RecordOtherImages(material.Offset);
                 // The image field is at +8 of each 12-byte entry. Inline image names follow
-                // the entire table. Count only known LARGE bytes, without assuming padding.
+                // the entire table. Pointer and word arrays require four-byte alignment.
                 minimum += InlineLength(material.Info?.NamePtr);
+                if (textures.Length > 0) minimum = (minimum + 3) & ~3L;
                 long start = minimum;
                 foreach (var texture in textures)
                 {
@@ -221,8 +241,15 @@ internal static class LargeSurfaceBuffers
                     if (texture.Semantic != MaterialTextureSemantic.TS_WATER_MAP &&
                         texture.Info?.Image is { Kind: PointerKind.Inline, Result: { } image })
                         minimum += InlineLength(image.NamePtr);
+                if (material.ConstantTable?.Kind == PointerKind.Inline || material.StateBitTable?.Kind == PointerKind.Inline)
+                    minimum = (minimum + 3) & ~3L;
                 if (material.ConstantTable?.Kind == PointerKind.Inline) minimum += 32 * material.ConstantCount;
                 if (material.StateBitTable?.Kind == PointerKind.Inline) minimum += 8 * material.StateBitsCount;
+                if (material.UnknownXStringArray?.Result is { Length: > 0 } names)
+                {
+                    minimum = ((minimum + 3) & ~3L) + 4L * names.Length;
+                    foreach (var name in names) minimum += InlineLength(name);
+                }
             }
             RecordOtherImages(through);
             return true;
@@ -234,8 +261,8 @@ internal static class LargeSurfaceBuffers
             }
         }
 
-        static int InlineLength(ZonePointer<string>? name) =>
-            name is { Kind: PointerKind.Inline, SourceLength: > 0 } ? name.SourceLength : 0;
+        static int InlineLength(Pointer? pointer) =>
+            pointer is { Kind: PointerKind.Inline, SourceLength: > 0 } ? pointer.SourceLength : 0;
 
         List<Source> RecordOtherMaterials(int through)
         {

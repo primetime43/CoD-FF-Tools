@@ -97,15 +97,25 @@ All 1,628 raw values matched the corresponding zone bytes across 11 inline defin
 
 ## MW2 PS3 coverage and limits
 
-The registry covers 33 of 42 asset types. Standalone PhysCollmap, XModelSurfs, PixelShader, VertexShader, Menu and MapEnts reuse the nested readers. Synthetic zones check their boundaries with a following asset and exercise malformed inputs. None of the 12 sampled files contains these six as standalone bodies. ColMapSp, GameMapSp, UiMap, SndDriverGlobals, AiType, MpType, Character, XModelAlias and Vehicle remain unregistered.
+The registry covers 37 of 42 PS3 IDs. Standalone PhysCollmap, XModelSurfs, PixelShader, VertexShader, Menu and MapEnts reuse the nested readers. Synthetic zones check their boundaries with a following asset and exercise malformed inputs. None of the 12 sampled files contains these six as standalone bodies.
+Four more layouts have synthetic coverage only. The 12 original FastFiles and three additional modified patches reached their declared payload ends. None exercises these four layouts. The [IW4 loader dispatch](https://github.com/Laupetin/OpenAssetTools/blob/dfe83f84e0526df6387dc5ee145f0ffb7dd306ae/src/ZoneLoading/Game/IW4/ContentLoaderIW4.cpp) and [IW4x structures](https://github.com/iw4x/iw4x-client/blob/develop/src/Game/Structs.hpp) serve as references for the following inferences.
+
+- ColMapSp uses the same 0x100-byte collision root as ColMapMp and retains its SP pool type.
+- GameMapSp uses a 56-byte root. The [path and track rules](https://github.com/Laupetin/OpenAssetTools/blob/dfe83f84e0526df6387dc5ee145f0ffb7dd306ae/src/ZoneCode/Game/IW4/XAssets/GameWorldSp.txt) describe nodes, links, visibility data, trees and vehicle tracks. Base nodes use runtime storage. The reader accepts inline arrays, limits tree depth and stops on embedded branch targets or unsupported glass layouts.
+- Vehicle uses a 0x2D0-byte root with a 0xB4-byte physics definition at +0xA8. The [vehicle rules](https://github.com/Laupetin/OpenAssetTools/blob/dfe83f84e0526df6387dc5ee145f0ffb7dd306ae/src/ZoneCode/Game/IW4/XAssets/VehicleDef.txt) identify strings and trophy tags. PS3 sound fields are assumed to follow the weapon sound layout.
+- SndDriverGlobals requires one inline nonempty name based on [IW4x](https://github.com/iw4x/iw4x-client/blob/develop/src/Game/Structs.hpp#L5476-L5479). OpenAssetTools omits this reader.
+
+UiMap, AiType, MpType, Character and XModelAlias have enum values but no corresponding body dispatch in the reference loader. The PS3 reader stops on inline bodies for those IDs. A missing reader does not imply a zero-byte body.
 
 Use `ffcli assets mp_rust.zone --mw2-ps3` or `ffcli zoneheader mp_rust.zone --mw2-ps3` when the game is known and detection reports Unknown. The switch applies to undetected non-PC zone files. The header report compares the body cursor to the exclusive payload end and checks trailing block padding independently. Block allocations and external dependencies remain unverified.
 
 ### PS3 color map previews
 
-XModels and Graphics World share a preview resolver. Try embedded pixels first. **PNG folder…** selects a flat folder for the current viewer. Match the image name without a leading comma to a unique PNG basename, ignoring case. For example, Rust can use me_metal_rusty02_col.png. Missing or ambiguous matches leave the surface untextured. The cache allows 32 megapixels of PNG base levels with a maximum side of 8192. No pixels are imported into the zone.
+XModels and Graphics World share a preview resolver. Try embedded pixels first. **Texture folder…** selects a flat folder for the current viewer. Match the image name without a leading comma to a unique PNG basename, ignoring case. For example, Rust can use me_metal_rusty02_col.png. Missing or ambiguous matches leave the surface untextured. The shared cache allows 32 megapixels of base levels with a maximum PNG side of 8192. No pixels are imported into the zone.
 
-Boneyard supplied color names for 3,556 world surfaces and Rust for 1,364. Both maps require external pixels. With two generated PNGs named for common world and prop images per map, the preview mapped 875 ranges in Boneyard and 1,027 in Rust. This checks the lookup and drawing path without validating original retail textures or shader blending.
+When the original FF table matches the complete zone walk, the folder may also contain expanded logical archives named imagefile1.raw through imagefile4.raw. These filenames are a tool convention. Each file starts at logical byte zero for its archive ID. The viewer tries embedded data, expanded blocks and then named PNGs. The stream preview assumes each resolution contribution begins with its largest mip. It decodes a 2D BC1, BC2 or BC3 mip up to 512 pixels per side, using the PS3 remap and regenerating smaller preview mips. Wrong archive content of sufficient size cannot be detected from the table. No corresponding retail archive was available to verify packing or compression. Generated expanded bytes exercised the logical offsets in both map previews.
+
+Boneyard supplied color names for 3,559 world surfaces and Rust for 1,364. Both maps require external pixels. With two generated PNGs named for common world and prop images per map, the preview mapped 875 ranges in Boneyard and 1,027 in Rust. This checks the lookup and drawing path without validating original retail textures or shader blending.
 
 ### Block 4 and shared assets
 
@@ -181,15 +191,17 @@ All 1,843 confirmed material uses with a nonzero image semantic agreed with the 
 
 The reader retains possible gaps for image definitions outside these tables. Plain inline pool entries already have known alias cells and do not introduce another candidate. Insert markers require separate allocation handling. A conflicting chain leaves the links unresolved. Inferred uses are labeled in the editor and CLI and preserve the original pointer and confirmed pool counts.
 
-Offline checks yielded 553 inferred uses in Boneyard, 152 in Rust and five in code_post_gfx_mp. Across the two maps, 414 model slots have inferred color maps including repeated uses. These figures describe references, not additional image payloads.
+Offline checks yielded 606 inferred uses in Boneyard, 179 in Rust and five in code_post_gfx_mp. Across the two maps, 504 model slots have inferred color maps including repeated uses. These figures describe references, not additional image payloads.
 
 ### XModel material previews
 
-The sampled attribute stream uses two big-endian half floats at +4 and +6 of each 16-byte record. All 3,388 drawable surface occurrences yielded finite coordinates, including 494 with inferred attribute or LOD providers. The UV checker is a generated test pattern. Missing or nonfinite UVs leave the geometry visible.
+The sampled attribute stream uses two big-endian half floats at +4 and +6 of each 16-byte record. All 3,393 drawable surface occurrences yielded finite coordinates, including 499 with inferred attribute or LOD providers. The UV checker is a generated test pattern. Missing or nonfinite UVs leave the geometry visible.
 
 For surface i, use the owning model's material handle at LOD SurfIndex + i even when another model supplies the geometry. Prefer a unique colorMap slot (name hash 0xA0AB1041). Otherwise accept a single color semantic without a numeric suffix. The preview uses the base layer only. The sample set yielded one drawable surface with a local color map (fx10). Rust and Boneyard have external textures. Unresolved material aliases stay untextured.
 
 #### Shared material handles in LARGE
+
+Surface groups, physics assets and vertex and pixel shaders can bind to an earlier pool header of the expected type. A bound surface group must match the LOD count and contributes no second allocation. For inference the LARGE lower bound includes inline skeleton data, LOD names, blend records, rigid lists, trees, collision surfaces and bone metadata. A shared array contributes no inline bytes. Word arrays round the lower bound up to four. This is a spacing constraint, not an exact allocation trace.
 
 Each inline XModel material array reserves four bytes per slot before the LOD allocations. The reader tests the hypothesis that a shared handle names an earlier inline slot, possibly within this same array. It orders typed LARGE targets by decoded address and checks both directions against the geometry and array allocation order. Two slots in one array must have the exact serialized spacing. Material definitions outside model arrays leave a gap where other providers could exist. A gap can keep a handle ambiguous but can never provide a preview.
 
@@ -199,12 +211,12 @@ The material pass uses the extra texture-table constraints when the image pass s
 
 | Sample | Confirmed slots | Inferred slots | Unresolved slots |
 | --- | ---: | ---: | ---: |
-| Boneyard | 453 | 1,753 | 77 |
-| Rust | 206 | 815 | 16 |
+| Boneyard | 453 | 1,769 | 61 |
+| Rust | 206 | 820 | 11 |
 | Three Special Ops files | 34 | 123 | 5 |
 | code_post_gfx_mp | 1 | 0 | 0 |
 
-Of the inferred slots, 2,404 lead to named color images. The addresses agree with the sampled layouts. The provider identities have not been verified in the running game.
+Of the inferred slots, 2,495 lead to named color images. The addresses agree with the sampled layouts. The provider identities have not been verified in the running game.
 
 ### Shared XModel geometry in LARGE
 
@@ -219,14 +231,14 @@ The XModels tab lists standalone and nested models. Each preview uses three big-
 | Input | Models with drawable geometry | Drawable surfaces across LODs |
 | --- | ---: | ---: |
 | code_post_gfx_mp | 1 / 1 | 1 / 1 |
-| mp_boneyard | 441 / 450 | 2,265 / 2,283 |
+| mp_boneyard | 443 / 450 | 2,270 / 2,283 |
 | mp_rust | 121 / 126 | 1,026 / 1,037 |
 | so_assault_oilrig | 1 / 2 | 29 / 45 |
 | so_defense_invasion | 3 / 4 | 39 / 67 |
 | so_forest_contingency | 1 / 2 | 28 / 50 |
-| Total | 568 / 585 | 3,388 / 3,483 |
+| Total | 570 / 585 | 3,393 / 3,483 |
 
-Of these 3,388 drawable surfaces, 1,057 use inferred geometry. Counts include each use of a shared LOD. The sample walks yielded 1,431 inferred buffer references and 111 inferred LOD group references.
+Of these 3,393 drawable surfaces, 1,062 use inferred geometry. Counts include each use of a shared LOD. The sample walks yielded 1,431 inferred buffer references and 116 inferred LOD group references.
 
 ### PS3 graphics world preview
 
@@ -247,7 +259,7 @@ The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All
 
 | Map | Non-sky triangles | Props drawn | Inferred props | Total triangles with props |
 | --- | ---: | ---: | ---: | ---: |
-| Boneyard | 120,550 | 5,500 / 5,507 | 5,310 | 657,942 |
+| Boneyard | 120,550 | 5,502 / 5,507 | 5,312 | 658,366 |
 | Rust | 128,535 | 3,344 / 3,356 | 3,281 | 302,027 |
 
 The existing **Graphics World** tab and renderer are shared with WaW. MW2 opens a read-only viewer with Shaded, Wireframe, Baked lighting and UV checker modes. Color maps and Lit color maps use per-triangle material ranges for world surfaces and static props. Prop UVs follow the appended vertices and triangle ranges start after preceding geometry. The preview omits in-game visibility. Expansion limits protect the software renderer from excessive repeated instances.
@@ -270,7 +282,7 @@ In **Baked lighting** mode the preview samples the grid at each drawable placeme
 
 | Map | Cubemaps | Grid entries | Palette records | Props with a sample |
 | --- | ---: | ---: | ---: | ---: |
-| Boneyard | 8 | 56,934 | 44,095 | 5,256 / 5,500 |
+| Boneyard | 8 | 56,934 | 44,095 | 5,258 / 5,502 |
 | Rust | 9 | 147,253 | 65,536 | 3,246 / 3,344 |
 
 ### Sample results

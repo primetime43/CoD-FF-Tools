@@ -81,7 +81,7 @@ internal sealed class Iw4ModelViewer : UserControl
                 colors.Map(current.TextureCoordinates, current.Indices.Length / 3, current.UvRanges,
                     texture.SelectedIndex == 1 ? checker.Value : null, out count));
             mapped.Text = texture.SelectedIndex == 0 ? $"  •  {count} textured" +
-                (colors.Failed > 0 ? $" ({colors.Failed} PNGs skipped)" : "") : "";
+                (colors.Failed > 0 ? $" ({colors.Failed} sources skipped)" : "") : "";
         }
 
         void RefreshMesh()

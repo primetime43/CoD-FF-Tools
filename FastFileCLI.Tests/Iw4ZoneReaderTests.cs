@@ -55,13 +55,13 @@ public class Iw4ZoneReaderTests
     [Fact]
     public void BodyWalk_StopsAtFirstTypeWithoutReader()
     {
-        // GameMapSp has no ported body reader, so a GameMapSp at asset #0 halts the walk cleanly.
-        var zone = BuildSyntheticZone(firstAssetType: (int)XAssetType.GameMapSp);
+        // UiMap has no ported body reader, so a UiMap at asset #0 halts the walk cleanly.
+        var zone = BuildSyntheticZone(firstAssetType: (int)XAssetType.UiMap);
 
         var r = new Iw4ZoneReader(zone).Read();
 
-        Assert.Equal(XAssetType.GameMapSp, r.AssetList.Assets[0].Type);
-        Assert.Equal(XAssetType.GameMapSp, r.StoppedAtType);
+        Assert.Equal(XAssetType.UiMap, r.AssetList.Assets[0].Type);
+        Assert.Equal(XAssetType.UiMap, r.StoppedAtType);
         Assert.Equal(0, r.StoppedAtIndex);
         Assert.Null(r.Error);
         // the unread asset never got a resolved body
@@ -448,6 +448,21 @@ public class Iw4ZoneReaderTests
         }
     }
 
+    [Theory]
+    [InlineData(0x40000231, 0)] // Position bytes alone fit, but the rigid list would overlap.
+    [InlineData(0x40000241, 2)]
+    public void SharedBufferSpacingIncludesInlineRigidLists(int indices, int expected)
+    {
+        var model = ModelBody(0x15, -1);
+        const int surface = 0x120 + 36;
+        model[surface + 51] = 1;
+        model.AsSpan(surface + 52, 4).Fill(255);
+        byte[] provider = [.. model[..^6], .. new byte[12], .. model[^6..]];
+        var walk = new Iw4ZoneReader(ModelZone(provider, SharedMesh(0x40000201, indices))).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal(expected, walk.Allocations.InferredLargeBuffers);
+    }
+
     [Fact]
     public void SharedMeshStaysMissingWhenTwoEarlierProvidersFit()
     {
@@ -578,6 +593,103 @@ public class Iw4ZoneReaderTests
         BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x18), 4096);
         BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x2C), bodies.Length);
         return zone;
+    }
+
+    [Theory]
+    [InlineData(0x4000000D, true)]
+    [InlineData(0x40000009, false)]
+    [InlineData(0x40000015, false)]
+    public void ModelLodBindsOnlyAnEarlierSurfaceGroupHeader(int pointer, bool matches)
+    {
+        var body = ModelBody(0x15, -1);
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(0x48), pointer);
+        var zone = PairZone(XAssetType.XModelSurfs, body[0x120..], XAssetType.XModel, body[..0x120], 4096);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), 48);
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var lod = Assert.Single(Assert.Single(result.Models).Lods);
+        Assert.Equal(matches ? 1 : 0, lod.AvailableSurfaces);
+        Assert.Equal(matches ? 1 : 0, result.Allocations.ResolvedAliases);
+        Assert.Null(lod.InferredProvider);
+        if (!matches) return;
+        body[6] = body[0x45] = 2;
+        var bad = ReadPair(XAssetType.XModelSurfs, body[0x120..], XAssetType.XModel, body[..0x120], 4096);
+        Assert.Contains("count mismatch", bad.Error);
+    }
+
+    [Fact]
+    public void SinglePlayerCollisionKeepsItsPoolType()
+    {
+        var root = new byte[256];
+        root.AsSpan(0, 4).Fill(255);
+        var walk = ReadFirstBody(XAssetType.ColMapSp, [.. root, .. "sp_test\0"u8]);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var map = Assert.IsType<CollisionMap>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal(XAssetType.ColMapSp, map.Type);
+        Assert.Equal("sp_test", map.GetDisplayName);
+        root[0x5B] = 1;
+        Assert.NotNull(ReadFirstBody(XAssetType.ColMapSp, root).Error);
+    }
+
+    [Fact]
+    public void SinglePlayerPathArraysAndTrackChildrenEndBeforeNextBody()
+    {
+        var root = new byte[56];
+        foreach (int field in new[] { 0, 8, 12, 32, 40, 44, 52 }) root.AsSpan(field, 4).Fill(255);
+        root[7] = root[31] = root[39] = root[51] = 1;
+        var node = new byte[136];
+        node[57] = 1;
+        node.AsSpan(60, 4).Fill(255);
+        var leaf = new byte[16];
+        leaf.AsSpan(0, 4).Fill(255);
+        leaf[11] = 1;
+        leaf.AsSpan(12, 4).Fill(255);
+        var segment = new byte[44];
+        segment.AsSpan(0, 8).Fill(255);
+        segment[11] = 1;
+        var sector = new byte[60];
+        sector.AsSpan(52, 4).Fill(255);
+        sector[59] = 1;
+        byte[] body = [.. root, .. "map\0"u8, .. node, .. new byte[12], 1, .. leaf, 0, 0,
+            .. segment, .. "track\0"u8, .. sector, .. new byte[12 + 128]];
+        var walk = ReadFirstBody(XAssetType.GameMapSp, body);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var world = Assert.IsType<GameWorldSp>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal(1, world.NodeCount);
+        Assert.Equal(1, world.SegmentCount);
+        body[28] = 127;
+        Assert.Contains("SP array", ReadFirstBody(XAssetType.GameMapSp, body).Error);
+    }
+
+    [Fact]
+    public void VehicleResolvesNamesAndTypedIconsInOrder()
+    {
+        var root = new byte[0x2D0];
+        foreach (int field in new[] { 0, 8, 0xAC, 0xB4, 0x198, 0x1E8, 0x240, 0x2BC })
+            root.AsSpan(field, 4).Fill(255);
+        root[7] = 5;
+        root[15] = 123;
+        BinaryPrimitives.WriteInt32BigEndian(root.AsSpan(0x1D8), 0x4000000D);
+        byte[] body = [.. root, .. "heli\0fly\0phys\0graph\0turret\0idle\0prefix\0last\0"u8];
+        var walk = ReadPair(XAssetType.Material, new byte[168], XAssetType.Vehicle, body, 4096);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var vehicle = Assert.IsType<VehicleDef>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        Assert.Equal("heli", vehicle.GetDisplayName);
+        Assert.Equal("fly", vehicle.UseHint.Result);
+        Assert.Equal(123, vehicle.Health);
+        Assert.Same(walk.AssetList.Assets[0].XAssetPtr!.Result, vehicle.FriendlyIcon.Result);
+        Assert.True(ReadFirstBody(XAssetType.Vehicle, body).ReachedPayloadEnd);
+        body[7] = 7;
+        Assert.Contains("vehicle header", ReadFirstBody(XAssetType.Vehicle, body).Error);
+    }
+
+    [Fact]
+    public void SoundGlobalsRequireAnInlineName()
+    {
+        var walk = ReadFirstBody(XAssetType.SndDriverGlobals, [255, 255, 255, 255, .. "driver\0"u8]);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal("driver", walk.AssetList.Assets[0].XAssetPtr!.Result!.GetDisplayName);
+        Assert.NotNull(ReadFirstBody(XAssetType.SndDriverGlobals, new byte[4]).Error);
     }
 
     private static byte[] ModelBody(byte flags, int attributes)
@@ -1317,6 +1429,19 @@ public class Iw4ZoneReaderTests
         Assert.Null(error);
         Assert.Equal(new ImageStreamRange(3, 100, 500, 0, 65536, 2816), levels[0].Range);
         Assert.Equal(new ImageStreamRange(3, 100, 500, 2816, 68352, 8192), levels[1].Range);
+
+        var source = Assert.Single(walk.Images).StreamTexture!;
+        var bytes = new byte[68352 + 8192];
+        bytes[68352] = bytes[68353] = 255; // white BC1 endpoint at the second logical start
+        using var archive = new MemoryStream(bytes);
+        Assert.Null(source.DecodeExpanded(archive, 2, levels[1]));
+        var texture = source.DecodeExpanded(archive, 3, levels[1]);
+        Assert.NotNull(texture);
+        Assert.Equal(128, texture.Width);
+        Assert.Equal(-1, texture.Pixels.Span[0]);
+        Assert.Equal(64, source.DecodeExpanded(archive, 3, levels[0])!.Width);
+        archive.SetLength(bytes.Length - 1);
+        Assert.Null(source.DecodeExpanded(archive, 3, levels[1]));
     }
 
     [Theory]

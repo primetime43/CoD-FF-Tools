@@ -12,6 +12,8 @@ internal static class XSurfaceReader
         {
             if (lod.SurfIndex + lod.NumSurfs > model.NumSurfs)
                 throw new InvalidDataException($"XModel LOD exceeds surface count at 0x{model.Offset:X}.");
+            if (lod.ModelSurfs?.Result is { } shared && shared.Count != lod.NumSurfs)
+                throw new InvalidDataException($"Shared XModelSurfs count mismatch at 0x{model.Offset:X}.");
             context.ResolveInlinePointerNow(lod.ModelSurfs!, (ref ZoneReadContext c, ZonePointer<XModelSurfs> p) =>
                 p.SetResult(ReadGroup(ref c, lod.NumSurfs)));
         }

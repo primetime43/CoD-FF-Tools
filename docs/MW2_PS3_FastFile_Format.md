@@ -104,7 +104,7 @@ The following interpretation comes from comparing PS3 samples. It has not been c
 
 Subtract the preceding resolution's full chain size from the current size to obtain this slot's contribution. The first slot contributes its full size. Stored ranges can share blocks. Logical contributions are disjoint in each sampled table. Rounding logical starts down and ends up to 64 KiB yields consistent stored offsets wherever a block boundary repeats. None of these addresses point into the zone or the containing FF.
 
-Run `ffcli assets sample.ff --image-streams` for the individual ranges. A standalone zone lacks this table. The archive filenames, compression and physical contents remain unverified.
+Run `ffcli assets sample.ff --image-streams` for the individual ranges. A standalone zone lacks this table. The archive filenames, compression and physical contents remain unverified. The [texture preview](IW4_Zone_Read_Path.md#ps3-color-map-previews) can read expanded logical data using +0x10 and the archive ID. Stored block offsets cannot substitute for logical offsets.
 ### Example Header Hex Dump
 
 ```

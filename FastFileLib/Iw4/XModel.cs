@@ -202,8 +202,8 @@ internal static class XModelReader
         var badPadding0 = context.ReadByte();
         var badPadding1 = context.ReadByte();
         var badPadding2 = context.ReadByte();
-        var physPreset = context.ReadPointer<PhysPreset>();
-        var physCollmap = context.ReadPointer<PhysCollmap>();
+        var physPreset = context.ReadAssetAlias<PhysPreset>();
+        var physCollmap = context.ReadAssetAlias<PhysCollmap>();
 
         if (numRootBones > numBones || numLods > LodInfoCount || numCollSurfs < 0)
             throw new InvalidDataException($"Invalid XModel counts at 0x{offset:X}.");
@@ -237,7 +237,7 @@ internal static class XModelReader
             Dist = context.ReadFloat(),
             NumSurfs = context.ReadUInt16(),
             SurfIndex = context.ReadUInt16(),
-            ModelSurfs = context.ReadPointer<XModelSurfs>(),
+            ModelSurfs = context.ReadAssetAlias<XModelSurfs>(),
         };
         for (var i = 0; i < lodInfo.PartBits.Length; i++)
             lodInfo.PartBits[i] = context.ReadInt32();

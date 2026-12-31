@@ -11,7 +11,12 @@ internal static class Iw4ImagePreview
         foreach (var image in blocks.Images)
         {
             if (image.StorageFlag is 1 or 2 && image.LoadDef?.Kind == PointerKind.Null)
+            {
                 image.StreamLevels = ReadStreamLevels(image);
+                if (image.StreamLevels.Count > 0 && image.EbootRootPrefix[3] == 0 &&
+                    (image.EbootRootPrefix[0] & 0x9F) is 0x86 or 0x87 or 0x88)
+                    image.StreamTexture = new(image);
+            }
             else if (image.StorageFlag == 0)
                 image.Preview = Describe(image, end);
         }

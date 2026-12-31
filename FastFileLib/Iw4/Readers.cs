@@ -231,6 +231,10 @@ internal static class XAssetReaderRegistry
             [XAssetType.Tracer] = TracerReader.Read,
             [XAssetType.FxMap] = FxWorldReader.Read,
             [XAssetType.GfxMap] = GfxWorldHeader.Read,
+            [XAssetType.ColMapSp] = CollisionMapReader.ReadSp,
+            [XAssetType.GameMapSp] = CollisionMapReader.ReadGameMapSp,
+            [XAssetType.Vehicle] = VehicleDef.Read,
+            [XAssetType.SndDriverGlobals] = ReadSoundGlobals,
             [XAssetType.GameMapMp] = CollisionMapReader.ReadGameMap,
             [XAssetType.ColMapMp] = CollisionMapReader.Read,
             [XAssetType.ComMap] = ReadCommonWorld,
@@ -275,6 +279,16 @@ internal static class XAssetReaderRegistry
         context.Skip(8);
         GenericReader.ResolveStringPointerNow(ref context, name);
         return new NamedAsset(XAssetType.LightDef, name.Result) { Offset = start };
+    }
+
+    // IW4x describes a single XString. Require a local name until PS3 examples are available.
+    private static BaseAsset ReadSoundGlobals(ref ZoneReadContext c)
+    {
+        int start = c.Position;
+        string? name = c.ReadInt32() == -1 ? c.ReadCString() : null;
+        if (string.IsNullOrWhiteSpace(name))
+            throw new InvalidDataException($"Invalid sound globals name at 0x{start:X}.");
+        return new NamedAsset(XAssetType.SndDriverGlobals, name) { Offset = start };
     }
 
     private static BaseAsset ReadCommonWorld(ref ZoneReadContext context)

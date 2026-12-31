@@ -127,6 +127,7 @@ public class GfxImage : BaseAsset
     public GfxImage() : base(XAssetType.Image) { }
 
     public WaWModelImage? Preview { get; internal set; }
+    public Iw4StreamTexture? StreamTexture { get; internal set; }
     public List<ImageMaterialUse> MaterialUses { get; } = [];
     public string DisplayName => !string.IsNullOrEmpty(Name) ? Name : $"Image 0x{Offset:X}";
     public IReadOnlyList<ImageStreamLevel> StreamLevels { get; internal set; } = [];

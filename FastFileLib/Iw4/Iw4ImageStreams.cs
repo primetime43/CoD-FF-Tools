@@ -6,6 +6,42 @@ namespace FastFileLib.Iw4;
 public sealed record ImageStreamRange(uint ArchiveId, uint StoredStart, uint StoredEnd,
     uint BlockSkip, uint LogicalStart, int AddedBytes);
 
+// Keep the validated level objects. The FF stream table attaches their ranges after the zone walk.
+public sealed class Iw4StreamTexture
+{
+    private readonly int format;
+    private readonly uint remap;
+    public IReadOnlyList<ImageStreamLevel> Levels { get; }
+
+    internal Iw4StreamTexture(GfxImage image)
+    {
+        format = image.EbootRootPrefix[0] & 0x9F;
+        remap = BinaryPrimitives.ReadUInt32BigEndian(image.EbootRootPrefix.AsSpan(4)) & 0x00FF_FFFF;
+        Levels = image.StreamLevels;
+    }
+
+    // Input is an already expanded logical archive, never a compressed stored range.
+    // For BC textures each larger resolution prepends its base mip to the previous chain.
+    public WaWModelTexture? DecodeExpanded(Stream archive, uint archiveId, ImageStreamLevel level)
+    {
+        if (!archive.CanSeek || !archive.CanRead || !Levels.Any(l => ReferenceEquals(l, level)) ||
+            level.Range is not { } range || range.ArchiveId != archiveId ||
+            format is not (0x86 or 0x87 or 0x88) || level.Width > 4096 || level.Height > 4096 ||
+            range.LogicalStart + (long)range.AddedBytes > archive.Length)
+            return null;
+
+        var mip = new WaWImageMip[1];
+        Ps3TextureLayout.FaceStride(format, format == 0x86 ? 8 : 16, level.Width, level.Height, 1, 1, mip);
+        if (mip[0].Size > range.AddedBytes) return null;
+        byte[] pixels = new byte[(int)mip[0].Size];
+        archive.Position = range.LogicalStart;
+        archive.ReadExactly(pixels);
+        var descriptor = new WaWModelImage(null, 0, 0, pixels.Length, format, 0, false, false, mip, pixels.Length)
+            { FileOffset = 0, ChannelRemap = remap, PreviewOnly = true };
+        return descriptor.DecodeBaseMip(pixels);
+    }
+}
+
 public static class Iw4ImageStreams
 {
     // The table has no image names. Only associate slots when the entire walk and table agree.

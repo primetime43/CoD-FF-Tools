@@ -63,6 +63,7 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
 public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? ColorName,
     ImageStreamLevel? StreamLevel, WaWModelImage? ColorImage)
 {
+    public Iw4StreamTexture? StreamTexture { get; init; }
     public bool InferredColorMap { get; init; }
     public int? DefinitionOffset { get; init; }
     public Iw4SurfaceMaterial? InferredProvider { get; internal set; }
@@ -83,6 +84,7 @@ public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? Color
         return new(pointer, material?.GetDisplayName, image?.DisplayName,
             image?.StreamLevels.MaxBy(l => l.ByteCount), image?.Preview)
         {
+            StreamTexture = image?.StreamTexture,
             DefinitionOffset = material?.Offset,
             InferredColorMap = color?.InferredImage != null
         };

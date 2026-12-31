@@ -33,7 +33,8 @@ public sealed class MapEntities(ZonePointer<string> name) : BaseAsset(XAssetType
 
 public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
 {
-    public CollisionMap() : base(XAssetType.ColMapMp) { }
+    public CollisionMap() : this(XAssetType.ColMapMp) { }
+    internal CollisionMap(XAssetType type) : base(type) { }
     public required ZonePointer<string> NamePtr { get; init; }
     public override string? GetDisplayName => NamePtr.Result;
     public int VertexCount { get; init; }
@@ -105,7 +106,7 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
     }
 }
 
-internal static class CollisionMapReader
+internal static partial class CollisionMapReader
 {
     public static BaseAsset ReadGameMap(ref ZoneReadContext c)
     {
@@ -113,6 +114,12 @@ internal static class CollisionMapReader
         var name = c.ReadPointer<string>();
         int glass = c.ReadInt32();
         GenericReader.ResolveStringPointerNow(ref c, name);
+        ReadGlass(ref c, glass, start);
+        return new NamedAsset(XAssetType.GameMapMp, name.Result) { Offset = start };
+    }
+
+    private static void ReadGlass(ref ZoneReadContext c, int glass, int start)
+    {
         if (glass is -1 or -2)
         {
             int data = c.Position;
@@ -125,16 +132,18 @@ internal static class CollisionMapReader
         }
         else if (glass != 0)
             throw new InvalidDataException($"Unsupported GameWorld glass pointer at 0x{start:X}.");
-        return new NamedAsset(XAssetType.GameMapMp, name.Result) { Offset = start };
     }
 
-    public static CollisionMap Read(ref ZoneReadContext c)
+    public static CollisionMap Read(ref ZoneReadContext c) => Read(ref c, XAssetType.ColMapMp);
+    public static CollisionMap ReadSp(ref ZoneReadContext c) => Read(ref c, XAssetType.ColMapSp);
+
+    private static CollisionMap Read(ref ZoneReadContext c, XAssetType type)
     {
         int start = c.Position;
         var name = c.ReadPointer<string>();
         c.Skip(0xFC);
         var root = c.Span.Slice(start, 0x100);
-        var map = new CollisionMap
+        var map = new CollisionMap(type)
         {
             Offset = start, NamePtr = name, VertexCount = Word(root, 0x58),
             TriangleCount = Word(root, 0x60), BrushCount = U16(root, 0x8C)
