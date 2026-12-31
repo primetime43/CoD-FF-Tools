@@ -7,7 +7,7 @@ internal sealed class ToolStripCheckBox : ToolStripControlHost
 {
     public static ToolStripCheckBox HighDetail() => new("High detail")
     {
-        ToolTipText = "Use the first complete model LOD. Uses more memory."
+        ToolTipText = "Model detail adjusts automatically to the scene. Check to force the highest available detail."
     };
 
     public ToolStripCheckBox(string text) : base(new CheckBox

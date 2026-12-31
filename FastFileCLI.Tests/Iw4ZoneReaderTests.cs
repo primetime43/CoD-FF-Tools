@@ -1156,6 +1156,24 @@ public class Iw4ZoneReaderTests
         Assert.Equal(new[] { 1, 2 }, mesh.ColorRanges.Where(r => r.FirstTriangle > 0).Select(r => r.FirstTriangle));
         Assert.Equal(1, renderer.ReadMesh(zone, models: models).Props);
         Assert.Throws<ArgumentException>(() => renderer.ReadMesh(zone, models: models, completeScene: true, collisionLod: true));
+
+        // The finest level fits on a small map. Both static and dynamic placements count toward the budget.
+        foreach (var (offset, geometry) in models.ToArray())
+        {
+            var coarse = Assert.Single(geometry.Lods);
+            var part = Assert.Single(coarse.Surfaces);
+            var fine = new Iw4ModelLod("fine", 2, [part, part]);
+            models[offset] = geometry with { Lods = [fine, coarse] };
+        }
+        Assert.Equal(5, renderer.ReadMesh(zone, models: models, completeScene: true).Indices.Length / 3);
+        foreach (var geometry in models.Values)
+        {
+            var large = new XSurface { VertexCount = 3, TriangleCount = 50_001 };
+            geometry.Lods[0] = new Iw4ModelLod("dense", 3, [large, large, large]);
+        }
+        var automatic = renderer.ReadMesh(zone, models: models, completeScene: true);
+        Assert.Equal(mesh.Indices, automatic.Indices);
+        Assert.Equal(2, automatic.Props);
     }
 
     [Fact]

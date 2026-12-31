@@ -522,7 +522,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             Dictionary<int, Matrix4x4> transforms, bool high, CancellationToken token) =>
             Task.Run(() =>
             {
-                var scene = WaWMapScene.Read(world, zone, token, transforms, high)?.WithImages(zone, ranges, token);
+                var scene = WaWMapScene.Read(world, zone, token, transforms, high ? true : null)?.WithImages(zone, ranges, token);
                 foreach (var provider in providers)
                 {
                     if (world.GeometryOnly || scene == null || scene.MissingTextures.Count == 0) break;

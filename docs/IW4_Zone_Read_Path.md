@@ -255,7 +255,7 @@ The following fields are inferred from Rust and Boneyard. Offsets in the first c
 
 All 747,321 stored 16-bit indices fall in their respective group-relative surface ranges. Add the group base exactly once. Each position occupies the first three big-endian floats in a 16-byte record. Both surface order tables contain each surface exactly once. The sky slots 2,830 and 2,743 select surfaces 5,704 and 5,229 in Boneyard and Rust respectively.
 
-The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All 8,863 bases passed the unit-length and handedness checks. The default viewer applies scale, rotation and translation to the last drawable LOD. High detail prefers the first complete drawable LOD and falls back to the first partial one. It skips missing models and invalid transforms. Some transformed model centers differ from the instance bounds, so the third instance point and exact placement fidelity remain unverified. Prop counts include partial LODs. An inferred prop uses an inferred placement link or inferred geometry.
+The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All 8,863 bases passed the unit-length and handedness checks. The viewer applies scale, rotation and translation to the selected LOD. Automatic selection starts at the finest level and steps down across visible placements until props fit within 300,000 triangles and 450,000 vertices or all levels have been tried. Counts include repeated instances and initial dynamic models when shown. High detail prefers the first complete drawable LOD and falls back to the first partial one. It skips missing models and invalid transforms. Some transformed model centers differ from the instance bounds, so the third instance point and exact placement fidelity remain unverified. Prop counts include partial LODs. An inferred prop uses an inferred placement link or inferred geometry.
 
 | Map | Non-sky triangles | Props drawn | Inferred props | Total triangles with props |
 | --- | ---: | ---: | ---: | ---: |
@@ -266,10 +266,10 @@ The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All
 
 The WaW **Map Editor → Scene** workspace opens a single MW2 graphics world read-only. Double-clicking its Graphics World row opens the same scene. **Complete map** draws the world, static placements and initial dynamic models in one pass. UVs, material ranges and grid lighting follow the appended vertices and triangles. The collision LOD remains a separate diagnostic layer. Filtering by reflection probe omits dynamic objects because the reader has no probe assignment for them. Focus map uses multiplayer spawn extents when available and falls back to placement density. It changes the camera framing only.
 
-| Map | Static placements | Initial dynamic models | Default triangles | High detail triangles |
+| Map | Static placements | Initial dynamic models | Automatic triangles | High detail triangles |
 | --- | ---: | ---: | ---: | ---: |
 | Boneyard | 5,502 / 5,507 | 272 / 273 | 674,956 | 2,779,848 |
-| Rust | 3,344 / 3,356 | 0 / 0 | 302,027 | 855,817 |
+| Rust | 3,344 / 3,356 | 0 / 0 | 332,131 | 855,817 |
 
 The viewer skips missing geometry. It caps expansion at four million positions and four million triangles. It does not simulate runtime visibility, animation or destruction.
 

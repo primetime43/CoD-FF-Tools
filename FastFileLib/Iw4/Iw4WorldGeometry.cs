@@ -154,18 +154,46 @@ public sealed class Iw4WorldGeometry
             var placements = dynamicEntities ? _dynamic : collisionLod ? _collision : _props;
             // Dynamic entities have no probe assignment. Keep them out of probe-specific selections.
             int appended = completeScene && probe < 0 ? _dynamic.Length : 0;
-            for (int iProp = 0; iProp < placements.Length + appended; iProp++)
+            IEnumerable<(Prop Prop, Iw4ModelGeometry Model, bool Dynamic)> VisibleProps()
             {
-                bool dynamicProp = dynamicEntities || iProp >= placements.Length;
-                var prop = iProp < placements.Length ? placements[iProp] : _dynamic[iProp - placements.Length];
-                if (probe >= 0 && prop.Probe != probe) continue;
-                if (prop.Transform is not { } transform || prop.Model is not int offset ||
-                    !models.TryGetValue(offset, out var model)) continue;
+                for (int i = 0; i < placements.Length + appended; i++)
+                {
+                    var prop = i < placements.Length ? placements[i] : _dynamic[i - placements.Length];
+                    if (probe >= 0 && prop.Probe != probe) continue;
+                    if (prop.Transform.HasValue && prop.Model is int offset && models.TryGetValue(offset, out var model))
+                        yield return (prop, model, dynamicEntities || i >= placements.Length);
+                }
+            }
+
+            static int DisplayLevel(Iw4ModelGeometry model, int detail) =>
+                MapPropLod.Select(model.Lods.Length, true,
+                    i => (model.Lods[i].AvailableSurfaces, model.Lods[i].SurfaceCount), detail);
+
+            int detail = collisionLod || highDetail ? 0 : MapPropLod.Automatic(level =>
+            {
+                long triangles = 0, vertices = 0;
+                bool canReduce = false;
+                foreach (var (_, model, _) in VisibleProps())
+                {
+                    canReduce |= level + 1 < model.Lods.Length;
+                    int selected = DisplayLevel(model, level);
+                    if (selected < 0) continue;
+                    foreach (var surface in model.Lods[selected].PreviewSurfaces)
+                    {
+                        if (!surface.HasGeometry) continue;
+                        triangles += surface.TriangleCount;
+                        vertices += surface.VertexCount;
+                    }
+                }
+                return (triangles, vertices, canReduce);
+            });
+            foreach (var (prop, model, dynamicProp) in VisibleProps())
+            {
+                var transform = prop.Transform!.Value;
+                int offset = prop.Model!.Value;
                 if (!cache.TryGetValue(offset, out var mesh))
                 {
-                    int level = collisionLod ? model.CollisionLod ?? -1 :
-                        MapPropLod.Select(model.Lods.Length, highDetail,
-                            i => (model.Lods[i].AvailableSurfaces, model.Lods[i].SurfaceCount));
+                    int level = collisionLod ? model.CollisionLod ?? -1 : DisplayLevel(model, detail);
                     var lod = model.Lods.ElementAtOrDefault(level);
                     if (lod == null || collisionLod && (lod.AvailableSurfaces != lod.SurfaceCount ||
                         lod.PreviewSurfaces.Length != lod.SurfaceCount)) continue;

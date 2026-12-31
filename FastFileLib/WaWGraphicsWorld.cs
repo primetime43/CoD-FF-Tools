@@ -538,10 +538,8 @@ public sealed class WaWGraphicsWorld
 
     // The preview expands every placement. Count instances, including repeated props,
     // before allocating meshes and retain all placements even on unusually dense maps.
-    private int SelectPropDetail(CancellationToken token)
-    {
-        const int triangleBudget = 300_000, vertexBudget = 450_000;
-        for (int detail = 0; ; detail++)
+    private int SelectPropDetail(CancellationToken token) =>
+        MapPropLod.Automatic(detail =>
         {
             long triangles = 0, vertices = 0;
             bool canReduce = false;
@@ -557,10 +555,8 @@ public sealed class WaWGraphicsWorld
                     vertices += model.Surfaces[i].VertexCount;
                 }
             }
-            if (!canReduce || (triangles <= triangleBudget && vertices <= vertexBudget))
-                return detail;
-        }
-    }
+            return (triangles, vertices, canReduce);
+        });
 
     private static WaWWorldMesh ReadModelLod(ReadOnlySpan<byte> zone, WaWModel model, WaWModelLod lod)
     {
