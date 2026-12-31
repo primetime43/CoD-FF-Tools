@@ -37,7 +37,7 @@ internal sealed class Iw4WorldViewer : UserControl
         if (world.DynamicCount > 0) layers.Items.AddRange(["World and dynamic", "Dynamic only"]);
         int collisionIndex = world.CollisionCount > 0 ? layers.Items.Add("Static collision LOD") : -1;
         int complete = layers.Items.Add("Complete map");
-        var detail = new ToolStripCheckBox("High detail") { ToolTipText = "Use the first complete model LOD. Uses more memory." };
+        var detail = ToolStripCheckBox.HighDetail();
         var overlay = new ToolStripCheckBox("Entities") { Enabled = entities.Count > 0 };
         var markers = entities.Where(e => e.TryGetOrigin(out _)).ToArray();
         var locations = markers.Select(e => { e.TryGetOrigin(out var point); return point; }).ToArray();

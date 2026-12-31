@@ -5,6 +5,11 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class ToolStripCheckBox : ToolStripControlHost
 {
+    public static ToolStripCheckBox HighDetail() => new("High detail")
+    {
+        ToolTipText = "Use the first complete model LOD. Uses more memory."
+    };
+
     public ToolStripCheckBox(string text) : base(new CheckBox
     {
         Text = text,

@@ -411,11 +411,11 @@ public sealed class WaWGraphicsWorld
 
     public WaWWorldMesh ReadPlacedModels(ReadOnlySpan<byte> zone) => ReadPlacedModels(zone, CancellationToken.None);
 
-    public WaWWorldMesh ReadPlacedModels(ReadOnlySpan<byte> zone, CancellationToken cancellationToken)
+    public WaWWorldMesh ReadPlacedModels(ReadOnlySpan<byte> zone, CancellationToken cancellationToken, bool? highDetail = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var prototypes = new Dictionary<WaWModel, WaWWorldMesh>();
-        int detail = SelectPropDetail(cancellationToken);
+        int detail = highDetail.HasValue ? 0 : SelectPropDetail(cancellationToken);
         // Size the mesh from valid instances before allocating the large vertex and triangle arrays.
         var instances = new List<(WaWWorldMesh Mesh, Matrix4x4 Transform, string? Name, byte Probe, int Index)>(Models.Count);
         int vertexCount = 0, indexCount = 0, surfaces = 0, texturedSurfaces = 0;
@@ -428,7 +428,10 @@ public sealed class WaWGraphicsWorld
 
             if (!prototypes.TryGetValue(model, out var prototype))
             {
-                prototype = ReadModelLod(zone, model, detail);
+                var lod = highDetail is bool high && model.Lods.Count > 0
+                    ? DisplayLod(model, high)
+                    : PropLod(model, detail);
+                prototype = ReadModelLod(zone, model, lod);
                 prototypes.Add(model, prototype);
             }
             if (prototype.Indices.Length == 0)
@@ -437,6 +440,8 @@ public sealed class WaWGraphicsWorld
             instances.Add((prototype, transform, model.AssetName, instance.ReflectionProbeIndex, modelIndex));
             vertexCount = checked(vertexCount + prototype.Positions.Length);
             indexCount = checked(indexCount + prototype.Indices.Length);
+            if (highDetail.HasValue && (vertexCount > MapPropLod.MaxVertices || indexCount > MapPropLod.MaxIndices))
+                throw new InvalidDataException("The selected prop detail exceeds the map preview limit.");
             surfaces += prototype.SurfaceCount;
             texturedSurfaces += prototype.TexturedSurfaceCount;
         }
@@ -485,6 +490,25 @@ public sealed class WaWGraphicsWorld
             Placements = placements,
             MissingTextures = missing
         };
+    }
+
+    private static WaWModelLod DisplayLod(WaWModel model, bool highDetail)
+    {
+        int level = MapPropLod.Select(model.Lods.Count, highDetail, i =>
+        {
+            var lod = model.Lods[i];
+            int available = 0;
+            for (int s = lod.FirstSurface; s < lod.FirstSurface + lod.SurfaceCount; s++)
+            {
+                var surface = model.Surfaces[s];
+                if (surface.HasMeshData && (model.InlinePlatform != Platform.Wii || surface.DisplayListOffset != null))
+                    available++;
+            }
+            // Inline formats require a complete display mesh for the entire LOD.
+            if (model.InlinePlatform != null && available != lod.SurfaceCount) available = 0;
+            return (available, lod.SurfaceCount);
+        });
+        return level < 0 ? default : model.Lods[level];
     }
 
     private static WaWModelLod PropLod(WaWModel model, int detail)
@@ -538,9 +562,8 @@ public sealed class WaWGraphicsWorld
         }
     }
 
-    private static WaWWorldMesh ReadModelLod(ReadOnlySpan<byte> zone, WaWModel model, int detail)
+    private static WaWWorldMesh ReadModelLod(ReadOnlySpan<byte> zone, WaWModel model, WaWModelLod lod)
     {
-        var lod = PropLod(model, detail);
         var positions = new List<Vector3>();
         var indices = new List<int>();
         var coordinates = new List<Vector2>();

@@ -117,7 +117,7 @@ public sealed class Iw4WorldGeometry
                 if (probe >= 0 && batch.Probe != probe) continue;
                 if (material == null ? batch.Sky : batch.Material != material) continue;
                 int count = batch.Triangles * 3;
-                if (indices.Count + count > 12_000_000)
+                if (indices.Count + count > MapPropLod.MaxIndices)
                     throw new InvalidDataException("Too many world triangles. Select an individual material.");
                 long start = _indices + 2L * batch.Index;
                 if (start + 2L * count > zone.Length)
@@ -163,17 +163,17 @@ public sealed class Iw4WorldGeometry
                     !models.TryGetValue(offset, out var model)) continue;
                 if (!cache.TryGetValue(offset, out var mesh))
                 {
-                    var lod = collisionLod ? model.Lods.ElementAtOrDefault(model.CollisionLod ?? -1)
-                        : highDetail ? model.Lods.FirstOrDefault(l => l.SurfaceCount > 0 && l.AvailableSurfaces == l.SurfaceCount)
-                            ?? model.Lods.FirstOrDefault(l => l.AvailableSurfaces > 0)
-                        : model.Lods.LastOrDefault(l => l.AvailableSurfaces > 0);
+                    int level = collisionLod ? model.CollisionLod ?? -1 :
+                        MapPropLod.Select(model.Lods.Length, highDetail,
+                            i => (model.Lods[i].AvailableSurfaces, model.Lods[i].SurfaceCount));
+                    var lod = model.Lods.ElementAtOrDefault(level);
                     if (lod == null || collisionLod && (lod.AvailableSurfaces != lod.SurfaceCount ||
                         lod.PreviewSurfaces.Length != lod.SurfaceCount)) continue;
                     cache.Add(offset, mesh = lod.ReadMesh(zone));
                 }
                 // Repeated instances can expand a small zone into an impractically large software preview.
-                if (positions.Count + (long)mesh.Positions.Length > 4_000_000 ||
-                    indices.Count + (long)mesh.Indices.Length > 12_000_000)
+                if (positions.Count + (long)mesh.Positions.Length > MapPropLod.MaxVertices ||
+                    indices.Count + (long)mesh.Indices.Length > MapPropLod.MaxIndices)
                     throw new InvalidDataException("Too many prop triangles for this preview. Select world geometry only.");
                 int first = positions.Count;
                 foreach (var point in mesh.Positions)

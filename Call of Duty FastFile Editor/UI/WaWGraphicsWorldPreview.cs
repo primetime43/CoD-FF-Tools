@@ -205,8 +205,11 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             using var dialog = SurfaceGroupDialog(world, renderedSurfaces);
             dialog.ShowDialog(this);
         };
+        var highDetail = ToolStripCheckBox.HighDetail();
+        bool hasDetail = world.Models.Any(m => m.Model?.Lods.Count > 1);
+        highDetail.Enabled = hasDetail;
         var toolbar = new ToolStrip(views, fit, firstPerson, movement, camera, new ToolStripSeparator(), display,
-            layers, new ToolStripSeparator(), export, loadTextures, groups)
+            highDetail, layers, new ToolStripSeparator(), export, loadTextures, groups)
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         bool hasCollision = world.GeometryOnly || stageClip != null && collision?.Data != null;
         _playerClips.Available = stageClip != null && collision is { BrushCount: > 0 } && hasCollision;
@@ -514,22 +517,30 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         Dictionary<int, Matrix4x4> ReadBrushTransforms() =>
             WaWMapEntities.BrushTransforms(_entities.Select(entity => entity.Properties));
 
+        var textureFiles = new List<string>();
+        Task<(WaWMapScene? Data, (Vector3 Min, Vector3 Max)? Bounds, WaWMapEnvironment? Environment)> BuildSceneAsync(
+            Dictionary<int, Matrix4x4> transforms, bool high, CancellationToken token) =>
+            Task.Run(() =>
+            {
+                var scene = WaWMapScene.Read(world, zone, token, transforms, high)?.WithImages(zone, ranges, token);
+                foreach (var provider in providers)
+                {
+                    if (world.GeometryOnly || scene == null || scene.MissingTextures.Count == 0) break;
+                    scene = scene.WithImages(provider.Zone, provider.Ranges, token);
+                }
+                if (scene != null && scene.MissingTextures.Count > 0 && textureFiles.Count > 0)
+                    scene = LoadTextures(scene, textureFiles.ToArray(), token);
+                var extra = scene == null || world.GeometryOnly ? null :
+                    WaWMapEnvironment.Read(world, scene, zone, ranges, primaryLights, token);
+                return (scene, collision?.ReadDryMeshBounds(zone), extra);
+            }, token);
+
         async Task LoadGeometryAsync(CancellationToken token)
         {
             try
             {
                 var transforms = ReadBrushTransforms();
-                var (data, bounds, environment) = await Task.Run(() =>
-                {
-                    var scene = WaWMapScene.Read(world, zone, token, transforms)?.WithImages(zone, ranges, token);
-                    foreach (var provider in providers)
-                    {
-                        if (world.GeometryOnly || scene == null || scene.MissingTextures.Count == 0) break;
-                        scene = scene.WithImages(provider.Zone, provider.Ranges, token);
-                    }
-                    var extra = scene == null || world.GeometryOnly ? null : WaWMapEnvironment.Read(world, scene, zone, ranges, primaryLights, token);
-                    return (scene, collision?.ReadDryMeshBounds(zone), extra);
-                }, token);
+                var (data, bounds, environment) = await BuildSceneAsync(transforms, highDetail.Checked, token);
                 if (token.IsCancellationRequested) return;
                 if (data == null)
                 {
@@ -566,10 +577,14 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 fog.ToolTipText = $"Map script fog starts at {fogSettings.Start:N0} units. Half distance {fogSettings.HalfDistance:N0} units.";
             bool hasFlow = environment?.Water.Any(m => m?.Water is { } flow && m.Normal != null &&
                 (flow.Scroll0 != Vector2.Zero || flow.Scroll1 != Vector2.Zero || flow.Scroll2 != Vector2.Zero)) == true;
-            mapping = data.Textures.Any(t => t != null) || water.Available || environment?.Sky != null || environment?.SkyCube != null
-                ? new(data.Coordinates, data.Textures, data.Layers, environment) : null;
-            lightmapMapping = data.Lightmaps.Any(t => t != null) ? new(data.LightmapCoordinates, data.Lightmaps) : null;
-            modelLighting = data.PropLighting.Any(c => c != 0) ? new(data.WorldIndices.Length / 3, data.PropLighting) : null;
+            void BindMaps()
+            {
+                mapping = data.Textures.Any(t => t != null) || water.Available || environment?.Sky != null || environment?.SkyCube != null
+                    ? new(data.Coordinates, data.Textures, data.Layers, environment) : null;
+                lightmapMapping = data.Lightmaps.Any(t => t != null) ? new(data.LightmapCoordinates, data.Lightmaps) : null;
+                modelLighting = data.PropLighting.Any(c => c != 0) ? new(data.WorldIndices.Length / 3, data.PropLighting) : null;
+            }
+            BindMaps();
             bakedLighting.Checked = lightmapMapping != null || world.HasLightGrid;
             int view = views.SelectedIndex is >= 0 and <= 3 ? views.SelectedIndex : 3;
             views.SelectedIndex = view;
@@ -916,7 +931,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     overviewTools.AddRange(tools.Items.Cast<ToolStripItem>().SkipWhile(item => item != overlayDivider)
                         .Where(item => item.Available));
                     if (brushBounds.Available) overviewTools.Add(brushBounds);
-                    overviewTools.AddRange([views, display]);
+                    overviewTools.AddRange([views, display, highDetail]);
                 }
                 foreach (var tool in overviewTools) tool.Available = !exploring;
                 if (!exploring)
@@ -944,6 +959,54 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             ApplyDisplayMode();
             ApplyLighting();
             _preview.SetView(view);
+            bool switching = false;
+            highDetail.CheckedChanged += async (_, _) =>
+            {
+                if (switching) return;
+                switching = true;
+                var token = _loading.Token;
+                toolbar.Enabled = tools.Enabled = Inspectors.Enabled = host.Enabled = false;
+                counts.Text = "Updating model detail…";
+                try
+                {
+                    var nextTransforms = ReadBrushTransforms();
+                    var (next, _, extra) = await BuildSceneAsync(nextTransforms, highDetail.Checked, token);
+                    if (token.IsCancellationRequested) return;
+                    if (next == null) throw new InvalidDataException("No render geometry available.");
+                    var nextEdits = new WaWPropEdits(next.Positions, changes, removedProps);
+                    nextEdits.Restore(next, world, zone);
+                    int? selection = selectedProp;
+                    _preview.ClearProp();
+                    _preview.ReplaceGeometry(nextEdits.Positions, props.Checked ? next.AllIndices : next.WorldIndices);
+                    data = next;
+                    edits = nextEdits;
+                    transforms = nextTransforms;
+                    environment = extra != null && mapping?.Environment?.Sun is { } sun ? extra.WithSun(sun) : extra;
+                    BindMaps();
+                    ApplyDisplayMode();
+                    ApplyLighting();
+                    RefreshMissing();
+                    if (selection.HasValue)
+                        foreach (var prop in data.Props)
+                            if (prop.ModelIndex == selection) { _preview.SelectProp(data, prop); break; }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    if (token.IsCancellationRequested) return;
+                    highDetail.Checked = !highDetail.Checked;
+                    MessageBox.Show(this, ex.Message, "Could not change model detail", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                finally
+                {
+                    if (!token.IsCancellationRequested)
+                    {
+                        switching = false;
+                        toolbar.Enabled = tools.Enabled = Inspectors.Enabled = host.Enabled = true;
+                        UpdateCounts();
+                    }
+                }
+            };
             saveScene.Click += async (_, _) => await ExportAsync(data, asImage: false);
             savePicture.Click += async (_, _) => await ExportAsync(data, asImage: true);
             RefreshMissing();
@@ -957,6 +1020,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 var paths = dialog.FileNames;
                 var token = _loading.Token;
+                highDetail.Enabled = false;
                 export.Enabled = loadTextures.Enabled = false;
                 loadTextures.Text = "Loading textures…";
                 try
@@ -966,6 +1030,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                     if (token.IsCancellationRequested) return;
                     if (updated != before)
                     {
+                        textureFiles.AddRange(paths);
                         data = updated with { Positions = data.Positions };
                         mapping = new(data.Coordinates, data.Textures, data.Layers, mapping?.Environment ?? environment);
                         ApplyDisplayMode();
@@ -983,6 +1048,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
                 {
                     if (!token.IsCancellationRequested)
                     {
+                        highDetail.Enabled = props.Checked && hasDetail;
                         export.Enabled = loadTextures.Enabled = true;
                         RefreshMissing();
                     }
@@ -1021,6 +1087,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             else RefreshEntities();
             props.CheckedChanged += (_, _) =>
             {
+                highDetail.Enabled = props.Checked && hasDetail && export.Enabled;
                 if (!props.Checked) _editMode.Checked = false;
                 _preview.SetTriangles(props.Checked ? data.AllIndices : data.WorldIndices, [], refit: false);
                 UpdateCounts();
@@ -1056,6 +1123,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             string path = dialog.FileName;
             var token = _loading.Token;
+            highDetail.Enabled = false;
             export.Enabled = false;
             loadTextures.Enabled = false;
             export.Text = "Exporting…";
@@ -1095,6 +1163,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             {
                 if (!token.IsCancellationRequested)
                 {
+                    highDetail.Enabled = props.Checked && hasDetail;
                     export.Text = "Export";
                     loadTextures.Enabled = true;
                     export.Enabled = true;

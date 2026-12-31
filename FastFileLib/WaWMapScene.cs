@@ -133,7 +133,7 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
     }
 
     public static WaWMapScene? Read(WaWGraphicsWorld world, byte[] zone, CancellationToken token = default,
-        IReadOnlyDictionary<int, Matrix4x4>? brushTransforms = null)
+        IReadOnlyDictionary<int, Matrix4x4>? brushTransforms = null, bool? highDetail = null)
     {
         var mesh = world.ReadMesh(zone, token, brushTransforms);
         if (mesh == null) return null;
@@ -146,7 +146,7 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
         var positions = mesh.Positions;
         var coordinates = mesh.Coordinates;
         var indices = mesh.Indices;
-        var props = world.ReadPlacedModels(zone, token);
+        var props = world.ReadPlacedModels(zone, token, highDetail);
         if (props.Indices.Length > 0)
         {
             // World triangles stay first so the same UVs, lights and textures work with props hidden.

@@ -298,7 +298,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private int[] _indices;
         private int[] _triangleColors = [];
         private (Vector3 Minimum, Vector3 Maximum)[] _brushes;
-        private readonly CollisionSurfaceRenderer _surface;
+        private CollisionSurfaceRenderer _surface;
         private readonly GpuPreviewRenderer _gpu = new();
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public WaWCollisionLayer? CollisionLayer { get; set; }
@@ -334,7 +334,7 @@ internal sealed class CollisionMapPreviewControl : UserControl
         private readonly System.Windows.Forms.Timer _cameraSettleTimer = new() { Interval = 120 };
         private readonly bool _asyncSoftware;
         private CollisionSurfaceRenderer? _interactiveSurface;
-        private readonly Vector3[] _projected;
+        private Vector3[] _projected;
         private (Vector2 Minimum, Vector2 Maximum)[] _projectedBrushes;
         private (Vector2 Minimum, Vector2 Maximum) _meshBounds;
         private (Vector2 Minimum, Vector2 Maximum) _brushBounds;
@@ -509,6 +509,24 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _moveEntity = null;
             Cursor = Cursors.Default;
             Invalidate();
+        }
+
+        // A different display LOD changes both buffer sizes. Keep the camera and overlays.
+        public void ReplaceGeometry(Vector3[] positions, int[] indices)
+        {
+            if (positions.Length != _vertices.Length)
+            {
+                var projected = new Vector3[positions.Length];
+                var surface = new CollisionSurfaceRenderer(positions.Length, highQuality: _asyncSoftware);
+                _surface.Dispose();
+                _interactiveSurface?.Dispose();
+                _interactiveSurface = null;
+                _surface = surface;
+                _projected = projected;
+                _vertices = positions;
+            }
+            SetPositions(positions);
+            SetTriangles(indices, [], refit: false);
         }
 
         public void SetPositions(Vector3[] positions)

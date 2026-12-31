@@ -405,6 +405,21 @@ public class WaWGraphicsWorldTests
         Assert.Equal(props.Positions.Length, props.Coordinates.Length);
         Assert.Equal(props.Indices.Length / 3, props.Textures.Length);
         Assert.Equal(new[] { unchecked((int)0xFF3C0000), unchecked((int)0xFF000000), 0, 0 }, props.BakedTriangleLighting);
+
+        var low = range.GraphicsWorld.ReadPlacedModels(zone, default, highDetail: false);
+        var high = range.GraphicsWorld.ReadPlacedModels(zone, default, highDetail: true);
+        Assert.Equal(props.Indices, high.Indices);
+        Assert.Equal(props.BakedTriangleLighting, high.BakedTriangleLighting);
+        Assert.Equal(high.Placements.Select(p => p.ModelIndex), low.Placements.Select(p => p.ModelIndex));
+        Assert.Equal(low.Indices.Length / 3, low.Textures.Length);
+        Assert.Equal(low.Textures.Length, low.BakedTriangleLighting.Length);
+        if (twoLods)
+        {
+            Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, low.Indices);
+            Assert.Equal(new[] { 0, 1 }, low.Placements.Select(p => p.FirstTriangle));
+            Assert.Equal(new[] { high.BakedTriangleLighting[0], high.BakedTriangleLighting[2] }, low.BakedTriangleLighting);
+        }
+        else Assert.Equal(high.Indices, low.Indices);
     }
 
     private static void Half(byte[] buffer, int offset, ushort value) => BinaryPrimitives.WriteUInt16BigEndian(buffer.AsSpan(offset), value);
