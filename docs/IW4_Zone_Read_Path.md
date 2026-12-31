@@ -69,6 +69,12 @@ Note many WeaponDef scalars the reader exposes (accuracy/aiSpread/playerSpread/m
 
 **StructuredDataDef** assets get a dedicated code-built **Struct Data** tab (`PopulateStructuredDataDefs`, lazily added) listing each DefSet, with a double-click `StructuredDataDefViewerForm` showing the read-only layout dump — enums (entry name = value), structs (`+offset  name : type`), indexed/enumed arrays, and root type — rendered by `Iw4AssetBridge` from the fully-parsed `StructuredDataReader` output. `MW2GameDefinition.IsStructuredDataDefType` (id PS3 `0x26`/Xbox360 `0x25`/PC `0x27`) makes the pool view name them. The original `raw/mp/*.def` source format isn't shipped, so this is a view/dump, not an editor.
 
+### PS3 menu backgrounds
+
+The IW4 bridge passes menu and item windows, alignment, material handles and shader tint to the shared menu preview. `Iw4SurfaceMaterial.FromMenuBackground` accepts the 2D material semantic as well as color maps. World and model texture selection keep their existing semantic checks. Companion lookup uses the owning FastFile's zone when decoding a mip. Unresolved packed material addresses stay unresolved.
+
+The sampled `patch_mp.ff` main menu references external artwork. The companion `code_post_gfx_mp.ff` supplies `menu_button_selection_bar`, `gradient_fadein` and `mw2_popup_bg_fogstencil`. The last is used only as an approximate fog layer when the main backdrop is missing. Named image files can supply missing layers. The preview estimates focus and mode visibility without executing menu scripts.
+
 ### PS3 gameplay fields
 
 **Weapons** displays the original and edited values, type, offset within the variant, definition or table, and absolute zone offset. Search by field, section, resolved name or offset. **Changed fields** limits the view to pending values. **Reset selected** restores one value. **Apply changes** checks every changed field against a fresh walk, edits a copy and reopens it before updating the working zone. **File → Save** and **Save As** stage and reopen the output. Cancel discards the dialog edits.

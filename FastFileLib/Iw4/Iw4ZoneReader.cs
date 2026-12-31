@@ -19,6 +19,7 @@ public sealed class Iw4ZoneReadResult
     public long PayloadEnd => Iw4ZoneReader.XFileSize + (long)Header.Size;
     public bool ReachedPayloadEnd => Error == null && StoppedAtType == null && EndOffset == PayloadEnd;
     public XAssetList AssetList { get; init; } = new();
+    public IReadOnlyList<Material> Materials { get; init; } = [];
     public IReadOnlyList<GfxImage> Images { get; init; } = [];
     public IReadOnlyList<Iw4ModelGeometry> Models { get; init; } = [];
     public Iw4Allocations Allocations { get; init; } = new();
@@ -83,6 +84,7 @@ public sealed class Iw4ZoneReader
             Header = header,
             AssetList = assetList,
             EndOffset = _position,
+            Materials = _streamBlocks.Materials,
             Images = _streamBlocks.Images,
             Models = _streamBlocks.Models,
             Allocations = _streamBlocks.Allocations,

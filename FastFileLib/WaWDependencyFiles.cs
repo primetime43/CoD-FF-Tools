@@ -59,8 +59,12 @@ public static class WaWDependencyFiles
 
     public static (byte[]? Zone, string? Error) TryReadPs3Zone(string path) => TryReadZone(path, Platform.PS3);
 
-    public static (byte[]? Zone, string? Error) TryReadZone(string path, Platform target)
+    public static (byte[]? Zone, string? Error) TryReadZone(string path, Platform target) =>
+        TryReadZone(path, target, GameVersion.WaW);
+
+    public static (byte[]? Zone, string? Error) TryReadZone(string path, Platform target, GameVersion game)
     {
+        string title = game == GameVersion.WaW ? "World at War" : game.ToString();
         string expected = target switch
         {
             Platform.PS3 => "PS3", Platform.Xbox360 => "Xbox 360", Platform.PC => "PC", Platform.Wii => "Wii",
@@ -69,11 +73,11 @@ public static class WaWDependencyFiles
         try
         {
             if (Path.GetExtension(path).Equals(".zone", StringComparison.OrdinalIgnoreCase))
-                return target == Platform.PS3 ? (File.ReadAllBytes(path), null) :
-                    (null, $"Choose a World at War {expected} FastFile to verify its platform.");
+                return game == GameVersion.WaW && target == Platform.PS3 ? (File.ReadAllBytes(path), null) :
+                    (null, $"Choose a {title} {expected} FastFile to verify its platform.");
             var format = FastFileInfo.FromFile(path);
-            if (format.GameVersion != GameVersion.WaW || format.Platform != expected)
-                return (null, $"Choose a World at War {expected} FastFile.");
+            if (format.GameVersion != game || format.Platform != expected)
+                return (null, $"Choose a {title} {expected} FastFile.");
             string temporary = Path.GetTempFileName();
             try
             {

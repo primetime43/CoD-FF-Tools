@@ -122,8 +122,12 @@ internal sealed class Iw4WeaponEditorForm : Form
                 var row = _grid.Rows[_grid.Rows.Add(field.Group, field.Name, null, field.Text, field.Type, offset, zone)];
                 row.Tag = field;
                 if (field.Choices != null)
-                    row.Cells[ValueColumn] = new DataGridViewComboBoxCell { DataSource = field.Choices.ToArray(),
-                        DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton };
+                    row.Cells[ValueColumn] = new DataGridViewComboBoxCell
+                    {
+                        DataSource = field.Choices.ToArray(),
+                        FlatStyle = FlatStyle.Flat,
+                        DisplayStyleForCurrentCellOnly = true
+                    };
                 row.Cells[ValueColumn].Value = _changes.GetValueOrDefault(field.Address, field.Text);
                 if (field.Type == WeaponValueType.Raw)
                 {

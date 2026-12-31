@@ -10,6 +10,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public class AssetRecordCollection
     {
         public FastFileLib.ZoneAssetCatalog Catalog { get; set; } = FastFileLib.ZoneAssetCatalog.Empty;
+        internal IReadOnlyList<FastFileLib.Iw4.Material> Iw4MenuMaterials { get; set; } = [];
         public Dictionary<int, FastFileLib.WaWAssetRange> Iw4Previews { get; } = new();
         public List<FastFileLib.Iw4.MapEntities> Iw4Entities { get; } = [];
         public Dictionary<int, FastFileLib.Iw4.CollisionMap> Iw4Collisions { get; } = new();

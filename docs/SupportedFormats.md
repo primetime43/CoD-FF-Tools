@@ -217,6 +217,10 @@ Output is unsigned. The converter checks the rebuilt [zone structure](ZoneFileFo
 
 ### MW2 PS3 Notes
 
+**Menus** uses the shared 16:9 preview and searches nearby MW2 PS3 FastFiles for material textures and localized labels. Keep `code_post_gfx_mp.ff` beside `patch_mp.ff` to load the selection bar and gradients. **Search Folder…** also accepts named PNGs such as `mw2_main_background.png` and `mw2_main_mp_image.png`. Turn on **Layout guides** to inspect conditional layers and bounds.
+
+The multiplayer main menu uses a static multiplayer state. An **Estimated backdrop** notice means the original base material is unavailable. The preview then shades the background and uses popup fog when available. Missing localization can appear as a readable key. These preview choices do not modify the zone.
+
 **Raw Files** supports pending text edits and immediate binary or text injection. A complete walk is required for saving. Mixed zones retain fixed stored sizes before other asset types. The editor can resize an inline raw file when all following records are also inline raw files. **Inject File** can add a new path in a raw-only zone with a verified footer. See [raw file editing](MW2_PS3_FastFile_Format.md#editing-raw-files).
 
 **Map Editor → Scene** opens the [complete MW2 map](IW4_Zone_Read_Path.md#complete-scene) with static props, initial dynamic models and baked lighting. **High detail** selects more detailed geometry. **First person** uses Direct3D 11 for Fly and approximate Walk. Use **Entity browser → Show on map** to choose a starting point. These views are read-only. **Missing external textures** lists the missing color images referenced in separate archives. When the scene also has missing images with unconfirmed storage, **Missing textures** lists those separately. Use **Texture folder…** to load named PNGs or expanded image streams. **Preview colors** estimates missing material colors and sky. Disable it to see only the available lighting and texture data.

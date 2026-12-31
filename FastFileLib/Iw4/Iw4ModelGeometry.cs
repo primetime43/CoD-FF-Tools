@@ -76,11 +76,15 @@ public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? Color
     internal static Iw4SurfaceMaterial FromHandle(ZonePointer<Material> handle)
         => FromMaterial(handle.Raw, handle.Result);
 
-    internal static Iw4SurfaceMaterial FromMaterial(int pointer, Material? material)
+    public static Iw4SurfaceMaterial FromMenuBackground(int pointer, Material? material) =>
+        FromMaterial(pointer, material, menu: true);
+
+    internal static Iw4SurfaceMaterial FromMaterial(int pointer, Material? material, bool menu = false)
     {
         var table = material?.TextureTable?.Result ?? [];
         var colors = table
-            .Where(t => t.Semantic == MaterialTextureSemantic.TS_COLOR_MAP).ToArray();
+            .Where(t => t.Semantic == MaterialTextureSemantic.TS_COLOR_MAP ||
+                menu && t.Semantic == MaterialTextureSemantic.TS_2D).ToArray();
         // Layered materials may also have colorMap1, colorMap2, etc. Only colorMap uses the base UVs.
         var primary = colors.Where(t => t.NameHash == 0xA0AB1041).ToArray();
         var color = primary is { Length: 1 } ? primary[0] :

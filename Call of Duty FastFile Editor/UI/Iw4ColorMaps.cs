@@ -82,7 +82,7 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         Failed = 0;
     }
 
-    private WaWModelTexture? Resolve(Iw4SurfaceMaterial? handle)
+    internal WaWModelTexture? Resolve(Iw4SurfaceMaterial? handle)
     {
         var material = handle?.GetPreviewMaterial();
         if (material?.ColorImage is { } image)

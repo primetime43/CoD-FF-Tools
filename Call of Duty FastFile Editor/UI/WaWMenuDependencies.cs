@@ -13,13 +13,34 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
         public Dictionary<string, MenuDef> Menus { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Text { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, WaWModelMaterial> Materials { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, FastFileLib.Iw4.Iw4SurfaceMaterial> Iw4Materials { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, WaWFont> Fonts { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         public Source(string path, byte[] zone, IReadOnlyList<LocalizedEntry>? edits = null,
-            Platform target = Platform.PS3, AssetRecordCollection? loaded = null)
+            Platform target = Platform.PS3, AssetRecordCollection? loaded = null, bool iw4 = false)
         {
             Path = path;
             Zone = zone;
+            if (iw4)
+            {
+                var walk = loaded == null ? new FastFileLib.Iw4.Iw4ZoneReader(zone).Read() : null;
+                if (walk != null)
+                {
+                    foreach (var slot in walk.AssetList.Assets)
+                        if (slot.XAssetPtr?.Result is FastFileLib.Iw4.LocalizeEntry entry &&
+                            entry.Name.Length > 0 && entry.ValuePtr?.Result is { } value)
+                            Text.TryAdd(entry.Name, value);
+                }
+                foreach (var material in loaded?.Iw4MenuMaterials ?? walk!.Materials)
+                {
+                    if (material.GetDisplayName is not { Length: > 0 } name || name.StartsWith(',')) continue;
+                    var surface = FastFileLib.Iw4.Iw4SurfaceMaterial.FromMenuBackground(-1, material);
+                    if (surface.ColorImage != null || surface.StreamTexture != null || surface.ColorName != null)
+                        Iw4Materials.TryAdd(name, surface);
+                }
+                AddEditedText();
+                return;
+            }
             WaWStringReferences? ranges;
             IReadOnlyList<WaWAssetRange> assets;
             bool pc = target == Platform.PC;
@@ -73,9 +94,14 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
                         AddMaterial(item.Background);
                 }
             }
-            if (edits != null)
+            AddEditedText();
+
+            void AddEditedText()
+            {
+                if (edits == null) return;
                 foreach (var entry in edits.Where(entry => !entry.HasUnresolvedText && entry.Key.Length != 0))
                     Text[entry.Key] = entry.LocalizedText;
+            }
 
             void AddMaterial(WaWModelMaterial material)
             {
@@ -88,14 +114,24 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
     private readonly List<Source> sources = [];
     private readonly Dictionary<(Source, WaWModelImage), Bitmap?> textures = [];
     private readonly Dictionary<(Source, WaWFont), WaWFontAtlas?> fontAtlases = [];
+    private readonly Dictionary<string, Bitmap?> namedTextures = new(StringComparer.OrdinalIgnoreCase);
+    private Iw4ColorMaps? iw4Maps;
     private bool disposed;
+
+    public void LoadIw4Folder(string folder)
+    {
+        var maps = new Iw4ColorMaps(activeZone);
+        maps.LoadFolder(folder);
+        iw4Maps = maps;
+        ClearTextures();
+    }
     public byte[] ActiveZone { get; } = activeZone;
     public HashSet<string> LoadedPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void Add(Source source)
     {
         LoadedPaths.Add(source.Path);
-        if (!disposed && (source.Menus.Count != 0 || source.Text.Count != 0 || source.Materials.Count != 0 || source.Fonts.Count != 0))
+        if (!disposed && (ReferenceEquals(source.Zone, ActiveZone) || source.Iw4Materials.Count != 0 || source.Menus.Count != 0 || source.Text.Count != 0 || source.Materials.Count != 0 || source.Fonts.Count != 0))
             sources.Add(source);
     }
 
@@ -152,10 +188,23 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
     internal Bitmap? FindNamedTexture(string name)
     {
         foreach (Source source in OrderedSources())
+        {
             if (source.Materials.TryGetValue(name, out var material) &&
                 Image(material) is { } image && GetBitmap(source, image) is { } bitmap)
                 return bitmap;
-        return null;
+            if (!source.Iw4Materials.TryGetValue(name, out var surface)) continue;
+            if (surface.ColorImage is { } color && GetBitmap(source, color) is { } embedded) return embedded;
+            if (ResolveExternal(surface with { ColorImage = null }) is { } resolved) return resolved;
+        }
+        return iw4Maps == null ? null : ResolveExternal(new FastFileLib.Iw4.Iw4SurfaceMaterial(0, name, name, null, null));
+
+        Bitmap? ResolveExternal(FastFileLib.Iw4.Iw4SurfaceMaterial surface)
+        {
+            if (iw4Maps == null || surface.ColorName is not { Length: > 0 } key) return null;
+            if (!namedTextures.TryGetValue(key, out var result))
+                namedTextures[key] = result = iw4Maps.Resolve(surface) is { } texture ? WaWTextureBitmap.Create(texture) : null;
+            return result;
+        }
     }
 
     public Source? ActiveSource => sources.FirstOrDefault(source => ReferenceEquals(source.Zone, ActiveZone));
@@ -173,6 +222,8 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
             bitmap?.Dispose();
         foreach (var atlas in fontAtlases.Values)
             atlas?.Dispose();
+        foreach (var bitmap in namedTextures.Values) bitmap?.Dispose();
+        namedTextures.Clear();
         textures.Clear();
         fontAtlases.Clear();
     }

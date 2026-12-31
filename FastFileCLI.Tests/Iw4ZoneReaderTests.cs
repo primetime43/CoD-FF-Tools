@@ -2067,6 +2067,26 @@ public class Iw4ZoneReaderTests
         return [.. body, .. pointers.Where(p => p == -1).SelectMany(_ => ImageRoot(0x8B, 0x01AAAB, 1, 1, 0))];
     }
 
+    [Theory]
+    [InlineData(MaterialTextureSemantic.TS_2D, true)]
+    [InlineData(MaterialTextureSemantic.TS_COLOR_MAP, true)]
+    [InlineData(MaterialTextureSemantic.TS_NORMAL_MAP, false)]
+    public void MenuBackgroundResolvesOnlyColorTextures(MaterialTextureSemantic semantic, bool visible)
+    {
+        var image = ImageRoot(0x8B, 0x01AAAB, 1, 1, 128);
+        image[80] = 23;
+        image[81] = 200;
+        var material = TextureMaterial(0x4000000D);
+        material[175] = (byte)semantic;
+        var zone = PairZone(XAssetType.Image, image, XAssetType.Material, material, 100);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var preview = Iw4SurfaceMaterial.FromMenuBackground(-1, Assert.Single(read.Materials));
+        Assert.Equal(visible, preview.ColorImage != null);
+        if (visible)
+            Assert.Equal(0xC8171717u, (uint)preview.ColorImage!.DecodeMip(zone, 0)!.Pixels.Span[0]);
+    }
+
     [Fact]
     public void MaterialAliasReusesTheImageAndRecordsItsSemantic()
     {

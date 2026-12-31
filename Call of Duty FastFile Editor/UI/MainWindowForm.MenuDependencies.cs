@@ -51,7 +51,11 @@ public partial class MainWindowForm
             : null;
         _menuPreview.Navigate = ActivatePreviewMenuItem;
         _menuPreview.PreviewSettingsChanged += (_, _) => _menuPreviewReset.Enabled = _menuPreview.HasPreviewOverrides;
-        _menuLayoutGuides.CheckedChanged += (_, _) => UpdateMenuDependencyVisibility();
+        _menuLayoutGuides.CheckedChanged += (_, _) =>
+        {
+            UpdateMenuDependencyVisibility();
+            UpdateMenuDependencyStatus();
+        };
 
         mainTabControl.Selected += async (_, e) =>
         {
@@ -62,7 +66,8 @@ public partial class MainWindowForm
         {
             using var dialog = new FolderBrowserDialog
             {
-                Description = "Choose a folder containing WaW FastFiles for the same platform",
+                Description = IsMw2Ps3Open ? "Choose a folder with MW2 PS3 FastFiles, named PNGs or expanded image streams"
+                    : "Choose a folder containing WaW FastFiles for the same platform",
                 UseDescriptionForTitle = true,
                 SelectedPath = _waWDependencyFolders.Paths.FirstOrDefault() ??
                     Path.GetDirectoryName(_openedFastFile?.FfFilePath) ?? ""
@@ -196,14 +201,16 @@ public partial class MainWindowForm
     private void UpdateMenuDependencyVisibility()
     {
         if (_menuDependencyToolbar != null)
-            _menuDependencyToolbar.Visible = IsWaWMenuPreview;
+            _menuDependencyToolbar.Visible = IsWaWMenuPreview || IsMw2Ps3Open;
+        if (_menuPreviewReset != null) _menuPreviewReset.Visible = IsWaWMenuPreview;
         if (_menuPreview != null)
-            _menuPreview.ShowLayoutGuides = !IsWaWMenuPreview || _menuLayoutGuides?.Checked == true;
+            _menuPreview.ShowLayoutGuides = !(IsWaWMenuPreview || IsMw2Ps3Open) || _menuLayoutGuides?.Checked == true;
     }
 
     private async Task SearchMenuDependencies(string? folder = null)
     {
-        if (WaWFeatures.Target is not { } target || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone ||
+        bool iw4 = IsMw2Ps3Open;
+        if ((iw4 ? Platform.PS3 : WaWFeatures.Target) is not { } target || _openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone ||
             _menuDependencySearch != null || folder == null && _menuDependenciesSearched)
             return;
         string active = _openedFastFile.IsFromZoneFile ? _openedFastFile.ZoneFilePath : _openedFastFile.FfFilePath;
@@ -219,13 +226,17 @@ public partial class MainWindowForm
         _menuDependencyStatus!.Text = "Looking for menu dependencies…";
         try
         {
+            if (iw4 && (folder ?? Path.GetDirectoryName(active)) is { } directory)
+                dependencies.LoadIw4Folder(directory);
             if (dependencies.ActiveSource == null)
-                dependencies.Add(await Task.Run(() => new WaWMenuDependencies.Source(active, zone, edits, target, records), search.Token));
+                dependencies.Add(await Task.Run(() => new WaWMenuDependencies.Source(active, zone, edits, target, records, iw4), search.Token));
 
             foreach (var peer in ProjectPeers().ToArray())
             {
                 string path = peer.File.FfFilePath;
-                if (WaWEditorCapabilities.For(peer.File).Target != target || dependencies.LoadedPaths.Contains(path)) continue;
+                if (dependencies.LoadedPaths.Contains(path) || (iw4
+                    ? !peer.File.IsMW2File || peer.File.IsPC || peer.File.IsXbox360
+                    : WaWEditorCapabilities.For(peer.File).Target != target)) continue;
                 var source = await Task.Run(() => ReadSource(path,
                     peer.File.OpenedFastFileZone.Data, peer.Records.LocalizedEntries, peer.Records), search.Token);
                 search.Token.ThrowIfCancellationRequested();
@@ -242,7 +253,7 @@ public partial class MainWindowForm
                     continue;
                 var source = await Task.Run(() =>
                 {
-                    var (bytes, _) = WaWDependencyFiles.TryReadZone(path, target);
+                    var (bytes, _) = WaWDependencyFiles.TryReadZone(path, target, iw4 ? GameVersion.MW2 : GameVersion.WaW);
                     return bytes == null ? null : ReadSource(path, bytes, null);
                 }, search.Token);
                 search.Token.ThrowIfCancellationRequested();
@@ -253,13 +264,17 @@ public partial class MainWindowForm
             WaWMenuDependencies.Source? ReadSource(string path, byte[] data, IReadOnlyList<LocalizedEntry>? localized,
                 AssetRecordCollection? loaded = null)
             {
-                try { return new WaWMenuDependencies.Source(path, data, localized, target, loaded); }
+                try { return new WaWMenuDependencies.Source(path, data, localized, target, loaded, iw4); }
                 catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
                 {
                     FastFileLib.Logging.LogService.Error("Menus", $"{Path.GetFileName(path)} — {ex.Message}");
                     return null;
                 }
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            FastFileLib.Logging.LogService.Error("Menus", ex.Message);
         }
         catch (OperationCanceledException) when (search.IsCancellationRequested)
         {
@@ -398,6 +413,9 @@ public partial class MainWindowForm
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         string source = _selectedMenuDef?.ReferenceTarget != null && _menuDefinitionSource != null
             ? $"Defined in {Path.GetFileName(_menuDefinitionSource.Path)}" : "";
+        if (IsMw2Ps3Open && missing.Contains("mw2_main_background", StringComparer.OrdinalIgnoreCase) &&
+            !_menuPreview.ShowLayoutGuides)
+            source = "Estimated backdrop • Missing mw2_main_background";
         string details = missing.Length == 0 ? "" :
             $"Missing: {string.Join(", ", missing.Take(2))}{(missing.Length > 2 ? $" and {missing.Length - 2} more" : "")}";
         _menuDependencyStatus.Text = string.Join("  •  ", new[] { source, details }.Where(s => s.Length > 0));

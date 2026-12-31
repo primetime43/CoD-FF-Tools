@@ -19,6 +19,8 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 result.Iw4Models.Add(model.Offset, model);
 
             var iw4MenuLists = new List<FastFileLib.Iw4.MenuList>();
+            if (walk.AssetList.Assets.Any(slot => slot.XAssetPtr?.Result is FastFileLib.Iw4.MenuList))
+                result.Iw4MenuMaterials = walk.Materials;
 
             // Every top-level asset body's start offset. The byte spans of inline data (e.g. a
             // menuDef's serialized struct + items + strings) run from one body offset to the next in
@@ -126,7 +128,8 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 int end = NextBoundary(boundaries, d.Offset, zoneEnd);
                 var menu = new MenuDef
                 {
-                    Window = new WindowDef { Name = d.Window?.Name ?? string.Empty, Rect = ToRect(d.Window?.Rect) },
+                    Window = ToWindow(d.Window),
+                    Fullscreen = d.Fullscreen,
                     ItemCount = d.ItemCount,
                     StartOffset = d.Offset,
                     EndOffset = end,
@@ -195,6 +198,23 @@ namespace Call_of_Duty_FastFile_Editor.Services
         // editor writes them back in the same order, so editing round-trips.
         private static float[] ColorToFloats(FastFileLib.Iw4.Vec4 c) => new[] { c.A, c.R, c.G, c.B };
 
+        private static WindowDef ToWindow(FastFileLib.Iw4.Window? window)
+        {
+            if (window == null) return new WindowDef { Name = string.Empty, IsIw4 = true };
+            var background = window.Background is { Raw: not 0 } pointer
+                ? FastFileLib.Iw4.Iw4SurfaceMaterial.FromMenuBackground(pointer.Raw, pointer.Result) : null;
+            return new WindowDef
+            {
+                IsIw4 = true, Name = window.Name, Rect = ToRect(window.Rect), RectClient = ToRect(window.RectClient),
+                Style = window.Style, Border = window.Border, BorderSize = window.BorderSize,
+                ForeColor = ColorToFloats(window.ForeColor), BackColor = ColorToFloats(window.BackColor),
+                StaticFlags = window.StaticFlags, DynamicFlags = window.DynamicFlags,
+                BackgroundMaterial = background?.Name,
+                WaWBackground = background == null ? default :
+                    new FastFileLib.WaWModelMaterial(unchecked((uint)background.Pointer), background.Name, background.ColorImage)
+            };
+        }
+
         private static RectDef? ToRect(FastFileLib.Iw4.RectangleDef? r)
             => r == null ? null : new RectDef
             {
@@ -217,7 +237,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                 menu.Items.Add(new ItemDef
                 {
-                    Window = new WindowDef { Name = it.Window?.Name ?? string.Empty, Rect = ToRect(it.Window?.Rect) },
+                    Window = ToWindow(it.Window),
+                    TextAlignMode = it.TextAlignMode, TextAlignX = it.TextAlignX, TextAlignY = it.TextAlignY,
+                    TextScale = it.TextScale,
                     Type = it.Type,
                     DataType = it.DataType,
                     Text = S(it.Text),

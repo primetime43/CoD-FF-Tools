@@ -80,8 +80,22 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         internal string DisplayText(string text) => EscapeControls(ResolveText(text));
 
-        private string ResolveText(string text) =>
-            text.Length > 1 && text[0] == '@' ? Localize?.Invoke(text[1..]) ?? text : text;
+        private string ResolveText(string text)
+        {
+            if (text.Length <= 1 || text[0] != '@') return text;
+            if (Localize?.Invoke(text[1..]) is { } translated)
+            {
+                if (_menu?.Window?.IsIw4 != true || ShowLayoutGuides) return translated;
+                if (translated.Length != 0)
+                    return translated.Replace('\x01', '×').Replace('\x02', '○');
+            }
+            if (_menu?.Window?.IsIw4 != true || ShowLayoutGuides) return text;
+            string label = text[1..];
+            if (label.StartsWith("MENU_") || label.StartsWith("PLATFORM_"))
+                label = label[(label.IndexOf('_') + 1)..];
+            if (label.EndsWith("_CAPS")) label = label[..^5];
+            return label.Replace('_', ' ');
+        }
 
         private static bool IsGlyphCode(char c) => char.IsControl(c) && c is not ('\t' or '\r' or '\n');
 
@@ -179,6 +193,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
         private void UpdateDefaultFocus()
         {
+            if (_menu?.Window?.IsIw4 == true)
+            {
+                _defaultFocusItem = _menu.Items?.FirstOrDefault(CanReceiveFocus);
+                return;
+            }
             _defaultFocusItem = _menu?.Items?.FirstOrDefault(item => item.WaWFocusTargets != null &&
                 item.WaWSetting is { } preset && preset.Value != null &&
                 string.Equals(PreviewSetting(preset.Name), preset.Value, StringComparison.OrdinalIgnoreCase));
@@ -224,7 +243,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             return new RectangleF(x, y, w, h);
         }
 
-        private static RectangleF ResolveWaWRect(RectDef client, WindowDef menu, WindowDef item, RectangleF gameWindow)
+        private static RectangleF ResolveClientRect(RectDef client, WindowDef menu, WindowDef item, RectangleF gameWindow)
         {
             var menuRect = menu.Rect;
             float inset = (menu.Border == 0 ? 0 : menu.BorderSize) + (item.Border == 0 ? 0 : item.BorderSize);
@@ -276,6 +295,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
 
             var items = _menu.Items ?? new List<ItemDef>();
+            bool iw4 = _menu.Window?.IsIw4 == true && !ShowLayoutGuides;
+            bool multiplayerMain = iw4 && items.Any(i => i.Window?.BackgroundMaterial?.TrimStart(',') == "mw2_main_mp_image");
             float gamma = float.TryParse(PreviewSetting("r_gamma"), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out float previewGamma) && previewGamma > 0
                 ? 1 / previewGamma : 1;
@@ -296,8 +317,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 if (item.Window?.Rect is not RectDef rect)
                     continue;
-                var vr = item.StartOffset.HasValue && item.Window.RectClient is { } client && _menu.Window?.Rect != null
-                    ? ResolveWaWRect(client, _menu.Window, item.Window, gameWindow)
+                var vr = (item.StartOffset.HasValue || item.Window.IsIw4) && item.Window.RectClient is { } client && _menu.Window?.Rect != null
+                    ? ResolveClientRect(client, _menu.Window, item.Window, gameWindow)
                     : ResolveRect(rect);
                 if (!float.IsFinite(vr.X) || !float.IsFinite(vr.Y) ||
                     !float.IsFinite(vr.Width) || !float.IsFinite(vr.Height))
@@ -340,7 +361,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 g.DrawRectangle(pen, window.X, window.Y, window.Width, window.Height);
             var screen = Map(new RectangleF(0, 0, VirtualW, VirtualH));
 
-            using var labelFont = new Font(Font.FontFamily, 7.5f);
+            using var labelFont = iw4
+                ? new Font(Font.FontFamily, Math.Max(8, 13 * scale), FontStyle.Regular, GraphicsUnit.Pixel)
+                : new Font(Font.FontFamily, 7.5f);
             using var labelBrush = new SolidBrush(Color.White);
             using var labelFormat = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
             using var glyphTextFormat = new StringFormat(StringFormat.GenericTypographic)
@@ -354,6 +377,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
             foreach (var (item, vr, isBackground) in resolved)
             {
                 bool selected = ReferenceEquals(item, SelectedItem);
+                var materialName = item.Window?.BackgroundMaterial?.TrimStart(',');
+                // Static multiplayer view. The runtime switches these layers by game mode
+                // and opens the sample text panel separately.
+                if (multiplayerMain && !selected && (materialName is "mw2_main_sp_image" or "mw2_main_co_image" or "white" ||
+                    item.Type == 21)) continue;
                 bool shownOnFocus = item.WaWCanShowOnFocus && PreviewFocus?.WaWFocusTargets is { } targets &&
                     (targets.Contains(item.WaWGroup ?? "", StringComparer.OrdinalIgnoreCase) ||
                      targets.Contains(item.Window?.Name ?? "", StringComparer.OrdinalIgnoreCase));
@@ -367,11 +395,27 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (box.Height < 4) box.Height = 4;
 
                 var color = TypeColor(item.Type);
+                bool button = iw4 && CanReceiveFocus(item);
+                bool focused = button && ReferenceEquals(PreviewFocus, item);
                 var bitmap = (!hidden || ShowLayoutGuides) && item.Window is { } itemWindow
                     ? ResolveTexture?.Invoke(itemWindow.WaWBackground)
                     : null;
+                if (button && item.Window?.Style == 1)
+                {
+                    if (!focused) bitmap = null;
+                    else if (bitmap == null && multiplayerMain)
+                        bitmap = ResolveNamedTexture?.Invoke("menu_button_selection_bar");
+                }
                 if (bitmap != null)
                     DrawTexture(bitmap, box, item.Window!);
+                else if (iw4 && !hidden && materialName == "mw2_main_background")
+                    DrawMissingBackdrop();
+                else if (focused)
+                {
+                    using var highlight = new LinearGradientBrush(box, Color.FromArgb(15, 150, 176, 80),
+                        Color.FromArgb(195, 135, 166, 76), 0f);
+                    g.FillRectangle(highlight, box);
+                }
                 if (!hidden && item.WaWSlider != null)
                     DrawSlider(item, box);
 
@@ -408,9 +452,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         : null;
                 if (label == null)
                     continue;
-                if (hasText && !hidden && item.WaWVisibility.HasValue)
+                if (hasText && !hidden && (item.WaWVisibility.HasValue || iw4))
                 {
-                    const float lineHeight = 12f;
+                    float lineHeight = iw4 ? labelFont.GetHeight(g) + 2 : 12f;
                     float width = label.Any(IsGlyphCode)
                         ? MeasureGlyphLabel(label, lineHeight, previewFont)
                         : previewFont?.Covers(label) == true ? previewFont.Measure(label, lineHeight).Width
@@ -433,7 +477,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         12 => anchorHeight - height,
                         _ => (anchorHeight - height) / 2
                     };
-                    var textRect = new RectangleF(x, y, width, height);
+                    var textRect = new RectangleF(x, y, width + (iw4 ? 4 : 0), height);
                     labels.Add((label, textRect, selected, previewFont));
                     if (navigable)
                         _navigationHitBoxes.Add((item, RectangleF.Intersect(textRect, window)));
@@ -472,6 +516,23 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 TextRenderer.DrawText(g, _menu.ItemCount == 0 ? "No items" : "No item layout available", Font, Rectangle.Round(screen),
                     Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+
+            void DrawMissingBackdrop()
+            {
+                // A preview only. Never treat a substitute as a resolved dependency.
+                using var shade = new LinearGradientBrush(window, Color.FromArgb(22, 27, 24),
+                    Color.FromArgb(74, 84, 72), 24f);
+                g.FillRectangle(shade, window);
+                if (ResolveNamedTexture?.Invoke("mw2_popup_bg_fogstencil") is { } fog)
+                {
+                    using var attributes = new ImageAttributes();
+                    attributes.SetColorMatrix(new ColorMatrix { Matrix33 = 0.32f });
+                    g.DrawImage(fog, Rectangle.Round(window), 0, 0, fog.Width, fog.Height, GraphicsUnit.Pixel, attributes);
+                }
+                using var fade = new LinearGradientBrush(window, Color.FromArgb(25, 0, 0, 0),
+                    Color.FromArgb(205, 4, 7, 6), 90f);
+                g.FillRectangle(fade, window);
             }
 
             void DrawTexture(Bitmap bitmap, RectangleF destination, WindowDef definition)
@@ -722,7 +783,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
         }
 
-        private static bool CanReceiveFocus(ItemDef item) => item.WaWFocusTargets != null || item.WaWFocusVariables != null;
+        private static bool CanReceiveFocus(ItemDef item) =>
+            item.Window?.IsIw4 == true && item.Type == (int)ItemType.Button && !string.IsNullOrEmpty(item.Text) ||
+            item.WaWFocusTargets != null || item.WaWFocusVariables != null;
 
         private bool? IsVisibleInPreview(ItemDef item)
         {
