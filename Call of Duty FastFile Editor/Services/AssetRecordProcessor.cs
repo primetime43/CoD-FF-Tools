@@ -117,6 +117,11 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 if (record.AssetPoolRecordOffset != entry.PoolOffset)
                     throw new InvalidDataException($"Asset table changed at record #{entry.Index + 1}.");
 
+                if (body.Iw4Preview is { } preview)
+                {
+                    result.Iw4Previews.Add(entry.PoolOffset, preview);
+                    AddMaterials(result, preview);
+                }
                 record.Name = body.Name ?? string.Empty;
                 record.HeaderStartOffset = body.StartOffset;
                 record.AssetRecordEndOffset = body.EndOffset;

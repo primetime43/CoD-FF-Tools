@@ -550,10 +550,11 @@ public partial class MainWindowForm
             else clips++;
         }
         if (previews > 0 && clips > 0) return $"{clips} full, {previews} partial";
-        int streamed = sound.Aliases.Count(a => a.File?.Iw4Stream != null);
+        int streamed = sound.Aliases.Count(a => a.File?.Iw4Stream != null || a.File is { Type: 2, Name.Length: > 0 });
         if (streamed > 0) return clips > 0 ? $"{clips} embedded, {streamed} streamed" : $"{streamed} streamed";
         if (clips > 0) return $"{clips} embedded";
         if (previews > 0) return $"{previews} partial";
+        if (sound.Aliases.Count > 0 && sound.Aliases.All(a => a.File?.Name?.StartsWith(',') == true)) return "External reference";
         return sound.Aliases.Count < sound.DeclaredCount || sound.Aliases.Any(a => a.File == null && a.FilePointer != 0)
             ? "Unresolved" : "None";
     }

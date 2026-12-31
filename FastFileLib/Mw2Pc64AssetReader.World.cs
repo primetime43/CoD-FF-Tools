@@ -2,21 +2,34 @@ namespace FastFileLib;
 
 internal sealed partial class Mw2Pc64AssetReader
 {
-    private string? CommonWorld()
+    private string? CommonWorld(out WaWPrimaryLight[]? result)
     {
         int world = Take(24);
         string? name = Text(world);
         int count = U(world + 12);
         int lights = ArrayAt(world + 16, count, 72);
-        for (int i = 0; lights >= 0 && i < count; i++) Text(lights + 72 * i + 64);
+        result = lights < 0 ? null : new WaWPrimaryLight[count];
+        System.Numerics.Vector3 Vector(int a) => new(Float(a), Float(a + 4), Float(a + 8));
+        for (int i = 0; lights >= 0 && i < count; i++)
+        {
+            int row = lights + 72 * i;
+            result![i] = new(i, data[row], Vector(row + 4), Vector(row + 16), Vector(row + 28),
+                Float(row + 40), Float(row + 44), Float(row + 48), (uint)Ptr(row + 64), Text(row + 64))
+            {
+                RecordOffset = row, LittleEndian = true, CanUseShadowMap = data[row + 1] != 0,
+                Exponent = data[row + 2], ExpandedCosine = Float(row + 52),
+                RotationLimit = Float(row + 56), TranslationLimit = Float(row + 60)
+            };
+        }
         return name;
     }
 
-    private string? GraphicsWorld()
+    private string? GraphicsWorld(out WaWGraphicsWorld? preview, out string? baseName)
     {
         int g = Take(944);
         string? name = Text(g);
-        Text(g + 8);
+        preview = null;
+        baseName = Text(g + 8);
         int skyCount = U(g + 28);
         int skies = ArrayAt(g + 32, skyCount, 32);
         for (int i = 0; skies >= 0 && i < skyCount; i++)
@@ -59,9 +72,9 @@ internal sealed partial class Mw2Pc64AssetReader
         }
         Image(g + 0xB8);
         Image(g + 0xC0);
-        ArrayAt(g + 0xD0, U(g + 0xC8), 44);
-        ArrayAt(g + 0xE8, U(g + 0xE0), 1);
-        ArrayAt(g + 0x100, U(g + 0xF8), 2);
+        int vertices = ArrayAt(g + 0xD0, U(g + 0xC8), 44);
+        int layer = ArrayAt(g + 0xE8, U(g + 0xE0), 1);
+        int indices = ArrayAt(g + 0x100, U(g + 0xF8), 2);
 
         int axis = U(g + 0x11C);
         Require(axis is >= 0 and < 3);
@@ -93,23 +106,58 @@ internal sealed partial class Mw2Pc64AssetReader
         }
         int surfaceCount = U(g + 24);
         int surfaces = ArrayAt(g + 0x318, surfaceCount, 32);
-        for (int i = 0; surfaces >= 0 && i < surfaceCount; i++)
-            if (HasData(surfaces + i * 32 + 16)) Material();
+        var rows = new WaWWorldSurface[surfaces < 0 ? 0 : surfaceCount];
+        int vertexCount = U(g + 0xC8), indexCount = U(g + 0xF8);
+        bool valid = vertices >= 0 && indices >= 0 && U(g + 0x160) == 1;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            int row = surfaces + i * 32;
+            uint pointer = (uint)Ptr(row + 16);
+            var material = HasData(row + 16) ? Material(pointer) : new WaWModelMaterial(pointer, null);
+            int first = U(row + 4), index = U(row + 12), n = H(row + 8), triangles = H(row + 10);
+            valid &= first >= 0 && first <= vertexCount - n && index >= 0 && index <= indexCount - triangles * 3;
+            rows[i] = new((uint)U(row), (uint)first, 0, n, (uint)index, triangles, material)
+                { LightmapIndex = data[row + 24], ReflectionProbeIndex = data[row + 25] };
+        }
         ArrayAt(g + 0x320, surfaceCount, 24);
+        if (valid && rows.Length > 0)
+            preview = new WaWGraphicsWorld(vertices, vertexCount, layer, U(g + 0xE0), indices, indexCount,
+                rows, [], [], null) { InlineGeometry = new(0, rows.Length, null) };
         return name;
     }
 
-    private string? GameWorld()
+    private string? GameWorld(out WaWNavigationGraph? graph)
     {
         int world = Take(112);
         string? name = Text(world);
         int count = U(world + 8);
         int nodes = ArrayAt(world + 16, count, 168);
-        for (int i = 0; nodes >= 0 && i < count; i++)
+        var paths = new WaWNavigationNode[nodes < 0 ? 0 : count];
+        for (int i = 0; i < paths.Length; i++)
         {
             int node = nodes + 168 * i;
-            ArrayAt(node + 64, H(node + 56), 12);
+            int links = ArrayAt(node + 64, H(node + 56), 12);
+            var edges = new WaWNavigationLink[links < 0 ? 0 : H(node + 56)];
+            for (int j = 0; j < edges.Length; j++)
+            {
+                int link = links + j * 12;
+                edges[j] = new(H(link + 4), Float(link), data[link + 7] != 0)
+                {
+                    Offset = link, DisconnectCount = data[link + 6], BadPlaceCounts = (uint)U(link + 8) >> 8
+                };
+            }
+            paths[i] = new(new(Float(node + 20), Float(node + 24), Float(node + 28)), (uint)U(node), edges)
+            {
+                SpawnFlags = (ushort)H(node + 4), TargetName = (ushort)H(node + 6),
+                LinkName = (ushort)H(node + 8), Noteworthy = (ushort)H(node + 10),
+                Target = (ushort)H(node + 12), AnimationScript = (ushort)H(node + 14),
+                AnimationFunction = U(node + 16), Angle = Float(node + 32),
+                Forward = new(Float(node + 36), Float(node + 40)), Radius = Float(node + 44),
+                OverlapFirst = (short)H(node + 52), OverlapSecond = (short)H(node + 54),
+                DeclaredLinks = (ushort)H(node + 56)
+            };
         }
+        graph = paths.Length > 0 ? new WaWNavigationGraph(paths) : null;
         // Base nodes are runtime allocations. Chain and vehicle data are unsupported.
         Require(U(world + 32) == 0 && Ptr(world + 88) == 0);
         ArrayAt(world + 64, U(world + 56), 1);
@@ -129,8 +177,9 @@ internal sealed partial class Mw2Pc64AssetReader
         return name;
     }
 
-    private string? ClipMap()
+    private string? ClipMap(out WaWMapEntities? mapEntities)
     {
+        mapEntities = null;
         int c = Take(512);
         string? name = Text(c);
         ArrayAt(c + 16, U(c + 12), 20);
@@ -167,7 +216,10 @@ internal sealed partial class Mw2Pc64AssetReader
             int entities = Take(88);
             if (Ptr(c + 304) == Inline - 1) Allocate(8, 8);
             Text(entities);
-            ArrayAt(entities + 8, U(entities + 16), 1, 1);
+            int size = U(entities + 16);
+            int text = ArrayAt(entities + 8, size, 1, 1);
+            if (text >= 0 && size > 0 && data[text + size - 1] == 0)
+                mapEntities = new(entities, text, size);
             Require(U(entities + 24) == 0 && U(entities + 40) == 0 && U(entities + 56) == 0);
             int stages = ArrayAt(entities + 72, data[entities + 80], 24);
             for (int i = 0; stages >= 0 && i < data[entities + 80]; i++) Text(stages + 24 * i);

@@ -5807,7 +5807,8 @@ namespace Call_of_Duty_FastFile_Editor
         private WaWSoundPreviewSource GetSoundPreviewSource(byte[] zone)
         {
             if (_soundPreviewSource?.Zone != zone)
-                _soundPreviewSource = new WaWSoundPreviewSource(zone, _openedFastFile?.FfFilePath, WaWFeatures.Target ?? Platform.PS3)
+                _soundPreviewSource = new WaWSoundPreviewSource(zone, _openedFastFile?.FfFilePath,
+                    IsReadOnlyMw2Pc64 ? Platform.PC : WaWFeatures.Target ?? Platform.PS3)
                     { IsIw4 = _processResult?.Iw4Previews.Count > 0 };
             return _soundPreviewSource;
         }

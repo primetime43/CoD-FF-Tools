@@ -243,7 +243,7 @@ The [Sounds tab](IW4_Zone_Read_Path.md#ps3-sound-playback) plays and exports emb
 ### MW2 PC Notes
 - **Distinct from CoD4/WaW PC.** MW2 PC has:
   - A 9-byte preamble (`allowOnlineUpdate` + `fileCreationTime`) between the standard header and the zlib stream — *shorter* than the 25-byte MW2 PS3/Xbox 360 extended header.
-  - Eight block sizes in both PC layouts. Classic zones use a 56-byte header. The 64-bit Steam sample uses a 72-byte header and 16-byte asset records. The editor and CLI support read-only inspection of the header, script strings, pool and [supported 64-bit body ranges](MW2_PC_FastFile_Format.md#steam-64-bit-zone-layout). Inline localization, verified shared strings and raw files can be read. Shared pointers may remain unresolved.
+  - Eight block sizes in both PC layouts. Classic zones use a 56-byte header. The 64-bit Steam sample uses a 72-byte header and 16-byte asset records. The editor and CLI support read-only inspection of the header, script strings, pool and [supported 64-bit body ranges](MW2_PC_FastFile_Format.md#steam-64-bit-zone-layout). Inline localization, verified shared strings and raw files can be read. The shared viewers support sound aliases and embedded PCM playback/export, model and world geometry, materials, primary lights, navigation and map entities for the supported layouts. Shared pointers may remain unresolved.
   - Little-endian rawfile size fields (`compressedLen`, `len`).
   - Its own asset type enum (`MW2AssetTypePC`) — shifted +1 from PS3 for IDs ≥ `0x09` because PC has both `vertexshader` (`0x07`) AND `vertexdecl` (`0x08`).
 - **Two FF variants**:

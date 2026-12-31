@@ -11,6 +11,20 @@ public static class WaWSoundAudio
             (uint)start > zone.Length || file.EmbeddedBytes > zone.Length - start)
             throw new InvalidDataException("Missing or incomplete embedded sound buffer.");
         var data = zone.Slice(start, (int)file.EmbeddedBytes.Value);
+        if (platform == Platform.PC && file.Loaded?.Pcm is { } pcm)
+        {
+            Require(pcm.Accepts(data.Length) && data.Length <= int.MaxValue - 44);
+            byte[] wave = new byte[data.Length + 44];
+            WriteWaveHeader(wave, 16, 36);
+            WriteUInt16LittleEndian(wave.AsSpan(20), (ushort)pcm.Tag);
+            WriteUInt16LittleEndian(wave.AsSpan(22), (ushort)pcm.Channels);
+            WriteInt32LittleEndian(wave.AsSpan(24), pcm.Rate);
+            WriteInt32LittleEndian(wave.AsSpan(28), pcm.BytesPerSecond);
+            WriteUInt16LittleEndian(wave.AsSpan(32), (ushort)pcm.FrameBytes);
+            WriteUInt16LittleEndian(wave.AsSpan(34), (ushort)pcm.Bits);
+            data.CopyTo(wave.AsSpan(44));
+            return wave;
+        }
         if (platform == Platform.PC && file.Type is 1 or 3)
             return PcWave(data, file.Type == 3);
         if (platform == Platform.Wii && file.Type == 3 && data.Length > 160)

@@ -16,7 +16,8 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
         if (!Mw2Pc64ZoneLayout.TryGetPayloadEnd(zone, out int limit) || table < 0 ||
             count > (limit - table) / stride) yield break;
         var reader = new Mw2Pc64AssetReader(zone, limit) { pos = table + count * stride };
-        reader.Anchor(((table - Mw2Pc64ZoneLayout.Layout.HeaderSize + 3L) & ~3L) + count * stride);
+        long pool = (table - Mw2Pc64ZoneLayout.Layout.HeaderSize + 3L) & ~3L;
+        reader.Anchor(pool + count * stride);
         for (int i = 0; i < count; i++)
         {
             int slot = table + i * stride;
@@ -25,6 +26,8 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
             try { body = reader.Asset(slot, type); }
             catch (InvalidDataException) { yield break; } // Never resynchronize inside a payload.
             if (i == count - 1 && reader.pos != limit) yield break;
+            if (type == 9 && body.Name != null && pool + count * stride <= reader.U(0x14))
+                reader.techniqueNames[(ulong)(Block3 + pool + i * stride + 8 + 1)] = body.Name;
             yield return body;
         }
     }
@@ -44,6 +47,7 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
 
     // Field offsets always belong to a previously consumed header or array.
     private int U(int a) => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(a));
+    private float Float(int a) => BitConverter.Int32BitsToSingle(U(a));
     private int H(int a) => BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(a));
     private ulong Ptr(int a) => BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(a));
     private bool HasData(int a)
@@ -78,27 +82,39 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
     {
         int start = pos;
         WaWLocalizedText? localized = null;
+        WaWSoundAliasList? sound = null;
+        WaWPrimaryLight[]? lights = null;
+        WaWModel? model = null;
+        WaWModelMaterial? material = null;
+        WaWGraphicsWorld? graphics = null;
+        WaWNavigationGraph? graph = null;
+        WaWMapEntities? entities = null;
+        string? baseName = null;
+        materialDetails.Clear();
         string? name;
         bool full = false;
         bool sharedFooter = false;
         Require(end - start >= 8 && Ptr(start) != 0);
-        if (type is not (27 or 36 or 11)) virtualOffset = null;
+        if (type is not (27 or 36 or 11 or 9)) virtualOffset = null;
         switch (type)
         {
-            case 4: name = Model(); break;
-            case 5: name = Material(); break;
+            case 4: name = Model(out model); break;
+            case 5: material = Material(); name = material.Value.Name; break;
             case 9: name = TechSet(); break;
-            case 11: name = Sound(); break;
-            case 14: name = ClipMap(); break;
-            case 16: name = CommonWorld(); break;
-            case 17: name = GameWorld(); break;
+            case 11:
+                name = Sound(out sound);
+                full = HasSoundMetadata(name, sound);
+                break;
+            case 14: name = ClipMap(out entities); break;
+            case 16: name = CommonWorld(out lights); break;
+            case 17: name = GameWorld(out graph); break;
             case 20:
                 int fx = Take(176);
                 Require(data.AsSpan(fx + 8, 32).IndexOfAnyExcept((byte)0) < 0 &&
                     data.AsSpan(fx + 42, 134).IndexOfAnyExcept((byte)0) < 0);
                 name = Text(fx);
                 break;
-            case 21: name = GraphicsWorld(); break;
+            case 21: name = GraphicsWorld(out graphics, out baseName); break;
             case 27:
                 int loc = Take(16);
                 Require(Ptr(loc + 8) != 0);
@@ -133,61 +149,21 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
             default: throw new InvalidDataException();
         }
         string detail = full ? "64-bit decoded" : "64-bit range verified";
+        if (sound != null && full) detail = "64-bit sound metadata decoded";
         if (localized?.TextPointer is uint shared) detail += $" (shared text 0x{shared:X8})";
         if (name == null) detail += $" (unresolved name 0x{Ptr(start + (type == 27 ? 8 : 0)):X})";
         else if (type == 27 && !full) detail += $" (unresolved text 0x{Ptr(start):X})";
         return new(slot, type, start, pos, name, Verified: true, Full: full, Detail: detail)
-            { LocalizedText = localized, HasSharedFooterName = sharedFooter };
-    }
-
-    private string? Sound()
-    {
-        int list = Take(24);
-        int nameStart = pos;
-        int count = U(list + 16);
-        string? name = Text(list, track: false);
-        // The first alias points back to the list name. Its address also
-        // provides an independent block cursor after untracked asset types.
-        if (pos > nameStart && count > 0 && HasData(list + 8) && end - pos >= 136 && Ptr(pos) >> 28 == 3)
-            Anchor((long)Ptr(pos) - Block3 - 1);
-        if (pos > nameStart) RememberString(nameStart, pos - nameStart - 1);
-        int aliases = ArrayAt(list + 8, count, 136);
-        for (int i = 0; aliases >= 0 && i < count; i++)
         {
-            int alias = aliases + i * 136;
-            for (int k = 0; k < 5; k++) Text(alias + k * 8);
-            if (HasData(alias + 40))
-            {
-                int file = Take(24);
-                Allocate(24, 4);
-                if (data[file] == 1)
-                {
-                    if (HasData(file + 8))
-                    {
-                        int sound = Take(64);
-                        if (Ptr(file + 8) == Inline - 1) Allocate(8, 8);
-                        Text(sound);
-                        if (Ptr(sound + 56) == Inline - 1) Allocate(8, 8);
-                        ArrayAt(sound + 56, U(sound + 32), 1, alignment: 0);
-                    }
+            LocalizedText = localized, HasSharedFooterName = sharedFooter,
+            Iw4Preview = sound == null && lights == null && model == null && material == null &&
+                graphics == null && graph == null && entities == null ? null :
+                new WaWAssetRange(slot, type, start, pos) {
+                    Name = name ?? baseName, Sound = sound, PrimaryLights = lights, Model = model, Material = material,
+                    GraphicsWorld = graphics, Navigation = graph, MapEntities = entities,
+                    UnresolvedNamePointer = name == null ? (uint)Ptr(start) : null,
+                    MaterialDetails = materialDetails.Count == 0 ? null : materialDetails.ToArray()
                 }
-                else
-                {
-                    Require(data[file] == 2);
-                    Text(file + 8);
-                    Text(file + 16);
-                }
-            }
-            if (HasData(alias + 104)) Text(Take(144)); // falloff curve
-            if (HasData(alias + 128))
-            {
-                int map = Take(80);
-                Allocate(80, 4);
-                Text(map + 8);
-                for (int k = map + 16; k < map + 80; k += 16)
-                    ArrayAt(k + 8, U(k), 8);
-            }
-        }
-        return name;
+        };
     }
 }

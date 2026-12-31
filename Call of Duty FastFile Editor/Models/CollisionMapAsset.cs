@@ -357,8 +357,12 @@ namespace Call_of_Duty_FastFile_Editor.Models
             return ParseMapEntsText(data, offset, offset + 4, size);
         }
 
-        public static MapEntsData? ParseVerifiedMapEnts(byte[] data, WaWMapEntities entities) =>
-            ParseMapEntsText(data, entities.HeaderOffset + 8, entities.TextOffset, entities.TextLength);
+        public static MapEntsData? ParseVerifiedMapEnts(byte[] data, WaWMapEntities entities, bool mw2Pc64 = false)
+        {
+            var result = ParseMapEntsText(data, entities.HeaderOffset + (mw2Pc64 ? 16 : 8), entities.TextOffset, entities.TextLength);
+            if (result != null && mw2Pc64) result.IsReadOnly = true;
+            return result;
+        }
 
         public static MapEntsData? ParseVerifiedMapEnts(byte[] data, FastFileLib.Iw4.MapEntities map)
         {

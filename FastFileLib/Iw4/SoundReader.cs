@@ -67,7 +67,11 @@ public sealed record SoundAliasDetails(float VelocityMin, ZonePointer<string> Mi
     internal ZonePointer<WaWLoadedSound>? Loaded { get; init; }
     internal ZonePointer<string>? LoadedName { get; init; }
 }
-public sealed record SpeakerMap(bool IsDefault, ZonePointer<string> Name, SpeakerLevel[][] Channels);
+public sealed record SpeakerMap(bool IsDefault, ZonePointer<string> Name, SpeakerLevel[][] Channels)
+{
+    public Mw2PcSpeakerRoute[][]? PcRoutes { get; init; }
+}
+public readonly record struct Mw2PcSpeakerRoute(uint Selector, float Gain);
 public readonly record struct SpeakerLevel(int Speaker, int LevelCount, float First, float Second);
 
 internal static class SoundReader

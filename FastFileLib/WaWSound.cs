@@ -140,8 +140,16 @@ public sealed record WaWSoundFile(byte Type, string? Directory, string? Name, ui
 
 public sealed record WaWPrimedSound(uint NamePointer, string? Name, uint BufferPointer, uint Size, int? Offset);
 
+public sealed record Mw2PcPcmFormat(int Tag, int Channels, int Rate, int BytesPerSecond, int FrameBytes, int Bits)
+{
+    internal bool Accepts(int size) => Tag == 1 && Channels is 1 or 2 && Bits == 16 &&
+        Rate is > 0 and <= 192000 && FrameBytes == Channels * 2 && BytesPerSecond == Rate * FrameBytes &&
+        size > 0 && size % FrameBytes == 0;
+}
+
 public sealed record WaWLoadedSound(string? Name, uint NamePointer, uint? EmbeddedBytes, int? EmbeddedOffset)
 {
+    public Mw2PcPcmFormat? Pcm { get; init; }
     public int? HeaderOffset { get; init; }
     public uint DataSize { get; init; }
     public uint BufferPointer { get; init; }

@@ -199,6 +199,154 @@ public class Mw2Pc64ZoneTests
         Assert.Equal(AssetParseLevel.Partial, catalog.Entries[2].Level);
     }
 
+    [Theory]
+    [InlineData(2, 4, true)]
+    [InlineData(4, 4, false)]
+    [InlineData(2, 3, false)]
+    public void ReadsSharedSoundFilesAndExportsOnlyWholePcmFrames(int frameBytes, int length, bool playable)
+    {
+        byte[] zone = WithBodies(11, 27, writer =>
+        {
+            writer.Write(ulong.MaxValue);
+            writer.Write(ulong.MaxValue);
+            writer.Write(2L);
+            writer.Write("abc\0"u8);
+            foreach (ulong pointer in new[] { ulong.MaxValue, 0x30000215UL })
+            {
+                writer.Write(0x30000101UL); // name at block offset 0x100
+                writer.Write(new byte[32]);
+                writer.Write(pointer); // file follows two 136-byte aliases
+                writer.Write(7);
+                writer.Write(0.25f);
+                writer.Write(0.75f);
+                writer.Write(new byte[76]);
+            }
+            writer.Write(0x101UL);
+            writer.Write(ulong.MaxValue);
+            writer.Write(0UL);
+            writer.Write(ulong.MaxValue);
+            writer.Write((ushort)1);
+            writer.Write((ushort)1);
+            writer.Write(22050);
+            writer.Write(44100);
+            writer.Write((ushort)frameBytes);
+            writer.Write((ushort)16);
+            writer.Write(0UL);
+            writer.Write(length);
+            writer.Write(new byte[20]);
+            writer.Write(ulong.MaxValue - 1);
+            writer.Write("clip.wav\0"u8);
+            writer.Write("abcd"u8[..length]);
+            writer.Write(ulong.MaxValue);
+            writer.Write(ulong.MaxValue);
+            writer.Write("tail\0KEY\0"u8);
+        });
+        BinaryPrimitives.WriteInt32LittleEndian(zone.AsSpan(0x14), 1024);
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        Assert.Equal("KEY", catalog.Entries[1].DisplayName);
+        var body = catalog.Entries[0].Body!;
+        Assert.Equal(playable, body.Full);
+        var rows = body.Iw4Preview!.Value.Sound!.Aliases;
+        Assert.Equal(2, rows.Count);
+        Assert.Same(rows[0].File, rows[1].File);
+        Assert.Equal(0.25f, rows[0].VolumeMin);
+        Assert.Equal(0.75f, rows[0].VolumeMax);
+        Assert.Equal(7u, rows[0].Sequence);
+        var file = rows[1].File!;
+        Assert.Equal("clip.wav", file.Name);
+        if (!playable)
+        {
+            Assert.Null(file.EmbeddedOffset);
+            Assert.Throws<InvalidDataException>(() => WaWSoundAudio.Export(zone, file, Platform.PC));
+            return;
+        }
+        byte[] wave = WaWSoundAudio.Export(zone, file, Platform.PC);
+        Assert.Equal(48, wave.Length);
+        Assert.True(wave.AsSpan().StartsWith("RIFF"u8));
+        Assert.Equal(22050, BinaryPrimitives.ReadInt32LittleEndian(wave.AsSpan(24)));
+        Assert.True(wave.AsSpan(44).SequenceEqual("abcd"u8));
+    }
+
+    [Fact]
+    public void MapsPcLightsAndNavigationIntoReadOnlyPreviews()
+    {
+        byte[] zone = WithBodies(16, 17, writer =>
+        {
+            writer.Write(ulong.MaxValue);
+            writer.Write(1);
+            writer.Write(1);
+            writer.Write(ulong.MaxValue);
+            writer.Write("world\0"u8);
+            writer.Write(new byte[40]);
+            writer.Write(123.5f);
+            writer.Write(new byte[20]);
+            writer.Write(ulong.MaxValue);
+            writer.Write("light\0"u8);
+            writer.Write(ulong.MaxValue);
+            writer.Write(1L);
+            writer.Write(ulong.MaxValue);
+            writer.Write(new byte[88]);
+            writer.Write("world\0"u8);
+            writer.Write(new byte[20]);
+            writer.Write(5.5f);
+            writer.Write(new byte[32]);
+            writer.Write(1L);
+            writer.Write(ulong.MaxValue);
+            writer.Write(new byte[96]);
+            writer.Write(12.5f);
+            writer.Write(0UL);
+        });
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        var light = Assert.Single(catalog.Entries[0].Body!.Iw4Preview!.Value.PrimaryLights!);
+        Assert.Equal("light", light.DefinitionName);
+        Assert.Equal(123.5f, light.Radius);
+        var graph = catalog.Entries[1].Body!.Iw4Preview!.Value.Navigation!;
+        Assert.False(graph.CanEditLinks);
+        var node = Assert.Single(graph.Nodes);
+        Assert.Equal(5.5f, node.Origin.X);
+        Assert.Equal(12.5f, Assert.Single(node.Links).Distance);
+    }
+
+    [Fact]
+    public void ReadsStandaloneMaterialTablesAndKeepsSharedTechsetReference()
+    {
+        byte[] zone = WithBodies(9, 5, writer =>
+        {
+            writer.Write(ulong.MaxValue);
+            writer.Write(new byte[400]);
+            writer.Write(",test_set\0"u8);
+            writer.Write(ulong.MaxValue);
+            writer.Write(new byte[72]);
+            writer.Write(new byte[] { 1, 1, 1, 0, 0, 0, 0, 0 });
+            writer.Write(0x3000001DUL); // first pool entry's asset pointer
+            writer.Write(ulong.MaxValue);
+            writer.Write(ulong.MaxValue);
+            writer.Write(ulong.MaxValue);
+            writer.Write("test_material\0"u8);
+            writer.Write(0xA0AB1041u);
+            writer.Write(new byte[] { 99, 112, 11, 2 });
+            writer.Write(0UL);
+            writer.Write(123u);
+            writer.Write("tint"u8);
+            writer.Write(new byte[8]);
+            writer.Write(0.5f);
+            writer.Write(new byte[12]);
+            writer.Write(77u);
+            writer.Write(55u);
+        });
+        zone[0x14] = 128;
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        var material = Assert.Single(catalog.Entries[1].Body!.Iw4Preview!.Value.MaterialDetails!);
+        Assert.Equal(",test_set", material.TechniqueSetName);
+        Assert.Equal("Color map", Assert.Single(material.Textures.Entries).Role);
+        var tint = Assert.Single(material.Constants.Entries);
+        Assert.Equal("tint", tint.Name);
+        Assert.Equal(0.5f, tint.Value.X);
+        Assert.Equal(77u, Assert.Single(material.States.Entries).Words!.Value.Word0);
+        Assert.Equal(zone.Length, material.EndOffset);
+        Assert.Equal(0, catalog.Total.Editable);
+    }
+
     [Fact]
     public void Detects64BitLayoutOnlyForMw2Pc()
     {

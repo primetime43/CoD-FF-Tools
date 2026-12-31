@@ -226,9 +226,11 @@ public sealed class WaWModel
     public int MaterialTableOffset { get; internal init; } = -1;
     public IReadOnlyList<WaWModelLod> Lods { get; }
 
+    internal GameVersion ScriptGame { get; init; } = GameVersion.WaW;
+
     public WaWModelBone[] ReadBones(byte[] zone)
     {
-        ZoneAssetPool.TryReadScriptStrings(zone, GameVersion.WaW, IsXbox360, InlinePlatform == Platform.PC,
+        ZoneAssetPool.TryReadScriptStrings(zone, ScriptGame, IsXbox360, InlinePlatform == Platform.PC,
             InlinePlatform == Platform.Wii, out _, out _, out var scriptStrings);
         return ReadBones(zone, scriptStrings);
     }

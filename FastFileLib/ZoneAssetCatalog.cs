@@ -17,6 +17,7 @@ public sealed record ZoneAssetBody(int PoolOffset, uint TypeId, int StartOffset,
     internal bool HasLocalSamplers { get; init; }
     internal bool HasLocalSettings { get; init; }
     internal bool HasPackedConstants { get; init; }
+    public WaWAssetRange? Iw4Preview { get; internal init; }
     public WaWLocalizedText? LocalizedText { get; internal init; }
     public WaWMapEntities? InlineEntities { get; internal init; }
 }

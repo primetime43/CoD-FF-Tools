@@ -103,7 +103,8 @@ public partial class MainWindowForm
     {
         ClearMapViews();
         var zone = _openedFastFile.OpenedFastFileZone;
-        var ranges = _processResult?.WaWAssetRanges ?? [];
+        IReadOnlyList<WaWAssetRange> ranges = IsReadOnlyMw2Pc64 && _processResult != null
+            ? _processResult.Iw4Previews.Values.ToArray() : _processResult?.WaWAssetRanges ?? [];
         var collisions = ranges.Where(r => r.CollisionMap.HasValue).ToArray();
         var geometry = collisions.Where(r => ShowAssetType("col_map") ||
             ShowAssetType(ZoneAssetCatalog.TypeName(r.TypeId, GameVersion.WaW, false, _openedFastFile.IsPC, _openedFastFile.IsWii))).ToArray();
@@ -111,7 +112,8 @@ public partial class MainWindowForm
             r.GraphicsWorld is { HasGeometry: true }).ToArray();
         var bodies = ranges.Select(r => (r.Name, Body: r.CollisionMap?.MapEntities ?? r.MapEntities))
             .Where(s => s.Body is { TextLength: > 0 }).DistinctBy(s => s.Body!.Value.HeaderOffset).ToArray();
-        bool showEntities = bodies.Length > 0 && (ShowAssetType("map_ents") || geometry.Any(r => r.CollisionMap?.MapEntities != null));
+        bool showEntities = bodies.Length > 0 && (ShowAssetType("map_ents") ||
+            IsReadOnlyMw2Pc64 && ShowAssetType("col_map_sp") || geometry.Any(r => r.CollisionMap?.MapEntities != null));
 
         var iw4 = _processResult?.Iw4Collisions.Values.Where(m => m.EntityTextLength > 0 &&
             (ShowAssetType("map_ents") || ShowAssetType("col_map_mp"))).ToArray() ?? [];
@@ -156,7 +158,7 @@ public partial class MainWindowForm
         // Both maps and the tree share the same editable entity instances.
         var sources = new Lazy<(string? Name, MapEntsData Data)[]>(() =>
         {
-            var parsed = bodies.Select(s => (s.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, s.Body!.Value)))
+            var parsed = bodies.Select(s => (s.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, s.Body!.Value, IsReadOnlyMw2Pc64)))
                 .Concat(iw4Entities.Select(m => (Name: m.GetDisplayName, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, m))))
                 .Where(s => s.Data != null).Select(s => (s.Name, Data: s.Data!)).ToArray();
             foreach (var (_, data) in parsed)
@@ -176,14 +178,23 @@ public partial class MainWindowForm
         {
             var collision = MatchMapAsset(collisions, world.Name);
             string? name = collision.Name ?? world.Name;
-            string TypeOf(WaWAssetRange asset) => ZoneAssetCatalog.TypeName(asset.TypeId, GameVersion.WaW,
+            string TypeOf(WaWAssetRange asset) => ZoneAssetCatalog.TypeName(asset.TypeId, _openedFastFile.GameVersionEnum,
                 _openedFastFile.IsXbox360, _openedFastFile.IsPC, _openedFastFile.IsWii);
             string? gameType = !collision.CollisionMap.HasValue ? null :
                 TypeOf(collision) == "col_map_mp" ? "game_map_mp" : "game_map_sp";
-            var game = MatchMapAsset(ranges.Where(r => r.Navigation != null && ShowAssetType(TypeOf(r)) &&
-                (gameType == null || TypeOf(r) == gameType)), name);
+            WaWAssetRange MatchWorld(IEnumerable<WaWAssetRange> candidates)
+            {
+                if (IsReadOnlyMw2Pc64 && world.UnresolvedNamePointer is uint pointer)
+                {
+                    var matches = candidates.Where(r => r.UnresolvedNamePointer == pointer).Take(2).ToArray();
+                    if (matches.Length == 1) return matches[0];
+                }
+                return MatchMapAsset(candidates, name);
+            }
+            var game = MatchWorld(ranges.Where(r => r.Navigation != null && ShowAssetType(TypeOf(r)) &&
+                (gameType == null || TypeOf(r) == gameType)));
             var common = MatchMapAsset(ranges.Where(r => ShowAssetType("com_map") && r.PrimaryLights != null), name);
-            var body = collision.CollisionMap?.MapEntities ?? MatchMapAsset(ranges.Where(r => r.MapEntities.HasValue), name).MapEntities;
+            var body = collision.CollisionMap?.MapEntities ?? MatchWorld(ranges.Where(r => r.MapEntities.HasValue)).MapEntities;
             return (World: world, Collision: collision.CollisionMap, ClipPool: collision.PoolOffset,
                 Game: game, Common: common, Offset: body?.TextOffset);
         }).ToArray();
@@ -276,6 +287,11 @@ public partial class MainWindowForm
         };
         _openMapAsset = asset =>
         {
+            if (IsReadOnlyMw2Pc64 && showEntities && asset.MapEntities.HasValue)
+            {
+                OpenMapPage(_entitiesPage);
+                return true;
+            }
             if (asset.Navigation is { } graph && !graph.Nodes.Any(n => n.HasPosition)) return false;
             int index = Array.FindIndex(maps, m => m.World.PoolOffset == asset.PoolOffset ||
                 m.Game.Navigation != null && m.Game.PoolOffset == asset.PoolOffset ||

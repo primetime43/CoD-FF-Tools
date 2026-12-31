@@ -99,6 +99,8 @@ internal sealed class WaWSoundViewerForm : Form
         }
         static string FormatIw4(WaWSoundFile? file)
         {
+            if (file?.Loaded?.Pcm is { } pcm)
+                return $"{pcm.Rate} Hz • {pcm.Channels} ch • {pcm.Bits}-bit PCM";
             if (file?.Loaded?.HeaderWords is not [var timing, var rate] || file.EmbeddedBytes is not > 0) return "—";
             return $"{rate >> 16} Hz • {timing & 0xFFFF} ch • {timing >> 16} ms";
         }
