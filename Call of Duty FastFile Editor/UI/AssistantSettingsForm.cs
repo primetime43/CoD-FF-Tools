@@ -2,10 +2,8 @@ using FastFileLib.AI;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed class EditorSettingsForm : Form
+internal sealed class AssistantSettingsForm : Form
 {
-    private readonly CheckBox _darkMode = new() { AutoSize = true, Text = "Dark Mode" };
-    private readonly CheckBox _keepZone = new() { AutoSize = true, Text = "Keep Uncompressed Zone File" };
     private readonly CheckBox _enabled = new() { AutoSize = true, Text = "Enable AI assistant" };
     private readonly ComboBox _provider = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly TextBox _key = new() { UseSystemPasswordChar = true, Dock = DockStyle.Fill, MaxLength = 2048 };
@@ -16,12 +14,10 @@ internal sealed class EditorSettingsForm : Form
     private CancellationTokenSource? _testing;
     public AssistantSettings Settings { get; private set; }
 
-    public bool DarkMode => _darkMode.Checked;
-
-    public EditorSettingsForm(AssistantSettings settings)
+    public AssistantSettingsForm(AssistantSettings settings)
     {
         Settings = settings;
-        Text = "Settings";
+        Text = "AI Assistant";
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = MaximizeBox = false;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -53,14 +49,8 @@ internal sealed class EditorSettingsForm : Form
         var save = new Button { Text = "Save", AutoSize = true };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var footer = EditorStyle.Actions(save, cancel);
-        _darkMode.Checked = ThemeManager.Current == AppTheme.Dark;
-        _keepZone.Checked = Properties.Settings.Default.KeepZoneFile;
-        var options = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false
-        };
-        options.Controls.AddRange([_darkMode, _keepZone, _enabled]);
-        Controls.AddRange([fields, options, footer]);
+        _enabled.Dock = DockStyle.Top;
+        Controls.AddRange([fields, _enabled, footer]);
         AcceptButton = save;
         CancelButton = cancel;
         _provider.Items.AddRange(["OpenAI", "Anthropic (Claude)", "Ollama", "LM Studio"]);
@@ -138,14 +128,6 @@ internal sealed class EditorSettingsForm : Form
                 var next = !assistantChanged ? settings : !_enabled.Checked ? new AssistantSettings() :
                     Provider.IsLocal() ? AssistantSettings.CreateLocal(Provider, _model.Text, (int)_port.Value) :
                     AssistantSettings.Create(Provider, _model.Text.Trim(), GetKey());
-                var preferences = Properties.Settings.Default;
-                if (preferences.KeepZoneFile != _keepZone.Checked)
-                {
-                    bool original = preferences.KeepZoneFile;
-                    preferences.KeepZoneFile = _keepZone.Checked;
-                    try { preferences.Save(); }
-                    catch { preferences.KeepZoneFile = original; throw; }
-                }
                 if (assistantChanged) next.Save();
                 Settings = next;
                 DialogResult = DialogResult.OK;
@@ -166,7 +148,7 @@ internal sealed class EditorSettingsForm : Form
         {
             if (!_enabled.Checked) _testing?.Cancel();
             fields.Visible = _enabled.Checked;
-            ClientSize = LogicalToDeviceUnits(new Size(540, _enabled.Checked ? 484 : 172));
+            ClientSize = LogicalToDeviceUnits(new Size(540, _enabled.Checked ? 428 : 116));
         }
     }
 

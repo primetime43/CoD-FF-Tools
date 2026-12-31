@@ -53,7 +53,7 @@ namespace Call_of_Duty_FastFile_Editor
             checkSyntaxToolStripMenuItem = new ToolStripMenuItem();
             toolsToolStripMenuItem = new ToolStripMenuItem();
             viewToolStripMenuItem = new ToolStripMenuItem();
-            optionsToolStripMenuItem = new ToolStripMenuItem();
+            settingsToolStripMenuItem = new ToolStripMenuItem();
             fileInfoToolStripMenuItem = new ToolStripMenuItem();
             zoneHexViewToolStripMenuItem = new ToolStripMenuItem();
             fileReportToolStripMenuItem = new ToolStripMenuItem();
@@ -68,7 +68,11 @@ namespace Call_of_Duty_FastFile_Editor
             importLocalizeFromTxtMenuItem = new ToolStripMenuItem();
             toolStripSeparator2 = new ToolStripSeparator();
             compressZoneToFFToolStripMenuItem = new ToolStripMenuItem();
-            settingsToolStripMenuItem = new ToolStripMenuItem();
+            themeToolStripMenuItem = new ToolStripMenuItem();
+            lightThemeToolStripMenuItem = new ToolStripMenuItem();
+            darkThemeToolStripMenuItem = new ToolStripMenuItem();
+            keepZoneToolStripMenuItem = new ToolStripMenuItem();
+            assistantSettingsToolStripMenuItem = new ToolStripMenuItem();
             helpToolStripMenuItem = new ToolStripMenuItem();
             supportedFormatsToolStripMenuItem = new ToolStripMenuItem();
             aboutToolStripMenuItem = new ToolStripMenuItem();
@@ -218,7 +222,7 @@ namespace Call_of_Duty_FastFile_Editor
             // menuStripTopToolbar
             // 
             menuStripTopToolbar.Font = new Font("Segoe UI", 11.25F, FontStyle.Regular, GraphicsUnit.Point, 0);
-            menuStripTopToolbar.Items.AddRange(new ToolStripItem[] { fileToolStripMenuItem, editToolStripMenuItem, viewToolStripMenuItem, toolsToolStripMenuItem, optionsToolStripMenuItem, helpToolStripMenuItem });
+            menuStripTopToolbar.Items.AddRange(new ToolStripItem[] { fileToolStripMenuItem, editToolStripMenuItem, viewToolStripMenuItem, toolsToolStripMenuItem, settingsToolStripMenuItem, helpToolStripMenuItem });
             menuStripTopToolbar.Location = new Point(0, 0);
             menuStripTopToolbar.Name = "menuStripTopToolbar";
             menuStripTopToolbar.Size = new Size(1450, 28);
@@ -378,12 +382,12 @@ namespace Call_of_Duty_FastFile_Editor
             fileReportToolStripMenuItem.Enabled = false;
             fileReportToolStripMenuItem.Click += new System.EventHandler(this.fileReportToolStripMenuItem_Click);
             //
-            // optionsToolStripMenuItem
+            // settingsToolStripMenuItem
             //
-            optionsToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { settingsToolStripMenuItem });
-            optionsToolStripMenuItem.Name = "optionsToolStripMenuItem";
-            optionsToolStripMenuItem.Size = new Size(73, 24);
-            optionsToolStripMenuItem.Text = "Options";
+            settingsToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { themeToolStripMenuItem, keepZoneToolStripMenuItem, assistantSettingsToolStripMenuItem });
+            settingsToolStripMenuItem.Name = "settingsToolStripMenuItem";
+            settingsToolStripMenuItem.Size = new Size(73, 24);
+            settingsToolStripMenuItem.Text = "Settings";
             //
             // rawFileToolsMenuItem
             //
@@ -471,12 +475,36 @@ namespace Call_of_Duty_FastFile_Editor
             compressZoneToFFToolStripMenuItem.ToolTipText = "Compress an uncompressed .zone file to a .ff FastFile";
             compressZoneToFFToolStripMenuItem.Click += compressZoneToFFToolStripMenuItem_Click;
             //
-            // settingsToolStripMenuItem
+            // themeToolStripMenuItem
             //
-            settingsToolStripMenuItem.Name = "settingsToolStripMenuItem";
-            settingsToolStripMenuItem.Size = new Size(210, 24);
-            settingsToolStripMenuItem.Text = "Settings…";
-            settingsToolStripMenuItem.Click += settingsToolStripMenuItem_Click;
+            themeToolStripMenuItem.Name = "themeToolStripMenuItem";
+            themeToolStripMenuItem.Text = "Theme";
+            themeToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { lightThemeToolStripMenuItem, darkThemeToolStripMenuItem });
+            //
+            // lightThemeToolStripMenuItem
+            //
+            lightThemeToolStripMenuItem.Name = "lightThemeToolStripMenuItem";
+            lightThemeToolStripMenuItem.Text = "Light";
+            lightThemeToolStripMenuItem.Click += lightThemeToolStripMenuItem_Click;
+            //
+            // darkThemeToolStripMenuItem
+            //
+            darkThemeToolStripMenuItem.Name = "darkThemeToolStripMenuItem";
+            darkThemeToolStripMenuItem.Text = "Dark";
+            darkThemeToolStripMenuItem.Click += darkThemeToolStripMenuItem_Click;
+            //
+            // keepZoneToolStripMenuItem
+            //
+            keepZoneToolStripMenuItem.Name = "keepZoneToolStripMenuItem";
+            keepZoneToolStripMenuItem.Text = "Keep Uncompressed Zone File";
+            keepZoneToolStripMenuItem.Click += keepZoneToolStripMenuItem_Click;
+            //
+            // assistantSettingsToolStripMenuItem
+            //
+            assistantSettingsToolStripMenuItem.Name = "assistantSettingsToolStripMenuItem";
+            assistantSettingsToolStripMenuItem.Size = new Size(210, 24);
+            assistantSettingsToolStripMenuItem.Text = "AI Assistant…";
+            assistantSettingsToolStripMenuItem.Click += assistantSettingsToolStripMenuItem_Click;
             //
             // helpToolStripMenuItem
             //
@@ -1157,7 +1185,7 @@ namespace Call_of_Duty_FastFile_Editor
         private ToolStripMenuItem editToolStripMenuItem;
         private ToolStripMenuItem toolsToolStripMenuItem;
         private ToolStripMenuItem viewToolStripMenuItem;
-        private ToolStripMenuItem optionsToolStripMenuItem;
+        private ToolStripMenuItem settingsToolStripMenuItem;
         private ToolStripMenuItem fileInfoToolStripMenuItem;
         private ToolStripMenuItem zoneHexViewToolStripMenuItem;
         private ToolStripMenuItem fileReportToolStripMenuItem;
@@ -1239,6 +1267,10 @@ namespace Call_of_Duty_FastFile_Editor
         private ToolStripMenuItem compressZoneToFFToolStripMenuItem;
         private ToolStripMenuItem openZoneFileToolStripMenuItem;
         private ToolStripMenuItem openFromFolderToolStripMenuItem;
-        private ToolStripMenuItem settingsToolStripMenuItem;
+        private ToolStripMenuItem themeToolStripMenuItem;
+        private ToolStripMenuItem lightThemeToolStripMenuItem;
+        private ToolStripMenuItem darkThemeToolStripMenuItem;
+        private ToolStripMenuItem keepZoneToolStripMenuItem;
+        private ToolStripMenuItem assistantSettingsToolStripMenuItem;
     }
 }

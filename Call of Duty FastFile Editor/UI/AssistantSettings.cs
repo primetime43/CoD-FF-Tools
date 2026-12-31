@@ -82,7 +82,7 @@ internal sealed record AssistantSettings(bool Enabled = false, AssistantProvider
         }
         catch (Exception ex) when (ex is FormatException or CryptographicException)
         {
-            throw new InvalidOperationException("Enter your API key again in Options → Settings.");
+            throw new InvalidOperationException("Enter your API key again in Settings → AI Assistant.");
         }
     }
 }

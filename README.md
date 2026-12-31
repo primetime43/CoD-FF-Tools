@@ -83,9 +83,13 @@ The CLI accepts a folder per run, for example `ffvalidate patch_mp.ff --game-fol
 
 Run `dotnet run --project FastFileValidatorGUI` from source or use `dotnet run --project FastFileValidator -- patch_mp.ff --json` for the CLI. The checks run offline. See [validator coverage and limitations](docs/ZoneFileFormat.md#offline-fastfile-validation) for provider setup, exit codes and script coverage.
 
+### Editor settings
+
+Choose **Settings → Theme** to switch between Light and Dark. Enable **Settings → Keep Uncompressed Zone File** to retain the extracted zone when closing a FastFile. Both preferences are saved immediately.
+
 ### Optional script assistant
 
-Open **Options → Settings** and check **Enable AI assistant**. Choose a provider and select or enter a model ID. The editor saves one provider configuration at a time. Switching to a local provider and saving removes the saved cloud key.
+Open **Settings → AI Assistant** and check **Enable AI assistant**. Choose a provider and select or enter a model ID. The editor saves one provider configuration at a time. Switching to a local provider and saving removes the saved cloud key.
 
 | Provider | Setup |
 |---|---|

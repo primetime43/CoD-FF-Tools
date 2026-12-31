@@ -238,12 +238,13 @@ namespace Call_of_Duty_FastFile_Editor
                     e.SuppressKeyPress = true;
             };
 
-            // Re-color the raw-files tree (extension-based colors) when the theme changes
-            // live, so its node colors switch to the readable light/dark variants.
+            keepZoneToolStripMenuItem.Checked = Properties.Settings.Default.KeepZoneFile;
+            UpdateThemeChecks();
             ThemeManager.ThemeChanged += RefreshEditorColors;
             Disposed += (_, _) => ThemeManager.ThemeChanged -= RefreshEditorColors;
             void RefreshEditorColors()
             {
+                UpdateThemeChecks();
                 if (_activeScript != null) RunScriptCommand(ScriptCommand.Refresh);
                 RefreshSelectionStatus();
                 if (_zoneHeader != null) _zoneHealth.ForeColor = CheckColor(_zoneHeader.OverallSeverity);
@@ -258,11 +259,38 @@ namespace Call_of_Duty_FastFile_Editor
             ThemeManager.ApplyTheme(this);
         }
 
-        private void settingsToolStripMenuItem_Click(object sender, EventArgs e)
+        private void UpdateThemeChecks()
         {
-            using var dialog = new EditorSettingsForm(_assistantSettings);
+            lightThemeToolStripMenuItem.Checked = ThemeManager.Current == AppTheme.Light;
+            darkThemeToolStripMenuItem.Checked = ThemeManager.Current == AppTheme.Dark;
+        }
+
+        private void lightThemeToolStripMenuItem_Click(object sender, EventArgs e) => ThemeManager.SetTheme(AppTheme.Light);
+
+        private void darkThemeToolStripMenuItem_Click(object sender, EventArgs e) => ThemeManager.SetTheme(AppTheme.Dark);
+
+        private void keepZoneToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var settings = Properties.Settings.Default;
+            bool original = settings.KeepZoneFile;
+            try
+            {
+                settings.KeepZoneFile = !original;
+                settings.Save();
+                keepZoneToolStripMenuItem.Checked = settings.KeepZoneFile;
+            }
+            catch (Exception ex)
+            {
+                settings.KeepZoneFile = original;
+                MessageBox.Show(this, $"Could not save the zone preference. {ex.Message}", "Settings",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void assistantSettingsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            using var dialog = new AssistantSettingsForm(_assistantSettings);
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            ThemeManager.SetTheme(dialog.DarkMode ? AppTheme.Dark : AppTheme.Light);
             if (dialog.Settings != _assistantSettings) ConfigureAssistant(dialog.Settings);
         }
 
