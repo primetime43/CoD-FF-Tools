@@ -4,14 +4,37 @@ namespace FastFileLib.Iw4;
 
 public sealed class SoundList(string? name, WaWSoundAliasList aliases) : BaseAsset(XAssetType.Sound)
 {
-    public override string? GetDisplayName => name;
-    public WaWSoundAliasList Aliases => aliases;
+    public override string? GetDisplayName => NamePtr?.Result ?? name;
+    internal ZonePointer<string>? NamePtr { get; init; }
+    internal bool CheckedAllocations { get; set; }
+    internal bool IsComplete => CheckedAllocations && !string.IsNullOrEmpty(GetDisplayName) &&
+        Aliases.Aliases.Count == Aliases.DeclaredCount && Aliases.Aliases.All(a =>
+            a.Iw4Details?.Strings[0].Result == GetDisplayName &&
+            (a.FilePointer == 0 || a.File is { Type: 2, Iw4Stream: not null } ||
+             a.File?.Loaded is { Name: not null } loaded && loaded.TableCount == loaded.Table.Count &&
+             (loaded.DataSize == 0 || loaded.EmbeddedBytes == loaded.DataSize)));
+    public WaWSoundAliasList Aliases { get; private set; } = aliases;
+
+    internal void RefreshAliases()
+    {
+        Aliases = Aliases with { Aliases = Aliases.Aliases.Select(row =>
+        {
+            var detail = row.Iw4Details!;
+            var fields = detail.Strings;
+            return row with
+            {
+                Name = fields[0].Result ?? GetDisplayName, Subtitle = fields[1].Result,
+                SecondaryAlias = fields[2].Result, ChainAlias = fields[3].Result, File = detail.File.Result
+            };
+        }).ToArray() };
+    }
 }
 
 public sealed class LoadedAudio(WaWLoadedSound sound) : BaseAsset(XAssetType.LoadedSound)
 {
     public override string? GetDisplayName => sound.Name;
     public WaWLoadedSound Sound => sound;
+    internal ZonePointer<string>? NamePtr { get; init; }
 }
 
 public readonly record struct AudioStreamRange(uint Archive, uint Offset, uint Length)
@@ -37,7 +60,13 @@ public sealed class SoundCurve(ZonePointer<string> name, IReadOnlyList<System.Nu
 }
 
 public sealed record SoundAliasDetails(float VelocityMin, ZonePointer<string> MixerGroup,
-    ZonePointer<SoundCurve> Curve, ZonePointer<SpeakerMap> Speakers);
+    ZonePointer<SoundCurve> Curve, ZonePointer<SpeakerMap> Speakers)
+{
+    internal ZonePointer<string>[] Strings { get; init; } = [];
+    internal ZonePointer<WaWSoundFile> File { get; init; } = new(0);
+    internal ZonePointer<WaWLoadedSound>? Loaded { get; init; }
+    internal ZonePointer<string>? LoadedName { get; init; }
+}
 public sealed record SpeakerMap(bool IsDefault, ZonePointer<string> Name, SpeakerLevel[][] Channels);
 public readonly record struct SpeakerLevel(int Speaker, int LevelCount, float First, float Second);
 
@@ -49,13 +78,13 @@ internal static class SoundReader
     public static BaseAsset Read(ref ZoneReadContext context)
     {
         int start = context.Position;
-        uint namePointer = (uint)context.ReadInt32();
-        context.Blocks?.LargeWalk?.TrackPacked(start, namePointer, "Sound list name");
+        var namePointer = context.ReadPointer<string>("Sound list name");
         int aliases = context.ReadInt32();
         int count = context.ReadInt32();
         if (aliases != (count == 0 ? 0 : -1) || count < 0 || count > (context.Span.Length - context.Position) / 100)
             throw new InvalidDataException($"Invalid sound list at 0x{start:X}.");
-        string? name = namePointer == Inline ? context.ReadCString() : null;
+        GenericReader.ResolveStringPointerNow(ref context, namePointer);
+        string? name = namePointer.Result;
         int list = context.Position;
         context.Skip(count * 100);
         var rows = new WaWSoundAlias[count];
@@ -67,14 +96,19 @@ internal static class SoundReader
             for (int p = 0; p < strings.Length; p++)
             {
                 strings[p] = new((int)Word(alias, p * 4));
-                context.Blocks?.LargeWalk?.Track(row + p * 4, strings[p], p switch
+                context.Blocks?.LargeWalk?.Direct(row + p * 4, strings[p], p switch
                 {
                     0 => "Alias name", 1 => "Subtitle", 2 => "Secondary alias", 3 => "Chain alias", _ => "Mixer group"
                 });
+                if (strings[p].Kind == PointerKind.Offset)
+                    context.Blocks?.LargeWalk?.RecordUse(strings[p], context.Position);
                 GenericReader.ResolveStringPointerNow(ref context, strings[p]);
             }
-            context.Blocks?.LargeWalk?.TrackPacked(row + 20, Word(alias, 20), "Sound file");
-            var file = Word(alias, 20) == Inline ? File(ref context) : null;
+            var filePtr = new ZonePointer<WaWSoundFile>((int)Word(alias, 20));
+            context.Blocks?.LargeWalk?.Track(row + 20, filePtr, "Sound file");
+            ZonePointer<WaWLoadedSound>? loaded = null;
+            ZonePointer<string>? loadedName = null;
+            if (filePtr.Raw == -1) filePtr.SetResult(File(ref context, out loaded, out loadedName));
             var curve = new ZonePointer<SoundCurve>((int)Word(alias, 80));
             context.Blocks?.LargeWalk?.Track(row + 80, curve, "Sound curve");
             context.Blocks?.Allocations.BindAlias(curve);
@@ -85,7 +119,7 @@ internal static class SoundReader
             context.ResolveInlinePointerNow(speakers, ReadSpeakers);
             rows[i] = new WaWSoundAlias(list + i * 100, strings[0].Result ?? name,
                 Single(alias, 28), Single(alias, 32), Single(alias, 36), Single(alias, 40),
-                Word(alias, 56), Word(alias, 20), file)
+                Word(alias, 56), Word(alias, 20), filePtr.Result)
             {
                 Sequence = Word(alias, 24), DistanceMin = Single(alias, 44), DistanceMax = Single(alias, 48),
                 SlavePercentage = Single(alias, 60), Probability = Single(alias, 64),
@@ -95,10 +129,10 @@ internal static class SoundReader
                 SpeakerMap = Word(alias, 96), NamePointer = Word(alias, 0),
                 Subtitle = strings[1].Result, SecondaryAlias = strings[2].Result, ChainAlias = strings[3].Result,
                 SubtitleSource = Source(strings[1]), SecondarySource = Source(strings[2]), ChainSource = Source(strings[3]),
-                Iw4Details = new(Single(alias, 52), strings[4], curve, speakers)
+                Iw4Details = new(Single(alias, 52), strings[4], curve, speakers) { Strings = strings, File = filePtr, Loaded = loaded, LoadedName = loadedName }
             };
         }
-        return new SoundList(name, new((uint)count, (uint)aliases, rows)) { Offset = start };
+        return new SoundList(name, new((uint)count, (uint)aliases, rows)) { Offset = start, NamePtr = namePointer };
     }
 
     private static uint Word(ReadOnlySpan<byte> data, int offset) =>
@@ -107,8 +141,11 @@ internal static class SoundReader
     private static float Single(ReadOnlySpan<byte> data, int offset) =>
         BinaryPrimitives.ReadSingleBigEndian(data[offset..]);
 
-    private static WaWSoundFile File(ref ZoneReadContext context)
+    private static WaWSoundFile File(ref ZoneReadContext context, out ZonePointer<WaWLoadedSound>? link,
+        out ZonePointer<string>? loadedName)
     {
+        loadedName = null;
+        link = null;
         int start = context.Position;
         context.Skip(16);
         var file = context.Span[start..];
@@ -120,8 +157,12 @@ internal static class SoundReader
             };
         if (file[0] != 1) throw new InvalidDataException($"Unknown sound file kind at 0x{start:X}.");
         uint pointer = Word(file, 4);
-        context.Blocks?.LargeWalk?.TrackPacked(start + 4, pointer, "Loaded sound");
-        var loaded = pointer >= Insert ? Loaded(ref context).Sound : null;
+        link = new((int)pointer);
+        context.Blocks?.LargeWalk?.Track(start + 4, link, "Loaded sound");
+        var audio = pointer >= Insert ? Loaded(ref context) : null;
+        loadedName = audio?.NamePtr;
+        var loaded = audio?.Sound;
+        link.SetResult(loaded);
         return new(1, null, loaded?.Name, loaded?.EmbeddedBytes)
         {
             Exists = file[1] != 0, LoadedSoundPointer = pointer, Loaded = loaded, EmbeddedOffset = loaded?.EmbeddedOffset
@@ -131,12 +172,13 @@ internal static class SoundReader
     public static LoadedAudio Loaded(ref ZoneReadContext context)
     {
         int start = context.Position;
-        context.Skip(28);
+        var namePtr = context.ReadPointer<string>("Loaded sound name");
+        context.Skip(24);
         var sound = context.Span[start..];
-        context.Blocks?.LargeWalk?.TrackPacked(start, Word(sound, 0), "Loaded sound name");
         context.Blocks?.LargeWalk?.TrackPacked(start + 20, Word(sound, 20), "Seek table");
         context.Blocks?.LargeWalk?.TrackPacked(start + 24, Word(sound, 24), "Audio buffer");
-        string? name = Word(sound, 0) == Inline ? context.ReadCString() : null;
+        GenericReader.ResolveStringPointerNow(ref context, namePtr);
+        string? name = namePtr.Result;
         int? tableOffset = null;
         uint[] table = [];
         if (Word(sound, 20) == Inline)
@@ -161,7 +203,7 @@ internal static class SoundReader
             TablePointer = Word(sound, 20), TableCount = Word(sound, 16),
             TableOffset = tableOffset, Table = table,
             HeaderWords = [Word(sound, 8), Word(sound, 12)]
-        }) { Offset = start };
+        }) { Offset = start, NamePtr = namePtr };
     }
 
     private static WaWMenuText Source(ZonePointer<string> p) =>

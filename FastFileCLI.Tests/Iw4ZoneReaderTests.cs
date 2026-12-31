@@ -2874,6 +2874,92 @@ public class Iw4ZoneReaderTests
         Assert.False(cells[1].StringPtr!.HasSourceSpan);
     }
 
+    [Theory]
+    [InlineData(640, 48, 744, true, true)]
+    [InlineData(641, 48, 748, false, false)]
+    [InlineData(640, 49, 744, true, false)]
+    [InlineData(640, 48, 743, false, false)]
+    public void SoundRunsRequireMatchingNamesAndTypedEarlierCells(int second, int file, int capacity,
+        bool valid, bool bound)
+    {
+        static void Address(byte[] data, int field, int address) =>
+            BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(field), 0x40000001 + address);
+
+        byte[] rows = new byte[200];
+        Address(rows, 0, 24);
+        Address(rows, 100, 24);
+        foreach (int field in new[] { 8, 20, 80, 96 }) rows.AsSpan(field, 4).Fill(255);
+        Address(rows, 108, 228);
+        Address(rows, 120, file);
+        Address(rows, 180, 108);
+        Address(rows, 196, 232);
+        byte[] header = [255,255,255,255, 255,255,255,255, 0,0,0,2];
+        byte[] first = [.. header, .. "a\0"u8, .. rows, .. "key\0"u8, 2, .. new byte[15 + 136 + 408]];
+        header[11] = 1;
+        byte[] next = [.. header, .. "b\0"u8, .. new byte[100]];
+        Address(next, 14, second);
+        var zone = PairZone(XAssetType.Sound, first, XAssetType.Sound, next, capacity);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal(valid ? 2 : 0, walk.Allocations.CheckedSoundLists);
+        var aliases = Assert.IsType<SoundList>(walk.AssetList.Assets[0].XAssetPtr!.Result).Aliases.Aliases;
+        Assert.Equal(valid ? "key" : null, aliases[1].SecondaryAlias);
+        Assert.Equal(bound, aliases[1].File != null);
+        Assert.Equal(valid, aliases[1].Iw4Details!.Curve.Result != null);
+        Assert.Equal(valid, aliases[1].Iw4Details!.Speakers.Result != null);
+        Assert.Equal((uint)(0x40000001 + file), aliases[1].FilePointer);
+        Assert.Null(walk.Allocations.ReplayedLargeBytes);
+    }
+
+    [Theory]
+    [InlineData(136, 135, 98, true)]
+    [InlineData(137, 135, 98, false)]
+    [InlineData(136, 134, 98, false)]
+    [InlineData(136, 135, 97, false)]
+    public void TableSuffixRequiresAlignedEndExactStartsAndMatchingHashes(int size, byte address, byte hash, bool valid)
+    {
+        byte[] table = [255,255,255,255, 0,0,0,1, 0,0,0,4, 255,255,255,255, .. "t\0"u8,
+            255,255,255,255, 0,0,0,97, 255,255,255,255, 0,0,0,98,
+            0x40,0,0,133, 0,0,0,97, 0x40,0,0,address, 0,0,0,hash, .. "a\0b\0"u8];
+        var zone = PairZone(XAssetType.LightDef, new byte[16], XAssetType.StringTable, table, size);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Null(walk.Allocations.ReplayedLargeBytes);
+        Assert.Equal(valid ? 2 : 0, walk.Allocations.CheckedTableCells);
+        var cells = Assert.IsType<StringTable>(walk.AssetList.Assets[1].XAssetPtr!.Result).Strings;
+        Assert.Equal(valid ? "a" : null, cells[2].StringPtr!.Result);
+        Assert.Equal(valid ? "b" : null, cells[3].StringPtr!.Result);
+        Assert.False(cells[3].StringPtr!.HasSourceSpan);
+    }
+
+    [Theory]
+    [InlineData(274, true)]
+    [InlineData(273, false)]
+    public void MixedReplayRequiresBothEndsIncludingAnimationAlignment(int capacity, bool complete)
+    {
+        byte[] table = [255,255,255,255, 0,0,0,1, 0,0,0,2, 255,255,255,255, .. "t\0"u8,
+            255,255,255,255, 0,0,0,107, 0x40,0,0,61, 0,0,0,107, .. "k\0"u8];
+        static byte[] Sound(byte name, byte address) =>
+            [255,255,255,255, 255,255,255,255, 0,0,0,1, name,0, 0x40,0,0,address, .. new byte[96]];
+        var anim = new byte[88];
+        anim.AsSpan(0, 4).Fill(255);
+        anim[5] = anim[7] = 1;
+        anim.AsSpan(52, 8).Fill(255);
+        byte[] zone = [.. BuildSyntheticZone((int)XAssetType.StringTable)[..67],
+            0,0,0,(byte)XAssetType.Sound, 255,255,255,255,
+            0,0,0,(byte)XAssetType.Sound, 255,255,255,255,
+            0,0,0,(byte)XAssetType.XAnim, 255,255,255,255,
+            .. table, .. Sound(97, 63), .. Sound(98, 165), .. anim, .. "y\0"u8, 1,2,3];
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x18), capacity);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x2C), 4);
+        var result = new Iw4ZoneReader(zone).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        Assert.Equal(2, result.Allocations.CheckedSoundLists);
+        Assert.Equal(complete ? capacity : (int?)null, result.Allocations.ReplayedLargeBytes);
+        Assert.Equal(complete ? null : (int?)268, result.Allocations.LargePrefixEnd);
+    }
+
     private static byte[] PairZone(XAssetType first, byte[] body, XAssetType second, byte[] next, int capacity)
     {
         byte[] zone = [.. BuildSyntheticZone((int)first)[..75], .. body, .. next];

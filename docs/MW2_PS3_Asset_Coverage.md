@@ -1,6 +1,6 @@
 # MW2 PS3 asset coverage
 
-All 12 sampled files reached the declared payload end. Of 13,415 pool records, 7,403 were fully decoded, 6,011 were partial and one had no serialized body. The latter is a stored sound-driver globals pointer in `code_post_gfx_mp.ff`. The pool record remains visible and the reader does not assign it a byte range.
+All 12 sampled files reached the declared payload end. Of 13,415 pool records, 11,523 were fully decoded, 1,891 were partial and one had no serialized body. The latter is a stored sound-driver globals pointer in `code_post_gfx_mp.ff`. The pool record remains visible and the reader does not assign it a byte range.
 
 ## Reading the results
 
@@ -12,16 +12,16 @@ Select a partial record in **Asset Pool** and choose **Unresolved fields** to in
 
 ## LARGE replay
 
-The two patches and four multiplayer load files reached the declared LARGE end. The other six files have a validated prefix. The exclusive end below is a block offset. Direct and alias counts include later uses of known allocations. Alias counts here exclude pool cells.
+Both patches, all four multiplayer load files and all three Spec Ops files reached the declared LARGE end. The other three files have a validated prefix and independently checked ranges. The exclusive end below is a block offset. Direct and alias counts include later uses of known allocations. Alias counts here exclude pool cells.
 
 | File | Coverage | End in bytes | Direct | Non-pool aliases |
 | --- | --- | ---: | ---: | ---: |
-| code_post_gfx_mp | Prefix | 438250 | 31960 | 47 |
-| mp_boneyard | Prefix | 443047 | 35876 | 218 |
-| mp_rust | Prefix | 395017 | 33587 | 120 |
-| so_assault_oilrig | Prefix | 40372 | 69 | 36 |
-| so_defense_invasion | Prefix | 56638 | 69 | 22 |
-| so_forest_contingency | Prefix | 29341 | 76 | 25 |
+| code_post_gfx_mp | Prefix | 447316 | 53271 | 76 |
+| mp_boneyard | Prefix | 443047 | 37263 | 1108 |
+| mp_rust | Prefix | 395017 | 34711 | 877 |
+| so_assault_oilrig | Complete | 1467845 | 11161 | 5204 |
+| so_defense_invasion | Complete | 1170624 | 4052 | 1525 |
+| so_forest_contingency | Complete | 1098663 | 3935 | 1487 |
 | patch_mp | Complete | 1391282 | 42059 | 779 |
 | Modified patch_mp | Complete | 1367070 | 40469 | 779 |
 | mp_checkpoint_load | Complete | 336 | 1 | 0 |
@@ -44,28 +44,28 @@ See the [allocation rules](IW4_Zone_Read_Path.md#typed-large-replay). The sample
 | game_map_mp | 2 | 0 | 0 | 2 | 2 |
 | gfx_map | 2 | 0 | 0 | 2 | 8839 |
 | image | 5 | 0 | 0 | 0 | 0 |
-| impactfx | 3 | 0 | 0 | 3 | 637 |
-| leaderboarddef | 11 | 1 | 0 | 10 | 54 |
+| impactfx | 3 | 1 | 0 | 2 | 636 |
+| leaderboarddef | 11 | 11 | 0 | 0 | 0 |
 | lightdef | 3 | 1 | 0 | 2 | 2 |
 | localize | 7107 | 7107 | 0 | 0 | 0 |
-| material | 1119 | 0 | 0 | 1095 | 2412 |
-| menufile | 37 | 20 | 0 | 17 | 8962 |
-| physpreset | 1 | 0 | 0 | 1 | 1 |
-| rawfile | 194 | 190 | 0 | 4 | 4 |
+| material | 1119 | 0 | 0 | 1082 | 2380 |
+| menufile | 37 | 26 | 0 | 11 | 1440 |
+| physpreset | 1 | 1 | 0 | 0 | 0 |
+| rawfile | 194 | 190 | 0 | 2 | 2 |
 | sndcurve | 1 | 1 | 0 | 0 | 0 |
 | snddriverglobals | 1 | 0 | 0 | 0 | 0 |
-| sound | 4027 | 0 | 0 | 4027 | 23547 |
-| stringtable | 99 | 24 | 0 | 75 | 19712 |
-| structureddatadef | 7 | 3 | 0 | 4 | 1490 |
-| techset | 443 | 0 | 167 | 253 | 4107 |
+| sound | 4027 | 4024 | 0 | 3 | 6 |
+| stringtable | 99 | 99 | 0 | 0 | 0 |
+| structureddatadef | 7 | 6 | 0 | 1 | 2 |
+| techset | 443 | 0 | 167 | 253 | 4094 |
 | tracer | 1 | 1 | 0 | 0 | 0 |
-| weapon | 15 | 14 | 0 | 1 | 79 |
+| weapon | 15 | 14 | 0 | 1 | 3 |
 | xanim | 30 | 28 | 0 | 0 | 0 |
-| xmodel | 168 | 0 | 0 | 168 | 3662 |
+| xmodel | 168 | 0 | 0 | 162 | 3539 |
 
 ## Remaining work
 
-The audit recorded 74,094 unresolved fields across 5,733 records. Sound lists account for 23,547 fields, including alias names, curves, speaker maps and sound file links. The next largest group comprises 19,712 string table fields. Continuing the allocation walk through sound, model and effect children requires independent validation of their block assignments and shared targets. Map previews still use inferred links for some materials, geometry and lighting.
+The audit recorded 21,529 unresolved fields across 1,592 records. All 99 string tables resolved. Three sound lists still have six unresolved fields. Boneyard and Rust each have a speaker map name outside the verified ranges. Boneyard also has a shared list name used by three alias rows. The remaining LARGE gaps include the mixed assets after the sound-driver globals slot in `code_post_gfx_mp` and map data in Boneyard and Rust. Map previews still use inferred links for some materials, geometry and lighting.
 
 The 167 named techset references are external to their containing zones. A companion preview leaves the source coverage unchanged. Other records without missing fields can still contain opaque data, including image header words, shader programs and effect visuals. Two animation records did not pass the shared pose completeness check.
 

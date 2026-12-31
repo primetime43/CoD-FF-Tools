@@ -8,6 +8,7 @@ internal static class Iw4AssetContent
         MenuList list => walk.Allocations.ReplayedLargeBytes != null && list.IsComplete,
         MenuDef menu => walk.Allocations.ReplayedLargeBytes != null && menu.IsComplete,
         WeaponVariantDef weapon => walk.Allocations.ReplayedLargeBytes != null && weapon.IsComplete,
+        SoundList sound => sound.IsComplete,
         StringTable table => table.IsComplete,
         StructuredDataDefSet definitions => definitions.IsComplete,
         MapEntities map => map.EntityTextOffset >= 0 && map.EntityTextLength >= 0,
@@ -36,6 +37,7 @@ internal static class Iw4AssetContent
             return $"{slot.MissingFields.Count:N0} unresolved · {first.Target} at 0x{first.Offset:X}";
         if (full) return value switch
         {
+            SoundList => "Sound metadata decoded",
             StringTable => "String table decoded",
             StructuredDataDefSet => "Schema decoded",
             MenuList or MenuDef => "Menu definitions decoded",

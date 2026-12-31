@@ -96,7 +96,7 @@ public sealed class FxElemDef
 
 internal static class FxReader
 {
-    private const int FxElemDefSize = 0xFC;
+    internal const int FxElemDefSize = 0xFC;
     private const int FxElemVelStateSampleSize = 96;
     private const int FxElemVisStateSampleSize = 48;
     private const int FxTrailVertexSize = 24;

@@ -24,7 +24,7 @@ internal sealed class LargeAllocationWalk
     private readonly HashSet<Pointer> _sounds = [];
 
     public void RecordUse(Pointer pointer, int position) => _uses.TryAdd(pointer, position);
-    private Pointer? _unsupported;
+    private readonly List<Pointer> _unsupported = [];
     private readonly HashSet<Pointer> _temporary = [];
     private readonly HashSet<Pointer> _literals = [];
 
@@ -37,7 +37,6 @@ internal sealed class LargeAllocationWalk
 
     public void Begin<T>(ZonePointer<T> pointer, ZoneStreamBlock? block = null)
     {
-        if (_unsupported != null) return;
         if (block == ZoneStreamBlock.Temp) _temporary.Add(pointer);
         // Reject unmodelled child streams, even if the final size happens to match.
         if (pointer is not (ZonePointer<BaseAsset> or ZonePointer<MenuDef> or ZonePointer<Material>
@@ -59,7 +58,7 @@ internal sealed class LargeAllocationWalk
             or ZonePointer<ConditionalScript> or ZonePointer<EditFieldDef> or ZonePointer<TextScrollDef>
             or ZonePointer<NewsTickerDef> or ZonePointer<ItemKeyHandler> or ZonePointer<ListBoxDef>) &&
             !typeof(Pointer[]).IsAssignableFrom(typeof(T)))
-            _unsupported = pointer;
+            _unsupported.Add(pointer);
         _spans.Add(pointer);
     }
     public void Sound(Pointer pointer) => _sounds.Add(pointer);
@@ -123,14 +122,15 @@ internal sealed class LargeAllocationWalk
         }
     }
 
-    public void Finish(XAssetList list, byte[] zone, int end, int capacity, Iw4Allocations stats, bool prefixOnly = false)
+    public void Finish(XAssetList list, byte[] zone, int end, int capacity, Iw4Allocations stats, bool prefixOnly = false,
+        (int File, int Block)? interval = null)
     {
         if (list.AssetsPtr is not { HasSourceSpan: true } pool || stats.PoolBlockOffset is not int start)
             return;
-        if (!prefixOnly)
+        if (!prefixOnly && interval == null)
         {
-            // Stop at the first unmodelled root. Never use a later asset to
-            // restart the block cursor or infer the size of a missing record.
+            // Stop at the first unmodelled root. Independently bounded
+            // intervals never supply a size for an intervening unknown record.
             foreach (var slot in list.Assets)
             {
                 if (slot.XAssetPtr is not { HasSourceSpan: true } body) return;
@@ -143,17 +143,25 @@ internal sealed class LargeAllocationWalk
                 break;
             }
         }
-        if (_unsupported != null && _unsupported.SourceOffset < end) return;
-        int file = pool.SourceOffset + pool.SourceLength;
+        int file = interval?.File ?? pool.SourceOffset + pool.SourceLength;
+        if (_unsupported.Any(p => p.SourceOffset >= file && p.SourceOffset < end &&
+            (!interval.HasValue || p is not (ZonePointer<XModelParent[]> or ZonePointer<XModelQuat[]> or
+                ZonePointer<Vec3[]> or ZonePointer<XModelPartClassification[]> or ZonePointer<DObjAnimMat[]> or
+                ZonePointer<XModelSurfs> or ZonePointer<XSurface[]> or ZonePointer<XBoneInfo[]> or
+                ZonePointer<PhysCollmap> or ZonePointer<PhysPreset> or ZonePointer<Vec2[]> or
+                ZonePointer<XModelCollSurf[]> or ZonePointer<FxElemDef[]> or
+                ZonePointer<FxElemVelStateSample[]> or ZonePointer<FxElemVisStateSample[]>)))) return;
         int addonEnd = 0, textEnd = 0;
-        long block = start + stats.PoolBytes;
+        long block = interval?.Block ?? start + stats.PoolBytes;
         var values = new Dictionary<int, Pointer>();
         var cells = new Dictionary<int, Pointer>();
         var siblings = new Dictionary<Pointer, (int First, int Limit)>();
+        XAnimParts? animation = null;
         int aliasIndex = 0;
         foreach (var p in _spans)
         {
             if (file == end) break;
+            if (interval.HasValue && p.SourceOffset < interval.Value.File) continue;
             if (!p.HasSourceSpan || p.SourceOffset != file || p.SourceLength > end - file) return;
             int size = p.SourceLength;
             // Asset roots use TEMP. Child allocations resume in LARGE. The
@@ -168,8 +176,29 @@ internal sealed class LargeAllocationWalk
                 file += 36;
                 continue;
             }
+            if (interval.HasValue && p is ZonePointer<BaseAsset> { Result: XAnimParts clip })
+            {
+                if (clip.NamePtr.Raw != -1 || clip.NamePtr.SourceOffset != file + 88 ||
+                    clip.TrackDataOffset + clip.TrackDataLength != file + size ||
+                    System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(file + 84)) != 0) return;
+                animation = clip;
+                file += 88;
+                continue;
+            }
+            if (interval.HasValue && p is ZonePointer<XSurface[]> { Result: { } surfaces })
+            {
+                block = XSurfaceReader.LargeEnd(zone, surfaces, (block + 3) & ~3L);
+                if (block > capacity) return;
+                file += size;
+                continue;
+            }
             int root = _temporary.Contains(p) ? size : p switch
             {
+                ZonePointer<BaseAsset> { Result: XModel } => 0x120,
+                ZonePointer<BaseAsset> { Result: FxEffectDef } => 32,
+                ZonePointer<XModelSurfs> => 36,
+                ZonePointer<PhysPreset> => 44,
+                ZonePointer<PhysCollmap> => 72,
                 ZonePointer<BaseAsset> or ZonePointer<MenuDef> or ZonePointer<Material> or
                     ZonePointer<TracerDef> or ZonePointer<GfxImage> or ZonePointer<GfxImageLoadDef> => size,
                 ZonePointer<XModel> => 0x120,
@@ -191,6 +220,11 @@ internal sealed class LargeAllocationWalk
                 continue;
             }
 
+            if (p is ZonePointer<FxElemDef[]> { Result: { } elements })
+            {
+                if (elements.Length > size / FxReader.FxElemDefSize) return;
+                size = elements.Length * FxReader.FxElemDefSize;
+            }
             // Immediate string-array children have their own spans.
             if (p is ZonePointer<ZonePointer<string>[]> { Result: { } strings })
             {
@@ -219,7 +253,8 @@ internal sealed class LargeAllocationWalk
                 ZonePointer<float[]> when _literals.Contains(p) => 16,
                 ZonePointer<string> when _sounds.Contains(p) => 4,
                 ZonePointer<string> or ZonePointer<ExpressionString> or ZonePointer<byte[]> => 1,
-                ZonePointer<ushort[]> => 2,
+                ZonePointer<ushort[]> or ZonePointer<XModelQuat[]> => 2,
+                ZonePointer<XModelParent[]> or ZonePointer<XModelPartClassification[]> => 1,
                 _ => 4
             };
             block = (block + alignment - 1) & -alignment;
@@ -239,6 +274,13 @@ internal sealed class LargeAllocationWalk
             }
             file += size;
             block += size;
+            if (animation != null)
+            {
+                if (p != animation.NamePtr) return;
+                block = XAnimReader.LargeEnd(animation, block);
+                file = animation.TrackDataOffset + animation.TrackDataLength;
+                animation = null;
+            }
             if (addonEnd != 0)
             {
                 if (p is not ZonePointer<string> || file > textEnd) return;
@@ -249,7 +291,7 @@ internal sealed class LargeAllocationWalk
                 addonEnd = 0;
             }
         }
-        if (file != end || addonEnd != 0) return;
+        if (file != end || addonEnd != 0 || animation != null) return;
         if (prefixOnly)
         {
             // Require every reference in the run to match a real earlier string start.
@@ -259,11 +301,13 @@ internal sealed class LargeAllocationWalk
                 !values.TryGetValue(r.Pointer.Offset, out var target) || target is not ZonePointer<string> ||
                 !Earlier(target, r.Field))) return;
             stats.LargePrefixEnd = (int)block;
+            stats.LargePrefixFileEnd = end;
         }
         else
         {
             if (block != capacity) return;
-            stats.ReplayedLargeBytes = capacity;
+            if (interval == null) stats.ReplayedLargeBytes = capacity;
+            else stats.CheckedIntermediateBytes += capacity - interval.Value.Block;
         }
 
         bool Earlier(Pointer source, int field) => source.SourceOffset < field ||
@@ -282,6 +326,75 @@ internal sealed class LargeAllocationWalk
                 BindAlias(pointer, source))
                 stats.ResolvedLargeAliases++;
 
+    }
+
+    internal void ResolveTextRange(Dictionary<int, ZonePointer<string>> starts, int origin, Iw4Allocations stats)
+    {
+        foreach (var (field, pointer) in _direct)
+            if (pointer is ZonePointer<string> { Result: null } text && !_sounds.Contains(text) &&
+                starts.TryGetValue(text.Offset - origin, out var target) && target.Result != null &&
+                target.SourceOffset + target.SourceLength <= _uses.GetValueOrDefault(pointer, field))
+            {
+                text.SetResult(target.Result);
+                stats.ResolvedLargeDirect++;
+            }
+    }
+
+    // Measure from the first aligned array, excluding any padding before it.
+    // Only accept a contiguous typed suffix ending exactly at both declared boundaries.
+    internal void ResolveTableSuffix(XAssetList list, int end, int capacity, Iw4Allocations stats)
+    {
+        if (stats.ReplayedLargeBytes != null || stats.PoolBlockOffset is not int pool) return;
+        int first = list.Assets.Length;
+        while (first > 0 && list.Assets[first - 1].Type is XAssetType.RawFile or
+            XAssetType.StringTable or XAssetType.StructuredDataDef) first--;
+        var tables = list.Assets.Skip(first).Select(s => s.XAssetPtr?.Result).OfType<StringTable>().ToArray();
+        if (first == 0 || tables.Length == 0) return;
+        Pointer? initial = list.Assets[first].XAssetPtr?.Result is StructuredDataDefSet set
+            ? set.DefsPtr : tables[0].StringsPtr;
+        if (initial is not { Raw: -1, HasSourceSpan: true }) return;
+        int index = _spans.IndexOf(initial);
+        if (index < 0) return;
+        long bytes = 0;
+        int file = initial.SourceOffset;
+        var starts = new Dictionary<int, ZonePointer<string>>();
+        for (int i = index; i < _spans.Count; i++)
+        {
+            var p = _spans[i];
+            if (!p.HasSourceSpan || p.SourceOffset != file || p.Raw != -1 || p.SourceLength > end - file) return;
+            file += p.SourceLength;
+            if (p is ZonePointer<BaseAsset>) continue;
+            if (p is not (ZonePointer<string> or ZonePointer<byte[]>)) bytes = (bytes + 3) & ~3L;
+            if (p is ZonePointer<string> text && !starts.TryAdd((int)bytes, text)) return;
+            bytes += p.SourceLength;
+        }
+        long origin = capacity - bytes;
+        if (file != end || origin < (stats.LargePrefixEnd ?? pool + stats.PoolBytes) || origin % 4 != 0) return;
+
+        var providers = new Dictionary<ZonePointer<string>, int>();
+        var pending = new List<(ZonePointer<string> Pointer, string Value)>();
+        var matched = new HashSet<int>();
+        foreach (var table in tables)
+        {
+            if (table.StringsPtr is not { Raw: -1, Result: { } cells } array || array.SourceLength != cells.Length * 8L) return;
+            foreach (var cell in cells)
+            {
+                if (cell.StringPtr is not { IsInsert: false } text) return;
+                if (text.Raw == -1) providers.Add(text, cell.Hash);
+                if (text.Kind != PointerKind.Offset || text.StreamBlockIndex != (int)ZoneStreamBlock.Large ||
+                    text.Offset < origin) continue;
+                if (!starts.TryGetValue(text.Offset - (int)origin, out var target) || target.Result == null ||
+                    !(providers.TryGetValue(target, out int hash) ? cell.Hash == hash : target.SourceOffset < array.SourceOffset))
+                    return;
+                if (providers.ContainsKey(target)) matched.Add(text.Offset);
+                pending.Add((text, target.Result));
+            }
+        }
+        if (matched.Count < 2) return;
+        foreach (var (pointer, value) in pending) pointer.SetResult(value);
+        ResolveTextRange(starts, (int)origin, stats);
+        stats.CheckedTableCells = pending.Count;
+        stats.ResolvedLargeDirect += pending.Count;
     }
 
     internal void RecordMissingFields(XAssetList list, int end)

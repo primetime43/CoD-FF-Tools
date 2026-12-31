@@ -6,6 +6,35 @@ internal static class XSurfaceReader
 {
     internal const int SurfaceSize = 0x54;
 
+    // Replay only the inline LARGE streams already consumed by ReadSurface.
+    // The caller must independently verify the end against a stored address.
+    internal static long LargeEnd(byte[] zone, XSurface[] surfaces, long block)
+    {
+        block += SurfaceSize * (long)surfaces.Length;
+        foreach (var surface in surfaces)
+        {
+            var skin = surface.Skin;
+            if (skin.BlendOffset >= 0)
+                block = ((block + 1) & ~1L) + 2L * (skin.One + 3 * skin.Two + 5 * skin.Three + 7 * skin.Four);
+            bool rigid = zone[surface.Offset + 1] == 0;
+            bool physical = rigid && zone[surface.Offset + 2] == 0x10;
+            if (!physical && surface.VertexOffset >= 0)
+                block = ((block + 15) & ~15L) + 16L * surface.VertexCount;
+            if (!rigid && surface.AttributeOffset >= 0)
+                block = ((block + 15) & ~15L) + 16L * surface.VertexCount;
+            if (surface.RigidLists.Length > 0)
+            {
+                block = ((block + 3) & ~3L) + 12L * surface.RigidLists.Length;
+                foreach (var list in surface.RigidLists)
+                    if (list.Tree is { } tree)
+                        block = ((block + 3) & ~3L) + 40 + 16L * tree.Nodes.Length + 2L * tree.FirstTriangles.Length;
+            }
+            if (!physical && surface.IndexOffset >= 0)
+                block = ((block + 15) & ~15L) + 6L * surface.TriangleCount;
+        }
+        return block;
+    }
+
     public static void ReadLods(ref ZoneReadContext context, XModel model)
     {
         foreach (var lod in model.LodInfo)

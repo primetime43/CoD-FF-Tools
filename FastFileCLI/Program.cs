@@ -405,7 +405,9 @@ class Program
         if (allocations.ReplayedLargeBytes is int large)
             Console.WriteLine($"  LARGE replay: {large:N0} bytes, {allocations.ResolvedLargeDirect:N0} direct references, {allocations.ResolvedLargeAliases:N0} non-pool aliases");
         if (allocations.LargePrefixEnd is int prefixEnd)
-            Console.WriteLine($"  LARGE prefix through 0x{prefixEnd:X} (exclusive): {allocations.ResolvedLargeDirect:N0} direct references");
+            Console.WriteLine($"  LARGE prefix through 0x{prefixEnd:X} (exclusive).");
+        if (allocations.CheckedSoundLists > 0 || allocations.CheckedTableCells > 0 || allocations.LargePrefixEnd != null)
+            Console.WriteLine($"  LARGE checked regions: {allocations.CheckedSoundLists:N0} sound lists, {allocations.CheckedTableCells:N0} suffix cell links, {allocations.CheckedIntermediateBytes:N0} bytes between boundaries. Total direct references: {allocations.ResolvedLargeDirect:N0}.");
         if (allocations.AliasCount > 0)
             Console.WriteLine($"  Typed aliases bound to pool slots: {allocations.ResolvedAliases:N0} / {allocations.AliasCount:N0} tracked ({allocations.ResolvedLargeAliases:N0} bound outside the pool)");
         Console.WriteLine($"  PHYSICAL: {allocations.PhysicalBytes:N0} / {r.Header.BlockSize[1]:N0} bytes. Shared attributes: {allocations.ResolvedAttributes:N0} / {allocations.SharedAttributeCount:N0}.");

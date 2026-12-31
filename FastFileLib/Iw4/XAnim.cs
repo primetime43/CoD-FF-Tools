@@ -45,6 +45,27 @@ public sealed class XAnimParts : BaseAsset
 
 internal static class XAnimReader
 {
+    // The stream offsets are serialized back-to-back. Apply alignment only
+    // to nonempty LARGE arrays, and leave delta tracks to a separate layout.
+    internal static long LargeEnd(XAnimParts clip, long block)
+    {
+        void Add(int bytes, int alignment)
+        {
+            if (bytes > 0) block = ((block + alignment - 1) & -alignment) + bytes;
+        }
+        var s = clip.Streams;
+        Add(clip.BoneNameIds.Length * 2, 2);
+        Add(clip.Notifications.Length * 8, 4);
+        Add(s.Shorts - s.Bytes, 1);
+        Add(s.Ints - s.Shorts, 2);
+        Add(s.RandomShorts - s.Ints, 4);
+        Add(s.RandomBytes - s.RandomShorts, 2);
+        Add(s.RandomInts - s.RandomBytes, 1);
+        Add(s.Indices - s.RandomInts, 4);
+        Add(clip.TrackDataOffset + clip.TrackDataLength - s.Indices, clip.FrameCount < 256 ? 1 : 2);
+        return block;
+    }
+
     public static bool Supports(ReadOnlySpan<byte> data)
     {
         if (data.Length < 0x58)
