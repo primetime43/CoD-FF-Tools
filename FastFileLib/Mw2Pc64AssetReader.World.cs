@@ -144,7 +144,7 @@ internal sealed partial class Mw2Pc64AssetReader
         for (int i = 0; nodes >= 0 && i < U(c + 88); i++)
             Require(!HasData(nodes + 16 * i));
         ArrayAt(c + 112, U(c + 104), 40);
-        ArrayAt(c + 144, U(c + 136), 2);
+        int leafBrushes = ArrayAt(c + 144, U(c + 136), 2);
         int leaves = ArrayAt(c + 128, U(c + 120), 24);
         for (int i = 0; leaves >= 0 && i < U(c + 120); i++)
         {
@@ -153,19 +153,21 @@ internal sealed partial class Mw2Pc64AssetReader
         }
         Require(U(c + 152) == 0 && U(c + 168) == 0 && U(c + 184) == 0 &&
             U(c + 208) == 0 && U(c + 224) == 0 && U(c + 240) == 0 && U(c + 328) == 0);
+        AnchorLeaves(c, leaves, leafBrushes);
         ArrayAt(c + 264, U(c + 256), 68);
         int count = H(c + 272);
-        int brushes = ArrayAt(c + 280, count, 48);
+        int brushes = ArrayAt(c + 280, count, 48, 128);
         for (int i = 0; brushes >= 0 && i < count; i++)
             Require(!HasData(brushes + 48 * i + 8) && !HasData(brushes + 48 * i + 16));
-        ArrayAt(c + 288, count, 24);
+        ArrayAt(c + 288, count, 24, 128);
         ArrayAt(c + 296, count, 4);
         ArrayAt(c + 320, H(c + 312), 28);
         if (HasData(c + 304))
         {
             int entities = Take(88);
+            if (Ptr(c + 304) == Inline - 1) Allocate(8, 8);
             Text(entities);
-            ArrayAt(entities + 8, U(entities + 16), 1);
+            ArrayAt(entities + 8, U(entities + 16), 1, 1);
             Require(U(entities + 24) == 0 && U(entities + 40) == 0 && U(entities + 56) == 0);
             int stages = ArrayAt(entities + 72, data[entities + 80], 24);
             for (int i = 0; stages >= 0 && i < data[entities + 80]; i++) Text(stages + 24 * i);

@@ -16,6 +16,7 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
         if (!Mw2Pc64ZoneLayout.TryGetPayloadEnd(zone, out int limit) || table < 0 ||
             count > (limit - table) / stride) yield break;
         var reader = new Mw2Pc64AssetReader(zone, limit) { pos = table + count * stride };
+        reader.Anchor(((table - Mw2Pc64ZoneLayout.Layout.HeaderSize + 3L) & ~3L) + count * stride);
         for (int i = 0; i < count; i++)
         {
             int slot = table + i * stride;
@@ -53,19 +54,23 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
         return false;
     }
 
-    private int ArrayAt(int field, int count, int stride)
+    private int ArrayAt(int field, int count, int stride, int alignment = 4)
     {
         Require(count >= 0 && (count == 0 || Ptr(field) != 0));
-        return HasData(field) ? Take(count, stride) : -1;
+        if (!HasData(field)) return -1;
+        int start = Take(count, stride);
+        if (alignment > 0) Allocate(pos - start, alignment);
+        return start;
     }
 
-    private string? Text(int field)
+    private string? Text(int field, bool track = true)
     {
-        if (!HasData(field)) return null;
+        if (!HasData(field)) return SharedString(Ptr(field));
         int start = pos;
         int nul = Array.IndexOf(data, (byte)0, start, end - start);
         Require(nul >= 0);
         pos = nul + 1;
+        if (track) RememberString(start, nul - start);
         return Encoding.UTF8.GetString(data, start, nul - start);
     }
 
@@ -77,6 +82,7 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
         bool full = false;
         bool sharedFooter = false;
         Require(end - start >= 8 && Ptr(start) != 0);
+        if (type is not (27 or 36 or 11)) virtualOffset = null;
         switch (type)
         {
             case 4: name = Model(); break;
@@ -97,13 +103,18 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
                 int loc = Take(16);
                 Require(Ptr(loc + 8) != 0);
                 int value = pos;
-                Text(loc);
+                if (HasData(loc)) Text(loc);
+                int valueLength = pos - value - 1;
                 int key = pos;
                 name = Text(loc + 8);
-                if (key > value && !string.IsNullOrEmpty(name))
+                if (!string.IsNullOrEmpty(name))
                 {
-                    localized = new(value, key - value - 1, key, null, false);
-                    full = true;
+                    if (pos == key) key = strings[Ptr(loc + 8)].Start;
+                    if (valueLength >= 0)
+                        localized = new(value, valueLength, key, null, false);
+                    else if (strings.TryGetValue(Ptr(loc), out var source) && source.Start >= 0 && source.Start < loc)
+                        localized = new(source.Start, source.Length, key, (uint)Ptr(loc), true);
+                    full = localized != null;
                 }
                 break;
             case 36:
@@ -111,16 +122,18 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
                 int compressed = U(raw + 8), size = U(raw + 12);
                 Require(compressed >= 0 && size >= 0 && size < int.MaxValue && HasData(raw + 16));
                 name = Text(raw);
-                Take(compressed > 0 ? compressed : size + 1);
+                int payload = Take(compressed > 0 ? compressed : size + 1);
+                Allocate(pos - payload, 1);
                 Require(compressed > 0 || data[pos - 1] == 0);
                 sharedFooter = name == null && size == 0 && compressed == 0 && pos == end &&
                     Ptr(raw) >> 28 == 3 && ((int)Ptr(raw) & 0x0FFFFFFF) - 1 is >= 0 and var offset &&
                     offset < U(0x14);
-                full = name is { Length: > 0 } && RawFileScanner.ReadMw2Pc64(data, raw, pos, name) != null;
+                full = HasData(raw) && name is { Length: > 0 } && RawFileScanner.ReadMw2Pc64(data, raw, pos, name) != null;
                 break;
             default: throw new InvalidDataException();
         }
         string detail = full ? "64-bit decoded" : "64-bit range verified";
+        if (localized?.TextPointer is uint shared) detail += $" (shared text 0x{shared:X8})";
         if (name == null) detail += $" (unresolved name 0x{Ptr(start + (type == 27 ? 8 : 0)):X})";
         else if (type == 27 && !full) detail += $" (unresolved text 0x{Ptr(start):X})";
         return new(slot, type, start, pos, name, Verified: true, Full: full, Detail: detail)
@@ -130,8 +143,14 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
     private string? Sound()
     {
         int list = Take(24);
-        string? name = Text(list);
+        int nameStart = pos;
         int count = U(list + 16);
+        string? name = Text(list, track: false);
+        // The first alias points back to the list name. Its address also
+        // provides an independent block cursor after untracked asset types.
+        if (pos > nameStart && count > 0 && HasData(list + 8) && end - pos >= 136 && Ptr(pos) >> 28 == 3)
+            Anchor((long)Ptr(pos) - Block3 - 1);
+        if (pos > nameStart) RememberString(nameStart, pos - nameStart - 1);
         int aliases = ArrayAt(list + 8, count, 136);
         for (int i = 0; aliases >= 0 && i < count; i++)
         {
@@ -140,13 +159,16 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
             if (HasData(alias + 40))
             {
                 int file = Take(24);
+                Allocate(24, 4);
                 if (data[file] == 1)
                 {
                     if (HasData(file + 8))
                     {
                         int sound = Take(64);
+                        if (Ptr(file + 8) == Inline - 1) Allocate(8, 8);
                         Text(sound);
-                        ArrayAt(sound + 56, U(sound + 32), 1);
+                        if (Ptr(sound + 56) == Inline - 1) Allocate(8, 8);
+                        ArrayAt(sound + 56, U(sound + 32), 1, alignment: 0);
                     }
                 }
                 else
@@ -160,6 +182,7 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
             if (HasData(alias + 128))
             {
                 int map = Take(80);
+                Allocate(80, 4);
                 Text(map + 8);
                 for (int k = map + 16; k < map + 80; k += 16)
                     ArrayAt(k + 8, U(k), 8);

@@ -128,6 +128,77 @@ public class Mw2Pc64ZoneTests
         Assert.Null(catalog.Entries[1].Body);
     }
 
+    [Theory]
+    [InlineData(0x30000035, true)]
+    [InlineData(0x30000036, false)] // interior of a known value
+    [InlineData(0x40000035, false)] // same offset in another block
+    [InlineData(0x30000070, false)] // outside the declared block
+    public void ResolvesOnlyPriorBlockThreeStringStarts(uint pointer, bool resolved)
+    {
+        byte[] zone = WithBodies(27, 27, writer =>
+        {
+            writer.Write(ulong.MaxValue);
+            writer.Write(ulong.MaxValue);
+            writer.Write("shared\0ONE\0"u8);
+            writer.Write((ulong)pointer);
+            writer.Write(ulong.MaxValue);
+            writer.Write("TWO\0"u8);
+        });
+        // Two script slots + three string bytes round up to 20, then two 16-byte pool slots.
+        zone[0x14] = 67;
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        var body = catalog.Entries[1].Body!;
+        Assert.Equal(2, catalog.Total.Verified);
+        Assert.Equal("TWO", body.Name);
+        Assert.Equal(resolved, body.Full);
+        Assert.False(body.Editable);
+        if (!resolved)
+        {
+            Assert.Null(body.LocalizedText);
+            return;
+        }
+        Assert.Equal(catalog.Entries[0].Body!.LocalizedText!.TextOffset, body.LocalizedText!.TextOffset);
+        Assert.Equal(6, body.LocalizedText.TextLength);
+        Assert.Equal(body.StartOffset + 16, body.LocalizedText.KeyOffset);
+        Assert.Equal(pointer, body.LocalizedText.TextPointer);
+        Assert.True(body.LocalizedText.IsShared);
+    }
+
+    [Fact]
+    public void ResolvesSecondarySoundNameAfterAnUntrackedAsset()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(CreateMw2Pc64Zone());
+        writer.Write(new byte[16]); // third pool slot
+        writer.Write(ulong.MaxValue);
+        writer.Write(new byte[400]);
+        writer.Write(",set\0"u8);
+        writer.Write(ulong.MaxValue);
+        writer.Write(ulong.MaxValue);
+        writer.Write(1L);
+        writer.Write("first\0"u8);
+        writer.Write(0x30000101UL);
+        writer.Write(0UL);
+        writer.Write(ulong.MaxValue);
+        writer.Write(new byte[112]);
+        writer.Write("second\0"u8);
+        writer.Write(0x30000191UL); // 0x100 + aligned name (8) + alias (136) + 1
+        writer.Write(0UL);
+        writer.Write(0UL);
+        byte[] zone = stream.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(zone, zone.Length - 0x28);
+        BinaryPrimitives.WriteInt32LittleEndian(zone.AsSpan(0x14), 0x197);
+        zone[0x38] = 3;
+        zone[Table] = 9;
+        zone[Table + 16] = zone[Table + 32] = 11;
+        zone.AsSpan(Table + 40, 8).Fill(0xFF);
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        Assert.Equal(3, catalog.Total.Verified);
+        Assert.Equal("second", catalog.Entries[2].DisplayName);
+        Assert.Equal(AssetParseLevel.Partial, catalog.Entries[2].Level);
+    }
+
     [Fact]
     public void Detects64BitLayoutOnlyForMw2Pc()
     {
