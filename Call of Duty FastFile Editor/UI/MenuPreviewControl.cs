@@ -36,6 +36,9 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private MenuDef? _menu;
         private ItemDef? _focusedItem;
         private ItemDef? _defaultFocusItem;
+        // Observed IW4 window flags on popup headings and multiline warnings.
+        private const int Iw4Decoration = 0x100000;
+        private const int Iw4WrappedText = 0x800000;
         private ItemDef? PreviewFocus => _focusedItem ?? _defaultFocusItem;
         private string? _emptyMessage;
         private bool _showLayoutGuides = true;
@@ -98,7 +101,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 case "PLATFORM_UI_AC130_TOGGLE_THERMAL": return "□  Toggle thermal";
                 case "PLATFORM_UI_AC130_CHANGE_WEAPON": return "△  Change weapon";
-                case "PLATFORM_UI_SELECTBUTTON": return "×  Select";
+                case "PLATFORM_UI_SELECTBUTTON": return "×";
                 case "PLATFORM_BACK_CAPS": return "○  BACK";
                 case "AC130_RELOADING": return "RELOADING";
                 case "AC130_HUD_WEAPON_105MM": return "105 mm";
@@ -404,6 +407,35 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 LineAlignment = StringAlignment.Center
             };
 
+            // IW4 dialogs mask animated, oversized texture layers with a horizontal strip.
+            // Use the strip's authored dimensions for a static composite.
+            var dialog = iw4 && _menu.Window?.Rect is { HorzAlign: 2, VertAlign: 2, W: > 0 and < VirtualW,
+                H: > 0 and < VirtualH } popup ? ResolveRect(popup) : RectangleF.Empty;
+            var strip = dialog.IsEmpty || !resolved.Any(r => r.Bg && r.Item.Window?.Style == 3)
+                ? RectangleF.Empty : resolved.FirstOrDefault(r =>
+                r.Item.Window?.Style == 1 && r.VR.Width >= dialog.Width && Math.Abs(r.VR.Height - dialog.Height) < 1 &&
+                Math.Abs(r.VR.Top - dialog.Top) < 1).VR;
+            bool hasStrip = !strip.IsEmpty;
+            if (hasStrip)
+            {
+                var band = RectangleF.Intersect(Map(strip), window);
+                if (band.Width > 0 && band.Height > 0)
+                {
+                    using var shade = new LinearGradientBrush(band, Color.FromArgb(53, 54, 52), Color.FromArgb(27, 28, 28), 90f);
+                    g.FillRectangle(shade, band);
+                    if (ResolveNamedTexture?.Invoke("mw2_popup_bg_fogstencil") is { } fog && band.Height >= 1)
+                    {
+                        using var attributes = new ImageAttributes();
+                        attributes.SetColorMatrix(new ColorMatrix { Matrix33 = 0.32f });
+                        g.DrawImage(fog, Rectangle.Round(band), 0, 0, fog.Width, fog.Height, GraphicsUnit.Pixel, attributes);
+                    }
+                    using var rule = new Pen(Color.FromArgb(110, 165, 165, 160));
+                    g.DrawLine(rule, band.Left, band.Top, band.Right, band.Top);
+                    g.DrawLine(rule, band.Left, band.Bottom, band.Right, band.Bottom);
+                    paintedContent = true;
+                }
+            }
+
             var previewFont = ResolvePreviewFont?.Invoke();
             var labels = new List<(string Text, RectangleF Bounds, bool Selected, WaWFontAtlas? Font)>();
             foreach (var (item, vr, isBackground) in resolved)
@@ -422,7 +454,21 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (hidden && !guides && !selected)
                     continue;
 
+                if (hasStrip && string.IsNullOrEmpty(item.Text) && (isBackground || vr == strip))
+                    continue;
                 var box = Map(vr);
+                bool followFocus = !dialog.IsEmpty && item.Text == "@PLATFORM_UI_SELECTBUTTON" &&
+                    item.Window?.RectClient?.Y == 0;
+                if (followFocus && PreviewFocus is { } focus)
+                {
+                    // The game positions this prompt with a runtime Y expression.
+                    var row = resolved.FirstOrDefault(r => ReferenceEquals(r.Item, focus)).VR;
+                    if (!row.IsEmpty)
+                    {
+                        var action = Map(row);
+                        box = new RectangleF(action.Right - action.Height, action.Y, action.Height, action.Height);
+                    }
+                }
                 if (box.Width < 5) box.Width = 5;
                 if (box.Height < 4) box.Height = 4;
 
@@ -432,6 +478,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 var bitmap = (!hidden || guides) && item.Window is { } itemWindow
                     ? ResolveTexture?.Invoke(itemWindow.WaWBackground)
                     : null;
+                if (!dialog.IsEmpty && item.Type == (int)ItemType.Button && !button)
+                    bitmap = null;
                 if (button && item.Window?.Style == 1)
                 {
                     if (!focused) bitmap = null;
@@ -486,9 +534,25 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         : null;
                 if (label == null)
                     continue;
+                if (!dialog.IsEmpty && hasText && !hidden && (item.Window!.StaticFlags & Iw4WrappedText) != 0)
+                {
+                    // The stored height is one row. Wrapped warnings extend up to the next action.
+                    float bottom = resolved.Where(r => r.VR.Top > vr.Top && CanReceiveFocus(r.Item))
+                        .Select(r => r.VR.Top).DefaultIfEmpty(dialog.Bottom).Min();
+                    var area = RectangleF.Intersect(Map(dialog), Map(new RectangleF(vr.X, vr.Y, vr.Width, bottom - vr.Y)));
+                    area.Inflate(-3 * scale, -2 * scale);
+                    if (area.Width > 0 && area.Height > 0)
+                    {
+                        _hitBoxes.Add((item, area));
+                        DrawParagraph(g, label, area, labelFont, labelBrush);
+                    }
+                    continue;
+                }
                 if (hasText && !hidden && (item.WaWVisibility.HasValue || iw4))
                 {
                     float lineHeight = iw4 ? labelFont.GetHeight(g) + 2 : 12f;
+                    if (!dialog.IsEmpty)
+                        lineHeight = Math.Min(lineHeight, Math.Max(1, box.Height - 0.5f));
                     float width = label.Any(HasGlyph)
                         ? MeasureGlyphLabel(label, lineHeight, previewFont)
                         : previewFont?.Covers(label) == true ? previewFont.Measure(label, lineHeight).Width
@@ -511,6 +575,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         12 => anchorHeight - height,
                         _ => (anchorHeight - height) / 2
                     };
+                    if (!dialog.IsEmpty && button && (item.TextAlignMode & 3) == 2)
+                        x = Math.Min(x, box.Right - box.Height - width - 6);
+                    if (followFocus && PreviewFocus != null)
+                        x = box.X + (box.Width - width) / 2;
                     var textRect = new RectangleF(x, y, width + (iw4 ? 4 : 0), height);
                     labels.Add((label, textRect, selected, previewFont));
                     if (navigable)
@@ -825,8 +893,26 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
         }
 
+        private static void DrawParagraph(Graphics graphics, string text, RectangleF area, Font font, Brush brush)
+        {
+            using var format = new StringFormat { Trimming = StringTrimming.EllipsisWord };
+            float size = font.Size;
+            while (true)
+            {
+                using var candidate = new Font(font.FontFamily, size, font.Style, GraphicsUnit.Pixel);
+                var measured = graphics.MeasureString(text, candidate, new SizeF(area.Width, 10000), format);
+                if (measured.Height <= area.Height || size <= 6)
+                {
+                    graphics.DrawString(text, candidate, brush, area, format);
+                    return;
+                }
+                size = Math.Max(6, size * 0.94f);
+            }
+        }
+
         private static bool CanReceiveFocus(ItemDef item) =>
-            item.Window?.IsIw4 == true && item.Type == (int)ItemType.Button && !string.IsNullOrEmpty(item.Text) ||
+            item.Window?.IsIw4 == true && (item.Window.StaticFlags & Iw4Decoration) == 0 &&
+                item.Type == (int)ItemType.Button && !string.IsNullOrEmpty(item.Text) ||
             item.WaWFocusTargets != null || item.WaWFocusVariables != null;
 
         private bool? IsVisibleInPreview(ItemDef item)

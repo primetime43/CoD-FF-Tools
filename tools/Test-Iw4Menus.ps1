@@ -63,6 +63,46 @@ foreach ($inputFile in Get-Item -Path $Path) {
                 $guides.Checked = $mode
                 $preview.DrawToBitmap($bitmap,$preview.ClientRectangle)
             }
+            if ($menu.Name -like 'prestige_reset*') {
+                # At 960x540 the 300x204 centered popup spans roughly x330..630, y168..372.
+                # Its fog band spans the game width, while the text stays in the center.
+                foreach ($x in 160,800) {
+                    if ($bitmap.GetPixel($x,130) -ne $bitmap.GetPixel($x,410) -or
+                        $bitmap.GetPixel($x,240) -eq $bitmap.GetPixel($x,130)) {
+                        throw "Popup fog outside its band in $($menu.Name)"
+                    }
+                }
+                for ($y = 194; $y -lt 330; $y += 2) {
+                    for ($x = 640; $x -lt 880; $x += 2) {
+                        if ($bitmap.GetPixel($x,$y).GetBrightness() -gt 0.7) {
+                            throw "Popup text overflow in $($menu.Name)"
+                        }
+                    }
+                }
+                $bar = $bitmap.GetPixel(580,342)
+                if ($bar.G -le $bar.B + 10) { throw "First action is not highlighted in $($menu.Name)" }
+            }
+            if ($menu.Name -eq 'kickwarning') {
+                # A narrow preview previously hid Yes beneath the PS3 select glyph.
+                $small = [Drawing.Bitmap]::new(480,310)
+                try {
+                    $preview.Size = $small.Size
+                    $preview.DrawToBitmap($small,$preview.ClientRectangle)
+                    # The stored top is 64 virtual units above center. Action offsets are 24 and 44.
+                    foreach ($top in 135,145) {
+                        $visible = $false
+                        for ($y = $top; $y -lt $top + 9; $y++) {
+                            for ($x = 260; $x -lt 300; $x++) {
+                                if ($small.GetPixel($x,$y).GetBrightness() -gt 0.6) { $visible = $true }
+                            }
+                        }
+                        if (!$visible) { throw "Missing confirmation label near row $top" }
+                    }
+                } finally {
+                    $preview.Size = $bitmap.Size
+                    $small.Dispose()
+                }
+            }
             if ($menu.Name -in 'ac130_hud_hd','ac130_hud_sd') {
                 # Check rendered pixels, not just the keys. Both prompts should be on the right.
                 $square = $triangle = $false
