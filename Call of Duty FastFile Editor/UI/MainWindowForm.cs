@@ -1769,32 +1769,21 @@ namespace Call_of_Duty_FastFile_Editor
 
                     if (IsMw2Ps3Open)
                     {
-                        if (!CanChangeWaWLayout()) return;
-                        try
+                        SaveMw2RawChange(zone =>
                         {
-                            if (_hasUnsavedChanges) throw new InvalidOperationException("Save pending changes before injecting.");
-                            var matches = _rawFileNodes.Where(n => string.Equals(n.FileName, rawFileNameFromHeader,
+                            var matches = _rawFileNodes.Where(n => string.Equals(n.FileName.Replace('\\', '/'), rawFileNameFromHeader.Replace('\\', '/'),
                                 StringComparison.OrdinalIgnoreCase)).ToArray();
                             if (matches.Length > 1)
                                 throw new InvalidDataException("Multiple raw files have this name. Select the specific record in the editor.");
                             string action = matches.Length == 0 ? "Add" : "Replace";
                             if (MessageBox.Show(this, $"{action} '{rawFileNameFromHeader}' and save immediately?",
                                     "Inject raw file", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-                                return;
-                            var zone = _openedFastFile.OpenedFastFileZone.Data;
-                            var data = matches.Length == 0
+                                return null;
+                            return matches.Length == 0
                                 ? Mw2Ps3RawFileEditor.Add(zone, rawFileNameFromHeader, rawFileContent)
                                 : Mw2Ps3RawFileEditor.Replace(zone,
                                     new Dictionary<int, byte[]> { [matches[0].StartOfFileHeader] = rawFileContent });
-                            Mw2Ps3RawFileEditor.Save(data, _openedFastFile.ZoneFilePath,
-                                _openedFastFile.IsFromZoneFile ? null : _openedFastFile.FfFilePath);
-                            RefreshZoneData();
-                            MessageBox.Show(this, $"Saved and verified '{rawFileNameFromHeader}'.", "Inject Complete");
-                        }
-                        catch (Exception ex)
-                        {
-                            MessageBox.Show(this, ex.Message, "Injection Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
+                        });
                         return;
                     }
 
@@ -1942,6 +1931,12 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
 
             string fileExtension = Path.GetExtension(selectedNode.FileName);
+            if (selectedNode.HasUnsavedChanges)
+            {
+                MessageBox.Show(this, "Save this file first to export its serialized header, or export content only to include pending edits.",
+                    "Unsaved raw file", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             _rawFileService.ExportRawFile(selectedNode, fileExtension);
         }
 
@@ -1983,15 +1978,43 @@ namespace Call_of_Duty_FastFile_Editor
             PerformRawFileRename();
         }
 
-        /// <summary>
-        /// Performs the raw file rename operation.
-        /// Used by both the Edit menu and context menu rename options.
-        /// </summary>
+        private void SaveMw2RawChange(Func<byte[], byte[]?> prepare)
+        {
+            if (!CanChangeWaWLayout()) return;
+            try
+            {
+                if (_hasUnsavedChanges) throw new InvalidOperationException("Save pending changes before editing the raw file layout.");
+                var data = prepare(_openedFastFile.OpenedFastFileZone.Data);
+                if (data == null) return;
+                Mw2Ps3RawFileEditor.Save(data, _openedFastFile.ZoneFilePath,
+                    _openedFastFile.IsFromZoneFile ? null : _openedFastFile.FfFilePath);
+                RefreshZoneData();
+                _saveState.Text = "Raw file changes saved and verified";
+                _saveState.Visible = true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "MW2 raw file", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void PerformRawFileRename()
         {
             RawFileNode selectedNode = GetSelectedRawFileNode();
             if (selectedNode == null)
                 return;
+            if (IsMw2Ps3Open)
+            {
+                SaveMw2RawChange(zone =>
+                {
+                    using var dialog = new RenameDialog(selectedNode.FileName) { Text = "Rename raw file" };
+                    if (dialog.ShowDialog(this) != DialogResult.OK || dialog.NewFileName == selectedNode.FileName ||
+                        MessageBox.Show(this, $"Rename to '{dialog.NewFileName}' and save now? Script references will keep the old name.",
+                            "Rename raw file", MessageBoxButtons.YesNo) != DialogResult.Yes) return null;
+                    return Mw2Ps3RawFileEditor.Rename(zone, selectedNode.StartOfFileHeader, dialog.NewFileName);
+                });
+                return;
+            }
             if (CanRebuildWaWPool)
             {
                 RenameWaWAsset(selectedNode.StartOfFileHeader, selectedNode.FileName);
@@ -5724,7 +5747,8 @@ namespace Call_of_Duty_FastFile_Editor
 
                 string destinationFolder = folderBrowserDialog.SelectedPath;
 
-                // Loop through all raw file nodes and write each one to the selected folder
+                var paths = new RawFileExportPaths(destinationFolder);
+                int extracted = 0;
                 foreach (var rawFileNode in _rawFileNodes)
                 {
                     try
@@ -5733,10 +5757,11 @@ namespace Call_of_Duty_FastFile_Editor
                         string safeFileName = rawFileNode.FileName.Replace("/", "_").Replace("\\", "_");
 
                         // Construct the destination file path using the sanitized file name
-                        string destFilePath = Path.Combine(destinationFolder, safeFileName);
+                        string destFilePath = paths.Reserve(safeFileName, rawFileNode.StartOfFileHeader);
 
                         // Write the raw content bytes to the destination file (no zone headers)
-                        File.WriteAllBytes(destFilePath, rawFileNode.RawFileBytes);
+                        File.WriteAllBytes(destFilePath, rawFileNode.GetContentBytes());
+                        extracted++;
                     }
                     catch (Exception ex)
                     {
@@ -5747,7 +5772,7 @@ namespace Call_of_Duty_FastFile_Editor
                     }
                 }
 
-                MessageBox.Show("All raw files extracted successfully.",
+                MessageBox.Show($"Extracted {extracted} of {_rawFileNodes.Count} raw files.",
                     "Extraction Complete",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
@@ -5764,7 +5789,10 @@ namespace Call_of_Duty_FastFile_Editor
             zone.LoadData();
             zone.ReadHeaderFields();
             zone.ParseAssetPool();
-            var reopen = _documents.OpenDocuments.Select(d => (d.Page.Name, d.Page.Text, Raw: d.Raw?.FileName)).ToArray();
+            // Offsets can move on resize. Preserve the occurrence of a duplicate name.
+            var reopen = _documents.OpenDocuments.Select(d => (d.Page.Name, d.Page.Text, Raw: d.Raw?.FileName,
+                Occurrence: d.Raw == null ? 0 : _rawFileNodes?.TakeWhile(n => n != d.Raw)
+                    .Count(n => n.FileName == d.Raw.FileName) ?? 0)).ToArray();
             var textures = _processResult?.PcTextures;
             ResetAllViews();
             var records = ParseAssetRecords(_openedFastFile);
@@ -5773,10 +5801,10 @@ namespace Call_of_Duty_FastFile_Editor
             LoadZoneDataToUI();
             // A verified save rereads the zone. Never hold a pre-save asset or disposed page in a document.
             var pages = mainTabControl.TabPages.Cast<TabPage>().Concat(_mapSections.TabPages.Cast<TabPage>()).ToArray();
-            foreach (var (name, text, path) in reopen)
+            foreach (var (name, text, path, occurrence) in reopen)
             {
                 var page = pages.FirstOrDefault(p => p.Name == name && p.Text == text);
-                var file = path == null ? null : _rawFileNodes?.FirstOrDefault(n => n.FileName == path);
+                var file = path == null ? null : _rawFileNodes?.Where(n => n.FileName == path).ElementAtOrDefault(occurrence);
                 if (page != null && (path == null || file != null)) _documents.SelectDocument(new(page, file));
             }
         }
@@ -6047,6 +6075,22 @@ namespace Call_of_Duty_FastFile_Editor
             RawFileNode selectedNode = GetSelectedRawFileNode();
             if (selectedNode == null)
                 return;
+            if (IsMw2Ps3Open)
+            {
+                SaveMw2RawChange(zone =>
+                {
+                    if (!selectedNode.IsCompressed || !Mw2Ps3RawFileEditor.CanResize(_assetCatalog, selectedNode.StartOfFileHeader))
+                        throw new InvalidOperationException("Only compressed files in the final run of inline raw files can reserve space. Use Inject File to replace content.");
+                    using var dialog = new RawFileSizeAdjust
+                    {
+                        CurrentFileSize = selectedNode.CompressedSize, AllowShrink = true, CompressedAllocation = true
+                    };
+                    return dialog.ShowDialog(this) == DialogResult.OK
+                        ? Mw2Ps3RawFileEditor.ResizeCompressed(zone, new Dictionary<int, int>
+                            { [selectedNode.StartOfFileHeader] = dialog.NewFileSize }) : null;
+                });
+                return;
+            }
             if (IsWaWPs3Open || WaWFeatures.FixedLayout)
             {
                 if (!CheckWaWRawResize(selectedNode)) return;
@@ -6156,6 +6200,24 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
+            if (IsMw2Ps3Open)
+            {
+                SaveMw2RawChange(zone =>
+                {
+                    var files = _rawFileNodes.Where(n => n.IsCompressed &&
+                        Mw2Ps3RawFileEditor.CanResize(_assetCatalog, n.StartOfFileHeader)).ToList();
+                    if (files.Count < 2)
+                        throw new InvalidOperationException("Transfer requires two compressed files in the final run of inline raw files.");
+                    using var dialog = new SpaceTransferForm(files, verifiedOnly: true, compressed: true);
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return null;
+                    return Mw2Ps3RawFileEditor.ResizeCompressed(zone, new Dictionary<int, int>
+                    {
+                        [dialog.SelectedDonor.StartOfFileHeader] = dialog.SelectedDonor.CompressedSize - dialog.BytesToTransfer,
+                        [dialog.SelectedRecipient.StartOfFileHeader] = checked(dialog.SelectedRecipient.CompressedSize + dialog.BytesToTransfer)
+                    });
+                });
+                return;
+            }
             if (WaWFeatures.FixedLayout && !CheckWaWRawResize()) return;
             bool verifiedTransfer = CanResizeWaWRawFiles;
             if (verifiedTransfer && !CanChangeWaWLayout()) return;
@@ -6640,6 +6702,14 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
+            if (IsMw2Ps3Open)
+            {
+                SaveMw2RawChange(zone => MessageBox.Show(this,
+                    $"Delete '{selectedFileName}' and save immediately? This cannot be undone.", "Delete raw file",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes
+                        ? Mw2Ps3RawFileEditor.Remove(zone, rawFileToDelete.StartOfFileHeader) : null);
+                return;
+            }
             if (!CanRebuildFromDecodedAssets()) return;
             if (_hasUnsupportedAssets)
             {

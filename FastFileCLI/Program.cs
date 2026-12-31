@@ -1083,20 +1083,17 @@ class Program
         Console.WriteLine($"Extracting {rawFiles.Count} file(s) to {outputDir}");
         Directory.CreateDirectory(outputDir);
 
+        // Duplicate pool names and --flat can both collapse distinct records.
+        var outputs = new RawFileExportPaths(outputDir);
         int extracted = 0;
         foreach (var rf in rawFiles)
         {
             string name = rf.Name.Replace('\\', '/');
             if (flat) name = Path.GetFileName(name);
-            if (name.Contains(':') || name.Split('/').Any(part => part is "" or "." or ".."))
-                throw new InvalidDataException($"Invalid extraction path for raw file '{rf.Name}'.");
-            string outputPath = Path.GetFullPath(Path.Combine(outputDir, name));
-            string relative = Path.GetRelativePath(outputDir, outputPath);
-            if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar))
-                throw new InvalidDataException($"Raw file '{rf.Name}' is outside the output directory.");
+            string outputPath = outputs.Reserve(name, rf.HeaderOffset);
             Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
             File.WriteAllBytes(outputPath, rf.Data);
-            Console.WriteLine($"  {rf.Name}");
+            Console.WriteLine($"  {Path.GetRelativePath(outputDir, outputPath)}");
             extracted++;
         }
 
@@ -1356,7 +1353,7 @@ class Program
             Console.Error.WriteLine($"Partial parse. First unverified record #{first.Index + 1} ({first.TypeName}) at 0x{first.PoolOffset:X}. Only verified raw files are shown.");
         else if (catalog.Entries.Count == 0)
             Console.Error.WriteLine("No readable asset table. No raw files were verified.");
-        if (catalog.Entries.Any(e => e.TypeName == "rawfile" && e.Verified && !e.IsReference &&
+        if (catalog.Entries.Any(e => e.TypeName == "rawfile" && e.Verified && !e.IsReference && !e.IsZoneFooter &&
             e.Level != AssetParseLevel.Full))
             Console.Error.WriteLine("Some raw file ranges have undecoded payloads. Those files are omitted.");
         return files;

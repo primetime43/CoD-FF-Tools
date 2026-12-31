@@ -131,6 +131,80 @@ public class Mw2Ps3RawFileEditorTests
         Assert.Equal(added, File.ReadAllBytes(path));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RenameResizeTransferAndRemovePreserveOtherRecords(bool native)
+    {
+        var zone = Build(native);
+        var files = Files(zone);
+        var renamed = Mw2Ps3RawFileEditor.Rename(zone, files[0].HeaderOffset, "maps/longer_path.gsc");
+        Assert.Equal("maps/longer_path.gsc", Files(renamed)[0].Name);
+        Assert.Equal(files[0].Data, Files(renamed)[0].Data);
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3RawFileEditor.Rename(zone, files[1].HeaderOffset, "MAPS\\test.gsc"));
+        var first = files[0];
+        var padded = Mw2Ps3RawFileEditor.ResizeCompressed(zone, new Dictionary<int, int>
+            { [first.HeaderOffset] = first.CompressedSize + 100 });
+        var current = Files(padded);
+        var moved = Mw2Ps3RawFileEditor.ResizeCompressed(padded, new Dictionary<int, int>
+        {
+            [first.HeaderOffset] = current[0].CompressedSize - 50,
+            [current[1].HeaderOffset] = current[1].CompressedSize + 50
+        });
+        var after = Files(moved);
+        Assert.Equal(Read(padded, 0), Read(moved, 0));
+        Assert.Equal(Read(padded, 24), Read(moved, 24));
+        Assert.Equal(current[2].HeaderOffset, after[2].HeaderOffset);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(files[i].CompressedSize + 50, after[i].CompressedSize);
+            Assert.Equal(files[i].Data, after[i].Data);
+        }
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3RawFileEditor.ResizeCompressed(zone,
+            new Dictionary<int, int> { [first.HeaderOffset] = 1 }));
+        var removed = Files(Mw2Ps3RawFileEditor.Remove(zone, first.HeaderOffset));
+        Assert.Equal(2, removed.Count);
+        Assert.Equal(native ? 16 : 20, removed[0].HeaderSize);
+        Assert.Equal(files[1].Data, removed[0].Data);
+        Assert.Equal("patch_mp", removed[1].Name);
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3RawFileEditor.Remove(zone, files[^1].HeaderOffset));
+        var added = Mw2Ps3RawFileEditor.Add(zone, "new.dat", [1, 2]);
+        Assert.Equal(zone, Mw2Ps3RawFileEditor.Remove(added, Files(added)[2].HeaderOffset));
+    }
+
+    [Fact]
+    public void SharedFinalNameRemainsUnresolvedAndReadOnly()
+    {
+        var zone = Build(true);
+        var footer = Files(zone)[^1];
+        Write(zone, footer.HeaderOffset, 0x40000001);
+        zone.AsSpan(footer.HeaderOffset + 16).Clear();
+        Write(zone, 0, footer.HeaderOffset + 17 - 0x24);
+        ZoneAssetEntry Last() => ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, false, false).Entries[^1];
+        Assert.True(Last().IsZoneFooter);
+        Assert.False(Last().Editable);
+        Assert.Equal(AssetParseLevel.Partial, Last().Level);
+        Assert.Contains("unresolved", Last().DisplayName);
+        Write(zone, footer.HeaderOffset, 0x4FFFFFFF);
+        Assert.False(Last().IsZoneFooter);
+    }
+
+    [Fact]
+    public void ExtractionDoesNotOverwriteDuplicatePaths()
+    {
+        using var dir = new TempDir();
+        var zone = new ZoneBuilder(GameVersion.MW2, "patch_mp", "PS3")
+            .AddRawFile(new RawFile("a/file.cfg", [1]))
+            .AddRawFile(new RawFile("a/file.cfg", [2]))
+            .AddRawFile(new RawFile("b/file.cfg", [3])).Build();
+        string path = dir.Write("patch.zone", zone);
+        string output = Path.Combine(Path.GetDirectoryName(path)!, "files");
+        var run = CliRunner.Run("extract", path, output, "--flat");
+        Assert.True(run.ExitCode == 0, run.Stderr);
+        Assert.Equal(new byte[] { 1, 2, 3 },
+            Directory.GetFiles(output).SelectMany(File.ReadAllBytes).Order().ToArray());
+    }
+
     [Fact]
     public void RejectsStaleOffsetsFooterAndIncompleteWalk()
     {

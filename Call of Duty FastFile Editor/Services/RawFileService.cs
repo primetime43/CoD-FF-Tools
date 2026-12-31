@@ -1,4 +1,4 @@
-﻿using System.IO.Compression;
+using System.IO.Compression;
 using System.Text;
 using Call_of_Duty_FastFile_Editor.Models;
 using Call_of_Duty_FastFile_Editor.UI;
@@ -92,8 +92,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
             try
             {
-                // Export only the actual content (RawFileBytes), not the header
-                byte[] contentOnly = exportedRawFile.RawFileBytes;
+                byte[] contentOnly = exportedRawFile.GetContentBytes();
 
                 File.WriteAllBytes(save.FileName, contentOnly);
 

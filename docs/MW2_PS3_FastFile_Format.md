@@ -241,6 +241,9 @@ ffcli patch custom.zone scripts/new.gsc new.gsc --add
 - Fixed compressed slots retain their original `compressedLen` and zero-fill spare bytes, as observed in a modified patch. Plain fixed slots require an exact byte count.
 - The writer resizes only the final run of verified inline raw files. It adjusts XFile.Size and LARGE by the stored byte difference, preserves the footer and recalculates zero block padding. Earlier records keep their allocation because moving later mixed assets could invalidate packed addresses.
 - Adding a path requires an entirely inline raw-only pool and a verified footer. The new slot and body precede the footer. For retail-style zones the inferred LARGE increase counts the eight-byte pool slot, name with terminator and stored buffer. The legacy builder counts the serialized record instead.
+- Rename preserves name length before mixed assets. In an inline raw tail, compressed allocations can grow or shrink independently of the logical data length. Transfer moves that capacity between two compressed files. Deleting a slot requires an inline raw-only pool with a verified footer and at least one remaining file.
+- Boneyard, Rust, Oilrig and Forest Contingency samples end with a 17-byte record containing an in-range LARGE name pointer, two zero lengths and an inline NUL. The catalog infers a footer and reports the name as unresolved. This remains a partial decode.
+- Bulk extraction appends the header offset and a sequence number to colliding output names. Original game paths in the zone remain unchanged.
 - The writer reopens the zone and compares replacements and untouched bodies before saving. Offline checks cover sample fixed-slot replacements and synthetic structural edits. In-game behavior remains unverified.
 
 ---

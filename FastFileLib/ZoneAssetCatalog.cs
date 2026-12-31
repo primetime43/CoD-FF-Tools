@@ -10,6 +10,7 @@ public sealed record ZoneAssetBody(int PoolOffset, uint TypeId, int StartOffset,
     bool Verified = false, bool Full = false, bool Editable = false, string? Detail = null)
 {
     public bool CanResizeRawFile { get; internal init; }
+    internal bool HasSharedFooterName { get; init; }
     public bool HasPlayerClips { get; internal init; }
     internal bool HasPackedTextures { get; init; }
     internal bool HasLocalSamplers { get; init; }
@@ -34,6 +35,7 @@ public sealed record ZoneAssetEntry(int Index, int PoolOffset, uint? TypeId, str
         {
             if (Body == null) return "Pool record only";
             if (TypeName == "impactfx" && Body.Name == "") return "Unnamed impact table";
+            if (Body.HasSharedFooterName) return "Empty final raw file (shared name unresolved)";
             if (string.IsNullOrEmpty(Body.Name)) return "Unnamed asset";
             string name = IsReference ? Body.Name[1..] : Body.Name;
             if (TypeName == "fx")
@@ -194,6 +196,10 @@ public sealed class ZoneAssetCatalog
         {
             const string detail = "Zone footer (empty raw file)";
             entries[^1] = last with { IsZoneFooter = true, Detail = detail, Body = footer with { Editable = false, CanResizeRawFile = false, Detail = detail } };
+        }
+        else if (last.Body is { HasSharedFooterName: true })
+        {
+            entries[^1] = last with { IsZoneFooter = true };
         }
         Dictionary<int, WaWStringTable>? nativeTables = null;
         WaWNativeBlock? trace = null;
@@ -384,9 +390,19 @@ public sealed class ZoneAssetCatalog
                 Iw4.RawFile => full,
                 _ => asset.Type == Iw4.XAssetType.Weapon
             };
-            yield return new(asset.PoolOffset, (uint)asset.Type, pointer.SourceOffset,
-                end, name, true, full, editable, value is Iw4.RawFile && !full
-                    ? "IW4 range verified, raw file payload unavailable" : "IW4 pointer walk");
+            // Retail maps can end in a 16-byte RawFile and one inline NUL.
+            // The name is a LARGE address, not an inline string or a file offset.
+            bool sharedFooter = i == assets.Length - 1 && walk.ReachedPayloadEnd &&
+                end - pointer.SourceOffset == 17 && value is Iw4.RawFile
+                {
+                    Len: 0, CompressedLen: 0,
+                    BufferPtr: { Raw: -1, IsResolved: true, Result.Length: 0 },
+                    NamePtr: { Kind: Iw4.PointerKind.Offset, StreamBlockIndex: 4, Offset: >= 0 and var offset }
+                } && offset < walk.Header.BlockSize[4];
+            yield return new ZoneAssetBody(asset.PoolOffset, (uint)asset.Type, pointer.SourceOffset,
+                end, name, true, full, editable, sharedFooter ? "Inferred zone footer (shared name unresolved)" :
+                    value is Iw4.RawFile && !full ? "IW4 range verified, raw file payload unavailable" : "IW4 pointer walk")
+                { HasSharedFooterName = sharedFooter };
         }
     }
 

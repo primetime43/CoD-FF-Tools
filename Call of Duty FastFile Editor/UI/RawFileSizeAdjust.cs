@@ -12,6 +12,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int CurrentFileSize { get; set; }
         [DefaultValue(false)]
+        public bool CompressedAllocation { get; set; }
+        [DefaultValue(false)]
         public bool AllowShrink { get; set; }
 
         /// <summary>
@@ -32,7 +34,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 Text = "Resize Raw File";
                 lblInstruction.Text = "Enter a new allocation in bytes. Shrinking removes trailing zero padding.";
-                nudNewSize.Minimum = 0;
+                if (CompressedAllocation)
+                {
+                    Text = "Resize compressed allocation";
+                    lblInstruction.Text = "Enter the stored size in bytes. OK saves immediately.";
+                }
+                nudNewSize.Minimum = CompressedAllocation ? 1 : 0;
                 nudNewSize.Maximum = FastFileLib.RawFileScanner.MaxRawFileSize;
                 nudNewSize.Value = CurrentFileSize;
             }

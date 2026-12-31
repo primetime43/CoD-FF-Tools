@@ -10,6 +10,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
     {
         private List<RawFileNode> _rawFileNodes;
         private readonly bool _verifiedOnly;
+        private readonly bool _compressed;
         private ListView _donorListView;
         private ListView _recipientListView;
         private NumericUpDown _bytesToTransferNumeric;
@@ -27,17 +28,18 @@ namespace Call_of_Duty_FastFile_Editor.UI
         private RadioButton _inPlaceRadio;
         private RadioButton _rebuildRadio;
 
-        public SpaceTransferForm(List<RawFileNode> rawFileNodes, bool verifiedOnly = false)
+        public SpaceTransferForm(List<RawFileNode> rawFileNodes, bool verifiedOnly = false, bool compressed = false)
         {
             _rawFileNodes = rawFileNodes;
             _verifiedOnly = verifiedOnly;
+            _compressed = compressed;
             InitializeComponents();
             PopulateListViews();
         }
 
         private void InitializeComponents()
         {
-            this.Text = "Transfer Space Between Files";
+            this.Text = _compressed ? "Transfer compressed space between files" : "Transfer Space Between Files";
             this.Size = new System.Drawing.Size(900, 600);
             this.StartPosition = FormStartPosition.CenterParent;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -240,8 +242,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             foreach (var node in _rawFileNodes.OrderBy(n => n.FileName))
             {
-                int usedSize = node.MaxSize - GetFreeSpace(node);
-                int allocatedSize = node.MaxSize;
+                int usedSize = Allocation(node) - GetFreeSpace(node);
+                int allocatedSize = Allocation(node);
                 int freeSpace = allocatedSize - usedSize;
 
                 // Donor list - only show files with free space
@@ -302,7 +304,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             if (_recipientListView.SelectedItems.Count > 0)
             {
                 var node = (RawFileNode)_recipientListView.SelectedItems[0].Tag;
-                _recipientInfoLabel.Text = $"Selected: {node.FileName}\nCurrent allocation: {node.MaxSize:N0} bytes";
+                _recipientInfoLabel.Text = $"Selected: {node.FileName}\nCurrent allocation: {Allocation(node):N0} bytes";
             }
             else
             {
@@ -342,21 +344,24 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
 
             int bytesToTransfer = (int)_bytesToTransferNumeric.Value;
-            int newDonorSize = donor.MaxSize - bytesToTransfer;
-            int newRecipientSize = recipient.MaxSize + bytesToTransfer;
+            int newDonorSize = Allocation(donor) - bytesToTransfer;
+            int newRecipientSize = Allocation(recipient) + bytesToTransfer;
 
-            _summaryLabel.Text = $"Donor '{Path.GetFileName(donor.FileName)}': {donor.MaxSize:N0} -> {newDonorSize:N0} bytes\n" +
-                                 $"Recipient '{Path.GetFileName(recipient.FileName)}': {recipient.MaxSize:N0} -> {newRecipientSize:N0} bytes";
+            _summaryLabel.Text = $"Donor '{Path.GetFileName(donor.FileName)}': {Allocation(donor):N0} -> {newDonorSize:N0} bytes\n" +
+                                 $"Recipient '{Path.GetFileName(recipient.FileName)}': {Allocation(recipient):N0} -> {newRecipientSize:N0} bytes";
             _summaryLabel.ForeColor = System.Drawing.Color.DarkGreen;
             _transferButton.Enabled = true;
         }
 
+        private int Allocation(RawFileNode node) => _compressed ? node.CompressedSize : node.MaxSize;
+
         private int GetFreeSpace(RawFileNode node)
         {
+            if (_compressed) return Math.Max(0, node.CompressedSize - FastFileLib.Mw2Ps3RawFileEditor.CompressedSize(node.RawFileBytes));
             if (_verifiedOnly && node.IsMedia) return 0;
             byte[] bytes = node.RawFileBytes ?? [];
             int used = _verifiedOnly ? bytes.AsSpan().LastIndexOfAnyExcept((byte)0) + 1 : bytes.Length;
-            return Math.Max(0, node.MaxSize - used);
+            return Math.Max(0, Allocation(node) - used);
         }
 
         private void TransferButton_Click(object sender, EventArgs e)
