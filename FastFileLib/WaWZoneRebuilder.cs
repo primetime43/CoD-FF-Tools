@@ -82,6 +82,55 @@ public class WaWZoneRebuilder
         return [.. header, .. Text(name), .. content, 0];
     }
 
+    public static PortableDataAsset ExportData(byte[] zone, Platform platform, ZoneAssetCatalog catalog, int offset)
+    {
+        var row = catalog.Entries.FirstOrDefault(r => r.Body?.StartOffset == offset && r.Verified &&
+            !r.IsReference && r.TypeName is "localize" or "stringtable")
+            ?? throw new InvalidDataException("Select a verified localized string or string table.");
+        var patch = WaWPatch.Read(zone, catalog, platform == Platform.PC, platform == Platform.Wii,
+            platform == Platform.Xbox360, onlyPool: row.PoolOffset);
+        if (patch.Localized is [var entry]) return new(entry.Reference, entry.Value);
+        if (patch.Tables is [{ ColumnCount: > 0, RowCount: > 0 } table])
+            return new(table.Name, Rows: table.Cells.Select(c => c.Value).Chunk(table.ColumnCount).ToArray());
+        throw new InvalidDataException("The asset has unresolved text or exceeds the portable table limits.");
+    }
+
+    public byte[] ImportData(PortableDataAsset asset, int? replaceOffset = null)
+    {
+        asset.Validate();
+        var kind = asset.Rows == null ? CoD5AssetTypePS3.localize : CoD5AssetTypePS3.stringtable;
+        if (replaceOffset is int offset)
+        {
+            var old = Assets[Find(offset)];
+            if (TypeOf(old) != kind || old.Name != asset.Name)
+                throw new InvalidDataException("The replacement must keep the selected type and name.");
+        }
+        if (asset.Value is { } value)
+            return replaceOffset.HasValue ? SetLocalizedValue(replaceOffset.Value, value) : AddLocalized(asset.Name, value);
+
+        var rows = asset.Rows!;
+        int columns = rows[0].Length;
+        if (columns > WaWStringTableReader.MaxColumns || (long)rows.Length * columns > WaWStringTableReader.MaxCells)
+            throw new InvalidDataException("The table exceeds the WaW row or column limits.");
+        var cells = new List<WaWStringTableCell>(rows.Length * columns);
+        int total = 0;
+        foreach (var row in rows)
+        foreach (var text in row)
+        {
+            if (text != null)
+            {
+                if (text.Length >= WaWStringTableReader.MaxStringBytes || text.Any(c => c == 0 || c > 255) ||
+                    (total += text.Length + 1) > WaWStringTableReader.MaxTextBytes)
+                    throw new InvalidDataException("WaW table cells must be Latin-1 without NULs and within the table size limits.");
+            }
+            cells.Add(new(text == null ? 0u : uint.MaxValue, null, text));
+        }
+        using var stream = new MemoryStream();
+        ZoneBuilder.WriteStringTable(stream, new(asset.Name, rows.Length, columns, 0, 0, 0, 0, cells), Pc);
+        byte[] body = stream.ToArray();
+        return replaceOffset.HasValue ? Replace(replaceOffset.Value, body) : Add(kind, body);
+    }
+
     public byte[] AddLocalized(string key, string value) =>
         Add(CoD5AssetTypePS3.localize, [.. InlinePair(), .. Text(value), .. Text(key)]);
 

@@ -17,6 +17,42 @@ public class WaWZoneRebuilderTests
     private static WaWAssetRange Asset(byte[] zone, string name) =>
         WaWStringReferences.Create(zone, false, [], collectAssetRanges: true).AssetRanges.Single(a => a.Name == name);
 
+    [Theory]
+    [InlineData(Platform.PS3)]
+    [InlineData(Platform.Xbox360)]
+    [InlineData(Platform.PC)]
+    [InlineData(Platform.Wii)]
+    public void PortableJsonPreservesNullCellsAndResizesText(Platform platform)
+    {
+        var source = new ZoneBuilder(GameVersion.WaW, "sample", platform.ToString())
+            .AddRawFile(new RawFile("maps/test.gsc", [1, 2])).Build();
+        ZoneAssetCatalog Catalog(byte[] zone) => ZoneAssetCatalog.FromZone(zone, GameVersion.WaW,
+            platform == Platform.Xbox360, platform == Platform.PC, platform == Platform.Wii);
+        int Offset(byte[] zone, string name) => Catalog(zone).Entries.Single(r => r.Body?.Name == name).Body!.StartOffset;
+        PortableDataAsset Export(byte[] zone, string name) =>
+            WaWZoneRebuilder.ExportData(zone, platform, Catalog(zone), Offset(zone, name));
+        var added = new WaWZoneRebuilder(source, platform).ImportData(new("KEY", "text"));
+        var text = Export(added, "KEY") with { Value = "Longer café text" };
+        var resized = new WaWZoneRebuilder(added, platform).ImportData(text, Offset(added, "KEY"));
+        Assert.Equal(text, Export(resized, "KEY"));
+        var table = new PortableDataAsset("mp/test.csv", Rows: [["a", null], ["", "é"]]);
+        var withTable = new WaWZoneRebuilder(resized, platform).ImportData(table);
+        var json = System.Text.Json.JsonSerializer.Serialize(Export(withTable, table.Name));
+        var copy = System.Text.Json.JsonSerializer.Deserialize<PortableDataAsset>(json)!;
+        Assert.Equal(table.Rows!.SelectMany(r => r), copy.Rows!.SelectMany(r => r));
+        int start = Offset(withTable, table.Name);
+        var editor = new WaWZoneRebuilder(withTable, platform);
+        Assert.Throws<InvalidDataException>(() => editor.ImportData(text, start));
+        Assert.Throws<InvalidDataException>(() => editor.ImportData(copy with { Name = "other.csv" }, start));
+        Assert.Throws<InvalidDataException>(() => editor.ImportData(copy with { Rows = [["a"], ["b", "c"]] }, start));
+        Assert.Throws<InvalidDataException>(() => editor.ImportData(copy with { Rows = [["Ā"]] }, start));
+        var changed = editor.ImportData(copy with { Rows = [["one"]] }, start);
+        Assert.Equal("one", Export(changed, table.Name).Rows![0][0]);
+        var restored = new WaWZoneRebuilder(changed, platform).ImportData(copy, start);
+        Assert.Equal(withTable, restored);
+        Assert.Equal(resized, new WaWZoneRebuilder(restored, platform).Remove(start));
+    }
+
     [Fact]
     public void AddRenameAndRemoveBinaryRawFileSurviveRecompression()
     {

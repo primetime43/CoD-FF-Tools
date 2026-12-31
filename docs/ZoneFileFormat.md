@@ -793,6 +793,12 @@ The shared save service stages FastFiles alongside their destination and reopens
 
 WaW PS3 editor saves additionally use the strict frame reader and check the asset ranges and block allocations. The editor starts with the original working zone, records expected fixed edits and checks each reopened raw file replacement against its requested allocation and content. It pairs records by pool offset and type and computes the expected pointer updates again from the source. All remaining asset bytes, the table and trailing data must stay intact. The status bar reports the verified range count and the changes saved. A validation failure keeps the pending edits available for retry.
 
+#### Portable localized strings and string tables
+
+On WaW PS3, Xbox 360, PC and Wii, **Asset Pool → Edit assets → Export portable asset** writes resolved text to `.waw.json`. The same actions accept MW2 PS3 `.mw2.json` files with the [shared JSON format](MW2_PS3_FastFile_Format.md#restructuring-localized-strings-and-string-tables). **Import new localized string or table** adds a distinct name. **Replace from portable asset** requires the same name and type and can change a table's dimensions. **Edit and resize localized string** changes an editable value directly. Structural changes require a clean standalone document and confirmation to save immediately.
+
+The destination writer builds its own pointers, table layout and byte order. WaW preserves null cells separately from empty strings and accepts Latin-1 cell text. MW2 requires non-null ASCII cells for hashing. A WaW table name must end in `.csv`. Unresolved references cannot be exported as portable text. Existing serialized body actions remain available.
+
 #### Changing the WaW PS3 asset pool
 
 The [injection walkthrough](WaW_PS3_Editing.md#where-the-bytes-move) diagrams the table and body insertion points. The [worked example](WaW_PS3_Editing.md#worked-example) accounts for each byte of a new GSC and distinguishes file growth from block 4 allocation.

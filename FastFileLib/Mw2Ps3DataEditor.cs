@@ -5,7 +5,8 @@ using FastFileLib.Iw4;
 namespace FastFileLib;
 
 /// <summary>Portable data only. Never copy a packed address from another zone.</summary>
-public sealed record Mw2DataAsset(string Name, string? Value = null, string[][]? Rows = null);
+public sealed record Mw2DataAsset(string Name, string? Value = null, string?[][]? Rows = null)
+    : PortableDataAsset(Name, Value, Rows);
 
 public static class Mw2Ps3DataEditor
 {
@@ -78,11 +79,11 @@ public static class Mw2Ps3DataEditor
             r.TypeName is "localize" or "stringtable" && r.Level == AssetParseLevel.Full)
         ?? throw new InvalidDataException("Select a fully decoded localized string or string table.");
 
-    public static byte[] Add(byte[] zone, Mw2DataAsset asset) => Rewrite(zone, null, asset);
-    public static byte[] Replace(byte[] zone, int offset, Mw2DataAsset asset) => Rewrite(zone, offset, asset);
+    public static byte[] Add(byte[] zone, PortableDataAsset asset) => Rewrite(zone, null, asset);
+    public static byte[] Replace(byte[] zone, int offset, PortableDataAsset asset) => Rewrite(zone, offset, asset);
     public static byte[] Remove(byte[] zone, int offset) => Rewrite(zone, offset, null);
 
-    private static byte[] Rewrite(byte[] zone, int? offset, Mw2DataAsset? asset)
+    private static byte[] Rewrite(byte[] zone, int? offset, PortableDataAsset? asset)
     {
         var catalog = Mw2Ps3RawFileEditor.Inspect(zone, out int end, out bool extended);
         var rows = catalog.Entries;
@@ -209,11 +210,9 @@ public static class Mw2Ps3DataEditor
         return result;
     }
 
-    private static byte[] Encode(Mw2DataAsset asset)
+    private static byte[] Encode(PortableDataAsset asset)
     {
-        if (string.IsNullOrWhiteSpace(asset.Name) || asset.Name.StartsWith(',') ||
-            asset.Name.Any(c => c is < ' ' or > '~') || (asset.Rows == null) == (asset.Value == null))
-            throw new InvalidDataException("Supply an ASCII name and either Value or rectangular Rows.");
+        asset.Validate();
         using var output = new MemoryStream();
         void Write(int word)
         {
@@ -231,8 +230,8 @@ public static class Mw2Ps3DataEditor
         Write(-1);
         if (asset.Rows is { } rows)
         {
-            if (rows.Length == 0 || rows[0] is not { Length: > 0 } first ||
-                rows.Any(r => r == null || r.Length != first.Length) || (long)first.Length * rows.Length > 999_990)
+            var first = rows[0];
+            if ((long)first.Length * rows.Length > 999_990)
                 throw new InvalidDataException("Provide a nonempty rectangular table within the reader's cell limit.");
             Write(first.Length);
             Write(rows.Length);
@@ -249,7 +248,7 @@ public static class Mw2Ps3DataEditor
                 Write(hash);
             }
             foreach (var row in rows)
-            foreach (var cell in row) Text(cell);
+            foreach (var cell in row) Text(cell!);
         }
         else
         {

@@ -5439,7 +5439,7 @@ namespace Call_of_Duty_FastFile_Editor
             System.Diagnostics.Debug.WriteLine($"[DEBUG]   LocalizedText='{entry.LocalizedText}'");
         }
 
-        private string? PromptForLocalizeEdit(string key, string currentText, bool readOnly, LocalizedEntry? native = null)
+        private string? PromptForLocalizeEdit(string key, string currentText, bool readOnly, LocalizedEntry? native = null, bool structural = false)
         {
             int originalLength = native == null ? currentText.Length : native.KeyStartOffset - native.StartOfFileHeader - 9;
 
@@ -5489,6 +5489,14 @@ namespace Call_of_Duty_FastFile_Editor
                     charCountLabel.ForeColor = error == null ? ThemeManager.Text : ThemeManager.Error;
                     string mode = CanResizeWaWLocalizedText ? "Resizes on save" : "Fixed size · Shorter text is padded";
                     charCountLabel.Text = error ?? $"{current:N0} bytes  ·  Original {originalLength:N0} bytes  ·  {mode}";
+                    return;
+                }
+                if (structural)
+                {
+                    bool valid = !textbox.Text.Any(c => c == 0 || c > 255);
+                    ok.Enabled = valid;
+                    charCountLabel.Text = valid ? $"{current:N0} bytes · Saves after confirmation" : "Use Latin-1 text without embedded NULs.";
+                    charCountLabel.ForeColor = valid ? ThemeManager.Text : ThemeManager.Error;
                     return;
                 }
                 string status = current > originalLength ? " (will rebuild zone)" :

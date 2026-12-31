@@ -8,7 +8,7 @@ internal sealed class Iw4TableSuffix
 {
     private readonly Dictionary<int, StringTable> _unchanged = [];
 
-    public int Replace(byte[] zone, IReadOnlyList<ZoneAssetEntry> rows, int first, Mw2DataAsset replacement,
+    public int Replace(byte[] zone, IReadOnlyList<ZoneAssetEntry> rows, int first, PortableDataAsset replacement,
         ref byte[] encoded, List<(int Start, int End, byte[] Bytes)> edits)
     {
         var walk = new Iw4ZoneReader(zone).Read();
@@ -21,8 +21,9 @@ internal sealed class Iw4TableSuffix
         var cells = replacement.Rows!;
         newCursor = checked(start + cells.Length * cells[0].Length * 8);
         foreach (var row in cells)
-        foreach (string value in row)
+        foreach (var cell in row)
         {
+            string value = cell!; // Validated during IW4 encoding.
             byValue.TryAdd(value, newCursor);
             newCursor = checked(newCursor + value.Length + 1);
         }

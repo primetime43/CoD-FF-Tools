@@ -20,7 +20,7 @@ public partial class MainWindowForm
         menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));
         if (IsMw2Ps3Open)
         {
-            PopulateMw2AssetActions(menu, entry);
+            PopulateDataActions(menu, entry);
             menu.Show(_assetActionsButton, 0, _assetActionsButton.Height);
             return;
         }
@@ -32,15 +32,8 @@ public partial class MainWindowForm
             if (!string.IsNullOrWhiteSpace(path))
                 RebuildWaWZone($"Add raw file '{path}'", b => b.AddRawFile(path, File.ReadAllBytes(file.FileName)), "rawfile");
         });
-        menu.Items.Add("Add localized string…", null, (_, _) =>
-        {
-            using var dialog = new RenameDialog("") { Text = "Enter localization key" };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            string key = dialog.NewFileName;
-            if (PromptForLocalizeEdit(key, "", false) is { } value)
-                RebuildWaWZone($"Add localized string '{key}'", b => b.AddLocalized(key, value), "localize");
-        });
         menu.Items.Add("Import new asset body…", null, (_, _) => ImportWaWBody(null));
+        PopulateDataActions(menu, entry);
         menu.Items.Add(new ToolStripSeparator());
         if (entry is { IsZoneFooter: false, Body: { Verified: true } body })
         {

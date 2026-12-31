@@ -44,8 +44,8 @@ public static class WaWStringTableReader
 {
     private const uint InlinePointer = uint.MaxValue;
     private const int HeaderSize = 0x10;
-    private const int MaxColumns = 1_000;
-    private const int MaxCells = 100_000;
+    internal const int MaxColumns = 1_000;
+    internal const int MaxCells = 100_000;
     private const int MaxNameBytes = 1_024;
     internal const int MaxStringBytes = 16_384;
     internal const int MaxTextBytes = 8 * 1024 * 1024;

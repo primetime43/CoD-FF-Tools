@@ -23,7 +23,7 @@ internal sealed class WaWPatch
     internal string? Footer { get; private set; }
 
     internal static WaWPatch Read(byte[] zone, ZoneAssetCatalog catalog, bool pc, bool wii, bool xbox,
-        WaWStringReferences? strings = null, bool targetBaseMode = false)
+        WaWStringReferences? strings = null, bool targetBaseMode = false, int? onlyPool = null)
     {
         if (catalog.Entries.Count == 0 || catalog.Entries.Any(e => !e.TypeId.HasValue))
             throw new InvalidDataException("No raw files could be verified. The asset table is empty or unreadable.");
@@ -45,6 +45,7 @@ internal sealed class WaWPatch
         var otherAssets = new List<string>();
         foreach (var entry in catalog.Entries)
         {
+            if (onlyPool.HasValue && entry.PoolOffset != onlyPool) continue;
             if (entry.IsZoneFooter)
             {
                 patch.Footer = entry.Body!.Name;
