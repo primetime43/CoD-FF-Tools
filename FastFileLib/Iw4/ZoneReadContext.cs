@@ -322,6 +322,14 @@ internal ref struct ZoneReadContext
         }
     }
 
+    // A packed field can precede the inline sibling it uses. Record loader order
+    // through the same queue as inline children, without consuming any bytes.
+    internal void QueuePointerUse(Pointer pointer)
+    {
+        if (pointer.Kind == PointerKind.Offset && Blocks?.LargeWalk is { } walk)
+            (_deferInlinePointers ? _deferredResolvers : _inlineResolvers).Add(new AliasUse(pointer, walk));
+    }
+
     public void ResolveInlinePointer<T>(ZonePointer<T> pointer, ZonePointerResolver<T> resolver)
     {
         if (pointer.IsResolved)
@@ -335,9 +343,10 @@ internal ref struct ZoneReadContext
                     pointer.SetResult(default);
                     break;
                 case PointerKind.Offset:
-                    if (pointer is ZonePointer<Material> or ZonePointer<MenuDef> or ZonePointer<FxEffectDef> or ZonePointer<XModel> &&
-                        Blocks?.LargeWalk is { } walk)
-                        (_deferInlinePointers ? _deferredResolvers : _inlineResolvers).Add(new AliasUse(pointer, walk));
+                    if (pointer is ZonePointer<Material> or ZonePointer<MenuDef> or ZonePointer<FxEffectDef> or ZonePointer<XModel>
+                        or ZonePointer<ExpressionString> or ZonePointer<Statement> or ZonePointer<ushort[]> or ZonePointer<float[]>
+                        or ZonePointer<ZonePointer<string>[]> or ZonePointer<ZonePointer<XModel>[]>)
+                        QueuePointerUse(pointer);
                     pointer.SetResult(default);
                     break;
                 case PointerKind.Inline:

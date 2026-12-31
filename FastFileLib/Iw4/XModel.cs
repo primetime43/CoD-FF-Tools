@@ -128,6 +128,7 @@ internal static class XModelReader
     public static ZonePointer<ZonePointer<XModel>[]> ReadXModelPointerArrayPointer(ref ZoneReadContext context, int count)
     {
         var pointer = context.ReadPointer<ZonePointer<XModel>[]>();
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, pointer, count);
         context.ResolveInlinePointer(pointer,
             (ref ZoneReadContext pc, ZonePointer<ZonePointer<XModel>[]> p) =>
             {

@@ -259,6 +259,10 @@ public class MenuTransition
 public class MenuDef : BaseAsset
 {
     public MenuDef() : base(XAssetType.Menu) { }
+    internal bool IsComplete => !string.IsNullOrEmpty(GetDisplayName) &&
+        (Items?.Result is { } items ? items.Length == ItemCount && items.All(p =>
+            p.Result is { } item && item.FloatExpressionCount == (item.FloatExpressions?.Result?.Length ?? 0)) :
+            ItemCount == 0 && Items?.Kind == PointerKind.Null);
     public string? InferredName { get; internal set; }
     public int WindowSize { get; internal set; }
     public Window? Window { get; set; }
@@ -296,6 +300,8 @@ public class MenuDef : BaseAsset
 public class MenuList : BaseAsset
 {
     public MenuList() : base(XAssetType.MenuFile) { }
+    internal bool IsComplete => MenuCount > 0 && Menus?.Result is { } menus &&
+        menus.Length == MenuCount && menus.All(p => p.Result is { IsComplete: true });
     public ZonePointer<string>? NamePtr { get; set; }
     public int MenuCount;
     public ZonePointer<ZonePointer<MenuDef>[]>? Menus { get; set; }

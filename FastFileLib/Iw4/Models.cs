@@ -85,6 +85,8 @@ public class XAsset
 {
     /// <summary>A model with no supported LODs. The body pointer stays unresolved.</summary>
     public XModel? PartialModel { get; internal set; }
+    internal int? UnresolvedFields { get; set; }
+    internal int? FirstMissingField { get; set; }
     public int PoolOffset { get; init; }
     public XAssetType Type { get; set; }
     public ZonePointer<BaseAsset>? XAssetPtr { get; set; }
@@ -153,6 +155,8 @@ public class StringTable : BaseAsset
     public StringTableCell[] Strings => StringsPtr is { IsResolved: true, Result: not null }
         ? StringsPtr.Result
         : Array.Empty<StringTableCell>();
+    internal bool IsComplete => StringsPtr?.Result is { } cells && cells.Length == (long)ColumnCount * RowCount &&
+        cells.All(cell => cell.StringPtr?.Result != null);
     public override string? GetDisplayName => Name;
 }
 

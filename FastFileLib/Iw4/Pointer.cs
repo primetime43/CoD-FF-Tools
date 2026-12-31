@@ -31,6 +31,7 @@ public class Pointer
     private const int StreamOffsetMask = 0x0FFFFFFF;
     private const int EncodeBias = 1;
 
+    internal virtual bool HasTarget => false;
     public int Raw { get; private set; }
     public PointerKind Kind { get; private set; }
     public int StreamBlockIndex { get; private set; }
@@ -100,6 +101,7 @@ public class ZonePointer<T> : Pointer
 {
     /// <summary>Target slot for a verified block-4 asset alias. Offset retains the decoded block address.</summary>
     public int? PoolIndex { get; internal set; }
+    internal override bool HasTarget => Result != null;
     public T? Result { get; private set; }
     public bool IsResolved { get; private set; }
 

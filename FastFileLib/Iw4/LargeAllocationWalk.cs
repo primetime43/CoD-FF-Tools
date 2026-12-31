@@ -7,6 +7,7 @@ namespace FastFileLib.Iw4;
 internal sealed class LargeAllocationWalk
 {
     private readonly List<Pointer> _spans = [];
+    private readonly List<(int Field, Pointer Pointer)> _fields = [];
     private readonly List<(int Field, Pointer Pointer)> _direct = [];
     private readonly List<(int Field, Pointer Pointer)> _aliases = [];
     private readonly Dictionary<Pointer, int> _uses = [];
@@ -30,7 +31,7 @@ internal sealed class LargeAllocationWalk
             or ZonePointer<Statement> or ZonePointer<ExpressionEntry[]> or ZonePointer<ExpressionString>
             or ZonePointer<StaticDvar> or ZonePointer<MenuEventHandlerSet> or ZonePointer<MenuEventHandler>
             or ZonePointer<SetLocalVarData> or ZonePointer<ItemDef> or ZonePointer<ItemFloatExpression[]>
-            or ZonePointer<ConditionalScript> or ZonePointer<ItemDefRawData> or ZonePointer<TextScrollDef>
+            or ZonePointer<ConditionalScript> or ZonePointer<EditFieldDef> or ZonePointer<TextScrollDef>
             or ZonePointer<NewsTickerDef> or ZonePointer<ItemKeyHandler> or ZonePointer<ListBoxDef>) &&
             !typeof(Pointer[]).IsAssignableFrom(typeof(T)))
             _unsupported = true;
@@ -49,6 +50,7 @@ internal sealed class LargeAllocationWalk
 
     public void Direct(int field, Pointer pointer)
     {
+        if (pointer.Kind != PointerKind.Null) _fields.Add((field, pointer));
         if (pointer is { Kind: PointerKind.Offset, StreamBlockIndex: (int)ZoneStreamBlock.Large } &&
             pointer is ZonePointer<string> or ZonePointer<WeaponDef> or ZonePointer<Statement> or
                 ZonePointer<ExpressionString> or ZonePointer<ExpressionSupportingData>)
@@ -202,25 +204,73 @@ internal sealed class LargeAllocationWalk
 
         foreach (var (field, pointer) in _direct)
             if (values.TryGetValue(pointer.Offset, out var source) &&
-                Earlier(source, field) &&
-                _sounds.Contains(pointer) == _sounds.Contains(source) && BindDirect(pointer, source))
+                (Earlier(source, field) || _uses.TryGetValue(pointer, out int use) &&
+                    source.SourceOffset + source.SourceLength <= use) &&
+                _sounds.Contains(pointer) == _sounds.Contains(source) && BindDirect(pointer, source, zone))
                 stats.ResolvedLargeDirect++;
         foreach (var (field, pointer) in _aliases)
             if (pointer.Kind == PointerKind.Offset && cells.TryGetValue(pointer.Offset, out var source) &&
                 source.SourceOffset + source.SourceLength <= _uses.GetValueOrDefault(pointer, field) &&
                 BindAlias(pointer, source))
                 stats.ResolvedLargeAliases++;
+
+        if (!prefixOnly) RecordMissingFields(list, end);
     }
 
-    private bool BindDirect(Pointer pointer, Pointer source)
+    private void RecordMissingFields(XAssetList list, int end)
+    {
+        // Fields are read in file order. Associate each with its enclosing top-level
+        // record only after the replay has proved both ends and bound the aliases.
+        int next = _fields.Count;
+        for (int i = list.Assets.Length - 1; i >= 0; i--)
+        {
+            var asset = list.Assets[i];
+            if (asset.XAssetPtr is not { SourceOffset: >= 0 } body) continue;
+            int count = 0;
+            while (next > 0 && _fields[next - 1].Field >= body.SourceOffset)
+            {
+                var (field, pointer) = _fields[--next];
+                if (field >= end || pointer.HasTarget) continue;
+                asset.FirstMissingField = field;
+                count++;
+            }
+            asset.UnresolvedFields = count;
+            end = body.SourceOffset;
+        }
+    }
+
+    private bool BindDirect(Pointer pointer, Pointer source, byte[] zone)
     {
         switch (pointer)
         {
+            // Menu expression strings are direct C strings in LARGE too.
+            case ZonePointer<string> text when source is ZonePointer<ExpressionString> { Result.StringPtr.Result: { } literal }:
+                text.SetResult(literal);
+                return true;
+            case ZonePointer<ExpressionString> expression when source is ZonePointer<ExpressionString> { Result.StringPtr.Result: not null } other:
+                expression.SetResult(other.Result);
+                return true;
             case ZonePointer<string> text when source is ZonePointer<string> { Result: { } value }:
                 text.SetResult(value);
                 return true;
             case ZonePointer<ExpressionString> operand when source is ZonePointer<string> { Result: not null } str:
                 operand.SetResult(new ExpressionString { StringPtr = str });
+                return true;
+            case ZonePointer<ZonePointer<string>[]> names when source is ZonePointer<ZonePointer<string>[]> { Result: { } n } &&
+                n.Length == _counts[pointer]: return Bind(names, source);
+            case ZonePointer<ZonePointer<XModel>[]> models when source is ZonePointer<ZonePointer<XModel>[]> { Result: { } m } &&
+                m.Length == _counts[pointer]: return Bind(models, source);
+            // Some weapon arrays share a zero-filled allocation with hide tags.
+            // Reinterpret only an entire, equally sized, all-zero span. No nonzero
+            // tag data is ever treated as a model handle.
+            case ZonePointer<ZonePointer<XModel>[]> models when source is ZonePointer<ushort[]> { Result: { } tags } &&
+                source.SourceLength == 4 * _counts[pointer] && tags.Length == 2 * _counts[pointer] &&
+                tags.All(tag => tag == 0):
+                var empty = new ZonePointer<XModel>[_counts[pointer]];
+                for (int i = 0; i < empty.Length; i++)
+                    empty[i] = new(System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(
+                        zone.AsSpan(source.SourceOffset + i * 4)));
+                models.SetResult(empty);
                 return true;
             case ZonePointer<float[]> floats when source is ZonePointer<float[]> { Result: { } f } &&
                 f.Length == _counts[pointer]: return Bind(floats, source);

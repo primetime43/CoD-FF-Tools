@@ -2565,6 +2565,131 @@ public class Iw4ZoneReaderTests
             Assert.Null(slot.Result);
     }
 
+    private static FastFileLib.ZoneAssetCatalog PairCatalog(byte[] zone) =>
+        FastFileLib.ZoneAssetCatalog.FromTable(zone, 59, 2, FastFileLib.GameVersion.MW2, false, false, false);
+
+    [Theory]
+    [InlineData(65, true)]
+    [InlineData(66, false)]
+    public void TableCellsRequireExactMenuExpressionStringTargets(int address, bool resolved)
+    {
+        var menu = new byte[752];
+        menu.AsSpan(0, 4).Fill(255);
+        menu.AsSpan(248, 4).Fill(255); // visible expression
+        var statement = new byte[24];
+        statement[3] = 1;
+        statement.AsSpan(4, 4).Fill(255);
+        byte[] entry = [0,0,0,1, 0,0,0,2, 255,255,255,255];
+        var table = new byte[16];
+        table.AsSpan(0, 4).Fill(255);
+        table[7] = table[11] = 1;
+        table.AsSpan(12, 4).Fill(255);
+        var cell = new byte[8];
+        BinaryPrimitives.WriteInt32BigEndian(cell, 0x40000000 + address);
+        var zone = PairZone(XAssetType.Menu, [.. menu, .. "abc\0"u8, .. statement, .. entry, .. "key\0"u8],
+            XAssetType.StringTable, [.. table, .. "csv\0"u8, .. cell], 80);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        Assert.Equal(80, read.Allocations.ReplayedLargeBytes);
+        var parsed = Assert.IsType<StringTable>(read.AssetList.Assets[1].XAssetPtr!.Result);
+        Assert.Equal(resolved ? "key" : null, Assert.Single(parsed.Strings).StringPtr!.Result);
+        var catalog = PairCatalog(zone);
+        Assert.Equal(FastFileLib.AssetParseLevel.Full, catalog.Entries[0].Level);
+        Assert.Equal(resolved, catalog.Entries[1].Level == FastFileLib.AssetParseLevel.Full);
+    }
+
+    [Theory]
+    [InlineData(77, true)]
+    [InlineData(78, false)]
+    public void ExpressionOperandCanUseAnEarlierQueuedStringOnlyAtItsStart(int address, bool valid)
+    {
+        var menu = new byte[752];
+        menu.AsSpan(0, 4).Fill(255);
+        menu.AsSpan(248, 4).Fill(255);
+        var statement = new byte[24];
+        statement[3] = 2;
+        statement.AsSpan(4, 4).Fill(255);
+        byte[] entry = [0,0,0,1, 0,0,0,2, 255,255,255,255];
+        var second = entry.ToArray();
+        BinaryPrimitives.WriteInt32BigEndian(second.AsSpan(8), 0x40000000 + address);
+        var zone = PairZone(XAssetType.Menu,
+            [.. menu, .. "abc\0"u8, .. statement, .. entry, .. second, .. "key\0"u8],
+            XAssetType.Localize, new byte[8], 80);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var parsed = Assert.IsType<MenuDef>(read.AssetList.Assets[0].XAssetPtr!.Result);
+        var operands = parsed.VisibleExp!.Result!.Entries!.Result!;
+        var target = operands[1].Data!.Operand!.Internals!.StringVal!.Result;
+        Assert.Equal(valid ? "key" : null, target?.StringPtr?.Result);
+        Assert.Equal(valid, PairCatalog(zone).Entries[0].Level == FastFileLib.AssetParseLevel.Full);
+    }
+
+    [Fact]
+    public void TableAndSchemaRejectOversizedArraysBeforeAllocation()
+    {
+        var table = new byte[16];
+        BinaryPrimitives.WriteInt32BigEndian(table.AsSpan(4), int.MaxValue);
+        table[11] = 2;
+        table.AsSpan(12, 4).Fill(255);
+        Assert.Contains("dimensions", ReadFirstBody(XAssetType.StringTable, table).Error);
+        table[11] = 1;
+        Assert.Contains("Truncated string table", ReadFirstBody(XAssetType.StringTable, table).Error);
+        var schema = new byte[12];
+        BinaryPrimitives.WriteInt32BigEndian(schema.AsSpan(4), int.MaxValue);
+        schema.AsSpan(8, 4).Fill(255);
+        Assert.Contains("StructuredDataDef count", ReadFirstBody(XAssetType.StructuredDataDef, schema).Error);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void SchemaRequiresValidRootIndexAndExternalTechsetsStayPartial(int index, bool valid)
+    {
+        var root = new byte[12];
+        root.AsSpan(0, 4).Fill(255);
+        root[7] = 1;
+        root.AsSpan(8, 4).Fill(255);
+        var def = new byte[52];
+        def[19] = 1;
+        def.AsSpan(20, 4).Fill(255);
+        def[43] = (byte)StructuredDataTypeCategory.DataStruct;
+        def[47] = (byte)index;
+        var tech = new byte[156];
+        tech.AsSpan(0, 4).Fill(255);
+        var zone = PairZone(XAssetType.StructuredDataDef, [.. root, .. "def\0"u8, .. def, .. new byte[16]],
+            XAssetType.Techset, [.. tech, .. ",2d\0"u8], 100);
+        var catalog = PairCatalog(zone);
+        Assert.Equal(valid, catalog.Entries[0].Level == FastFileLib.AssetParseLevel.Full);
+        Assert.True(catalog.Entries[1].IsReference);
+        Assert.Equal(FastFileLib.AssetParseLevel.Partial, catalog.Entries[1].Level);
+        Assert.Contains("External techset", catalog.Entries[1].Detail);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void ModelArrayCanOnlyReuseExactlyZeroedTagStorage(int firstTag, bool valid)
+    {
+        var variant = new byte[0x74];
+        variant.AsSpan(0, 8).Fill(255);
+        variant.AsSpan(12, 4).Fill(255);
+        var tags = new byte[64];
+        tags[1] = (byte)firstTag;
+        var shared = new byte[0x74];
+        shared.AsSpan(0, 8).Fill(255);
+        var def = new byte[0x684];
+        const int tagStart = 24 + 4 + 0x684;
+        BinaryPrimitives.WriteInt32BigEndian(def.AsSpan(0x1D8), 0x40000001 + tagStart);
+        var zone = PairZone(XAssetType.Weapon, [.. variant, .. "one\0"u8, .. new byte[0x684], .. tags],
+            XAssetType.Weapon, [.. shared, .. "two\0"u8, .. def], tagStart + 64 + 4 + 0x684);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var weapon = Assert.IsType<WeaponVariantDef>(read.AssetList.Assets[1].XAssetPtr!.Result);
+        var models = weapon.WeaponDefPtr!.Result!.WorldGunXModel!;
+        Assert.Equal(valid ? 16 : 0, models.Result?.Length ?? 0);
+        Assert.Equal(valid, PairCatalog(zone).Entries[1].Level == FastFileLib.AssetParseLevel.Full);
+    }
+
     [Fact]
     public void LargeReplayAllowsEarlierStringCellsOnlyAndRequiresCompleteWalk()
     {

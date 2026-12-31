@@ -33,6 +33,7 @@ internal static class GenericReader
     public static ZonePointer<ZonePointer<string>[]> ReadStringPointerArrayPointer(ref ZoneReadContext context, int count, bool sound = false)
     {
         var pointer = context.ReadPointer<ZonePointer<string>[]>();
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, pointer, count);
         context.ResolveInlinePointer(pointer,
             (ref ZoneReadContext pc, ZonePointer<ZonePointer<string>[]> p) =>
             {
@@ -150,11 +151,15 @@ internal static class StringTableReader
             RowCount = context.ReadInt32(),
         };
 
+        long count = (long)asset.ColumnCount * asset.RowCount;
+        if (asset.ColumnCount < 0 || asset.RowCount < 0 || count > int.MaxValue)
+            throw new InvalidDataException($"Invalid string table dimensions at 0x{asset.Offset:X}.");
         asset.StringsPtr = context.ReadPointer<StringTableCell[]>(
             (ref ZoneReadContext pointerContext, ZonePointer<StringTableCell[]> pointer) =>
             {
-                var valueCount = asset.ColumnCount * asset.RowCount;
-                var cells = ReadCells(ref pointerContext, valueCount);
+                if (count > (pointerContext.Span.Length - pointerContext.Position) / 8)
+                    throw new InvalidDataException($"Truncated string table at 0x{asset.Offset:X}.");
+                var cells = ReadCells(ref pointerContext, (int)count);
                 pointer.SetResult(cells);
             });
 
@@ -163,7 +168,7 @@ internal static class StringTableReader
 
     private static StringTableCell[] ReadCells(ref ZoneReadContext context, int count)
     {
-        var cells = new StringTableCell[Math.Max(0, count)];
+        var cells = new StringTableCell[count];
         for (var i = 0; i < cells.Length; i++)
             cells[i] = ReadCell(ref context);
         return cells;

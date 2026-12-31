@@ -130,6 +130,11 @@ public sealed class WeaponDef
 public sealed class WeaponVariantDef : BaseAsset
 {
     public WeaponVariantDef() : base(XAssetType.Weapon) { }
+    internal bool IsComplete => InternalName.Length != 0 && WeaponDefPtr?.Result is { } def &&
+        accuracyGraphKnotCount == (accuracyGraphKnots?.Result?.Length ?? 0) &&
+        originalAccuracyGraphKnotCount == (originalAccuracyGraphKnots?.Result?.Length ?? 0) &&
+        def.accuracyGraphKnotCount == (def.accuracyGraphKnots?.Result?.Length ?? 0) &&
+        def.originalAccuracyGraphKnotCount == (def.originalAccuracyGraphKnots?.Result?.Length ?? 0);
     public ZonePointer<string>? InternalNamePtr { get; set; }
     public ZonePointer<WeaponDef>? WeaponDefPtr { get; set; }
     public ZonePointer<string>? DisplayNamePtr { get; set; }
@@ -146,7 +151,7 @@ public sealed class WeaponVariantDef : BaseAsset
     public int iAltRaiseTime;
     public ZonePointer<Material>? killIcon { get; set; }
     public ZonePointer<Material>? dpadIcon { get; set; }
-    public int unknown8, iFirstRaiseTime, iDropAmmoMax;
+    public int fireAnimLength, iFirstRaiseTime, iDropAmmoMax;
     public float adsDofStart, adsDofEnd;
     public short accuracyGraphKnotCount, originalAccuracyGraphKnotCount;
     public ZonePointer<Vec2[]>? accuracyGraphKnots { get; set; }
@@ -196,7 +201,7 @@ internal static class WeaponReader
             iAltRaiseTime = context.ReadInt32(),
             killIcon = MaterialReader.ReadMaterialPointer(ref context),
             dpadIcon = MaterialReader.ReadMaterialPointer(ref context),
-            unknown8 = context.ReadInt32(),
+            fireAnimLength = context.ReadInt32(),
             iFirstRaiseTime = context.ReadInt32(),
             iDropAmmoMax = context.ReadInt32(),
             adsDofStart = context.ReadFloat(),
@@ -224,6 +229,7 @@ internal static class WeaponReader
     {
         var pointer = GenericReader.ReadStringPointer(ref context);
         context.Blocks?.LargeWalk?.Sound(pointer);
+        context.QueuePointerUse(pointer);
         return pointer;
     }
 

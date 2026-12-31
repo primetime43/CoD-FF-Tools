@@ -336,7 +336,9 @@ internal static class MenuReader
         item.GameMsgWindowMode = context.ReadInt32();
         item.Text = ReadStringPointer(ref context);
         item.TextSaveGameInfo = context.ReadInt32();
-        item.Parent = context.ReadPointer<MenuDef>();
+        // The serialized parent is a runtime back-pointer. Preserve its raw
+        // value without treating it as a packed zone address.
+        item.Parent = new ZonePointer<MenuDef>(context.ReadInt32());
         item.MouseEnterText = ReadMenuEventHandlerSetPointer(ref context);
         item.MouseExitText = ReadMenuEventHandlerSetPointer(ref context);
         item.MouseEnter = ReadMenuEventHandlerSetPointer(ref context);
@@ -381,6 +383,15 @@ internal static class MenuReader
         return item;
     }
 
+    // A union has several views of the same word. Only the selected member
+    // is a reference and participates in LARGE resolution and coverage.
+    private static void ResolveUnion<T>(ref ZoneReadContext context, int field, ZonePointer<T> pointer,
+        ZonePointerResolver<T> resolver)
+    {
+        context.Blocks?.LargeWalk?.Direct(field, pointer);
+        context.ResolveInlinePointer(pointer, resolver);
+    }
+
     private static ItemDefData ReadItemDefData(ref ZoneReadContext context, int itemType)
     {
         var raw = context.ReadInt32();
@@ -398,9 +409,11 @@ internal static class MenuReader
 
         switch (itemType)
         {
-            case 0:
-                context.ResolveInlinePointer(data.Data, ReadRawItemDataPointerValue);
+            case 0 when context.IsPC:
+                ResolveUnion(ref context, context.Position - 4, data.Data, ReadRawItemDataPointerValue);
                 break;
+            // IW4 text items use the same 32-byte edit field union member.
+            case 0:
             case 4:
             case 9:
             case 16:
@@ -409,23 +422,26 @@ internal static class MenuReader
             case 10 or 11 or 14 when context.IsPC:
             case 22:
             case 23:
-                context.ResolveInlinePointer(data.EditField, ReadEditFieldDefPointerValue);
+                ResolveUnion(ref context, context.Position - 4, data.EditField, ReadEditFieldDefPointerValue);
                 break;
             case 6:
-                context.ResolveInlinePointer(data.ListBox, ReadListBoxDefPointerValue);
+                ResolveUnion(ref context, context.Position - 4, data.ListBox, ReadListBoxDefPointerValue);
                 break;
             case 10:
             case 12:
-                context.ResolveInlinePointer(data.Multi, ReadMultiDefPointerValue);
+                ResolveUnion(ref context, context.Position - 4, data.Multi, ReadMultiDefPointerValue);
                 break;
             case 13:
-                context.ResolveInlinePointer(data.EnumDvarName, GenericReader.ReadStringPointerValue);
+                ResolveUnion(ref context, context.Position - 4, data.EnumDvarName, GenericReader.ReadStringPointerValue);
                 break;
             case 20:
-                context.ResolveInlinePointer(data.NewsTicker, ReadNewsTickerDefPointerValue);
+                ResolveUnion(ref context, context.Position - 4, data.NewsTicker, ReadNewsTickerDefPointerValue);
                 break;
             case 21:
-                context.ResolveInlinePointer(data.TextScroll, ReadTextScrollDefPointerValue);
+                ResolveUnion(ref context, context.Position - 4, data.TextScroll, ReadTextScrollDefPointerValue);
+                break;
+            default:
+                context.Blocks?.LargeWalk?.Direct(context.Position - 4, data.Data);
                 break;
         }
 
@@ -452,6 +468,9 @@ internal static class MenuReader
                 var entries = ReadArray(ref pointerContext, statement.NumEntries, ReadExpressionEntry);
                 pointer.SetResult(entries);
             });
+        if (!context.IsPC && (statement.NumEntries < 0 ||
+            statement.NumEntries > 0 && statement.Entries.Kind == PointerKind.Null))
+            throw new InvalidDataException($"Invalid menu expression array at 0x{context.Position - 8:X}.");
         statement.SupportingData = ReadExpressionSupportingDataPointer(ref context, resolve: false);
         statement.LastExecuteTime = context.ReadInt32();
         statement.LastResult = ReadOperand(ref context);
@@ -512,13 +531,11 @@ internal static class MenuReader
         {
             case ExpDataType.VAL_STRING:
                 context.Blocks?.LargeWalk?.Direct(context.Position - 4, operand.Internals.StringVal!);
-                if (operand.Internals.StringVal!.Kind == PointerKind.Inline)
-                    context.ResolveInlinePointer(operand.Internals.StringVal, ReadExpressionStringPointerValue);
+                context.ResolveInlinePointer(operand.Internals.StringVal!, ReadExpressionStringPointerValue);
                 break;
             case ExpDataType.VAL_FUNCTION:
                 context.Blocks?.LargeWalk?.Direct(context.Position - 4, operand.Internals.Function!);
-                if (operand.Internals.Function!.Kind == PointerKind.Inline)
-                    context.ResolveInlinePointer(operand.Internals.Function, ReadStatementPointerValue);
+                context.ResolveInlinePointer(operand.Internals.Function!, ReadStatementPointerValue);
                 break;
         }
 
@@ -539,6 +556,9 @@ internal static class MenuReader
                     pointerContext.ResolveInlinePointer(eventHandlerPointer, ReadMenuEventHandlerPointerValue);
             });
 
+        if (!context.IsPC && (set.EventHandlerCount < 0 ||
+            set.EventHandlerCount > 0 && set.EventHandlers.Kind == PointerKind.Null))
+            throw new InvalidDataException($"Invalid menu event array at 0x{context.Position - 8:X}.");
         return set;
     }
 
@@ -564,19 +584,22 @@ internal static class MenuReader
         switch (handler.EventType)
         {
             case 0:
-                context.ResolveInlinePointer(handler.EventData.UnconditionalScript!, GenericReader.ReadStringPointerValue);
+                ResolveUnion(ref context, context.Position - 8, handler.EventData.UnconditionalScript!, GenericReader.ReadStringPointerValue);
                 break;
             case 1:
-                context.ResolveInlinePointer(handler.EventData.ConditionalScript!, ReadConditionalScriptPointerValue);
+                ResolveUnion(ref context, context.Position - 8, handler.EventData.ConditionalScript!, ReadConditionalScriptPointerValue);
                 break;
             case 2:
-                context.ResolveInlinePointer(handler.EventData.ElseScript!, ReadMenuEventHandlerSetPointerValue);
+                ResolveUnion(ref context, context.Position - 8, handler.EventData.ElseScript!, ReadMenuEventHandlerSetPointerValue);
                 break;
             case 3:
             case 4:
             case 5:
             case 6:
-                context.ResolveInlinePointer(handler.EventData.SetLocalVarData!, ReadSetLocalVarDataPointerValue);
+                ResolveUnion(ref context, context.Position - 8, handler.EventData.SetLocalVarData!, ReadSetLocalVarDataPointerValue);
+                break;
+            default:
+                context.Blocks?.LargeWalk?.Direct(context.Position - 8, handler.EventData.UnconditionalScript!);
                 break;
         }
 

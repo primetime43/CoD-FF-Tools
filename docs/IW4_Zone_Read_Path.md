@@ -436,6 +436,17 @@ For 5,600 type-2 records the three words at +4, +8 and +12 are interpreted provi
 
 The 0x58-byte root uses eleven track group counts at +0x11 and two 32-bit sample counts at +0x20. The bone and notification script IDs index the original script table directly. The shared PS3 decoder reads packed rotations, translations and key indices from seven bounded sample streams. A pose requires exact stream consumption, valid frame order and full bone coverage. The optional delta header contains separate translation, planar rotation and full quaternion pointers. The layout follows the [IW4 XAnim reference](https://github.com/Laupetin/OpenAssetTools/blob/main/src/ZoneCode/Game/IW4/XAssets/XAnimParts.txt). The reader preserves both rotation tracks and the shared preview prefers the full quaternion when both exist. Nonempty deltas have synthetic coverage only. The sampled PS3 files do not establish that layout or precedence.
 
+## PS3 patch coverage in the Asset Pool
+
+Full coverage applies to the serialized record in this zone. A comma-prefixed reference remains partial even when another file contains a matching definition. Coverage does not imply that an asset is editable or that the preview can simulate runtime state.
+
+- A string table needs a resolved name and every declared cell string. A structured data set needs its definitions, enum entries, property names and arrays, with valid type indices. The readers bound the declared counts before allocating inline arrays.
+- Menu and weapon coverage requires complete LARGE replay, resolved non-null loader fields and consistent root and child counts. The reader records the point at which queued children are processed. A later field can use an earlier sibling's allocation even when both fields precede the data. Direct references require an exact allocation start. Asset aliases require a recorded pointer cell.
+- Menu expression strings can supply ordinary string pointers and other expression literals. PS3 text items use the same 32-byte edit field layout as the [IW4 text union](https://github.com/Laupetin/OpenAssetTools/blob/main/src/ZoneCode/Game/IW4/XAssets/menuDef_t.txt). The item parent word is preserved as a runtime back-pointer. Preview guesses do not qualify as resolved fields.
+- Weapon variants can share animation and model arrays with matching sizes. The +0x50 variant word matches [IW4 fireAnimLength](https://github.com/iw4x/iw4x-client/blob/main/src/Game/Structs.hpp). In the sampled patch a 16-slot world model array points to a 64-byte all-zero tag allocation. This is an inferred storage reuse. The reader accepts this interpretation only for an exact whole allocation of matching length with every tag zero. It grants no additional edit rights.
+
+The sampled 431-record patch has 413 decoded records and 18 external techset references. These counts are observations, not conditions used by the parser.
+
 ## Additional decoded records
 
 - Impact tables retain 15 rows of 35 effect pointers each. Boneyard and Rust each resolve 151 slots to definitions. The shared viewer uses numbered slots and opens resolved effects. A missing target stays unresolved.

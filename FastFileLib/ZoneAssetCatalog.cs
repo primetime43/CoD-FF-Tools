@@ -379,6 +379,11 @@ public sealed class ZoneAssetCatalog
             string? name = value.GetDisplayName;
             bool full = !string.IsNullOrEmpty(name) && value switch
             {
+                Iw4.MenuList list => asset.UnresolvedFields == 0 && list.IsComplete,
+                Iw4.MenuDef menu => asset.UnresolvedFields == 0 && menu.IsComplete,
+                Iw4.WeaponVariantDef weapon => asset.UnresolvedFields == 0 && weapon.IsComplete,
+                Iw4.StringTable table => table.IsComplete,
+                Iw4.StructuredDataDefSet definitions => definitions.IsComplete,
                 Iw4.LocalizeEntry entry => entry.ValuePtr?.Result != null,
                 Iw4.RawFile raw => raw.BufferPtr is { Kind: Iw4.PointerKind.Inline, IsResolved: true } &&
                     RawFileScanner.TryParseAt(zone, pointer.SourceOffset, GameVersion.MW2, false) is { } file &&
@@ -403,7 +408,18 @@ public sealed class ZoneAssetCatalog
                 } && offset < walk.Header.BlockSize[4];
             yield return new ZoneAssetBody(asset.PoolOffset, (uint)asset.Type, pointer.SourceOffset,
                 end, name, true, full, editable, sharedFooter ? "Inferred zone footer (shared name unresolved)" :
-                    value is Iw4.RawFile && !full ? "IW4 range verified, raw file payload unavailable" : "IW4 pointer walk")
+                    value switch
+                    {
+                        Iw4.MaterialTechniqueSet when name?.StartsWith(',') == true => "External techset reference",
+                        Iw4.StringTable => full ? "String table decoded" : "Unresolved table cells or name",
+                        Iw4.StructuredDataDefSet => full ? "Schema decoded" : "Incomplete schema or unresolved names",
+                        Iw4.MenuList or Iw4.MenuDef or Iw4.WeaponVariantDef when asset.UnresolvedFields > 0 =>
+                            $"{asset.UnresolvedFields} unresolved fields, first at 0x{asset.FirstMissingField:X}",
+                        Iw4.MenuList or Iw4.MenuDef => full ? "Menu definitions decoded" : "Menu data or links incomplete",
+                        Iw4.WeaponVariantDef => full ? "Weapon definition decoded" : "Weapon data or links incomplete",
+                        Iw4.RawFile when !full => "IW4 range verified, raw file payload unavailable",
+                        _ => "IW4 pointer walk"
+                    })
                 { HasSharedFooterName = sharedFooter };
         }
     }
