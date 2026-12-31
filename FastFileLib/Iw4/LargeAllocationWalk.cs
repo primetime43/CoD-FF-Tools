@@ -441,8 +441,13 @@ internal sealed class LargeAllocationWalk
         }
 
         _buffers.Commit(stats);
+        var cellOffsets = values.Where(pair => pair.Value is ZonePointer<StringTableCell[]>)
+            .ToDictionary(pair => pair.Value, pair => pair.Key);
         foreach (var asset in list.Assets)
         {
+            if (asset.XAssetPtr?.Result is StringTable { StringsPtr: { } cellsPtr } tableAsset &&
+                cellOffsets.TryGetValue(cellsPtr, out int addressOfCells))
+                tableAsset.CellBlockOffset = addressOfCells;
             if (asset.XAssetPtr?.Result is not CollisionMap map || map.SideCount == 0) continue;
             foreach (var (address, span) in values)
                 if (span is ArraySpan && span.SourceOffset == map.SideOffset && span.SourceLength == map.SideCount * 8)

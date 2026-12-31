@@ -491,6 +491,10 @@ public sealed class ZoneAssetCatalog
                     name = raw.Name;
                     cursor = raw.EndOffset;
                     break;
+                case "stringtable" when game == GameVersion.MW2 && !xbox && !pc && !wii:
+                    if (Mw2Ps3DataEditor.InlineTable(zone, body, out cursor) is not { } mw2Table) yield break;
+                    yield return new(pool, type, body, cursor, mw2Table.Name, true, true, Detail: "Inline IW4 string table");
+                    continue;
                 case "stringtable" when game == GameVersion.WaW:
                     if (!WaWStringTableReader.TryRead(zone, body, pc, out var table)) yield break;
                     cursor = table.EndOffset;

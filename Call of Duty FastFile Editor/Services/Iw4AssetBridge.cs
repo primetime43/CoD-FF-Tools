@@ -351,7 +351,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
             };
         }
 
-        private static StringTable ToStringTable(FastFileLib.Iw4.StringTable st)
+        internal static StringTable ToStringTable(FastFileLib.Iw4.StringTable st)
         {
             // Map the resolved 8-byte cells (string pointer + hash) to the editor's (offset, text)
             // list. Inline cell strings carry their zone position in the pointer's SourceOffset;

@@ -150,6 +150,7 @@ public class StringTableCell
 
 public class StringTable : BaseAsset
 {
+    internal int? CellBlockOffset { get; set; }
     public StringTable() : base(XAssetType.StringTable) { }
     public ZonePointer<string>? NamePtr { get; set; }
     public string Name => NamePtr is { IsResolved: true } ? NamePtr.Result ?? string.Empty : string.Empty;

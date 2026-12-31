@@ -80,7 +80,7 @@ public partial class MainWindowForm
 
     private void ResetAssetPoolFilters()
     {
-        _assetActionsButton.Visible = CanRebuildWaWPool;
+        _assetActionsButton.Visible = CanRebuildWaWPool || IsMw2Ps3Open;
         var types = _assetCatalog.ByType.Select(group => group.TypeName)
             .Select(type => new AssetPoolTypeChoice(type, AssetTypeFilterLabel(type)))
             .OrderBy(choice => choice.Label, StringComparer.OrdinalIgnoreCase).ToArray();

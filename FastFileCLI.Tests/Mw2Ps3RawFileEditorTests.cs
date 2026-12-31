@@ -60,6 +60,100 @@ public class Mw2Ps3RawFileEditorTests
     }
 
     [Fact]
+    public void RebaseOnlyTypedSharedCellsAndRejectDanglingText()
+    {
+        var first = new Mw2DataAsset("first.csv", Rows: [["a", "kept"]]);
+        var second = new Mw2DataAsset("second.csv", Rows: [["kept", "other"]]);
+        var initial = Mw2Ps3DataEditor.Add(Build(true), first);
+        var zone = Mw2Ps3DataEditor.Add(initial, second);
+        static int Header(byte[] data, string name) => ZoneAssetCatalog.FromZone(data, GameVersion.MW2, false, false, false)
+            .Entries.Single(e => e.Body?.Name == name).Body!.StartOffset;
+        int start = Header(zone, first.Name);
+        int cells = Header(zone, second.Name) + 17 + second.Name.Length;
+        // The first value of the second table points back to the final string of
+        // the first. The extra 8-byte pool slot shifts all earlier data by eight.
+        int kept = Read(initial, 24) - ("patch_mp".Length + 2) - 5 + 8;
+        Write(zone, cells, 0x40000001 + kept);
+        int value = cells + 16;
+        Array.Copy(zone, value + 5, zone, value, zone.Length - value - 5);
+        Write(zone, 0, Read(zone, 0) - 5);
+        Write(zone, 24, Read(zone, 24) - 5);
+        var original = zone.ToArray();
+        Assert.Equal("kept", Mw2Ps3DataEditor.Export(zone, Header(zone, second.Name)).Rows![0][0]);
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3DataEditor.Replace(zone, start, first with { Rows = [["gone"]] }));
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3DataEditor.Remove(zone, start));
+        Assert.Equal(original, zone);
+        var grown = Mw2Ps3DataEditor.Replace(zone, start, first with { Rows = [["longer", "kept"]] });
+        int shifted = Header(grown, second.Name) + 17 + second.Name.Length;
+        Assert.Equal(0x40000001 + kept + ("longer".Length - "a".Length), Read(grown, shifted));
+        Assert.Equal("kept", Mw2Ps3DataEditor.Export(grown, Header(grown, second.Name)).Rows![0][0]);
+        Assert.Equal(original, Mw2Ps3DataEditor.Replace(grown, start, first));
+    }
+
+    [Fact]
+    public void DataSaveReopensAndRejectsStaleSourcesAndStreamedHeaders()
+    {
+        using var dir = new TempDir();
+        byte[] source = Build(true);
+        string zone = dir.Write("data.zone", source);
+        string ff = Path.ChangeExtension(zone, ".ff");
+        Mw2Ps3RawFileEditor.Save(source, zone, ff);
+        var result = Mw2Ps3DataEditor.Add(source, new("NEW_KEY", "new text"));
+        Mw2Ps3DataEditor.Save(source, result, zone, ff);
+        Assert.Equal(result, File.ReadAllBytes(zone));
+        var saved = File.ReadAllBytes(ff);
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3DataEditor.Save(source, result, zone, ff));
+        Assert.Equal(saved, File.ReadAllBytes(ff));
+        File.WriteAllBytes(zone, source);
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3DataEditor.Save(source, result, zone, ff));
+        Assert.Equal(saved, File.ReadAllBytes(ff));
+        Write(saved, 25, 1);
+        File.WriteAllBytes(ff, saved);
+        File.WriteAllBytes(zone, result);
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3DataEditor.Save(result, source, zone, ff));
+        Assert.Equal(saved, File.ReadAllBytes(ff));
+        Assert.Equal(result, File.ReadAllBytes(zone));
+    }
+
+    [Fact]
+    public void RejectMalformedDataAssets()
+    {
+        var zone = Build(true);
+        foreach (var invalid in new Mw2DataAsset[]
+        {
+            new("empty"), new("both", "text", [["x"]]), new("bad", "a\0b"),
+            new("ragged", Rows: [["x"], ["x", "y"]]), new("bad", Rows: [["é"]])
+        })
+            Assert.Throws<InvalidDataException>(() => Mw2Ps3DataEditor.Add(zone, invalid));
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3DataEditor.Remove(zone, Files(zone)[^1].HeaderOffset));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TransferResizeAndRemoveDataAssets(bool native)
+    {
+        var zone = Build(native);
+        static int Find(byte[] data, string name) => ZoneAssetCatalog.FromZone(data, GameVersion.MW2, false, false, false)
+            .Entries.Single(r => r.Body?.Name == name).Body!.StartOffset;
+        var text = new Mw2DataAsset("HELLO", "Café");
+        var first = Mw2Ps3DataEditor.Add(zone, text);
+        var second = Mw2Ps3DataEditor.Add(first, new("mp/test.csv", Rows: [["WEAPON_AK47", ""], ["a", "b"]]));
+        var table = Mw2Ps3DataEditor.Export(second, Find(second, "mp/test.csv"));
+        Assert.Equal("WEAPON_AK47", table.Rows![0][0]);
+        Assert.Equal(-391407504, Read(second, Find(second, table.Name) + 16 + table.Name.Length + 1 + 4));
+        Assert.Throws<InvalidDataException>(() => Mw2Ps3DataEditor.Add(second, text));
+        var changed = Mw2Ps3DataEditor.Replace(second, Find(second, "HELLO"), text with { Value = "A much longer value" });
+        Assert.Equal("A much longer value", Mw2Ps3DataEditor.Export(changed, Find(changed, "HELLO")).Value);
+        var resized = Mw2Ps3DataEditor.Replace(changed, Find(changed, table.Name), table with { Rows = [["smaller"]] });
+        Assert.Equal("smaller", Mw2Ps3DataEditor.Export(resized, Find(resized, table.Name)).Rows![0][0]);
+        var copy = Mw2Ps3DataEditor.Add(Build(!native), table);
+        Assert.Equal("b", Mw2Ps3DataEditor.Export(copy, Find(copy, table.Name)).Rows![1][1]);
+        var without = Mw2Ps3DataEditor.Remove(resized, Find(resized, "HELLO"));
+        Assert.Equal(zone, Mw2Ps3DataEditor.Remove(without, Find(without, table.Name)));
+    }
+
+    [Fact]
     public void KeepAllocationPreservesNextOffsetAndRejectsOverflow()
     {
         var zone = Build(true);

@@ -248,6 +248,24 @@ ffcli patch custom.zone scripts/new.gsc new.gsc --add
 
 ---
 
+### Restructuring localized strings and string tables
+
+Select a decoded entry in **Asset Pool → Edit assets → Export portable asset**. The resulting `.mw2.json` file contains the resolved strings. Edit its **Value** or **Rows**, then use **Replace from portable asset** on the same name and type. Use **Import new localized string or table** to add a distinct name to a compatible destination. For example, these are two separate files.
+
+```json
+{"Name":"EXAMPLE_LABEL","Value":"New text"}
+```
+
+```json
+{"Name":"mp/example.csv","Rows":[["key","value"],["one","1"]]}
+```
+
+Names are ASCII. Localized text is Latin-1. Tables need nonempty rectangular rows of ASCII strings. Empty strings are valid cells. The writer preserves row order, emits inline cell text and recomputes each 32-bit hash by multiplying the previous hash by 31 and adding the lowercase byte, starting at zero. This matched all 127,560 cells checked in patch_mp, code_post_gfx_mp and mp_rust. Non-ASCII cell hashing remains unverified.
+
+- Pool additions and removals require a complete inline pool of raw files, localized strings and tables with a verified final footer. New records precede that footer. Native zones count the pool and children in LARGE and align the table cell arrays to four bytes. Legacy builder zones retain the first raw marker and serialized size convention.
+- In mixed retail zones the editor can replace a table in a trailing run of tables followed only by inline raw or localized records. It uses the verified LARGE cell addresses to update direct XString references and rejects the edit if another table would lose shared text. It checks every later table's name, dimensions, hashes and resolved cells. A localized replacement requires an inline raw or localized tail. Earlier tables in patch_mp are export-only.
+- Structural changes require a clean document and confirmation to save immediately. Existing zone and FastFile contents must still match the open source. The editor refuses a FastFile rebuild with an image stream table. References by name in scripts remain unchanged. The staged save verifies decompressed bytes before replacing the destination. These are offline checks.
+
 ## Footer Format
 
 The footer is the final "raw file" entry in the zone, containing the zone name.

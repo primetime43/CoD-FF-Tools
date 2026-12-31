@@ -47,7 +47,7 @@ public static class Mw2Ps3RawFileEditor
     private static void Write(byte[] data, int offset, int value) =>
         BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), value);
 
-    private static ZoneAssetCatalog Inspect(byte[] zone, out int end, out bool extended)
+    internal static ZoneAssetCatalog Inspect(byte[] zone, out int end, out bool extended)
     {
         var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, false, false);
         var rows = catalog.Entries;
@@ -81,6 +81,33 @@ public static class Mw2Ps3RawFileEditor
 
     public static bool CanResize(ZoneAssetCatalog catalog, int offset) =>
         catalog.Entries.Skip(RawSuffix(catalog.Entries)).Any(row => !row.IsZoneFooter && row.Body?.StartOffset == offset);
+
+    internal static byte[] Splice(byte[] zone, int end, List<(int Start, int End, byte[] Bytes)> edits,
+        int largeDelta, int count, out int delta)
+    {
+        delta = edits.Sum(e => e.Bytes.Length - (e.End - e.Start));
+        int length = checked(zone.Length + delta);
+        if (delta != 0 && zone.Length > end && zone.Length % FastFileConstants.BlockSize == 0 &&
+            zone.AsSpan(end).IndexOfAnyExcept((byte)0) < 0)
+            length = checked(((end + delta) / FastFileConstants.BlockSize + 1) * FastFileConstants.BlockSize);
+        var result = new byte[length];
+        int source = 0, dest = 0;
+        foreach (var edit in edits.OrderBy(e => e.Start))
+        {
+            zone.AsSpan(source, edit.Start - source).CopyTo(result.AsSpan(dest));
+            dest += edit.Start - source;
+            edit.Bytes.CopyTo(result, dest);
+            dest += edit.Bytes.Length;
+            source = edit.End;
+        }
+        zone.AsSpan(source, Math.Min(zone.Length - source, length - dest)).CopyTo(result.AsSpan(dest));
+        Write(result, 0, checked(Read(zone, 0) + delta));
+        int large = checked(Read(zone, FastFileConstants.BlockSizeLargeOffset) + largeDelta);
+        if (large < 0) throw new InvalidDataException("Invalid MW2 LARGE allocation.");
+        Write(result, FastFileConstants.BlockSizeLargeOffset, large);
+        Write(result, 0x2C, count);
+        return result;
+    }
 
     private static byte[] Rewrite(byte[] zone, IReadOnlyDictionary<int, Change> replacements,
         bool keepAllocation = false, string? path = null, byte[]? addition = null, int? removeOffset = null)
@@ -187,28 +214,8 @@ public static class Mw2Ps3RawFileEditor
             expected.Add(footer.Index, (path, addition));
         }
 
-        int delta = edits.Sum(e => e.Bytes.Length - (e.End - e.Start));
-        int length = checked(zone.Length + delta);
-        if (delta != 0 && zone.Length > end && zone.Length % FastFileConstants.BlockSize == 0 &&
-            zone.AsSpan(end).IndexOfAnyExcept((byte)0) < 0)
-            length = checked(((end + delta) / FastFileConstants.BlockSize + 1) * FastFileConstants.BlockSize);
-        var result = new byte[length];
-        int source = 0, dest = 0;
-        foreach (var edit in edits.OrderBy(e => e.Start))
-        {
-            zone.AsSpan(source, edit.Start - source).CopyTo(result.AsSpan(dest));
-            dest += edit.Start - source;
-            edit.Bytes.CopyTo(result, dest);
-            dest += edit.Bytes.Length;
-            source = edit.End;
-        }
-        zone.AsSpan(source, Math.Min(zone.Length - source, length - dest)).CopyTo(result.AsSpan(dest));
-        Write(result, 0, checked(Read(zone, 0) + delta));
-        int large = checked(Read(zone, FastFileConstants.BlockSizeLargeOffset) + largeDelta);
-        if (large < 0) throw new InvalidDataException("Invalid MW2 LARGE allocation.");
-        Write(result, FastFileConstants.BlockSizeLargeOffset, large);
         int count = rows.Count + (removed >= 0 ? -1 : path != null ? 1 : 0);
-        Write(result, 0x2C, count);
+        var result = Splice(zone, end, edits, largeDelta, count, out int delta);
 
         var reopened = Inspect(result, out int newEnd, out bool newExtended).Entries;
         if (newEnd != end + delta || newExtended != extended || reopened.Count != count)

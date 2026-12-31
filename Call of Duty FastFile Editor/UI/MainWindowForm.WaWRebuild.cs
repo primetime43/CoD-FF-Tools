@@ -18,6 +18,12 @@ public partial class MainWindowForm
         var entry = selection.Count == 1 ? _allAssetPoolItems.FirstOrDefault(x => x.Row == selection[0]).Entry : null;
         var menu = new ContextMenuStrip();
         menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));
+        if (IsMw2Ps3Open)
+        {
+            PopulateMw2AssetActions(menu, entry);
+            menu.Show(_assetActionsButton, 0, _assetActionsButton.Height);
+            return;
+        }
         menu.Items.Add("Add raw file…", null, (_, _) =>
         {
             using var file = new OpenFileDialog { Title = "Select raw content", Filter = "All files|*.*" };

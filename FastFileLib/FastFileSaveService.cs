@@ -69,7 +69,7 @@ public static class FastFileSaveService
         FastFileProcessor.Recompress(zone, staged, game, platform, signed, originalFfPath);
 
     /// <summary>Reopen the container and compare the entire decompressed stream against the input zone.</summary>
-    private static void Verify(string staged, Stream expected)
+    internal static void Verify(string staged, Stream expected)
     {
         string reopened = Path.GetTempFileName();
         try

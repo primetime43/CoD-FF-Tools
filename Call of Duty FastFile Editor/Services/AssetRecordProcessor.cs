@@ -122,6 +122,10 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 record.AssetRecordEndOffset = body.EndOffset;
                 record.Size = body.EndOffset - body.StartOffset;
                 record.AdditionalData = entry.Detail;
+                if (walk == null && file.IsMW2File && !file.IsPC && !file.IsXbox360 && entry.TypeName == "stringtable" &&
+                    FastFileLib.Mw2Ps3DataEditor.InlineTable(zone.Data, body.StartOffset, out int end) is { } iw4Table &&
+                    end == body.EndOffset)
+                    result.StringTables.Add(Iw4AssetBridge.ToStringTable(iw4Table));
                 if (file.IsCod5File && entry.TypeName == "stringtable" &&
                     FastFileLib.WaWStringTableReader.TryRead(zone.Data, body.StartOffset, file.IsPC, out var table) &&
                     table.EndOffset == body.EndOffset)
