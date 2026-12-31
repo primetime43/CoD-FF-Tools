@@ -6,6 +6,46 @@ namespace FastFileCLI.Tests;
 public class GscFormatterTests
 {
     [Fact]
+    public void CompressKeepsStringContentsAndExecutableDeveloperSections()
+    {
+        const string literal = "\"A + B, C = D \\\" // /* /# #/\"";
+        string source = "#include maps\\mp\\x;\r\nf() {\r\n /# print( " + literal + " ); // note\r\n #/\r\n}";
+        string compressed = GscFormatter.Compress(source);
+        Assert.Equal("#include maps\\mp\\x;f(){/#print(" + literal + ");#/}", compressed);
+        Assert.Equal(compressed, GscFormatter.Compress(compressed));
+        Assert.Equal(compressed, GscFormatter.Compress(GscFormatter.Format(source)));
+    }
+
+    [Fact]
+    public void RemoveOnlyCommentsAndPreserveLineNumbers()
+    {
+        const string source = "x/* block */y; // line\r\n/#a();/*\r\nb*/c();#/\r\nprint(\"http://x\");";
+        Assert.Equal("x y; \r\n/#a();\r\nc();#/\r\nprint(\"http://x\");", GscFormatter.RemoveComments(source));
+    }
+
+    [Fact]
+    public void CompressionProtectsSeparateOperatorsAndDirectiveLines()
+    {
+        const string code = "#define LIMIT 10\nf(){ x = a + +b; y = c - -d; wait .5; i ++; }";
+        Assert.Equal("#define LIMIT 10\nf(){x=a+ +b;y=c- -d;wait.5;i++;}", GscFormatter.Compress(code));
+        Assert.Equal("a/ *b", GscFormatter.Compress("a / *b"));
+        Assert.Equal("a/ /b", GscFormatter.Compress("a / /b"));
+        Assert.Equal("a+ +b", GscFormatter.Compress("a+/**/+b"));
+        Assert.Equal("set a \"a + b\"\r\nset b 2", GscFormatter.Compress(" set  a \"a + b\" // note\r\nset b  2", true));
+    }
+
+    [Fact]
+    public void CheckStructureMatchesDelimiterOrderAndIgnoresQuotedTextAndComments()
+    {
+        GscFormatter.CheckStructure("f(){/#print(\"}\"); /* [ */#/} // )");
+        Assert.Contains("Line 2", Assert.Throws<FormatException>(() => GscFormatter.CheckStructure("f(){\n([)]}")).Message);
+        Assert.Throws<FormatException>(() => GscFormatter.CheckStructure("/#f(){}"));
+        Assert.Throws<FormatException>(() => GscFormatter.CheckStructure("f(){}#/"));
+        Assert.Throws<FormatException>(() => GscFormatter.RemoveComments("x=1; /*"));
+        Assert.Throws<FormatException>(() => GscFormatter.Compress("print(\"oops);"));
+    }
+
+    [Fact]
     public void ReflowsIncludesFunctionsAndLoops()
     {
         const string source = "#include maps\\mp\\_utility;#include util;main(){for(i=0;i<3;i++){self thread run(i,-1);}}run(i,x){}";

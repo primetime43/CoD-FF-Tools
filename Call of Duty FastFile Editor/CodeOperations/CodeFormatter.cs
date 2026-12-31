@@ -5,7 +5,7 @@ namespace Call_of_Duty_FastFile_Editor.CodeOperations
 {
     /// <summary>
     /// Formats/beautifies compressed or minified code by adding proper indentation,
-    /// line breaks, and spacing. The opposite of CodeCompressor.
+    /// line breaks, and spacing. The opposite of Compress Code.
     /// Supports both GSC scripts (semicolon-based) and arena/cfg files (key-value based).
     /// </summary>
     public static class CodeFormatter

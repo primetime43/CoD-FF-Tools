@@ -110,13 +110,11 @@ public class FastFileInfo
             // layout has FFFFFFFF at 0x24 + 0x2C but NOT at 0x28; 52-byte has it at 0x28 + 0x30.
             if (info.GameVersion == GameVersion.MW2)
             {
-                bool has24 = Has(zoneHead, 0x24);
-                bool has28 = Has(zoneHead, 0x28);
-                bool has2C = Has(zoneHead, 0x2C);
-                bool has30 = Has(zoneHead, 0x30);
-                if (has24 && has2C && !has28) return "Xbox 360";
+                bool has28 = HasMarker(zoneHead, 0x28);
+                bool has30 = HasMarker(zoneHead, 0x30);
+                if (IsMw2XboxLayout(zoneHead)) return "Xbox 360";
                 bool emptyScripts = zoneHead.Length >= 0x34 && !zoneHead.AsSpan(0x24, 8).ContainsAnyExcept((byte)0);
-                if ((has28 || emptyScripts) && has30 && !has2C) return "PS3";
+                if ((has28 || emptyScripts) && has30 && !HasMarker(zoneHead, 0x2C)) return "PS3";
             }
 
             // CoD4: zone MemAlloc and layout are identical between PS3 and Xbox 360. The
@@ -131,12 +129,13 @@ public class FastFileInfo
         {
             return null;
         }
-
-        static bool Has(byte[] data, int offset) =>
-            offset + 4 <= data.Length &&
-            data[offset] == 0xFF && data[offset + 1] == 0xFF &&
-            data[offset + 2] == 0xFF && data[offset + 3] == 0xFF;
     }
+
+    private static bool HasMarker(byte[] data, int offset) =>
+        offset + 4 <= data.Length && FastFileConstants.ReadUInt32BigEndian(data, offset) == uint.MaxValue;
+
+    private static bool IsMw2XboxLayout(byte[] header) =>
+        HasMarker(header, 0x24) && HasMarker(header, 0x2C) && !HasMarker(header, 0x28);
 
     /// <summary>
     /// Decompresses just the first block of a block-format FF and returns the
@@ -474,24 +473,27 @@ public class FastFileInfo
     {
         try
         {
-            // Read enough for layout detection (markers up through offset 0x37 on a 56-byte
-            // header, plus a few bytes of slack). Plus need the file size for the ZoneSize
-            // plausibility check in the fallback path.
-            long fileSize = new FileInfo(zonePath).Length;
-            if (fileSize < 12) return GameVersion.Unknown;
-
-            int toRead = (int)Math.Min(fileSize, 0x40);
-            byte[] header = new byte[toRead];
-            using (var fs = new FileStream(zonePath, FileMode.Open, FileAccess.Read))
-            {
-                fs.Read(header, 0, toRead);
-            }
-            return DetectGameInternal(header, fileSize);
+            return DetectZoneFormat(zonePath).Game;
         }
         catch
         {
             return GameVersion.Unknown;
         }
+    }
+
+    /// <summary>Suggest a format for a standalone zone. Ambiguous console headers default to PS3.</summary>
+    public static (GameVersion Game, FastFileLib.Platform Platform) DetectZoneFormat(string zonePath)
+    {
+        using var file = File.OpenRead(zonePath);
+        if (file.Length < 12) throw new InvalidDataException("The zone is too short to read its allocation header.");
+        byte[] header = new byte[Math.Min(file.Length, 64)];
+        file.ReadExactly(header);
+        var game = DetectGameInternal(header, file.Length);
+        var platform = IsZonePCInternal(header, file.Length) ? FastFileLib.Platform.PC :
+            header.Length >= 0x38 && IsZoneWiiInternal(header, file.Length) ? FastFileLib.Platform.Wii :
+            IsZoneDataXbox360(header) || game == GameVersion.MW2 && IsMw2XboxLayout(header)
+                ? FastFileLib.Platform.Xbox360 : FastFileLib.Platform.PS3;
+        return (game, platform);
     }
 
     /// <summary>
@@ -578,10 +580,8 @@ public class FastFileInfo
     /// </summary>
     private static GameVersion DetectGameByHeaderShape(byte[] header, bool? isLE)
     {
-        bool Has(int offset) =>
-            offset + 4 <= header.Length &&
-            header[offset] == 0xFF && header[offset + 1] == 0xFF &&
-            header[offset + 2] == 0xFF && header[offset + 3] == 0xFF;
+        if (header.Length < FastFileConstants.ZoneHeaderSize_Xbox360) return GameVersion.Unknown;
+        bool Has(int offset) => HasMarker(header, offset);
 
         // 56-byte layout (ScriptStringsPtr @ 0x2C, AssetsPtr @ 0x34): MW2 PC (LE), WaW Wii or
         // CoD4 Wii (BE). ScriptStringsPtr at 0x2C is 0xFFFFFFFF when ScriptStringCount > 0, but
@@ -615,7 +615,7 @@ public class FastFileInfo
         // Check before 52-byte since a 48-byte zone's 0x2C marker shouldn't collide —
         // 52-byte's 0x28 marker would also need to be set, but on 48-byte that slot is
         // ScriptStringCount (typically 0, not FFFFFFFF).
-        if (Has(0x24) && Has(0x2C) && !Has(0x28)) return GameVersion.MW2;
+        if (IsMw2XboxLayout(header)) return GameVersion.MW2;
 
         // 52-byte layout (ScriptStringsPtr @ 0x28, AssetsPtr @ 0x30): CoD4/WaW (any platform),
         // MW2 PS3. MemAlloc magic should have caught all retail console zones at this point,
@@ -775,13 +775,8 @@ public class FastFileInfo
         // type ID, e.g. `00 00 00 07` for image=0x07). Plausible56ByteAssetCount checks
         // for this by reading 0x30 as a BE int and requiring it look like an AssetCount
         // rather than a small type ID.
-        bool HasMarker(int offset) =>
-            offset + 4 <= header.Length &&
-            header[offset] == 0xFF && header[offset + 1] == 0xFF &&
-            header[offset + 2] == 0xFF && header[offset + 3] == 0xFF;
-
-        if (!HasMarker(0x34) || HasMarker(0x28)) return false;
-        bool scriptStringSlotOk = HasMarker(0x2C) || FastFileConstants.ReadUInt32BigEndian(header, 0x28) == 0;
+        if (!HasMarker(header, 0x34) || HasMarker(header, 0x28)) return false;
+        bool scriptStringSlotOk = HasMarker(header, 0x2C) || FastFileConstants.ReadUInt32BigEndian(header, 0x28) == 0;
         if (!scriptStringSlotOk) return false;
         // Same 56-byte-vs-48-byte heuristic as DetectGameByHeaderShape uses — see
         // Plausible56ByteAssetCount comments for the reasoning.

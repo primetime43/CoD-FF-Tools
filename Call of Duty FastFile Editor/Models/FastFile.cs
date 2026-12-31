@@ -113,26 +113,17 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <summary>
         /// Private constructor for creating a FastFile from a zone file directly.
         /// </summary>
-        private FastFile(string zonePath, GameType gameType, bool isFromZone)
+        private FastFile(string zonePath, GameType gameType, FastFileLib.Platform platform)
         {
             ZoneFilePath = zonePath
                 ?? throw new ArgumentException("Zone path cannot be null.", nameof(zonePath));
             FfFilePath = Path.ChangeExtension(zonePath, ".ff");
-            IsFromZoneFile = isFromZone;
+            IsFromZoneFile = true;
 
             if (!File.Exists(zonePath))
                 throw new FileNotFoundException($"Zone file not found: {zonePath}", zonePath);
 
-            // Create a virtual header based on game type
-            OpenedFastFileHeader = new FastFileHeader(gameType);
-
-            // Auto-detect PC vs console from the zone bytes — `FastFileHeader(GameType)`
-            // only knows the game, not the platform. Without this, IsPC stayed false even
-            // for PC zones, so the save path used PS3's BE-version + 64KB-block compressor
-            // and the engine saw -2097086464 instead of 387 at load time. We sniff ZoneSize
-            // endianness + marker layout via FastFileInfo (same helper `ffcli info` uses).
-            try { _isPC = FastFileInfo.IsZonePC(zonePath); }
-            catch { /* leave as default; user can still re-save if needed */ }
+            OpenedFastFileHeader = new FastFileHeader(gameType, platform);
 
             // Create zone file reference
             OpenedFastFileZone = new ZoneFile(ZoneFilePath, this);
@@ -147,8 +138,11 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// <returns>A FastFile instance ready for zone loading</returns>
         public static FastFile FromZoneFile(string zonePath, GameType gameType)
         {
-            return new FastFile(zonePath, gameType, isFromZone: true);
+            return new FastFile(zonePath, gameType, FastFileInfo.DetectZoneFormat(zonePath).Platform);
         }
+
+        public static FastFile FromZoneFile(string zonePath, FastFileLib.GameVersion game, FastFileLib.Platform platform) =>
+            new(zonePath, ConvertGameVersion(game) ?? throw new ArgumentException("Unsupported game.", nameof(game)), platform);
 
         /// <summary>
         /// Detects the game type from a zone file by reading the MemAlloc1 value at offset 0x08.
@@ -233,7 +227,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
             /// Refined platform string from <see cref="FastFileInfo.FromFile"/> — for unsigned
             /// big-endian console FFs this is the result of peeking the decompressed zone
             /// (WaW MemAlloc1 magic / MW2 header layout) to split PS3 from Xbox 360, rather
-            /// than the header-only "PS3/Xbox 360". Empty for zone-loaded FastFiles. Values:
+            /// than the header-only "PS3/Xbox 360". Standalone zones use the confirmed platform. Values:
             /// "PS3", "Xbox 360", "PC", "Wii", or "PS3/Xbox 360" when genuinely undecidable.
             /// </summary>
             public string Platform { get; private set; } = "";
@@ -295,8 +289,11 @@ namespace Call_of_Duty_FastFile_Editor.Models
             /// Creates a virtual FastFile header based on game type.
             /// Used when loading from a zone file directly.
             /// </summary>
-            public FastFileHeader(GameType gameType)
+            public FastFileHeader(GameType gameType, FastFileLib.Platform platform = FastFileLib.Platform.PS3)
             {
+                Platform = platform == FastFileLib.Platform.Xbox360 ? "Xbox 360" : platform.ToString();
+                IsPC = platform == FastFileLib.Platform.PC;
+                IsWii = platform == FastFileLib.Platform.Wii;
                 FastFileMagic = FastFileConstants.UnsignedHeader;
                 FileLength = 0; // Unknown when loading from zone
                 IsValid = true;

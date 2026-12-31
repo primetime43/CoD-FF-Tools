@@ -5,6 +5,92 @@ namespace FastFileLib;
 /// <summary>Reflows script source without changing literals, comments or operators.</summary>
 public static class GscFormatter
 {
+    private static bool IsComment(string text) =>
+        text.StartsWith("//", StringComparison.Ordinal) || text.StartsWith("/*", StringComparison.Ordinal);
+
+    public static string RemoveComments(string source)
+    {
+        var result = new StringBuilder(source.Length);
+        int end = 0;
+        foreach (var (text, start) in WaWScriptReader.SourceTokens(source))
+        {
+            if (!IsComment(text)) continue;
+            result.Append(source, end, start - end);
+            end = start + text.Length;
+            // Keep line numbers and avoid joining identifiers or forming a new operator.
+            int before = result.Length;
+            foreach (char c in text)
+                if (c is '\r' or '\n') result.Append(c);
+            if (before == result.Length && before > 0 && end < source.Length &&
+                !char.IsWhiteSpace(result[^1]) && !char.IsWhiteSpace(source[end]))
+                result.Append(' ');
+        }
+        if (end == 0) return source;
+        return VerifyTokens(source, result.Append(source, end, source.Length - end).ToString(), removeComments: true);
+    }
+
+    public static string Compress(string source, bool lineOriented = false)
+    {
+        string code = RemoveComments(source);
+        string newline = code.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var output = new StringBuilder(code.Length);
+        int end = 0;
+        string previous = "";
+        bool directive = false;
+        foreach (var (text, start) in WaWScriptReader.SourceTokens(code))
+        {
+            var gap = code.AsSpan(end, start - end);
+            bool lineBreak = gap.ContainsAny('\r', '\n');
+            // Includes and animation directives end in a semicolon. Other directives can depend on line breaks.
+            bool startsDirective = text == "#" && !code.AsSpan(start).StartsWith("#include", StringComparison.OrdinalIgnoreCase) &&
+                !code.AsSpan(start).StartsWith("#using_animtree", StringComparison.OrdinalIgnoreCase) &&
+                !code.AsSpan(start).StartsWith("#animtree", StringComparison.OrdinalIgnoreCase);
+            if (previous.Length > 0 && !gap.IsEmpty)
+            {
+                if (lineBreak && (lineOriented || directive || startsDirective || previous == "\\"))
+                    output.Append(newline);
+                else if (lineOriented || directive || NeedsSeparator(previous, text[0]))
+                    output.Append(' ');
+            }
+            if (lineBreak && previous != "\\") directive = false;
+            if (startsDirective) directive = true;
+            output.Append(text);
+            previous = text;
+            end = start + text.Length;
+        }
+
+        return VerifyTokens(code, output.ToString());
+    }
+
+    // Retain separators between words, numbers and adjacent operators (including / * and + +).
+    private static bool NeedsSeparator(string previous, char b)
+    {
+        static bool Word(char c) => char.IsLetterOrDigit(c) || c is '_' or '"';
+        char a = previous[^1];
+        if (Word(a) && Word(b) || char.IsDigit(previous[0]) && b == '.' || a == '.' && char.IsDigit(b)) return true;
+        return previous.Length == 1 && (a == '/' && b is '/' or '*' || WaWScriptReader.IsSymbolPair([a, b]));
+    }
+
+    /// <summary>Structural checks for scripts without a game-specific grammar.</summary>
+    public static void CheckStructure(string source)
+    {
+        var expected = new Stack<(string Closing, int Start)>();
+        foreach (var (text, start) in WaWScriptReader.SourceTokens(source))
+        {
+            string? closing = text switch { "(" => ")", "[" => "]", "{" => "}", "/#" => "#/", _ => null };
+            if (closing != null) expected.Push((closing, start));
+            else if (text is ")" or "]" or "}" or "#/")
+            {
+                if (!expected.TryPop(out var open) || open.Closing != text)
+                    throw new FormatException($"Line {Line(start)}: unexpected '{text}'.");
+            }
+        }
+        if (expected.TryPeek(out var missing))
+            throw new FormatException($"Line {Line(missing.Start)}: missing '{missing.Closing}' for this opening delimiter.");
+
+        int Line(int offset) => source.AsSpan(0, offset).Count('\n') + 1;
+    }
+
     public static string Format(string source)
     {
         if (string.IsNullOrWhiteSpace(source)) return source;
@@ -76,10 +162,14 @@ public static class GscFormatter
         }
 
         if (source.EndsWith('\n') || source.EndsWith('\r')) output.Append(newline);
-        // Refuse the edit if whitespace removal would merge separate tokens.
-        string formatted = output.ToString();
-        if (!WaWScriptReader.SourceTokens(source).Select(t => t.Text)
-            .SequenceEqual(WaWScriptReader.SourceTokens(formatted).Select(t => t.Text)))
+        return VerifyTokens(source, output.ToString());
+    }
+
+    private static string VerifyTokens(string source, string formatted, bool removeComments = false)
+    {
+        var expected = WaWScriptReader.SourceTokens(source).Select(t => t.Text);
+        if (removeComments) expected = expected.Where(text => !IsComment(text));
+        if (!expected.SequenceEqual(WaWScriptReader.SourceTokens(formatted).Select(t => t.Text)))
             throw new FormatException("Formatting would change the script tokens.");
         return formatted;
     }

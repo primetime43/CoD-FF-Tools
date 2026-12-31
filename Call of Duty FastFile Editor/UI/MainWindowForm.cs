@@ -12,7 +12,6 @@ using System.Drawing;
 using System.IO;
 using System.Numerics;
 using System.Text;
-using System.Text.RegularExpressions;
 using static Call_of_Duty_FastFile_Editor.Service.GitHubReleaseChecker;
 
 namespace Call_of_Duty_FastFile_Editor
@@ -1615,64 +1614,34 @@ namespace Call_of_Duty_FastFile_Editor
                 Close();
         }
 
-        /// <summary>
-        /// Removes comments from the code in the editor.
-        /// </summary>
-        private void removeCommentsToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            try
-            {
-                textEditorControlEx1.Text = CommentRemover.RemoveCStyleComments(textEditorControlEx1.Text);
-                textEditorControlEx1.Text = CommentRemover.RemoveCustomComments(textEditorControlEx1.Text);
-                textEditorControlEx1.Text = Regex.Replace(textEditorControlEx1.Text, "(\\r\\n){2,}", "\r\n\r\n");
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Failed to remove comments: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
+        private void removeCommentsToolStripMenuItem_Click(object sender, EventArgs e) =>
+            TransformRawText("Remove Comments", (source, _) => GscFormatter.RemoveComments(source));
 
-        /// <summary>
-        /// Compresses the code in the editor.
-        /// </summary>
-        private void compressCodeToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            try
-            {
-                textEditorControlEx1.Text = CommentRemover.RemoveCStyleComments(textEditorControlEx1.Text);
-                textEditorControlEx1.Text = CommentRemover.RemoveCustomComments(textEditorControlEx1.Text);
-                textEditorControlEx1.Text = CodeCompressor.CompressCode(textEditorControlEx1.Text);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Failed to compress code: {ex.Message}", "Compression Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
+        private void compressCodeToolStripMenuItem_Click(object sender, EventArgs e) =>
+            TransformRawText("Compress Code", (source, script) => GscFormatter.Compress(source, lineOriented: !script));
 
-        /// <summary>
-        /// Formats/beautifies the code in the editor with proper indentation and line breaks.
-        /// </summary>
-        private void formatCodeToolStripMenuItem_Click(object sender, EventArgs e)
+        private void formatCodeToolStripMenuItem_Click(object sender, EventArgs e) =>
+            TransformRawText("Format Code", (source, script) => script ? GscFormatter.Format(source) : CodeFormatter.FormatCode(source));
+
+        private void TransformRawText(string command, Func<string, bool, string> transform)
         {
+            if (mainTabControl.SelectedTab != rawFilesPage || textEditorControlEx1.IsReadOnly ||
+                filesTreeView.SelectedNode?.Tag is not RawFileNode { IsMedia: false } raw) return;
             try
             {
-                if (!formatCodeToolStripMenuItem.Enabled || textEditorControlEx1.IsReadOnly) return;
                 string source = textEditorControlEx1.Text;
-                var raw = filesTreeView.SelectedNode?.Tag as RawFileNode;
-                string formatted = WaWScriptDocument.IsScript(raw?.FileName)
-                    ? GscFormatter.Format(source)
-                    : CodeFormatter.FormatCode(source);
-                if (source == formatted) return;
+                string result = transform(source, WaWScriptDocument.IsScript(raw.FileName));
+                if (source == result) return;
 
                 var area = ScriptArea;
                 area.SelectionManager.ClearSelection();
                 area.Caret.Position = area.Document.OffsetToPosition(0);
-                area.Document.Replace(0, area.Document.TextLength, formatted);
+                area.Document.Replace(0, area.Document.TextLength, result);
                 textEditorControlEx1.Refresh();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Failed to format code: {ex.Message}", "Format Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, ex.Message, command, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -1688,7 +1657,9 @@ namespace Call_of_Duty_FastFile_Editor
             }
             try
             {
-                SyntaxChecker.CheckSyntax(textEditorControlEx1.Text);
+                GscFormatter.CheckStructure(textEditorControlEx1.Text);
+                MessageBox.Show(this, "Strings, comments and delimiters are balanced. This check does not validate game-specific syntax.",
+                    "Structure Check", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
@@ -6683,86 +6654,8 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void compressZoneToFFToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            using var openFileDialog = new OpenFileDialog
-            {
-                Title = "Select Zone File to Compress",
-                Filter = "Zone Files (*.zone)|*.zone|All Files (*.*)|*.*",
-                FilterIndex = 1
-            };
-
-            if (openFileDialog.ShowDialog() != DialogResult.OK)
-                return;
-
-            string zonePath = openFileDialog.FileName;
-            byte[] zoneData;
-
-            try
-            {
-                zoneData = File.ReadAllBytes(zonePath);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Failed to read zone file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            // Detect game version + platform from zone bytes. The previous code only
-            // matched BE MemAlloc1 magic constants — for PC zones (LE, often custom
-            // per-zone MemAlloc), detection silently fell through to WaW + PS3 and
-            // the compressor wrote BE 64KB-block format. The engine then read the
-            // version field LE, got 0x83010000 = -2097086464, and bailed with
-            // "newer than client executable". Use FastFileLib helpers that handle
-            // all formats including PC zones with non-magic MemAlloc.
-            var libGameVersion = FastFileLib.FastFileInfo.DetectGameFromZoneData(zoneData);
-            FastFileLib.GameVersion? detectedVersion = libGameVersion == FastFileLib.GameVersion.Unknown
-                ? null
-                : (FastFileLib.GameVersion?)libGameVersion;
-            bool detectedIsPC = FastFileLib.FastFileInfo.IsZoneDataPC(zoneData);
-
-            // Ask user to confirm or select game version
-            string[] versionOptions = { "Call of Duty: World at War (WaW)", "Call of Duty 4: Modern Warfare (CoD4)", "Call of Duty: Modern Warfare 2 (MW2)" };
-            int defaultIndex = detectedVersion switch
-            {
-                FastFileLib.GameVersion.WaW => 0,
-                FastFileLib.GameVersion.CoD4 => 1,
-                FastFileLib.GameVersion.MW2 => 2,
-                _ => 0
-            };
-
-            string detectedText = detectedVersion.HasValue ? $"Detected: {detectedVersion.Value}" : "Could not auto-detect version";
-
-            using var versionForm = new Form
-            {
-                Text = "Select Game Version",
-                Size = new Size(350, 180),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false
-            };
-
-            var label = new Label { Text = $"Select the game version for this zone file:\n({detectedText})", Location = new Point(10, 10), Size = new Size(320, 40) };
-            var comboBox = new ComboBox { Location = new Point(10, 55), Size = new Size(310, 25), DropDownStyle = ComboBoxStyle.DropDownList };
-            comboBox.Items.AddRange(versionOptions);
-            comboBox.SelectedIndex = defaultIndex;
-
-            var okButton = new Button { Text = "Compress", Location = new Point(160, 95), Size = new Size(80, 30), DialogResult = DialogResult.OK };
-            var cancelButton = new Button { Text = "Cancel", Location = new Point(250, 95), Size = new Size(70, 30), DialogResult = DialogResult.Cancel };
-
-            versionForm.Controls.AddRange(new Control[] { label, comboBox, okButton, cancelButton });
-            versionForm.AcceptButton = okButton;
-            versionForm.CancelButton = cancelButton;
-
-            if (versionForm.ShowDialog() != DialogResult.OK)
-                return;
-
-            FastFileLib.GameVersion selectedVersion = comboBox.SelectedIndex switch
-            {
-                0 => FastFileLib.GameVersion.WaW,
-                1 => FastFileLib.GameVersion.CoD4,
-                2 => FastFileLib.GameVersion.MW2,
-                _ => FastFileLib.GameVersion.WaW
-            };
+            if (ChooseZonePath("Select Zone File to Compress") is not { } zonePath ||
+                ChooseZoneFormat(zonePath, "Compress") is not { } format) return;
 
             // Ask where to save the FastFile
             string defaultFileName = Path.GetFileNameWithoutExtension(zonePath) + ".ff";
@@ -6782,10 +6675,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             try
             {
-                // No FastFile context here — we're compressing an arbitrary zone the user picked.
-                // The lib's SaveDetectingFromZone sniffs platform from the zone bytes so PC/Wii
-                // zones don't fall through to the PS3 default compressor.
-                FastFileLib.FastFileSaveService.SaveDetectingFromZone(zoneData, ffPath, fallbackGame: selectedVersion);
+                FastFileSaveService.Save(zonePath, ffPath, format.Game, format.Platform.ToString());
 
                 MessageBox.Show($"Successfully compressed zone to FastFile:\n{ffPath}", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
@@ -6905,17 +6795,32 @@ namespace Call_of_Duty_FastFile_Editor
 
         private async void openZoneFileToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            using var openFileDialog = new OpenFileDialog
+            if (ChooseZonePath("Select a Zone File") is { } path)
+                await OpenZoneFileFromPathAsync(path);
+        }
+
+        private string? ChooseZonePath(string title)
+        {
+            using var dialog = new OpenFileDialog
             {
-                Title = "Select a Zone File",
-                Filter = "Zone Files (*.zone)|*.zone|All Files (*.*)|*.*",
-                FilterIndex = 1
+                Title = title,
+                Filter = "Zone Files (*.zone)|*.zone|All Files (*.*)|*.*"
             };
+            return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
+        }
 
-            if (openFileDialog.ShowDialog() != DialogResult.OK)
-                return;
-
-            await OpenZoneFileFromPathAsync(openFileDialog.FileName);
+        private (GameVersion Game, Platform Platform)? ChooseZoneFormat(string zonePath, string action)
+        {
+            try
+            {
+                using var dialog = new ZoneFormatDialog(zonePath, action);
+                return dialog.ShowDialog(this) == DialogResult.OK ? (dialog.Game, dialog.Platform) : null;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Zone Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return null;
+            }
         }
 
         /// <summary>
@@ -6924,7 +6829,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// <param name="zonePath">Path to the .zone file</param>
         private async Task OpenZoneFileFromPathAsync(string zonePath)
         {
-            if (_isLoading) return;
+            if (_isLoading || ChooseZoneFormat(zonePath, "Open") is not { } format) return;
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();
@@ -6932,57 +6837,10 @@ namespace Call_of_Duty_FastFile_Editor
                     return;
             }
 
-            // Detect game version from zone file
-            GameType? detectedType = FastFile.DetectGameTypeFromZone(zonePath);
-
-            // Ask user to confirm or select game version
-            string[] versionOptions = { "Call of Duty: World at War (WaW/COD5)", "Call of Duty 4: Modern Warfare (CoD4)", "Call of Duty: Modern Warfare 2 (MW2)" };
-            int defaultIndex = detectedType switch
-            {
-                GameType.CoD5 => 0,
-                GameType.CoD4 => 1,
-                GameType.MW2 => 2,
-                _ => 0
-            };
-
-            string detectedText = detectedType.HasValue ? $"Detected: {detectedType.Value}" : "Could not auto-detect version";
-
-            using var versionForm = new Form
-            {
-                Text = "Select Game Version",
-                Size = new Size(350, 180),
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false,
-                MinimizeBox = false
-            };
-
-            var label = new Label { Text = $"Select the game version for this zone file:\n({detectedText})", Location = new Point(10, 10), Size = new Size(320, 40) };
-            var comboBox = new ComboBox { Location = new Point(10, 55), Size = new Size(310, 25), DropDownStyle = ComboBoxStyle.DropDownList };
-            comboBox.Items.AddRange(versionOptions);
-            comboBox.SelectedIndex = defaultIndex;
-
-            var okButton = new Button { Text = "Open", Location = new Point(175, 95), Size = new Size(70, 30), DialogResult = DialogResult.OK };
-            var cancelButton = new Button { Text = "Cancel", Location = new Point(255, 95), Size = new Size(70, 30), DialogResult = DialogResult.Cancel };
-
-            versionForm.Controls.AddRange(new Control[] { label, comboBox, okButton, cancelButton });
-            versionForm.AcceptButton = okButton;
-            versionForm.CancelButton = cancelButton;
-
-            if (versionForm.ShowDialog() != DialogResult.OK)
-                return;
-
-            GameType selectedGameType = comboBox.SelectedIndex switch
-            {
-                0 => GameType.CoD5,
-                1 => GameType.CoD4,
-                2 => GameType.MW2,
-                _ => GameType.CoD5
-            };
             ShowLoading("Reading zone file...");
             try
             {
-                var file = FastFile.FromZoneFile(zonePath, selectedGameType);
+                var file = FastFile.FromZoneFile(zonePath, format.Game, format.Platform);
                 if (!file.IsValid)
                     throw new InvalidDataException("The zone file could not be validated.");
 

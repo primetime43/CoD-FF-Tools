@@ -6,6 +6,8 @@ This document describes the zone file format for Call of Duty FastFiles (CoD4, W
 
 A zone file is the decompressed content of a FastFile (.ff). Zone offsets below are byte offsets from the start of the decompressed zone.
 
+**File → Open Zone File** and **Tools → Compress Zone to FastFile** share a game and platform picker. The editor uses the header and file length to suggest the original format. Confirm both fields before proceeding. For example, CoD4 console zones share a layout, so the picker defaults to PS3 even for some Xbox 360 files. Selecting a platform specifies how to interpret the existing bytes. It does not convert the assets. Compression writes a staged FastFile and verifies its decompressed bytes against the input zone before replacing the destination.
+
 ## Block-Framed FastFiles
 
 This layout describes the standard unsigned CoD4 and WaW PS3 block stream. See the [PC](PC_WaW_FastFile_Format.md) and [Wii](Wii_WaW_FastFile_Format.md) notes for their single-stream containers and the [MW2 PS3 reference](MW2_PS3_FastFile_Format.md) for its extended header.

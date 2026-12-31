@@ -195,6 +195,22 @@ public class SaveVerificationTests
     }
 
     [Fact]
+    public void StandaloneZonesUseTheHeaderAndFileLengthForFormatSuggestions()
+    {
+        using var dir = new TempDir();
+        var pc = new ZoneBuilder(GameVersion.MW2, "test", "PC")
+            .AddRawFile(new RawFile("test.gsc", new byte[512])).Build();
+        Assert.Equal((GameVersion.MW2, Platform.PC), FastFileInfo.DetectZoneFormat(dir.Write("pc.zone", pc)));
+
+        var xbox = new byte[64];
+        FastFileConstants.WriteUInt32BigEndian(xbox, 8, 0x03B4);
+        FastFileConstants.WriteUInt32BigEndian(xbox, 0x24, uint.MaxValue);
+        FastFileConstants.WriteUInt32BigEndian(xbox, 0x2C, uint.MaxValue);
+        Assert.Equal((GameVersion.MW2, Platform.Xbox360), FastFileInfo.DetectZoneFormat(dir.Write("console.zone", xbox)));
+        Assert.Throws<InvalidDataException>(() => FastFileInfo.DetectZoneFormat(dir.Write("short.zone", [1, 2])));
+    }
+
+    [Fact]
     public void SaveDetectingFromZone_WritesTheMw2PcPreambleAndReopens()
     {
         using var dir = new TempDir();

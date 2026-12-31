@@ -859,11 +859,19 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         var reader = new WaWScriptReader("", source, 0, "");
         while (true)
         {
-            reader.ReadToken(includeComments: true);
+            try { reader.ReadToken(includeComments: true); }
+            catch (ScriptError error)
+            {
+                throw new FormatException($"Line {source.AsSpan(0, error.Position).Count('\n') + 1}: {error.Message}", error);
+            }
             if (reader._token.Kind == Kind.End) yield break;
             yield return (reader._token.Text, reader._token.Start);
         }
     }
+
+    internal static bool IsSymbolPair(ReadOnlySpan<char> pair) =>
+        pair is "/#" or "#/" or "::" or "++" or "--" or "==" or "!="
+        or "<=" or ">=" or "&&" or "||" or "<<" or ">>" or "+=" or "-=" or "*=" or "/=" or "%=" or "|=" or "&=" or "^=";
 
     private void ReadToken(bool includeComments = false)
     {
@@ -925,8 +933,7 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             else
             {
                 kind = Kind.Symbol;
-                if (_cursor < source.Length && source.AsSpan(start, 2) is "/#" or "#/" or "::" or "++" or "--" or "==" or "!="
-                    or "<=" or ">=" or "&&" or "||" or "<<" or ">>" or "+=" or "-=" or "*=" or "/=" or "%=" or "|=" or "&=" or "^=")
+                if (_cursor < source.Length && IsSymbolPair(source.AsSpan(start, 2)))
                     _cursor++;
             }
             _token = new(kind, source[start.._cursor], start);
