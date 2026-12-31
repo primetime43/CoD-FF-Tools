@@ -52,7 +52,7 @@ public partial class MainWindowForm
         collapse.SetGlyph("\uE70E");
         ToolStripButton? current = null, last = null;
         foreach (var (button, panel) in new (ToolStripButton, Control)[] {
-            (_changesTool, changes), (new("Validation"), checks), (new("Logs"), logsTabContent) })
+            (_changesTool, changes), (new("Validation"), checks), (new("Logs"), new FastFileLib.WinForms.LogsTabPage { Dock = DockStyle.Fill }) })
         {
             panel.Visible = false;
             _toolHost.Controls.Add(panel);

@@ -166,7 +166,6 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     if (page.Visible) _activateMapTab?.Invoke(page);
                 };
-            reloadRawFilesPatternMatchingToolStripMenuItem.Available = false;
             var compareFastFiles = new ToolStripMenuItem("Compare FastFiles…");
             compareFastFiles.Click += (_, _) =>
             {
@@ -1406,12 +1405,6 @@ namespace Call_of_Duty_FastFile_Editor
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
             }
 
-            // Sync current menu file editor text to the selected menu (if any)
-            if (_selectedMenuDef != null)
-            {
-                _selectedMenuDef.StringContent = menuFilesTextEditor.Text;
-            }
-
             // Apply raw file changes in place (patch directly into zone data)
             if (_rawFileNodes != null && _openedFastFile != null)
             {
@@ -2000,19 +1993,6 @@ namespace Call_of_Duty_FastFile_Editor
             SaveCloseFastFileAndCleanUp(!keepZoneFileToolStripMenuItem.Checked);
         }
 
-        private void renameFileToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            PerformRawFileRename();
-        }
-
-        /// <summary>
-        /// Handles the Edit menu Rename Raw File click.
-        /// </summary>
-        private void renameRawFileToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            PerformRawFileRename();
-        }
-
         private void SaveMw2RawChange(Func<byte[], byte[]?> prepare)
         {
             if (!CanChangeWaWLayout()) return;
@@ -2033,7 +2013,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
         }
 
-        private void PerformRawFileRename()
+        private void renameRawFileToolStripMenuItem_Click(object sender, EventArgs e)
         {
             RawFileNode selectedNode = GetSelectedRawFileNode();
             if (selectedNode == null)
@@ -2277,16 +2257,12 @@ namespace Call_of_Duty_FastFile_Editor
         }
 
         /// <summary>
-        /// Builds the right-hand menu UI once: replaces the old text-decompiler editor with a visual
-        /// layout preview (<see cref="MenuPreviewControl"/>) on top and a properties grid below.
+        /// Builds the menu layout preview and properties grid once.
         /// </summary>
         private void BuildMenuPreviewUI()
         {
             if (_menuPreviewUiBuilt)
                 return;
-
-            // Drop the legacy text editor from the right pane.
-            menuFilesSplitContainer.Panel2.Controls.Clear();
 
             var rightSplit = new SplitContainer
             {
@@ -2731,32 +2707,6 @@ namespace Call_of_Duty_FastFile_Editor
             int G = (int)Math.Clamp(c[1] * 255f, 0, 255);
             int B = (int)Math.Clamp(c[2] * 255f, 0, 255);
             return Color.FromArgb(R, G, B);
-        }
-
-        /// <summary>
-        /// Handles text changes in the menu files text editor.
-        /// </summary>
-        private void MenuFilesTextEditor_TextChanged(object? sender, EventArgs e)
-        {
-            if (_selectedMenuDef == null || WaWFeatures.FixedLayout)
-                return;
-
-            // Mark as having unsaved changes
-            if (IsWaWPs3Open) _originalMenuText.TryAdd(_selectedMenuDef, _selectedMenuDef.StringContent);
-            _selectedMenuDef.HasUnsavedChanges = true;
-            _selectedMenuDef.StringContent = menuFilesTextEditor.Text;
-            if (IsWaWPs3Open)
-            {
-                _selectedMenuDef.HasUnsavedChanges = _originalMenuText[_selectedMenuDef] != _selectedMenuDef.StringContent;
-                UpdateWaWSaveState(_selectedMenuDef);
-                return;
-            }
-
-            // Update the title to show unsaved changes
-            if (!this.Text.EndsWith("*"))
-            {
-                this.Text += "*";
-            }
         }
 
         /// <summary>
@@ -6032,7 +5982,6 @@ namespace Call_of_Duty_FastFile_Editor
             menuFilesTreeView.Nodes.Clear();
             _selectedMenuList = null;
             _selectedMenuDef = null;
-            menuFilesTextEditor.ResetText();
             _pendingCells.Clear();
             _pendingWaWValues.Clear();
             _pendingWaWProviders.Clear();
@@ -6713,9 +6662,6 @@ namespace Call_of_Duty_FastFile_Editor
                 await OpenFastFileAutoDetectAsync(folderPicker.SelectedFilePath);
             }
         }
-
-        // The designer still wires this hidden legacy command. Never reload by scanning bytes.
-        private void reloadRawFilesPatternMatchingToolStripMenuItem_Click(object sender, EventArgs e) { }
 
         private void reportIssuesToolStripMenuItem_Click(object sender, EventArgs e)
         {

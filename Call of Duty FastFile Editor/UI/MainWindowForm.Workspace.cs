@@ -36,8 +36,6 @@ public partial class MainWindowForm
         center.Controls.Add(viewport);
         center.Controls.Add(_documents);
         InitializeWorkspaceTools(center, validate);
-        mainTabControl.TabPages.Remove(logsTabPage);
-        logsTabPage.Dispose();
 
         viewport.Controls.Add(_emptyWorkspace);
         _emptyWorkspace.BringToFront();

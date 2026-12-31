@@ -1,6 +1,5 @@
 using ICSharpCode.TextEditor;
 using ICSharpCode.TextEditorEx;
-using FastFileLib.WinForms;
 
 namespace Call_of_Duty_FastFile_Editor
 {
@@ -60,7 +59,6 @@ namespace Call_of_Duty_FastFile_Editor
             fileReportToolStripMenuItem = new ToolStripMenuItem();
             darkModeToolStripMenuItem = new ToolStripMenuItem();
             rawFileToolsMenuItem = new ToolStripMenuItem();
-            reloadRawFilesPatternMatchingToolStripMenuItem = new ToolStripMenuItem();
             increaseRawFileSizeToolStripMenuItem = new ToolStripMenuItem();
             transferSpaceToolStripMenuItem = new ToolStripMenuItem();
             searchRawFileTxtMenuItem = new ToolStripMenuItem();
@@ -97,7 +95,6 @@ namespace Call_of_Duty_FastFile_Editor
             menuFilesTabPage = new TabPage();
             menuFilesSplitContainer = new SplitContainer();
             menuFilesTreeView = new TreeView();
-            menuFilesTextEditor = new TextEditorControlEx();
             menuFilesListView = new ListView();
             tagsTabPage = new TabPage();
             tagsListView = new ListView();
@@ -128,8 +125,6 @@ namespace Call_of_Duty_FastFile_Editor
             zoneInfoDataGridView = new DataGridView();
             zoneHeaderSummaryPanel = new Panel();
             zoneHeaderSummaryLabel = new Label();
-            logsTabPage = new TabPage();
-            logsTabContent = new LogsTabPage();
             bindingSource1 = new BindingSource(components);
             reportIssuesToolStripMenuItem = new ToolStripMenuItem();
             contextMenuStripRawFiles.SuspendLayout();
@@ -147,7 +142,6 @@ namespace Call_of_Duty_FastFile_Editor
             menuFilesTabPage.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)menuFilesSplitContainer).BeginInit();
             menuFilesSplitContainer.Panel1.SuspendLayout();
-            menuFilesSplitContainer.Panel2.SuspendLayout();
             menuFilesSplitContainer.SuspendLayout();
             tagsTabPage.SuspendLayout();
             assetPoolTabPage.SuspendLayout();
@@ -159,7 +153,6 @@ namespace Call_of_Duty_FastFile_Editor
             imagesTabPage.SuspendLayout();
             stringTablesTabPage.SuspendLayout();
             zoneFileTabPage.SuspendLayout();
-            logsTabPage.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)zoneInfoDataGridView).BeginInit();
             ((System.ComponentModel.ISupportInitialize)bindingSource1).BeginInit();
             SuspendLayout();
@@ -207,7 +200,7 @@ namespace Call_of_Duty_FastFile_Editor
             renameFileToolStripMenuItem.Name = "renameFileToolStripMenuItem";
             renameFileToolStripMenuItem.Size = new Size(161, 22);
             renameFileToolStripMenuItem.Text = "Rename File";
-            renameFileToolStripMenuItem.Click += renameFileToolStripMenuItem_Click;
+            renameFileToolStripMenuItem.Click += renameRawFileToolStripMenuItem_Click;
             // 
             // increaseFileSizeToolStripMenuItem
             //
@@ -404,7 +397,7 @@ namespace Call_of_Duty_FastFile_Editor
             //
             // rawFileToolsMenuItem
             //
-            rawFileToolsMenuItem.DropDownItems.AddRange(new ToolStripItem[] { injectFileToolStripMenuItem, extractAllRawFilesToolStripMenuItem, toolStripSeparator5, increaseRawFileSizeToolStripMenuItem, transferSpaceToolStripMenuItem, searchRawFileTxtMenuItem, reloadRawFilesPatternMatchingToolStripMenuItem });
+            rawFileToolsMenuItem.DropDownItems.AddRange(new ToolStripItem[] { injectFileToolStripMenuItem, extractAllRawFilesToolStripMenuItem, toolStripSeparator5, increaseRawFileSizeToolStripMenuItem, transferSpaceToolStripMenuItem, searchRawFileTxtMenuItem });
             rawFileToolsMenuItem.Name = "rawFileToolsMenuItem";
             rawFileToolsMenuItem.Size = new Size(210, 24);
             rawFileToolsMenuItem.Text = "Raw Files";
@@ -421,14 +414,6 @@ namespace Call_of_Duty_FastFile_Editor
             //
             toolStripSeparator5.Name = "toolStripSeparator5";
             toolStripSeparator5.Size = new Size(207, 6);
-            // 
-            // reloadRawFilesPatternMatchingToolStripMenuItem
-            // 
-            reloadRawFilesPatternMatchingToolStripMenuItem.Name = "reloadRawFilesPatternMatchingToolStripMenuItem";
-            reloadRawFilesPatternMatchingToolStripMenuItem.Size = new Size(316, 24);
-            reloadRawFilesPatternMatchingToolStripMenuItem.Text = "Reload Raw Files (Pattern Matching)";
-            reloadRawFilesPatternMatchingToolStripMenuItem.ToolTipText = "Reload raw files using pattern matching.\nUse this option if some raw files do not appear or load correctly with the standard method.";
-            reloadRawFilesPatternMatchingToolStripMenuItem.Click += reloadRawFilesPatternMatchingToolStripMenuItem_Click;
             // 
             // increaseRawFileSizeToolStripMenuItem
             //
@@ -668,7 +653,6 @@ namespace Call_of_Duty_FastFile_Editor
             mainTabControl.Controls.Add(tagsTabPage);
             mainTabControl.Controls.Add(assetPoolTabPage);
             mainTabControl.Controls.Add(zoneFileTabPage);
-            mainTabControl.Controls.Add(logsTabPage);
             mainTabControl.Dock = DockStyle.Fill;
             mainTabControl.Location = new Point(0, 28);
             mainTabControl.Name = "mainTabControl";
@@ -773,7 +757,6 @@ namespace Call_of_Duty_FastFile_Editor
             menuFilesSplitContainer.Location = new Point(3, 3);
             menuFilesSplitContainer.Name = "menuFilesSplitContainer";
             menuFilesSplitContainer.Panel1.Controls.Add(menuFilesTreeView);
-            menuFilesSplitContainer.Panel2.Controls.Add(menuFilesTextEditor);
             menuFilesSplitContainer.Size = new Size(1436, 743);
             menuFilesSplitContainer.SplitterDistance = 350;
             menuFilesSplitContainer.TabIndex = 0;
@@ -785,18 +768,6 @@ namespace Call_of_Duty_FastFile_Editor
             menuFilesTreeView.Name = "menuFilesTreeView";
             menuFilesTreeView.Size = new Size(350, 743);
             menuFilesTreeView.TabIndex = 0;
-            //
-            // menuFilesTextEditor
-            //
-            menuFilesTextEditor.ContextMenuEnabled = true;
-            menuFilesTextEditor.Dock = DockStyle.Fill;
-            menuFilesTextEditor.FoldingStrategy = "C#";
-            menuFilesTextEditor.Font = new Font("Courier New", 10F);
-            menuFilesTextEditor.Location = new Point(0, 0);
-            menuFilesTextEditor.Name = "menuFilesTextEditor";
-            menuFilesTextEditor.Size = new Size(1082, 743);
-            menuFilesTextEditor.SyntaxHighlighting = "C#";
-            menuFilesTextEditor.TabIndex = 0;
             //
             // menuFilesListView (kept for compatibility)
             //
@@ -1121,18 +1092,6 @@ namespace Call_of_Duty_FastFile_Editor
             zoneInfoDataGridView.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             zoneInfoDataGridView.TabIndex = 0;
             zoneInfoDataGridView.MouseDown += dataGrid_MouseDownCopy;
-            //
-            // logsTabPage
-            //
-            logsTabContent.Dock = DockStyle.Fill;
-            logsTabPage.Controls.Add(logsTabContent);
-            logsTabPage.Location = new Point(4, 24);
-            logsTabPage.Name = "logsTabPage";
-            logsTabPage.Padding = new Padding(3);
-            logsTabPage.Size = new Size(1442, 749);
-            logsTabPage.TabIndex = 12;
-            logsTabPage.Text = "Logs";
-            logsTabPage.UseVisualStyleBackColor = true;
             // 
             // reportIssuesToolStripMenuItem
             // 
@@ -1166,7 +1125,6 @@ namespace Call_of_Duty_FastFile_Editor
             collision_Map_AssetTabPage.ResumeLayout(false);
             localizeTabPage.ResumeLayout(false);
             menuFilesSplitContainer.Panel1.ResumeLayout(false);
-            menuFilesSplitContainer.Panel2.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)menuFilesSplitContainer).EndInit();
             menuFilesSplitContainer.ResumeLayout(false);
             menuFilesTabPage.ResumeLayout(false);
@@ -1180,7 +1138,6 @@ namespace Call_of_Duty_FastFile_Editor
             imagesTabPage.ResumeLayout(false);
             stringTablesTabPage.ResumeLayout(false);
             zoneFileTabPage.ResumeLayout(false);
-            logsTabPage.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)zoneInfoDataGridView).EndInit();
             ((System.ComponentModel.ISupportInitialize)bindingSource1).EndInit();
             ResumeLayout(false);
@@ -1244,8 +1201,6 @@ namespace Call_of_Duty_FastFile_Editor
         private DataGridView zoneInfoDataGridView;
         private Panel zoneHeaderSummaryPanel;
         private Label zoneHeaderSummaryLabel;
-        private TabPage logsTabPage;
-        private LogsTabPage logsTabContent;
         private BindingSource bindingSource1;
         private TabPage tagsTabPage;
         private ListView tagsListView;
@@ -1285,14 +1240,12 @@ namespace Call_of_Duty_FastFile_Editor
         private TabPage menuFilesTabPage;
         private SplitContainer menuFilesSplitContainer;
         private TreeView menuFilesTreeView;
-        private TextEditorControlEx menuFilesTextEditor;
         private ListView menuFilesListView;
         private ToolStripMenuItem extractAllRawFilesToolStripMenuItem;
         private ToolStripMenuItem increaseFileSizeToolStripMenuItem;
         private ToolStripMenuItem deleteRawFileToolStripMenuItem;
         private ToolStripMenuItem aboutToolStripMenuItem;
         private ToolStripMenuItem CheckForUpdatesToolStripMenuItem;
-        private ToolStripMenuItem reloadRawFilesPatternMatchingToolStripMenuItem;
         private ToolStripMenuItem reportIssuesToolStripMenuItem;
         private ToolStripSeparator toolStripSeparator2;
         private ToolStripMenuItem compressZoneToFFToolStripMenuItem;

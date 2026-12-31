@@ -127,7 +127,6 @@ public partial class MainWindowForm
         undo.Click += (_, _) => MoveHistory(-1);
         redo.Click += (_, _) => MoveHistory(1);
         ScriptArea.DoProcessDialogKey += HistoryKey;
-        menuFilesTextEditor.ActiveTextAreaControl.TextArea.DoProcessDialogKey += HistoryKey;
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
