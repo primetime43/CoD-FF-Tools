@@ -136,19 +136,17 @@ namespace Call_of_Duty_FastFile_Editor.Models
                     case MenuValueType.Color:
                     case MenuValueType.Rect:
                         var parts = input.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                        if (parts.Length >= 4)
-                        {
-                            for (int i = 0; i < 4; i++)
-                            {
-                                if (float.TryParse(parts[i], out float f))
-                                    FloatValues[i] = f;
-                            }
-                            return true;
-                        }
-                        return false;
+                        if (parts.Length != 4) return false;
+                        Span<float> values = stackalloc float[4];
+                        for (int i = 0; i < values.Length; i++)
+                            if (!float.TryParse(parts[i], System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.CurrentCulture, out values[i]) || !float.IsFinite(values[i]))
+                                return false;
+                        values.CopyTo(FloatValues);
+                        return true;
 
                     case MenuValueType.Float:
-                        if (float.TryParse(input, out float fv))
+                        if (float.TryParse(input, out float fv) && float.IsFinite(fv))
                         {
                             FloatValues[0] = fv;
                             return true;
@@ -270,6 +268,16 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public float TextScale { get; set; }
         public int TextStyle { get; set; }
         public string Text { get; set; }
+        public int? TextReference { get; set; }
+        public bool UnresolvedText { get; set; }
+        internal string PreviewLabel => !string.IsNullOrEmpty(Window?.Name) ? Window.Name
+            : !string.IsNullOrEmpty(Window?.BackgroundMaterial) ? Window.BackgroundMaterial.TrimStart(',')
+            : UnresolvedText ? $"Text reference 0x{TextReference:X8}"
+            : HasTextExpression ? "Runtime text"
+            : Window is { OwnerDraw: not 0 } ? $"Owner draw {Window.OwnerDraw}"
+            : Window?.IsIw4 == true && SlotIndex.HasValue ? $"Item {SlotIndex.Value + 1}"
+            : ((ItemType)Type).ToString();
+        public bool HasTextExpression { get; set; }
         public bool HasInferredContent { get; set; }
         public string Dvar { get; set; }
         public string DvarTest { get; set; }
@@ -290,6 +298,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public class MenuDef
     {
         public string? ReferenceTarget { get; set; }
+        public bool HasInferredName { get; set; }
         public string? InferredSource { get; set; }
         public WindowDef Window { get; set; }
         public string Font { get; set; }            // 0xA4 - pointer

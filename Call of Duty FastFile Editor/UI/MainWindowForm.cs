@@ -2218,6 +2218,8 @@ namespace Call_of_Duty_FastFile_Editor
                             label += $" [{menu.ItemCount} items]";
                         if (menu.InferredSource != null)
                             label += " (inferred reference)";
+                        else if (menu.HasInferredName)
+                            label += " (inferred name)";
                         parentNode.Nodes.Add(new TreeNode(label) { Tag = menu });
                     }
                     int missing = menuList.MenuCount - menuList.Menus.Count;
@@ -2421,8 +2423,8 @@ namespace Call_of_Duty_FastFile_Editor
             for (int i = 0; i < menu.Items.Count; i++)
             {
                 var item = menu.Items[i];
-                string name = !string.IsNullOrEmpty(item.Window?.Name) ? item.Window.Name
-                    : !string.IsNullOrEmpty(item.Text) ? _menuPreview?.DisplayText(item.Text) ?? item.Text : ((ItemType)item.Type).ToString();
+                string name = !string.IsNullOrEmpty(item.Text) ? _menuPreview?.DisplayText(item.Text) ?? item.Text
+                    : item.PreviewLabel;
                 _menuItemSelector.Items.Add($"{(item.SlotIndex ?? i) + 1}. {name}");
             }
             _menuItemSelector.SelectedIndex = 0;
@@ -2468,6 +2470,7 @@ namespace Call_of_Duty_FastFile_Editor
             AddPropRow("Name", MenuHasParserPlaceholderName(menu) ? "Unnamed menu" : menu.Name);
             if (menu.InferredSource != null)
                 AddPropRow("Inferred source (read-only)", menu.InferredSource);
+            if (menu.HasInferredName) AddPropRow("Name source", "Inferred from shared UI strings");
             AddPropRow("Item slots", menu.ItemCount.ToString());
             if (menu.ItemCount != menu.Items.Count)
                 AddPropRow("Items available", menu.Items.Count.ToString());
@@ -2516,6 +2519,7 @@ namespace Call_of_Duty_FastFile_Editor
             if (row.Cells[1].ReadOnly || row.Tag is not MenuValue mv) return;
 
             string text = row.Cells[1].Value?.ToString() ?? string.Empty;
+            row.Cells[1].ErrorText = "";
             if (text == mv.GetDisplayValue()) return;
             if (WaWFeatures.FixedLayout)
             {
@@ -2534,6 +2538,16 @@ namespace Call_of_Duty_FastFile_Editor
                 else
                     _directZoneValueEdits++;
 
+                if (_selectedMenuDef?.Window is { IsIw4: true } window)
+                {
+                    if (mv.Type == MenuValueType.Rect)
+                    {
+                        var c = mv.FloatValues;
+                        (window.Rect.X, window.Rect.Y, window.Rect.W, window.Rect.H) = (c[0], c[1], c[2], c[3]);
+                    }
+                    _menuPreview?.Invalidate();
+                }
+
                 // Re-display canonical formatting + refresh the color swatch.
                 row.Cells[1].Value = mv.GetDisplayValue();
                 if (mv.Type == MenuValueType.Color)
@@ -2546,7 +2560,7 @@ namespace Call_of_Duty_FastFile_Editor
             }
             else
             {
-                // Invalid input — revert to the stored value.
+                row.Cells[1].ErrorText = "Invalid value. Enter all components as finite numbers.";
                 row.Cells[1].Value = mv.GetDisplayValue();
             }
         }
@@ -2606,6 +2620,14 @@ namespace Call_of_Duty_FastFile_Editor
             _menuPropsGrid.Rows.Clear();
             string typeName = Enum.IsDefined(typeof(ItemType), item.Type) ? ((ItemType)item.Type).ToString() : $"type {item.Type}";
             AddPropRow("Item type", typeName);
+            if (item.SlotIndex is int slot) AddPropRow("Item slot", (slot + 1).ToString());
+            if (item.HasInferredContent) AddPropRow("Source", "Includes inferred menu references");
+            if (item.TextReference is int address) AddPropRow("Text reference", $"0x{address:X8}");
+            if (item.UnresolvedText) AddPropRow("Text", "Unresolved shared reference");
+            if (item.HasTextExpression) AddPropRow("Text expression", string.IsNullOrEmpty(item.Text)
+                ? "Requires game state" : "Static preview");
+            if (item.WaWOpenMenu is { } link) AddPropRow("Opens menu", link);
+            if (item.Window is { OwnerDraw: not 0 } owner) AddPropRow("Owner draw", owner.OwnerDraw.ToString());
             if (item.StartOffset is int offset) AddPropRow("Zone offset", $"0x{offset:X}");
             if (!string.IsNullOrEmpty(item.Window?.Name)) AddPropRow("name", item.Window!.Name);
             if (item.WaWVisibility is { } visibility)
@@ -2621,7 +2643,7 @@ namespace Call_of_Duty_FastFile_Editor
                 AddPropRow("text", display);
                 if (!string.Equals(display, item.Text, StringComparison.Ordinal))
                     AddPropRow("Localization key", item.Text);
-                else if (_menuDependencies != null && item.Text.StartsWith('@'))
+                if (_menuDependencies != null && item.Text.StartsWith('@') && _menuDependencies.FindText(item.Text[1..]) == null)
                     AddPropRow("Localization", $"Missing {item.Text}");
             }
             AddMenuMaterialProperty(item.Window);

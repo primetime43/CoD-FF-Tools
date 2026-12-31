@@ -56,6 +56,12 @@ public partial class MainWindowForm
         _menuLayoutGuides.CheckedChanged += (_, _) =>
         {
             UpdateMenuDependencyVisibility();
+            if (_menuPreview?.Menu is { } menu)
+            {
+                var selected = _menuPreview.SelectedItem;
+                PopulateMenuItemSelector(menu);
+                if (selected != null) _menuItemSelector!.SelectedIndex = menu.Items.IndexOf(selected) + 1;
+            }
             UpdateMenuDependencyStatus();
         };
 
@@ -130,7 +136,7 @@ public partial class MainWindowForm
 
     private void ActivatePreviewMenuItem(ItemDef item)
     {
-        if (!IsWaWMenuPreview)
+        if (!IsWaWMenuPreview && !IsMw2Ps3Open)
             return;
         if (item.WaWBackAction)
         {
@@ -152,7 +158,7 @@ public partial class MainWindowForm
             string.Equals(menu.ReferenceTarget ?? menu.Name, target, StringComparison.OrdinalIgnoreCase);
 
         TreeNode? destination = source.Parent?.Nodes.Cast<TreeNode>().FirstOrDefault(Matches) ??
-            menuFilesTreeView.Nodes.Cast<TreeNode>().SelectMany(root => root.Nodes.Cast<TreeNode>()).FirstOrDefault(Matches);
+            menuFilesTreeView.Nodes.Cast<TreeNode>().SelectMany(root => root.Nodes.Cast<TreeNode>().Prepend(root)).FirstOrDefault(Matches);
         if (destination == null)
         {
             _menuDependencyStatus!.Text = $"Menu link unavailable: {target}";
@@ -408,6 +414,8 @@ public partial class MainWindowForm
         }
         var missing = menu.Items.Select(item => item.Text).OfType<string>()
             .Where(text => text.Length > 1 && text[0] == '@' && _menuDependencies.FindText(text[1..]) == null)
+            .Concat(menu.Items.Where(i => i.UnresolvedText)
+                .Select(i => $"text 0x{i.TextReference:X8}"))
             .Concat(menu.Items.Select(item => item.Window).Prepend(menu.Window)
                 .Where(window => window is { WaWBackground.Pointer: not 0 } &&
                     _menuDependencies.FindTexture(window.WaWBackground, _menuDefinitionSource) == null)
@@ -418,8 +426,8 @@ public partial class MainWindowForm
         if (IsMw2Ps3Open && missing.Contains("mw2_main_background", StringComparer.OrdinalIgnoreCase) &&
             !_menuPreview.ShowLayoutGuides)
             source = "Estimated backdrop • Missing mw2_main_background";
-        if (menu.Items.Any(item => item.HasInferredContent))
-            source = "Inferred HUD references";
+        if (menu.HasInferredName || menu.Items.Any(item => item.HasInferredContent))
+            source = "Inferred menu references";
         if (IsMw2Ps3Open && missing.Any(name => name.StartsWith("@", StringComparison.Ordinal)))
             source = string.Join("  •  ", new[] { source, "Estimated labels" }.Where(s => s.Length > 0));
         string details = missing.Length == 0 ? "" :

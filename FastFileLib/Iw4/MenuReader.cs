@@ -72,9 +72,11 @@ internal static class MenufileReader
         if (item.Window is not { } window || original.Window is not { } other ||
             item.Type != original.Type || item.TextAlignMode != original.TextAlignMode ||
             window.Style != other.Style || window.OwnerDraw != other.OwnerDraw ||
-            window.Name != other.Name)
+            window.Name != other.Name && !(IsShared(window.NamePtr) && other.Name.Length > 0))
             return;
 
+        if (IsShared(window.NamePtr) && other.Name.Length > 0)
+            item.InferredName = other.Name;
         if (IsShared(item.Text) && original.Text is { Kind: PointerKind.Inline, Result: { Length: > 0 } text })
             item.InferredText = text;
         if (IsShared(window.Background) && other.Background is { Kind: PointerKind.Inline, Result: { } material })
@@ -136,10 +138,12 @@ internal static class MenuReader
 
     public static MenuDef Read(ref ZoneReadContext context, int? windowDynamicFlagCount)
     {
+        int assetOffset = context.Position;
         var asset = new MenuDef
         {
             Offset = context.Position,
             Window = ReadWindow(ref context, resolvePointers: false, windowDynamicFlagCount),
+            WindowSize = context.Position - assetOffset,
             FontPtr = ReadStringPointer(ref context, resolve: false),
             Fullscreen = context.ReadInt32(),
             ItemCount = context.ReadInt32(),

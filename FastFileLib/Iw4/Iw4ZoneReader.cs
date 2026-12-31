@@ -62,7 +62,9 @@ public sealed class Iw4ZoneReader
         {
             CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
             var assets = assetList.Assets.Select(a => a.XAssetPtr?.Result).ToArray();
-            MenufileReader.MatchHudLists(assets.OfType<MenuList>().ToArray(), _streamBlocks.LargeSize);
+            var lists = assets.OfType<MenuList>().ToArray();
+            MenufileReader.MatchHudLists(lists, _streamBlocks.LargeSize);
+            MenuPreviewReferences.Match(lists, _streamBlocks.LargeSize);
             if (assets.OfType<FxWorld>().ToArray() is [var fx] && assets.OfType<GfxWorld>().ToArray() is [var map] &&
                 fx.NamePtr.Kind == PointerKind.Offset && fx.NamePtr.Raw == map.Header.Name.Raw)
                 map.Header.GlassWorld = fx;

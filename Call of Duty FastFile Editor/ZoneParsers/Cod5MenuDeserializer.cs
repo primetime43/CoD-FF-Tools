@@ -219,7 +219,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             return ReadMenuDef(0, source.EndOffset, source, resolver);
         }
 
-        private static IEnumerable<string[]> ReadCommands(string? script)
+        internal static IEnumerable<string[]> ReadCommands(string? script)
         {
             if (string.IsNullOrEmpty(script))
                 yield break;
@@ -242,7 +242,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         private static bool IsCommand(string token, string command) =>
             token.Equals(command, StringComparison.OrdinalIgnoreCase);
 
-        private static bool ClosesMenu(IEnumerable<string[]> commands, string menuName)
+        internal static bool ClosesMenu(IEnumerable<string[]> commands, string menuName)
         {
             var meaningful = commands.Where(command => !IsCommand(command[0], "play")).ToArray();
             return meaningful.Length == 1 && IsCloseCommand(meaningful[0], menuName);

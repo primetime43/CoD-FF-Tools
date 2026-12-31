@@ -1,0 +1,150 @@
+#requires -Version 7.6
+# Run after a Release build. Only temporary copies are opened and edited.
+param([Parameter(Mandatory)][string[]]$Path)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$bin = Resolve-Path "$PSScriptRoot/../Call of Duty FastFile Editor/bin/Release/net10.0-windows"
+foreach ($assembly in 'FastFileLib','Call of Duty FastFile Editor') {
+    [void][Reflection.Assembly]::LoadFrom("$bin/$assembly.dll")
+}
+$flags = [Reflection.BindingFlags]'NonPublic,Instance'
+function Get-EditorField($name) { $type.GetField($name, $flags).GetValue($form) }
+function Invoke-EditorMethod($name, [object[]]$arguments = @()) {
+    $type.GetMethod($name, $flags).Invoke($form, $arguments)
+}
+function Read-Patch($fileName) {
+    $file = [Call_of_Duty_FastFile_Editor.Models.FastFile]::new($fileName)
+    [void][FastFileLib.FastFileProcessor]::Decompress($fileName,$file.ZoneFilePath)
+    $file.LoadZone()
+    $walk = [FastFileLib.Iw4.Iw4ZoneReader]::new($file.OpenedFastFileZone.Data).Read()
+    if (!$walk.ReachedPayloadEnd) { throw "Incomplete walk in $fileName at $($walk.EndOffset) $($walk.Error)" }
+    return $file
+}
+foreach ($inputFile in Get-Item -Path $Path) {
+    $work = [IO.Directory]::CreateTempSubdirectory('Iw4Menus-')
+    $form = [Call_of_Duty_FastFile_Editor.MainWindowForm]::new([Call_of_Duty_FastFile_Editor.Services.RawFileService]::new())
+    $type = $form.GetType()
+    $bitmap = [Drawing.Bitmap]::new(960,540)
+    try {
+        $copy = Join-Path $work.FullName $inputFile.Name
+        Copy-Item -LiteralPath $inputFile.FullName -Destination $copy
+        $file = Read-Patch $copy
+        $zone = $file.OpenedFastFileZone
+        $type.GetField('_openedFastFile',$flags).SetValue($form,$file)
+        $records = [Call_of_Duty_FastFile_Editor.Services.AssetRecordProcessor]::ProcessAssetRecords($file,$zone.ZoneFileAssets.ZoneAssetRecords)
+        Invoke-EditorMethod ApplyAssetRecords @($records)
+        Invoke-EditorMethod PopulateMenuFiles
+        $tree = Get-EditorField menuFilesTreeView
+        $preview = Get-EditorField _menuPreview
+        $grid = Get-EditorField _menuPropsGrid
+        $selector = Get-EditorField _menuItemSelector
+        $guides = Get-EditorField _menuLayoutGuides
+        [void]$tree.Handle
+        $task = Invoke-EditorMethod SearchMenuDependencies @($inputFile.DirectoryName)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (!$task.IsCompleted) {
+            if ($timer.Elapsed.TotalSeconds -gt 60) { throw 'Dependency refresh timed out' }
+            [Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 10
+        }
+        $task.GetAwaiter().GetResult() | Out-Null
+        $preview.Dock = 'None'
+        $preview.Size = $bitmap.Size
+        $menus = $items = $missing = $runtime = $references = 0
+        $mainNode = $editNode = $null
+        $nodes = foreach ($root in $tree.Nodes) { $root; foreach ($child in $root.Nodes) { $child } }
+        foreach ($node in $nodes) {
+            $tree.SelectedNode = $node
+            $menu = $node.Tag
+            if ($menu -isnot [Call_of_Duty_FastFile_Editor.Models.MenuDef]) { continue }
+            $menus++
+            if ($preview.Menu -ne $menu -or $menu.ItemCount -ne $menu.Items.Count) { throw "Selection or item count mismatch in $($node.FullPath)" }
+            foreach ($mode in $true,$false) {
+                $guides.Checked = $mode
+                $preview.DrawToBitmap($bitmap,$preview.ClientRectangle)
+            }
+            if ($menu.Name -in 'ac130_hud_hd','ac130_hud_sd') {
+                # Check rendered pixels, not just the keys. Both prompts should be on the right.
+                $square = $triangle = $false
+                for ($y = 300; $y -lt 490; $y += 1) {
+                    for ($x = 560; $x -lt 820; $x += 2) {
+                        $pixel = $bitmap.GetPixel($x,$y)
+                        if ($pixel.R -gt $pixel.G + 30 -and $pixel.B -gt $pixel.G + 15) { $square = $true }
+                        if ($pixel.G -gt $pixel.R + 40 -and $pixel.B -gt $pixel.R + 15) { $triangle = $true }
+                    }
+                    if ($square -and $triangle) { break }
+                }
+                if (!$square -or !$triangle) { throw "PS3 prompts missing from $($menu.Name)" }
+            }
+            foreach ($item in $menu.Items) {
+                $items++
+                $selector.SelectedIndex = $menu.Items.IndexOf($item) + 1
+                if ($preview.SelectedItem -ne $item -or !$grid.Rows.Count) { throw "Item selection failed in $($node.FullPath)" }
+                if ($item.UnresolvedText) { $missing++ }
+                if ($item.HasTextExpression -and !$item.Text) { $runtime++ }
+                if ($item.HasInferredContent) { $references++ }
+            }
+            if ($menu.Items.Count) { $selector.SelectedIndex = 0 }
+            if ($menu.InferredSource -and $menu.EditableValues.Count) { throw 'Inferred preview is editable' }
+            foreach ($value in $menu.EditableValues) {
+                if ($value.Type -notin 'Rect','Color') { continue }
+                for ($i = 0; $i -lt 4; $i++) {
+                    $expected = [BitConverter]::GetBytes([single]$value.FloatValues[$i])
+                    [Array]::Reverse($expected)
+                    if ([BitConverter]::ToInt32($expected,0) -ne [BitConverter]::ToInt32($zone.Data,$value.Offset + 4*$i)) {
+                        throw "Incorrect $($value.Name) offset in $($node.FullPath)"
+                    }
+                }
+            }
+            if ($menu.Name -eq 'menu_xboxlive_lobby' -and '@MENU_CREATE_A_CLASS_CAPS' -notin $menu.Items.Text) { throw 'Missing lobby button' }
+            if ($menu.Name -eq 'leaveprivatepartywarning' -and '@MENU_YES' -notin $menu.Items.Text) { throw 'Missing confirmation prompt' }
+            if ($menu.Name -eq 'ac130_hud_hd' -and @($menu.Items | Where-Object Text).Count -ne 10) { throw 'Missing AC-130 prompts' }
+            if ($menu.Name -eq 'systemlink_popup' -and '@MENU_JOIN_GAME' -notin $menu.Items.Text) { throw 'Missing expression text' }
+            if (!$editNode -and $menu.EditableValues.Count) { $editNode = $node }
+            if ($menu.Name -eq 'main') { $mainNode = $node }
+        }
+        if (!$menus -or $menus -ne $records.MenuLists.Menus.Count) { throw 'Menu tree coverage mismatch' }
+        if ($records.MenuLists.Name -contains 'ui_mp/main.menu') {
+            if ('menu_xboxlive_lobby' -notin $records.MenuLists.Menus.Name) { throw 'Lobby name was not recovered' }
+            if ($missing -ne 0) { throw "$missing unresolved text references" }
+            if (!$mainNode) { throw 'Missing multiplayer main menu' }
+            $tree.SelectedNode = $mainNode
+            $button = $mainNode.Tag.Items | Where-Object Text -eq '@PLATFORM_PLAY_ONLINE_CAPS'
+            Invoke-EditorMethod ActivatePreviewMenuItem @($button.PSObject.BaseObject)
+            if ($preview.Menu.Name -ne 'menu_xboxlive') { throw 'Play Online navigation failed' }
+            Invoke-EditorMethod ReturnToPreviewMenu
+            if ($preview.Menu.Name -ne 'main') { throw 'Back navigation failed' }
+            $editNode = $mainNode
+        }
+        $tree.SelectedNode = $editNode
+        $row = $grid.Rows | Where-Object { $_.Tag.Name -eq 'rect' }
+        $original = $zone.Data.Clone()
+        $before = $row.Tag.GetDisplayValue()
+        $changedX = if ($row.Tag.FloatValues[0] -eq 8) { 9 } else { 8 }
+        $changed = "$changedX " + ($before -split ' ',2)[1]
+        foreach ($value in '10 bad 1 2','1 2 NaN 4','1 2 3 4 5',$changed,$before) {
+            $row.Cells[1].Value = $value
+            Invoke-EditorMethod MenuPropsGrid_CellEndEdit @($grid,[Windows.Forms.DataGridViewCellEventArgs]::new(1,$row.Index))
+            if ($value -eq $changed) {
+                if ($preview.Menu.Window.Rect.X -ne $changedX) { throw 'Preview did not refresh' }
+                $edited = Join-Path $work.FullName 'edited.zone'
+                $saved = Join-Path $work.FullName 'roundtrip.ff'
+                [IO.File]::WriteAllBytes($edited,$zone.Data)
+                [FastFileLib.FastFileSaveService]::Save($edited,$saved,[FastFileLib.GameVersion]::MW2,'PS3',$false,$copy)
+                $reopened = Read-Patch $saved
+                if (![Linq.Enumerable]::SequenceEqual[byte]($zone.Data,$reopened.OpenedFastFileZone.Data)) { throw 'Reopened bytes differ' }
+            } elseif ($row.Tag.GetDisplayValue() -ne $before -or ![Linq.Enumerable]::SequenceEqual[byte]($original,$zone.Data)) {
+                throw "Rejected or reversed edit changed data for $value"
+            }
+        }
+        [pscustomobject]@{ File=$inputFile.Name; Menus=$menus; Items=$items; InferredItems=$references
+            UnresolvedText=$missing; RuntimeText=$runtime; UnresolvedMenus=@($records.MenuLists.UnresolvedReferences | Where-Object {$_}).Count }
+    } finally {
+        $bitmap.Dispose()
+        $form.Dispose()
+        if ($work.Parent.FullName -eq [IO.DirectoryInfo]::new([IO.Path]::GetTempPath()).FullName.TrimEnd('\') -and
+            $work.Name.StartsWith('Iw4Menus-')) {
+            $work.Delete($true)
+        }
+    }
+}

@@ -177,6 +177,7 @@ public class ItemDef
     // Display hints only. The original HD pointers and their source spans stay intact.
     public string? InferredText { get; internal set; }
     public Material? InferredBackground { get; internal set; }
+    public string? InferredName { get; internal set; }
     public Window? Window { get; set; }
     public RectangleDef[] TextRect { get; set; } = new RectangleDef[4];
     public int Type, DataType, Align, FontEnum, TextAlignMode;
@@ -257,6 +258,8 @@ public class MenuTransition
 public class MenuDef : BaseAsset
 {
     public MenuDef() : base(XAssetType.Menu) { }
+    public string? InferredName { get; internal set; }
+    public int WindowSize { get; internal set; }
     public Window? Window { get; set; }
     public ZonePointer<string>? FontPtr { get; set; }
     public int Fullscreen, ItemCount, FontIndex;

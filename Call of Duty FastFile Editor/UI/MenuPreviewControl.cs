@@ -98,14 +98,18 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 case "PLATFORM_UI_AC130_TOGGLE_THERMAL": return "□  Toggle thermal";
                 case "PLATFORM_UI_AC130_CHANGE_WEAPON": return "△  Change weapon";
+                case "PLATFORM_UI_SELECTBUTTON": return "×  Select";
+                case "PLATFORM_BACK_CAPS": return "○  BACK";
                 case "AC130_RELOADING": return "RELOADING";
                 case "AC130_HUD_WEAPON_105MM": return "105 mm";
                 case "AC130_HUD_WEAPON_40MM": return "40 mm";
                 case "AC130_HUD_WEAPON_25MM": return "25 mm";
             }
-            if (label.StartsWith("MENU_") || label.StartsWith("PLATFORM_"))
+            if (label.StartsWith("MENU_") || label.StartsWith("PLATFORM_") ||
+                label.StartsWith("MPUI_") || label.StartsWith("XBOXLIVE_") || label.StartsWith("MP_"))
                 label = label[(label.IndexOf('_') + 1)..];
             if (label.EndsWith("_CAPS")) label = label[..^5];
+            else if (label.EndsWith("_CAP") || label.EndsWith("_PRE")) label = label[..^4];
             return label.Replace('_', ' ');
         }
 
@@ -149,6 +153,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         public void ShowMenu(MenuDef? menu, string? emptyMessage = null)
         {
             _menu = menu;
+            _hitBoxes.Clear();
             EndSliderDrag();
             _sliderTracks.Clear();
             _navigationHitBoxes.Clear();
@@ -476,8 +481,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
                 string? label = hasText && (!hidden || guides) ? ResolveText(item.Text!)
                     : (guides && bitmap == null) || selected
-                        ? !string.IsNullOrEmpty(item.Window?.Name) ? item.Window!.Name
-                            : !item.StartOffset.HasValue || selected ? ((ItemType)item.Type).ToString() : null
+                        ? item.Window?.IsIw4 == true || !string.IsNullOrEmpty(item.Window?.Name) ||
+                            !item.StartOffset.HasValue || selected ? item.PreviewLabel : null
                         : null;
                 if (label == null)
                     continue;
@@ -543,7 +548,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
             // Runtime HUD elements can have geometry without any static artwork or text.
             if (iw4 && !multiplayerMain && resolved.Count > 0 && !paintedContent &&
-                (_menu.InferredSource != null || !paintedLabels.Any(bounds => bounds.IntersectsWith(window))))
+                !paintedLabels.Any(bounds => bounds.IntersectsWith(window)))
             {
                 PaintPreview(g, guides: true);
                 return;

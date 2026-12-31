@@ -19,7 +19,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 result.Iw4Models.Add(model.Offset, model);
 
             var iw4MenuLists = new List<FastFileLib.Iw4.MenuList>();
-            if (walk.AssetList.Assets.Any(slot => slot.XAssetPtr?.Result is FastFileLib.Iw4.MenuList))
+            if (walk.AssetList.Assets.Any(slot => slot.XAssetPtr?.Result is FastFileLib.Iw4.MenuList or FastFileLib.Iw4.MenuDef))
                 result.Iw4MenuMaterials = walk.Materials;
 
             // Every top-level asset body's start offset. The byte spans of inline data (e.g. a
@@ -81,6 +81,16 @@ namespace Call_of_Duty_FastFile_Editor.Services
                         var editorMat = ToMaterial(mat);
                         result.Materials.Add(editorMat);
                         break;
+                    case FastFileLib.Iw4.MenuDef standalone:
+                        var single = ToMenu(standalone, range.EndOffset);
+                        result.MenuLists.Add(new MenuList
+                        {
+                            Name = single.Name, MenuCount = 1, Menus = [single],
+                            StartOfFileHeader = range.StartOffset, EndOfFileHeader = range.StartOffset,
+                            DataStartOffset = range.StartOffset, DataEndOffset = range.EndOffset,
+                            AdditionalData = "IW4 standalone menu",
+                        });
+                        break;
                     case FastFileLib.Iw4.MenuList ml:
                         iw4MenuLists.Add(ml);
                         break;
@@ -116,6 +126,21 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 .ToList();
         }
 
+        private static MenuDef ToMenu(FastFileLib.Iw4.MenuDef d, int end, string? inferredSource = null)
+        {
+            var menu = new MenuDef
+            {
+                Window = ToWindow(d.Window), Fullscreen = d.Fullscreen, ItemCount = d.ItemCount,
+                StartOffset = d.Offset, EndOffset = end, InferredSource = inferredSource,
+                HasInferredName = d.InferredName != null,
+            };
+            if (d.InferredName != null) menu.Window.Name = d.InferredName;
+            if (inferredSource == null && d.WindowSize == 0xB0)
+                AddEditableValues(menu, d);
+            AddItems(menu, d);
+            return menu;
+        }
+
         private static MenuList ToMenuList(FastFileLib.Iw4.MenuList ml, SortedSet<int> boundaries, int zoneEnd)
         {
             var defs = ResolveMenuDefs(ml);
@@ -126,16 +151,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 // End of this menu's inline data = the next serialized boundary after its start
                 // (next menuDef or next asset body), falling back to the zone end.
                 int end = NextBoundary(boundaries, d.Offset, zoneEnd);
-                var menu = new MenuDef
-                {
-                    Window = ToWindow(d.Window),
-                    Fullscreen = d.Fullscreen,
-                    ItemCount = d.ItemCount,
-                    StartOffset = d.Offset,
-                    EndOffset = end,
-                };
-                AddEditableValues(menu, d);
-                AddItems(menu, d);
+                var menu = ToMenu(d, end);
                 menus.Add(menu);
             }
 
@@ -167,16 +183,8 @@ namespace Call_of_Duty_FastFile_Editor.Services
                         continue;
                     }
 
-                    var preview = new MenuDef
-                    {
-                        InferredSource = $"{ml.InferredHudSource.GetDisplayName} (0x{slot.Raw:X8})",
-                        Window = ToWindow(source.Window),
-                        Fullscreen = source.Fullscreen,
-                        ItemCount = source.ItemCount,
-                        StartOffset = source.Offset,
-                        EndOffset = NextBoundary(boundaries, source.Offset, zoneEnd),
-                    };
-                    AddItems(preview, source);
+                    var preview = ToMenu(source, NextBoundary(boundaries, source.Offset, zoneEnd),
+                        $"{ml.InferredHudSource.GetDisplayName} (0x{slot.Raw:X8})");
                     menus.Insert(i, preview);
                 }
             }
@@ -214,11 +222,11 @@ namespace Call_of_Duty_FastFile_Editor.Services
             if (w.Rect != null)
                 menu.EditableValues.Add(MenuValue.CreateRect("rect", w.Rect.X, w.Rect.Y, w.Rect.W, w.Rect.H, start + WindowRectOffset));
 
-            menu.EditableValues.Add(MenuValue.CreateColor("foreColor", ColorToFloats(w.ForeColor), start + WindowForeColorOffset));
-            menu.EditableValues.Add(MenuValue.CreateColor("backColor", ColorToFloats(w.BackColor), start + WindowBackColorOffset));
-            menu.EditableValues.Add(MenuValue.CreateColor("borderColor", ColorToFloats(w.BorderColor), start + WindowBorderColorOffset));
-            menu.EditableValues.Add(MenuValue.CreateColor("outlineColor", ColorToFloats(w.OutlineColor), start + WindowOutlineColorOffset));
-            menu.EditableValues.Add(MenuValue.CreateColor("disableColor", ColorToFloats(w.DisableColor), start + WindowDisableColorOffset));
+            menu.EditableValues.Add(MenuValue.CreateColor("foreColor", menu.Window.ForeColor, start + WindowForeColorOffset));
+            menu.EditableValues.Add(MenuValue.CreateColor("backColor", menu.Window.BackColor, start + WindowBackColorOffset));
+            menu.EditableValues.Add(MenuValue.CreateColor("borderColor", menu.Window.BorderColor, start + WindowBorderColorOffset));
+            menu.EditableValues.Add(MenuValue.CreateColor("outlineColor", menu.Window.OutlineColor, start + WindowOutlineColorOffset));
+            menu.EditableValues.Add(MenuValue.CreateColor("disableColor", menu.Window.DisableColor, start + WindowDisableColorOffset));
             menu.EditableValues.Add(MenuValue.CreateInt("itemCount", d.ItemCount, start + MenuItemCountOffset));
         }
 
@@ -234,8 +242,11 @@ namespace Call_of_Duty_FastFile_Editor.Services
             return new WindowDef
             {
                 IsIw4 = true, Name = window.Name, Rect = ToRect(window.Rect), RectClient = ToRect(window.RectClient),
+                OwnerDraw = window.OwnerDraw, OwnerDrawFlags = window.OwnerDrawFlags,
                 Style = window.Style, Border = window.Border, BorderSize = window.BorderSize,
                 ForeColor = ColorToFloats(window.ForeColor), BackColor = ColorToFloats(window.BackColor),
+                BorderColor = ColorToFloats(window.BorderColor), OutlineColor = ColorToFloats(window.OutlineColor),
+                DisableColor = ColorToFloats(window.DisableColor),
                 StaticFlags = window.StaticFlags, DynamicFlags = window.DynamicFlags,
                 BackgroundMaterial = background?.Name,
                 WaWBackground = background == null ? default :
@@ -257,16 +268,31 @@ namespace Call_of_Duty_FastFile_Editor.Services
             if (d.Items is not { IsResolved: true, Result: not null })
                 return;
 
-            foreach (var ip in d.Items.Result)
+            for (int index = 0; index < d.Items.Result.Length; index++)
             {
+                var ip = d.Items.Result[index];
                 var it = ip is { IsResolved: true, Result: not null } ? ip.Result : null;
                 if (it == null)
                     continue;
 
+                var window = ToWindow(it.Window, it.InferredBackground);
+                if (it.InferredName != null) window.Name = it.InferredName;
+                var actions = (it.Action?.Result?.EventHandlers?.Result ?? [])
+                    .SelectMany(handler => ZoneParsers.Cod5MenuDeserializer.ReadCommands(
+                        handler.Result?.EventData?.UnconditionalScript?.Result)).ToArray();
+                var links = actions.Where(a => a.Length == 2 && a[0].Equals("open", StringComparison.OrdinalIgnoreCase))
+                    .Select(a => a[1]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 menu.Items.Add(new ItemDef
                 {
-                    Window = ToWindow(it.Window, it.InferredBackground),
-                    HasInferredContent = it.InferredText != null || it.InferredBackground != null,
+                    Window = window, SlotIndex = index,
+                    StartOffset = ip.HasSourceSpan ? ip.SourceOffset : null,
+                    WaWOpenMenu = links.Length == 1 ? links[0] : null,
+                    WaWBackAction = links.Length == 0 && ZoneParsers.Cod5MenuDeserializer.ClosesMenu(actions, menu.Name),
+                    HasInferredContent = it.InferredName != null || it.InferredText != null || it.InferredBackground != null,
+                    UnresolvedText = it.Text is { Kind: FastFileLib.Iw4.PointerKind.Offset, Result: null } &&
+                        it.InferredText == null,
+                    TextReference = it.Text is { Kind: FastFileLib.Iw4.PointerKind.Offset } text ? text.Raw : null,
+                    HasTextExpression = it.TextExp is { Raw: not 0 },
                     TextAlignMode = it.TextAlignMode, TextAlignX = it.TextAlignX, TextAlignY = it.TextAlignY,
                     TextScale = it.TextScale,
                     Type = it.Type,

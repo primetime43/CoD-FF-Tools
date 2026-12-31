@@ -264,6 +264,48 @@ public class Iw4ZoneReaderTests
         Assert.Equal(0x40000201, item.Text.Raw);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SharedMenuLabelsRequireConsistentControlOrder(bool reversed)
+    {
+        static byte[] ListBody(bool shared, bool reversed)
+        {
+            var root = new byte[752];
+            root[187] = 4;
+            root.AsSpan(296, 4).Fill(255);
+            var data = new List<byte>
+            {
+                255,255,255,255, 0,0,0,1, 255,255,255,255,
+                (byte)(shared ? 'b' : 'a'), 0, 255,255,255,255,
+            };
+            data.AddRange(root);
+            data.AddRange(Enumerable.Repeat((byte)255, 16));
+            for (int i = 0; i < 4; i++)
+            {
+                var item = new byte[460];
+                BinaryPrimitives.WriteSingleBigEndian(item.AsSpan(28), i * 20);
+                int address = 0x40001001 + (reversed ? 3 - i : i) * 512;
+                BinaryPrimitives.WriteInt32BigEndian(item.AsSpan(300), shared ? address : -1);
+                data.AddRange(item);
+                if (!shared) data.AddRange(new byte[] { (byte)'@', (byte)('A' + i), 0 });
+            }
+            return data.ToArray();
+        }
+
+        var zone = PairZone(XAssetType.MenuFile, ListBody(false, false),
+            XAssetType.MenuFile, ListBody(true, reversed), 8192);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var list = Assert.IsType<MenuList>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        var items = list.Menus!.Result![0].Result!.Items!.Result!;
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.Equal(reversed ? null : $"@{(char)('A' + i)}", items[i].Result!.InferredText);
+            Assert.Null(items[i].Result!.Text!.Result);
+        }
+    }
+
     [Fact]
     public void StandaloneMenuAndMapEntityTextRespectNextSlot()
     {

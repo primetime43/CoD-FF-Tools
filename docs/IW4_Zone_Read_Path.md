@@ -77,6 +77,14 @@ In both examined PS3 patch variants, `ui_mp/hud_720.menu` contains 13 inline bod
 
 For paired HUD definitions with equal item counts the preview also infers shared LARGE text and material references from inline SD items at matching indices, checking type, alignment mode, style, owner-draw ID and name. These display hints do not bind the pointers. The preview approximates alignments 8–10 using the virtual safe area. Localized strings take priority over estimated English labels. The AC-130 prompt estimates use the default PS3 bindings in `buttons_default.cfg` and the thermal command in `_ac130.gsc`. Button icons are drawn by the editor. No live telemetry or player-specific bindings are available.
 
+The editor includes standalone menu definitions and preserves original item slot indices. Only the standard 176-byte PS3 window layout enables the IW4 rectangle and color offsets. Direct unconditional open and close commands use the existing preview navigation. The editor never executes the scripts.
+
+`MenuPreviewReferences` derives display hints on complete walks. The observed two-entry text expression with operation 16 and a string operand supplies candidate LARGE addresses. A single packed UI string table must agree on one translation with at least four distinct matches and a strict majority. Repeated label candidates use earlier inline controls, layout and font properties, relative spacing and allocation order. Popup button matching also checks the name, group and background fields. These are sample-based inferences, not confirmed loader bindings. They never replace raw pointers or authorize writes. Complex expressions, absent localization and missing external art can still leave a preview incomplete.
+
+### PS3 menu regression check
+
+After a Release build, run `pwsh -File tools/Test-Iw4Menus.ps1 -Path 'sample-folder/patch_mp*.ff'` on Windows with PowerShell 7.6 or later. The script expects menu-bearing PS3 MW2 files, opens temporary copies, refreshes dependencies from the input directory, renders both preview modes, selects items and checks the stored field offsets. It exercises invalid input, a rectangle edit, a temporary FastFile save and reopen, and an in-memory reversal. Multiplayer patch checks cover Play Online and Back, shared labels, simple expression text and rendered button colors. The counts separate unresolved direct text references from expressions without a static label. Passing these checks does not establish in-game fidelity.
+
 The sampled `patch_mp.ff` main menu references external artwork. The companion `code_post_gfx_mp.ff` supplies `menu_button_selection_bar`, `gradient_fadein` and `mw2_popup_bg_fogstencil`. The last is used only as an approximate fog layer when the main backdrop is missing. Named image files can supply missing layers. The preview estimates focus and mode visibility without executing menu scripts.
 
 ### PS3 gameplay fields
