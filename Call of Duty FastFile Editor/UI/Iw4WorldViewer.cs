@@ -93,20 +93,45 @@ internal sealed class Iw4WorldViewer : UserControl
         Controls.Add(toolbar);
         Controls.Add(status);
         var colors = new Iw4ColorMaps(zone);
-        var missing = new ToolStripButton { ToolTipText = "View and copy missing color image names for the current scene" };
+        var missing = new ToolStripButton();
+        const string externalHelp = "This FastFile references textures stored in separate image archives. " +
+            "Use Texture folder… to load expanded image streams or matching PNGs.";
+        const string otherHelp = "These color images could not be loaded. Their storage location is unconfirmed. " +
+            "Use Texture folder… to load matching PNGs.";
         missing.Click += (_, _) =>
         {
             using var dialog = new Form
             {
-                Text = "Missing color images", StartPosition = FormStartPosition.CenterParent,
-                ClientSize = new Size(540, 460), MinimizeBox = false, ShowInTaskbar = false
+                Text = missing.Text?.TrimEnd('…') ?? "Missing textures", StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(540, 460), MinimumSize = new Size(380, 300),
+                MinimizeBox = false, ShowInTaskbar = false
             };
-            dialog.Controls.Add(new TextBox
+            var external = colors.MissingExternalNames;
+            var other = colors.MissingNames.Where(name => !external.Contains(name)).ToArray();
+            if (external.Count > 0 && other.Length > 0)
             {
-                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = false,
-                ScrollBars = ScrollBars.Both, Lines = colors.MissingNames.Order(StringComparer.OrdinalIgnoreCase).ToArray()
-            });
+                var tabs = new TabControl { Dock = DockStyle.Fill };
+                dialog.Controls.Add(tabs);
+                tabs.TabPages.Add($"External references ({external.Count:N0})");
+                tabs.TabPages.Add($"Other missing images ({other.Length:N0})");
+                AddList(tabs.TabPages[0], externalHelp, external);
+                AddList(tabs.TabPages[1], otherHelp, other);
+            }
+            else AddList(dialog, missing.ToolTipText, colors.MissingNames);
             dialog.ShowDialog(this);
+
+            static void AddList(Control parent, string? help, IEnumerable<string> names)
+            {
+                parent.Controls.Add(new TextBox
+                {
+                    Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = false,
+                    ScrollBars = ScrollBars.Both, Lines = names.Order(StringComparer.OrdinalIgnoreCase).ToArray()
+                });
+                var label = new Label { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8), Text = help };
+                parent.Controls.Add(label);
+                parent.Resize += (_, _) => label.MaximumSize = new Size(parent.ClientSize.Width, 0);
+                label.MaximumSize = new Size(parent.ClientSize.Width, 0);
+            }
         };
         toolbar.Items.Add(colors.FolderButton(() =>
         {
@@ -217,7 +242,12 @@ internal sealed class Iw4WorldViewer : UserControl
             var diffuse = check || color ? colors.Map(mesh.TextureCoordinates, triangleCount,
                 mesh.ColorRanges, check ? checker.Value : null, out textured, estimate) : null;
             missing.Available = color && colors.MissingNames.Count > 0;
-            missing.Text = $"Missing textures ({colors.MissingNames.Count:N0})…";
+            int externalCount = colors.MissingExternalNames.Count;
+            int otherCount = colors.MissingNames.Count - externalCount;
+            missing.Text = externalCount == 0 ? $"Missing textures ({otherCount:N0})…" :
+                otherCount == 0 ? $"Missing external textures ({externalCount:N0})…" :
+                $"Missing textures ({externalCount:N0} external, {otherCount:N0} other)…";
+            missing.ToolTipText = externalCount > 0 ? externalHelp : otherHelp;
             var actualSky = color && mesh.Surfaces > 0 ? colors.Sky(world.Sky) : null;
             if ((actualSky ?? (estimate && mesh.Surfaces > 0 ? probeSky.Value : null)) is { } sky)
             {

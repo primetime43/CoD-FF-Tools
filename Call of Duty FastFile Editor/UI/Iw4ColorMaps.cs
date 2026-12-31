@@ -33,7 +33,9 @@ internal sealed class Iw4ColorMaps(byte[] zone)
     private int remaining;
     public int Failed { get; private set; }
     private readonly HashSet<string> missing = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> external = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyCollection<string> MissingNames => missing;
+    public IReadOnlySet<string> MissingExternalNames => external;
 
     private static string? ImageName(Iw4SurfaceMaterial? material)
     {
@@ -203,6 +205,7 @@ internal sealed class Iw4ColorMaps(byte[] zone)
     {
         mapped = 0;
         missing.Clear();
+        external.Clear();
         var triangles = new WaWModelTexture?[triangleCount];
         foreach (var range in ranges)
         {
@@ -211,7 +214,12 @@ internal sealed class Iw4ColorMaps(byte[] zone)
             else
             {
                 var material = range.Material?.GetPreviewMaterial();
-                if (ImageName(material) is { } name) missing.Add(name);
+                if (ImageName(material) is { } name)
+                {
+                    missing.Add(name);
+                    // Only validated stream metadata establishes external storage.
+                    if (material?.StreamLevel != null) external.Add(name);
+                }
                 if (!previewColors || material == null) continue;
                 texture = Swatch(material);
             }
