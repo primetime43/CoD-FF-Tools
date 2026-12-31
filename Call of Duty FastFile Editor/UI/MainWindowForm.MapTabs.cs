@@ -227,6 +227,18 @@ public partial class MainWindowForm
             _refreshCollisionEdits?.Invoke();
         };
 
+        void AttachInspectors<T>(T viewer) where T : Control, IMapInspectorHost
+        {
+            _propertyHost.Controls.Add(viewer.Inspectors);
+            ThemeManager.ApplyTheme(viewer.Inspectors);
+            viewer.InspectorChanged += () =>
+            {
+                if (viewer.HasInspector && viewer.Visible) _rightPane.Reveal();
+                QueueWorkspace();
+            };
+            QueueWorkspace();
+        }
+
         _activateMapTab = page =>
         {
             try
@@ -239,6 +251,7 @@ public partial class MainWindowForm
                         source >= 0 ? sources.Value[source].Data.Entities : [],
                         LightDefinitions(_processResult.Iw4Previews.Values)) { Dock = DockStyle.Fill };
                     if (source >= 0) scene.EntityActivated += entity => SelectMapEntity(source, entity);
+                    AttachInspectors(scene);
                     _renderedMapPage.Controls.Add(scene);
                     ThemeManager.ApplyTheme(scene);
                 }
@@ -404,14 +417,7 @@ public partial class MainWindowForm
             revision = _textureRevision;
             preview?.Dispose();
             preview = next;
-            _propertyHost.Controls.Add(next.Inspectors);
-            ThemeManager.ApplyTheme(next.Inspectors);
-            next.InspectorChanged += () =>
-            {
-                if (next.HasInspector && next.Visible) _rightPane.Reveal();
-                QueueWorkspace();
-            };
-            QueueWorkspace();
+            AttachInspectors(next);
             _renderedMapPage.Controls.Add(preview);
             preview.BringToFront();
             ThemeManager.ApplyTheme(_renderedMapPage);

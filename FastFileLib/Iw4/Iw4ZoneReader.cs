@@ -85,6 +85,7 @@ public sealed class Iw4ZoneReader
                 SoundAllocations.Resolve(assetList, _buffer, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations, regions);
                 regions.ResolveTableSuffix(assetList, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations);
             }
+            foreach (var collision in assets.OfType<CollisionMap>()) collision.ResolveMaterialNames();
             CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
             if (_streamBlocks.Allocations.ReplayedLargeBytes == null)
             {

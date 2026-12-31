@@ -20,6 +20,12 @@ public sealed class WaWPlayerClip
     public WaWClipState Original { get; }
     public bool PlayerOnly => (_contents & ~0x08000000u) == Player;
     public bool CanResize { get; }
+    public bool IsReadOnly { get; private init; }
+
+    internal static WaWPlayerClip Preview(int index, int offset, string material, uint contents,
+        Vector3 minimum, Vector3 maximum) =>
+        new(index, offset, material, contents, new(true, minimum, maximum), [], -1, false, false)
+        { IsReadOnly = true };
     public bool BoundsOnly => _points.Length == 0;
 
     private WaWPlayerClip(int index, int offset, string material, uint contents, WaWClipState state,
@@ -246,6 +252,7 @@ public sealed class WaWPlayerClip
 
     public IEnumerable<(int Offset, byte[] Bytes)> Patches(byte[] zone, WaWClipState state)
     {
+        if (IsReadOnly) throw new InvalidDataException("This player clip is preview only.");
         Validate(state);
         uint saved = Original.BlocksPlayers ? _contents : _contents & ~Player;
         Vector3 ReadVector(ReadOnlySpan<byte> bytes) => WaWCollisionMap.ReadVector(bytes, _pc);

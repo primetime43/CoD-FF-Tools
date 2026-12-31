@@ -172,7 +172,7 @@ public partial class MainWindowForm
 
     private void UpdateWorkspaceProperties(TabPage? active, RawFileNode? raw)
     {
-        var preview = active == _renderedMapPage ? active.Controls.OfType<WaWGraphicsWorldPreview>().FirstOrDefault() : null;
+        var preview = active == _renderedMapPage ? active.Controls.OfType<IMapInspectorHost>().FirstOrDefault() : null;
         foreach (var inspector in _propertyHost.Controls.OfType<Panel>())
             inspector.Visible = inspector == preview?.Inspectors && preview.HasInspector;
         _propertyText.Visible = preview?.HasInspector != true;
@@ -205,7 +205,9 @@ public partial class MainWindowForm
         else if (_selectionSource is TreeView tree && tree.SelectedNode != null)
             fields.Add(("Selection", tree.SelectedNode.FullPath));
         else if (active == _renderedMapPage)
-            fields.Add(("Scene", "Enable Edit props or Player clips to inspect and edit a placement or barrier."));
+            fields.Add(("Scene", preview is Iw4WorldViewer
+                ? "Select Spawns or Entities to locate a marker. Player clips shows barrier bounds for inspection."
+                : "Enable Edit props or Player clips to inspect and edit a placement or barrier."));
         else if (active == rawFilesPage)
             fields.Add(("Raw files", "Select a file to inspect its size and storage."));
         if (mainTabControl.Visible && _openedFastFile != null)

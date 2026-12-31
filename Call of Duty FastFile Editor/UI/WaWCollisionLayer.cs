@@ -13,7 +13,23 @@ internal sealed class WaWCollisionLayer : IDisposable
     private (Vector3 Right, Vector3 Down, Vector3 Depth) _basis;
     public float Opacity { get; set; }
 
-    public WaWCollisionLayer(byte[] zone, WaWCollisionMap map, Vector3[] positions, ushort[] indices)
+    private static readonly int[] Amounts = [0, 15, 35, 60, 85];
+    public static ToolStripComboBox CreatePicker(bool available)
+    {
+        var picker = new ToolStripComboBox
+        {
+            AccessibleName = "Collision overlay", DropDownStyle = ComboBoxStyle.DropDownList,
+            AutoSize = false, Width = 132, Available = available,
+            ToolTipText = "Blend material-colored collision triangles over the scene."
+        };
+        foreach (int amount in Amounts) picker.Items.Add(amount == 0 ? "Collision mesh off" : $"Collision {amount}%");
+        picker.SelectedIndex = 0;
+        return picker;
+    }
+
+    public void SetOpacity(int index) => Opacity = Amounts[index] / 100f;
+
+    public WaWCollisionLayer(byte[] zone, ICollisionMapPreview map, Vector3[] positions, ushort[] indices)
     {
         var materials = map.ReadMaterials(zone);
         var palette = materials.Select(m => CollisionMapPreviewControl.ColorForMaterial(m.Name).ToArgb()).ToArray();

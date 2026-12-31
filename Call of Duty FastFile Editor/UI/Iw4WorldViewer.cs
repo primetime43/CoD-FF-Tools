@@ -6,8 +6,11 @@ using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed class Iw4WorldViewer : UserControl
+internal sealed class Iw4WorldViewer : UserControl, IMapInspectorHost
 {
+    public Panel Inspectors { get; } = new() { Dock = DockStyle.Fill, Visible = false };
+    public bool HasInspector { get; private set; }
+    public event Action? InspectorChanged;
     private CollisionPreview? preview;
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -41,10 +44,20 @@ internal sealed class Iw4WorldViewer : UserControl
         var detail = ToolStripCheckBox.HighDetail();
         var overlay = new ToolStripCheckBox("Entities") { Enabled = entities.Count > 0 };
         var markers = entities.Where(e => e.TryGetOrigin(out _)).ToArray();
-        var locations = markers.Select(e => { e.TryGetOrigin(out var point); return point; }).ToArray();
+        var markerList = new MapMarkerInspector(markers) { Visible = false };
+        Inspectors.Controls.Add(markerList);
+        Disposed += (_, _) => Inspectors.Dispose();
+        var spawns = new ToolStripCheckBox("Spawns") { Enabled = markerList.HasSpawns };
+        var clips = new ToolStripCheckBox("Player clips") { Enabled = collision?.BrushCount > 0,
+            ToolTipText = "Inspect player-blocking brush bounds. MW2 clips are read-only." };
+        var brushBounds = new ToolStripCheckBox("Brush bounds") { Enabled = collision?.BrushCount > 0 };
+        var collisionMesh = WaWCollisionLayer.CreatePicker(collision?.TriangleCount > 0);
+        WaWClipInspector? clipInspector = null;
+        bool resettingCollision = false;
         var clear = new ToolStripButton("Clear marker") { Available = false };
         var explore = new ToolStripButton("First person") { Enabled = false };
         var movement = new FirstPersonMode(() => preview);
+        WalkInspector? walkInspector = null;
         var camera = new ToolStripDropDownButton("Camera") { Available = false };
         var materials = Picker("World material", 295);
         materials.DropDownWidth = 480;
@@ -61,8 +74,7 @@ internal sealed class Iw4WorldViewer : UserControl
         mode.SelectedIndex = 5;
         Iw4WorldMesh? current = null;
         var fit = new ToolStripButton("Fit");
-        var spawnPoints = markers.Where(e => e.ClassName.StartsWith("mp_", StringComparison.OrdinalIgnoreCase)
-                && e.ClassName.Contains("spawn", StringComparison.OrdinalIgnoreCase))
+        var spawnPoints = markers.Where(MapMarkerInspector.IsSpawn)
             .Select(e => { e.TryGetOrigin(out var point); return point; }).ToArray();
         var bounds = spawnPoints.Length >= 8
             ? (Min: spawnPoints.Aggregate(Vector3.Min), Max: spawnPoints.Aggregate(Vector3.Max) + Vector3.UnitZ * 300)
@@ -80,7 +92,7 @@ internal sealed class Iw4WorldViewer : UserControl
         probes.SelectedIndex = 0;
         probes.Enabled = world.ReflectionProbes.Count > 0;
         var inspect = new ToolStripButton("Cubemap…") { Enabled = false };
-        var toolbar = new ToolStrip(layers, views, fit, explore, movement, camera, mode, detail, approximate, focus, overlay, clear, materials, probes, inspect)
+        var toolbar = new ToolStrip(layers, views, fit, explore, movement, camera, mode, detail, approximate, focus, materials, probes, inspect)
             { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var counts = new ToolStripStatusLabel();
         var status = new StatusStrip();
@@ -91,6 +103,9 @@ internal sealed class Iw4WorldViewer : UserControl
         status.Items.Add(controls);
         status.ShowItemToolTips = true;
         Controls.Add(host);
+        var tools = new ToolStrip(new ToolStripLabel("Tools"), clips, spawns, collisionMesh, brushBounds, overlay, clear)
+            { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
+        Controls.Add(tools);
         Controls.Add(toolbar);
         Controls.Add(status);
         var colors = new Iw4ColorMaps(zone);
@@ -156,9 +171,10 @@ internal sealed class Iw4WorldViewer : UserControl
         }));
         toolbar.Items.Add(missing);
         sceneInfo.Click += (_, _) => ShowSceneDetails(world, current);
-        toolbar.Items.AddRange(new ToolStripItem[] { effects, shadows, showLights, lightPicker, sceneInfo });
+        tools.Items.AddRange(new ToolStripItem[] { effects, shadows, showLights, lightPicker, sceneInfo });
         showLights.CheckedChanged += (_, _) =>
         {
+            if (showLights.Checked) clips.Checked = spawns.Checked = overlay.Checked = false;
             preview?.SetLightOverlay(showLights.Checked ? lights : null);
             RefreshLights();
         };
@@ -199,17 +215,98 @@ internal sealed class Iw4WorldViewer : UserControl
         fit.Click += (_, _) => preview?.Fit();
         approximate.CheckedChanged += (_, _) => ApplyDisplay();
         detail.CheckedChanged += (_, _) => RefreshMesh();
-        overlay.CheckedChanged += (_, _) => preview?.SetEntityLocations(overlay.Checked ? locations : []);
-        clear.Click += (_, _) =>
+        void ClearMarker()
         {
             selected = null;
+            markerList.Highlight(null);
             clear.Available = false;
             preview?.ClearEntityMarker();
+        }
+        clear.Click += (_, _) => ClearMarker();
+
+        void UpdateInspector()
+        {
+            markerList.Visible = overlay.Checked || spawns.Checked;
+            if (clipInspector != null) clipInspector.Visible = clips.Checked;
+            HasInspector = clips.Checked || overlay.Checked || spawns.Checked;
+            InspectorChanged?.Invoke();
+        }
+
+        void ToggleMarkers(ToolStripCheckBox toggle)
+        {
+            if (toggle.Checked)
+            {
+                showLights.Checked = clips.Checked = false;
+                (toggle == spawns ? overlay : spawns).Checked = false;
+                markerList.SetMode(toggle == spawns);
+            }
+            else
+            {
+                ClearMarker();
+                preview?.SetEntityLocations([]);
+            }
+            UpdateInspector();
+        }
+        overlay.CheckedChanged += (_, _) => ToggleMarkers(overlay);
+        spawns.CheckedChanged += (_, _) => ToggleMarkers(spawns);
+        markerList.FilterChanged += () =>
+        {
+            ClearMarker();
+            preview?.SetEntityLocations(markerList.Locations);
         };
+        markerList.Selected += ShowEntity;
+        markerList.Activated += entity => EntityActivated?.Invoke(entity);
+
+        void RefreshCollision()
+        {
+            if (resettingCollision || preview == null || collision == null || collisionMesh.SelectedIndex < 0) return;
+            if (preview.CollisionLayer == null && (clips.Checked || brushBounds.Checked || collisionMesh.SelectedIndex > 0))
+            {
+                if (!collision.TryReadGeometry(zone, out var points, out var triangles, out var boxes))
+                {
+                    resettingCollision = true;
+                    clips.Checked = brushBounds.Checked = false;
+                    collisionMesh.SelectedIndex = 0;
+                    resettingCollision = false;
+                    UpdateInspector();
+                    MessageBox.Show(this, "This map's collision geometry could not be read.", "Collision",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                preview.SetBrushBounds(boxes);
+                clipInspector?.BindPreview(preview);
+                preview.CollisionLayer = new WaWCollisionLayer(zone, collision, points, triangles);
+            }
+            preview.CollisionLayer?.SetOpacity(collisionMesh.SelectedIndex);
+            preview.ShowBrushes(brushBounds.Checked);
+            if (clips.Checked && clipInspector == null)
+            {
+                clipInspector = new WaWClipInspector(collision.ReadPlayerClips(zone), clip => clip.Original,
+                    null, preview) { Dock = DockStyle.Fill };
+                Inspectors.Controls.Add(clipInspector);
+                ThemeManager.ApplyTheme(clipInspector);
+            }
+            preview.SetClips(clips.Checked ? clipInspector : null);
+            UpdateInspector();
+            preview.Invalidate();
+        }
+        clips.CheckedChanged += (_, _) =>
+        {
+            if (clips.Checked)
+            {
+                showLights.Checked = overlay.Checked = spawns.Checked = false;
+                ClearMarker();
+            }
+            RefreshCollision();
+        };
+        brushBounds.CheckedChanged += (_, _) => RefreshCollision();
+        collisionMesh.SelectedIndexChanged += (_, _) => RefreshCollision();
         _showEntity = entity =>
         {
             if (!entity.TryGetOrigin(out var point)) return;
+            clips.Checked = false;
             selected = entity;
+            markerList.Highlight(entity);
             clear.Available = true;
             preview?.ShowEntity(point, entity.DisplayName, null);
         };
@@ -237,6 +334,8 @@ internal sealed class Iw4WorldViewer : UserControl
             explore.Text = flying ? "Exit first person" : "First person";
             fit.Text = flying ? "Reset view" : "Fit";
             camera.Available = flying;
+            tools.Visible = !flying;
+            markerList.Enabled = !flying;
             camera.Text = $"Camera {settings.Speed}×";
             movement.Sync();
             foreach (ToolStripItem item in new ToolStripItem[] { views, layers, mode, detail, materials, probes, inspect, focus, overlay, effects, shadows, showLights, sceneInfo })
@@ -324,6 +423,8 @@ internal sealed class Iw4WorldViewer : UserControl
         void RefreshMesh()
         {
             preview?.ExitFirstPerson();
+            walkInspector?.Dispose();
+            walkInspector = null;
             backend.Text = counts.ToolTipText = string.Empty;
             explore.Enabled = false;
             while (host.Controls.Count > 0) host.Controls[0].Dispose();
@@ -357,16 +458,27 @@ internal sealed class Iw4WorldViewer : UserControl
                 preview.RendererChanged += name => { backend.Text = name; backend.ToolTipText = preview.RendererFailure; UpdateCamera(); };
                 preview.SetLightOverlay(showLights.Checked ? lights : null);
                 preview.LightSelectionChanged += (_, _) => RefreshLights();
+                if (walk != null)
+                {
+                    walkInspector = new WalkInspector(preview, false, source =>
+                    {
+                        if (source.Kind != WaWWalkKind.PlayerClip) return false;
+                        clips.Checked = true;
+                        return clipInspector?.SelectBrush(source.Index) == true;
+                    });
+                    toolbar.Items.Insert(toolbar.Items.IndexOf(camera) + 1, walkInspector);
+                }
                 preview.FirstPersonChanged += UpdateCamera;
                 preview.CameraControlsChanged += UpdateCamera;
                 preview.SelectEntityLocation = index =>
                 {
-                    if ((uint)index >= markers.Length) return false;
-                    ShowEntity(markers[index]);
+                    if (markerList.At(index) is not { } marker) return false;
+                    ShowEntity(marker);
                     return true;
                 };
                 preview.ActivateEntityMarker = () => { if (selected != null) EntityActivated?.Invoke(selected); };
-                if (overlay.Checked) preview.SetEntityLocations(locations);
+                if (overlay.Checked || spawns.Checked) preview.SetEntityLocations(markerList.Locations);
+                RefreshCollision();
                 ApplyDisplay();
                 if (views.SelectedIndex == 4) views.SelectedIndex = 3;
                 preview.SetView(views.SelectedIndex);

@@ -30,9 +30,10 @@ internal sealed class WaWClipInspector : Panel
     private readonly Button _apply = new() { Text = "Apply bounds", AutoSize = true };
     private readonly TextBox[] _fields = new TextBox[6];
     private readonly List<Item> _items = [];
-    private readonly CollisionMapPreviewControl.CollisionPreview _preview;
+    private CollisionMapPreviewControl.CollisionPreview _preview;
     private Item? Selected => _list.SelectedItem as Item;
 
+    private readonly bool _readOnly;
     private readonly Action<Item, WaWClipState> _change;
     private readonly List<PointF> _points = [];
     private readonly record struct Face(int Axis, bool Maximum, Vector2 Center,
@@ -44,9 +45,11 @@ internal sealed class WaWClipInspector : Panel
     public Action ReloadClips { get; }
 
     public WaWClipInspector(IReadOnlyList<WaWPlayerClip> clips, Func<WaWPlayerClip, WaWClipState> read,
-        Action<WaWPlayerClip, WaWClipState> stage, CollisionMapPreviewControl.CollisionPreview preview)
+        Action<WaWPlayerClip, WaWClipState>? stage, CollisionMapPreviewControl.CollisionPreview preview)
     {
         _preview = preview;
+        _readOnly = stage == null;
+        _toggle.Visible = _reset.Visible = !_readOnly;
         _change = Change;
         Dock = DockStyle.Right;
         Width = LogicalToDeviceUnits(290);
@@ -57,7 +60,8 @@ internal sealed class WaWClipInspector : Panel
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         Controls.Add(table);
-        _filter.Items.AddRange(["Player only", "All player clips", "Resizable boxes", "Passable", "Pending edits"]);
+        _filter.Items.AddRange(["Player only", "All player clips"]);
+        if (!_readOnly) _filter.Items.AddRange(["Resizable boxes", "Passable", "Pending edits"]);
         _filter.SelectedIndex = clips.Any(c => c.PlayerOnly) ? 0 : 1;
         _list.Height = Font.Height * 9;
         Full(_filter);
@@ -123,15 +127,16 @@ internal sealed class WaWClipInspector : Panel
 
         void FocusBrush()
         {
-            if (Selected is { } item) preview.FocusClip(item.State);
+            if (Selected is { } item) _preview.FocusClip(item.State);
         }
 
         void Change(Item item, WaWClipState state)
         {
             try
             {
+                if (stage == null) return;
                 stage(item.Brush, state);
-                preview.FirstPerson?.ClearHit();
+                _preview.FirstPerson?.ClearHit();
                 RefreshList();
             }
             catch (InvalidDataException ex) { _message.Text = ex.Message; }
@@ -149,7 +154,7 @@ internal sealed class WaWClipInspector : Panel
             foreach (var brush in clips)
             {
                 var state = read(brush);
-                preview.UpdateBrushBounds(brush.Index, state);
+                _preview.UpdateBrushBounds(brush.Index, state);
                 if (state != brush.Original) edits++;
                 bool show = _filter.SelectedIndex switch
                 {
@@ -166,9 +171,18 @@ internal sealed class WaWClipInspector : Panel
             _list.Items.AddRange(_items.ToArray());
             _list.SelectedIndex = _items.FindIndex(i => i.Brush == selected);
             _list.EndUpdate();
-            _status.Text = $"{_items.Count:N0} shown   ·   {edits:N0} pending   ·   * unsaved";
+            _status.Text = _readOnly ? $"{_items.Count:N0} of {clips.Count:N0} clips  ·  Read-only" : $"{_items.Count:N0} shown   ·   {edits:N0} pending   ·   * unsaved";
             SelectBrush();
         }
+    }
+
+    // The viewer rebuilds its mesh when changing layers. Keep the same
+    // inspector, search, filter and selection for the same collision map.
+    public void BindPreview(CollisionMapPreviewControl.CollisionPreview preview)
+    {
+        if (_preview == preview) return;
+        _preview = preview;
+        ReloadClips();
     }
 
     public bool SelectBrush(int index)
@@ -197,7 +211,8 @@ internal sealed class WaWClipInspector : Panel
         _info.Text = _items.Count == 0 ? "No matching player clips. Try another filter."
             : item == null ? "Click a highlighted wall or select a brush. Click again to cycle through overlapping walls."
             : $"Brush #{item.Brush.Index}   ·   0x{item.Brush.Offset:X}   ·   {(item.State.BlocksPlayers ? "Blocking" : "Passable")}";
-        _message.Text = item == null ? "Orange blocks players. Blue is passable. Double-click a row to focus."
+        _message.Text = _readOnly ? "Orange outlines show player clip bounds. Sloped brushes may occupy only part of the box. Double-click to focus." :
+            item == null ? "Orange blocks players. Blue is passable. Double-click a row to focus."
             : (item.Brush.CanResize ? "Drag a colored face handle within the loaded bounds. Esc cancels." :
                 item.Brush.BoundsOnly ? "Only the bounding box is available." : "Bounds are read-only for this brush.")
                 + " Other collision flags stay unchanged. Use File → Save As to keep a copy.";

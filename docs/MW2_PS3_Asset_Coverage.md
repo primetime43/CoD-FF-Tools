@@ -17,8 +17,8 @@ All 12 files reached their declared LARGE end. The end is an exclusive block off
 | File | Coverage | End in bytes | Direct | Non-pool aliases |
 | --- | --- | ---: | ---: | ---: |
 | code_post_gfx_mp | Complete | 1174606 | 54368 | 419 |
-| mp_boneyard | Complete | 36019489 | 41339 | 20586 |
-| mp_rust | Complete | 31050686 | 37054 | 12005 |
+| mp_boneyard | Complete | 36019489 | 41747 | 20586 |
+| mp_rust | Complete | 31050686 | 37235 | 12005 |
 | so_assault_oilrig | Complete | 1467845 | 11174 | 5204 |
 | so_defense_invasion | Complete | 1170624 | 4064 | 1525 |
 | so_forest_contingency | Complete | 1098663 | 3939 | 1487 |

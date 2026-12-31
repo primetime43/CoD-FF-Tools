@@ -5,7 +5,14 @@ using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed class WaWGraphicsWorldPreview : UserControl
+internal interface IMapInspectorHost
+{
+    Panel Inspectors { get; }
+    bool HasInspector { get; }
+    event Action? InspectorChanged;
+}
+
+internal sealed class WaWGraphicsWorldPreview : UserControl, IMapInspectorHost
 {
     private readonly IReadOnlyList<MapEntity> _entities;
     private readonly Action<MapEntity, Vector3>? _moveEntity;
@@ -191,15 +198,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         bool hasCollision = world.GeometryOnly || stageClip != null && collision?.Data != null;
         _playerClips.Available = stageClip != null && collision is { BrushCount: > 0 } && hasCollision;
-        var mesh = new ToolStripComboBox
-        {
-            AccessibleName = "Collision overlay", DropDownStyle = ComboBoxStyle.DropDownList,
-            AutoSize = false, Width = 132, Available = hasCollision && collision?.TriangleCount > 0,
-            ToolTipText = "Blend material-colored collision triangles over the scene."
-        };
-        int[] amounts = [0, 15, 35, 60, 85];
-        foreach (int amount in amounts) mesh.Items.Add(amount == 0 ? "Collision mesh off" : $"Collision {amount}%");
-        mesh.SelectedIndex = 0;
+        var mesh = WaWCollisionLayer.CreatePicker(hasCollision && collision?.TriangleCount > 0);
         var brushBounds = new ToolStripCheckBox("Brush bounds") { Available = hasCollision && collision?.BrushCount > 0 };
         var tools = new ToolStrip(new ToolStripLabel("Tools"), _editMode, _playerClips, _showSpawns, _showDoors, mesh, brushBounds,
             overlayDivider, _entityOverlay, _showLights, _showNavigation, _entityClass, _clearMarker, lightPicker,
@@ -610,7 +609,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
             {
                 if (mesh.SelectedIndex < 0) return;
                 if (mesh.SelectedIndex > 0 && !PrepareCollision()) { mesh.SelectedIndex = 0; return; }
-                if (_preview.CollisionLayer != null) _preview.CollisionLayer.Opacity = amounts[mesh.SelectedIndex] / 100f;
+                if (_preview.CollisionLayer != null) _preview.CollisionLayer.SetOpacity(mesh.SelectedIndex);
                 _preview.Invalidate();
                 _preview.Focus();
             };

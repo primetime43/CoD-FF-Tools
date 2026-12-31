@@ -1587,6 +1587,35 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
+    public void PlayerClipsUseSeparateBigEndianContentsAndBoundsAndCannotWriteWaWRecords()
+    {
+        var root = new byte[256];
+        root[0x8D] = 3;
+        root.AsSpan(0x90, 12).Fill(255);
+        var body = new byte[3 * (36 + 24 + 4)];
+        BinaryPrimitives.WriteSingleBigEndian(body.AsSpan(108 + 24), 50);
+        BinaryPrimitives.WriteSingleBigEndian(body.AsSpan(108 + 24 + 12), 12);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(^12), 1);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(^8), 0x08010000);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(^4), 0x08031640);
+        var result = ReadFirstBody(XAssetType.ColMapMp, [.. root, .. body]);
+        var map = Assert.IsType<CollisionMap>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        byte[] zone = [.. new byte[map.Offset], .. root, .. body];
+        var clips = map.ReadPlayerClips(zone);
+        Assert.Equal(2, clips.Count);
+        Assert.Equal(1, clips[0].Index);
+        Assert.Equal(map.BoundsOffset - 72, clips[0].Offset);
+        Assert.Equal(38, clips[0].Original.Minimum.X);
+        Assert.Equal(62, clips[0].Original.Maximum.X);
+        Assert.True(clips[0].PlayerOnly);
+        Assert.False(clips[1].PlayerOnly);
+        Assert.All(clips, clip => Assert.True(clip.IsReadOnly && !clip.CanResize));
+        Assert.Throws<System.IO.InvalidDataException>(() =>
+            clips[0].Patches(zone, clips[0].Original with { BlocksPlayers = false }).ToArray());
+        Assert.Throws<System.IO.InvalidDataException>(() => map.ReadPlayerClips(zone[..^1]));
+    }
+
+    [Fact]
     public void WalkCameraLandsOnlyOnSolidAxisAlignedBrushes()
     {
         var root = new byte[256];

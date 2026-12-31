@@ -57,6 +57,13 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
     public int MatchedStaticCount { get; internal set; }
     public uint StaticModelCount { get; internal set; }
     public int BoundsOffset { get; internal set; } = -1;
+    internal ZonePointer<string>[] MaterialNames { get; set; } = [];
+    internal void ResolveMaterialNames()
+    {
+        for (int i = 0; i < MaterialNames.Length; i++)
+            if (MaterialNames[i].Result is { } name) Materials[i] = Materials[i] with { Name = name };
+    }
+
     internal WaWCollisionMaterial[] Materials { get; set; } = [];
     internal int TreeOffset, TreeCount, PartitionOffset, PartitionCount;
 
@@ -65,6 +72,42 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
     public int[] ReadTriangleMaterialIndices(ReadOnlySpan<byte> zone) =>
         WaWCollisionMap.ReadAssignments(zone, IndexOffset, TriangleCount, TreeOffset, TreeCount,
             PartitionOffset, PartitionCount, 12, Materials.Length, littleEndian: false);
+
+    // Each PS3 brush has six axial face material indices. The bounds and
+    // contents live in separate arrays, unlike the inline WaW brush records.
+    public IReadOnlyList<WaWPlayerClip> ReadPlayerClips(ReadOnlySpan<byte> zone)
+    {
+        if (BrushCount == 0) return [];
+        if (BoundsOffset < 36L * BrushCount || BoundsOffset + 28L * BrushCount > zone.Length ||
+            !TryReadBounds(zone, out var boxes))
+            throw new InvalidDataException("Invalid MW2 brush tables.");
+        var clips = new List<WaWPlayerClip>();
+        for (int i = 0; i < BrushCount; i++)
+        {
+            uint contents = BrushContents(zone, i);
+            if ((contents & WaWPlayerClip.Player) == 0) continue;
+            int offset = BrushRecord(i);
+            clips.Add(WaWPlayerClip.Preview(i, offset, BrushMaterial(zone, offset), contents,
+                boxes[i].Minimum, boxes[i].Maximum));
+        }
+        return clips;
+    }
+
+    private string BrushMaterial(ReadOnlySpan<byte> zone, int offset)
+    {
+        var names = new List<string>();
+        for (int face = 0; face < 6; face++)
+        {
+            int index = BinaryPrimitives.ReadUInt16BigEndian(zone[(offset + 12 + face * 2)..]);
+            string name = index < Materials.Length ? Materials[index].Name : $"Material #{index}";
+            if (!names.Contains(name)) names.Add(name);
+        }
+        return string.Join(", ", names);
+    }
+
+    private int BrushRecord(int i) => BoundsOffset - (BrushCount - i) * 36;
+    private uint BrushContents(ReadOnlySpan<byte> zone, int i) =>
+        BinaryPrimitives.ReadUInt32BigEndian(zone[(BoundsOffset + 24 * BrushCount + 4 * i)..]);
 
     // Preview only. Additional planes on bevelled brushes need block-4 side resolution.
     public WaWWalkWorld ReadWalkWorld(byte[] zone)
@@ -76,12 +119,13 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
         walk.AddTerrain(zone, this, IndexOffset, points, indices);
         for (int i = 0; i < bounds.Length; i++)
         {
-            int record = BoundsOffset - (BrushCount - i) * 36;
+            int record = BrushRecord(i);
             if (BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(record)) != 0) continue;
-            uint contents = BinaryPrimitives.ReadUInt32BigEndian(zone.AsSpan(BoundsOffset + 24 * BrushCount + 4 * i));
+            uint contents = BrushContents(zone, i);
             if ((contents & WaWCollisionTriangle.PlayerMask) == 0) continue;
+            bool clip = (contents & WaWPlayerClip.Player) != 0;
             walk.AddBrush(new(true, bounds[i].Minimum, bounds[i].Maximum), [],
-                source: new(WaWWalkKind.Brush, i, record, null));
+                source: new(clip ? WaWWalkKind.PlayerClip : WaWWalkKind.Brush, i, record, BrushMaterial(zone, record)));
         }
         return walk;
     }
@@ -109,6 +153,15 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
             corners[i] = BinaryPrimitives.ReadUInt16BigEndian(zone[(IndexOffset + i * 2)..]);
             if (corners[i] >= points.Length) return false;
         }
+        if (!TryReadBounds(zone, out brushes)) return false;
+        vertices = points;
+        indices = corners;
+        return true;
+    }
+
+    private bool TryReadBounds(ReadOnlySpan<byte> zone, out (Vector3 Minimum, Vector3 Maximum)[] brushes)
+    {
+        brushes = [];
         var boxes = new (Vector3, Vector3)[BrushCount];
         for (int i = 0; i < boxes.Length; i++)
         {
@@ -119,8 +172,6 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
                 half.X < 0 || half.Y < 0 || half.Z < 0) return false;
             boxes[i] = (center - half, center + half);
         }
-        vertices = points;
-        indices = corners;
         brushes = boxes;
         return true;
     }
@@ -161,11 +212,14 @@ internal static partial class CollisionMapReader
         map.StaticModelCount = (uint)Word(root, 0x10);
         int materialStart = c.Position - materials * 12;
         map.Materials = new WaWCollisionMaterial[materials];
+        map.MaterialNames = new ZonePointer<string>[materials];
         for (int i = 0; i < materials; i++)
         {
             int offset = materialStart + i * 12;
             int pointer = Word(c.Span, offset);
-            var text = new ZonePointer<string>(pointer);
+            var text = map.MaterialNames[i] = new ZonePointer<string>(pointer);
+            c.Blocks?.LargeWalk?.Direct(offset, text, "Collision material name");
+            if (text.Kind == PointerKind.Offset) c.Blocks?.LargeWalk?.RecordUse(text, c.Position);
             GenericReader.ResolveStringPointerNow(ref c, text);
             string label = text.Result ?? $"Unresolved 0x{pointer:X8}";
             map.Materials[i] = new(label, (uint)Word(c.Span, offset + 4), (uint)Word(c.Span, offset + 8), offset);

@@ -291,6 +291,21 @@ The XModels tab lists standalone and nested models. Each preview uses three big-
 
 Counts include repeated uses of shared LODs. The two maps together contain 2,992 distinct decoded surface records with geometry and attributes. Missing LOD bodies are excluded from the drawable count.
 
+### MW2 PS3 Map Editor tools
+
+**Spawns** lists entities with a valid origin and an `mp_` class containing a separate `spawn` token, plus `info_player_start`. **Entities** includes every class with an origin. Filter by class in Properties, pick a marker on the map or select a row to center on its position. **Open in Entities** selects the same record in the browser. Enter first person from a selected marker to explore that location.
+
+**Player clips** uses the shared clip inspector. **Player only** checks for contents bit `0x10000` alone after excluding `0x08000000`. **All player clips** includes combined contents. These are brush counts, including ladders and other surfaces with the flag. They do not count distinct invisible walls. Search by brush number or material and double-click a row to focus. **Brush bounds** includes all brushes. **Collision mesh** blends the material-colored collision triangles over the scene.
+
+The reader uses the six big-endian axial material indices at +12 of each 36-byte brush and resolves shared material names through LARGE. It reads contents from the separate four-byte array following the bounds. The outlines are axis-aligned bounds, so bevelled brushes may occupy less space. MW2 inspection is read-only. WaW brush patches cannot be applied to these records.
+
+| Map | Spawns | Player only | All player clips |
+| --- | ---: | ---: | ---: |
+| Boneyard | 316 | 77 | 2,079 |
+| Rust | 213 | 4 | 339 |
+
+Run `./tools/Test-Iw4MapEditor.ps1 -Path ./mp_boneyard.ff,./mp_rust.ff` after a Release build to check the editor controls using temporary copies.
+
 ### PS3 graphics world preview
 
 The rendering and lighting counts below were measured before complete map replay. For the current link and buffer counts see [typed LARGE replay](#typed-large-replay). A resolved model link does not guarantee a drawable LOD.
