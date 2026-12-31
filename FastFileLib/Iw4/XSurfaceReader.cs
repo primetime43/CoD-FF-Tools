@@ -27,7 +27,10 @@ internal static class XSurfaceReader
                 block = ((block + 3) & ~3L) + 12L * surface.RigidLists.Length;
                 foreach (var list in surface.RigidLists)
                     if (list.Tree is { } tree)
-                        block = ((block + 3) & ~3L) + 40 + 16L * tree.Nodes.Length + 2L * tree.FirstTriangles.Length;
+                    {
+                        block = ((block + 3) & ~3L) + 40;
+                        block = ((block + 15) & ~15L) + 16L * tree.Nodes.Length + 2L * tree.FirstTriangles.Length;
+                    }
             }
             if (!physical && surface.IndexOffset >= 0)
                 block = ((block + 15) & ~15L) + 6L * surface.TriangleCount;

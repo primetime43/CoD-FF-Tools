@@ -2960,6 +2960,57 @@ public class Iw4ZoneReaderTests
         Assert.Equal(complete ? null : (int?)268, result.Allocations.LargePrefixEnd);
     }
 
+    [Theory]
+    [InlineData(0, 0, true)]
+    [InlineData(4, 0, false)]
+    [InlineData(0, 4, false)]
+    public void WorldNamesRequireBothStoredAddressesAndAnExactPrefix(int pathShift, int lightShift, bool match)
+    {
+        // Six pool rows end at 56. The table array starts at 60, the key
+        // occupies 76..78, then the inline FX name occupies 78..80.
+        const int map = 0x40000051;
+        const int definition = map + 12 + 136;
+        byte[] table = [255,255,255,255, 0,0,0,1, 0,0,0,2, 255,255,255,255, .. "t\0"u8,
+            255,255,255,255, 0,0,0,107, 0x40,0,0,77, 0,0,0,107, .. "k\0"u8];
+        var effect = new byte[32];
+        effect.AsSpan(0, 4).Fill(255);
+        var common = new byte[16];
+        common.AsSpan(0, 4).Fill(255);
+        common[11] = 2;
+        common.AsSpan(12, 4).Fill(255);
+        var lights = new byte[136];
+        lights.AsSpan(64, 4).Fill(255);
+        BinaryPrimitives.WriteInt32BigEndian(lights.AsSpan(132), definition + lightShift);
+        var glass = new byte[0x74];
+        BinaryPrimitives.WriteInt32BigEndian(glass, map + pathShift);
+        var light = new byte[16];
+        BinaryPrimitives.WriteInt32BigEndian(light, definition + lightShift);
+        var world = new byte[0x288];
+        BinaryPrimitives.WriteInt32BigEndian(world, map);
+        world.AsSpan(4, 4).Fill(255);
+        world[0x23] = 2;
+        world.AsSpan(0x1CC, 8).Fill(255);
+        byte[] zone = [.. BuildSyntheticZone((int)XAssetType.StringTable)[..67],
+            0,0,0,(byte)XAssetType.Fx, 255,255,255,255,
+            0,0,0,(byte)XAssetType.ComMap, 255,255,255,255,
+            0,0,0,(byte)XAssetType.FxMap, 255,255,255,255,
+            0,0,0,(byte)XAssetType.LightDef, 255,255,255,255,
+            0,0,0,(byte)XAssetType.GfxMap, 255,255,255,255,
+            .. table, .. effect, .. "x\0"u8, .. common, .. "map.d3dbsp\0"u8, .. lights, .. "spot\0"u8,
+            .. glass, .. light, .. world, .. "map\0"u8, .. new byte[40]];
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x18), 4096);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x2C), 6);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Null(walk.Allocations.ReplayedLargeBytes);
+        var def = Assert.IsType<LightDefinition>(walk.AssetList.Assets[4].XAssetPtr!.Result);
+        Assert.Equal(match ? "spot" : null, def.NamePtr.Result);
+        Assert.False(def.NamePtr.HasSourceSpan);
+        var parsed = Assert.IsType<CommonWorld>(walk.AssetList.Assets[2].XAssetPtr!.Result);
+        Assert.Equal(match, !parsed.Lights[1].InferredDefinitionName && parsed.Lights[1].DefinitionName == "spot");
+    }
+
     private static byte[] PairZone(XAssetType first, byte[] body, XAssetType second, byte[] next, int capacity)
     {
         byte[] zone = [.. BuildSyntheticZone((int)first)[..75], .. body, .. next];

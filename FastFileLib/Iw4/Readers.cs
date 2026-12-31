@@ -200,6 +200,7 @@ internal static class LeaderboardReader
         if (count > (context.Span.Length - context.Position) / 32)
             throw new InvalidDataException($"Truncated leaderboard columns at 0x{start:X}.");
         var columns = new LeaderboardColumn[count];
+        context.Blocks?.LargeWalk?.InlineRows(context.Position, 32, columns);
         for (int i = 0; i < count; i++)
         {
             int offset = context.Position;
@@ -276,6 +277,7 @@ internal static class XAssetReaderRegistry
             throw new InvalidDataException($"Unsupported impact table at 0x{start:X}.");
         int offset = table == 0 ? -1 : context.Position;
         var slots = new ZonePointer<FxEffectDef>[table == 0 ? 0 : ImpactTable.RowCount * ImpactTable.SlotsPerRow];
+        context.Blocks?.LargeWalk?.InlineRows(context.Position, 4, slots);
         for (int i = 0; i < slots.Length; i++)
             slots[i] = FxReader.ReadFxPointer(ref context);
         return new ImpactTable(name, offset, slots) { Offset = start };
@@ -316,15 +318,18 @@ internal static class XAssetReaderRegistry
         int lights = context.Position;
         context.Skip(checked(count * 68));
         var entries = new WaWPrimaryLight[count];
+        var names = new ZonePointer<string>[count];
         for (int i = 0; i < count; i++)
         {
             var row = context.Span.Slice(lights + i * 68, 68);
             uint pointer = BinaryPrimitives.ReadUInt32BigEndian(row[64..]);
-            context.Blocks?.LargeWalk?.TrackPacked(lights + i * 68 + 64, pointer, "Light definition name");
+            names[i] = new((int)pointer);
+            context.Blocks?.LargeWalk?.Track(lights + i * 68 + 64, names[i], "Light definition name");
+            GenericReader.ResolveStringPointerNow(ref context, names[i]);
             entries[i] = new(i, row[0], WaWGraphicsWorld.ReadVector(row[4..]), WaWGraphicsWorld.ReadVector(row[16..]),
                 WaWGraphicsWorld.ReadVector(row[28..]), BinaryPrimitives.ReadSingleBigEndian(row[40..]),
                 BinaryPrimitives.ReadSingleBigEndian(row[44..]), BinaryPrimitives.ReadSingleBigEndian(row[48..]),
-                pointer, pointer == uint.MaxValue ? context.ReadCString() : null)
+                pointer, names[i].Result)
             {
                 RecordOffset = lights + i * 68, CanUseShadowMap = row[1] != 0, Exponent = row[2],
                 ExpandedCosine = BinaryPrimitives.ReadSingleBigEndian(row[52..]),
@@ -332,7 +337,7 @@ internal static class XAssetReaderRegistry
                 TranslationLimit = BinaryPrimitives.ReadSingleBigEndian(row[60..])
             };
         }
-        return new CommonWorld(name, inUse, entries) { Offset = start };
+        return new CommonWorld(name, inUse, entries) { Offset = start, DefinitionNames = names };
     }
 
     public static bool TryGetReader(XAssetType type, out XAssetReader reader)

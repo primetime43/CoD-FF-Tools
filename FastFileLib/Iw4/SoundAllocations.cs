@@ -17,25 +17,6 @@ internal sealed class SoundAllocations
         var assets = pool.Assets;
         int previousEnd = stats.LargePrefixFileEnd is int file
             ? Array.FindIndex(assets, a => a.XAssetPtr?.SourceOffset == file) : -1;
-        void Bridge(int limit, int fileEnd, int blockEnd)
-        {
-            if (previousEnd < 0 || limit <= previousEnd || blockEnd < floor ||
-                assets[previousEnd].XAssetPtr is not { HasSourceSpan: true } begin) return;
-            for (int j = previousEnd; j < limit; j++)
-            {
-                if (assets[j].XAssetPtr is not { Raw: -1, HasSourceSpan: true }) return;
-                if (assets[j].Type is not (XAssetType.Techset or XAssetType.MenuFile or XAssetType.Material
-                    or XAssetType.RawFile or XAssetType.XModel or XAssetType.Fx or XAssetType.XAnim or XAssetType.Weapon)) return;
-            }
-            int before = stats.CheckedIntermediateBytes;
-            links.Finish(pool, zone, fileEnd, blockEnd, stats, interval: (begin.SourceOffset, floor));
-            if (stats.CheckedIntermediateBytes > before && stats.LargePrefixEnd == floor &&
-                stats.LargePrefixFileEnd == begin.SourceOffset)
-            {
-                stats.LargePrefixEnd = blockEnd;
-                stats.LargePrefixFileEnd = fileEnd;
-            }
-        }
 
         for (int i = 0; i < assets.Length;)
         {
@@ -51,7 +32,7 @@ internal sealed class SoundAllocations
 
             // A gap made entirely of supported roots has independently
             // measured boundaries on both sides.
-            Bridge(first, lists[0].Offset, origin);
+            links.Bridge(pool, zone, stats, previousEnd, floor, first, lists[0].Offset, origin);
             previousEnd = i;
             // Publish in loader order so no reference can see a future provider.
             replay._cursor = origin;
@@ -90,11 +71,14 @@ internal sealed class SoundAllocations
                     break;
                 }
                 stats.LargePrefixEnd = floor = (int)replay._cursor;
+                // A packed pool reference has no inline body or children.
+                while (next < assets.Length && assets[next].XAssetPtr?.Kind == PointerKind.Offset) next++;
+                previousEnd = next;
                 stats.LargePrefixFileEnd = next == assets.Length ? end : assets[next].XAssetPtr?.SourceOffset;
             }
         }
         if (stats.CheckedSoundLists == 0) return;
-        Bridge(assets.Length, end, capacity);
+        links.Bridge(pool, zone, stats, previousEnd, floor, assets.Length, end, capacity);
         if (stats.LargePrefixFileEnd == end && stats.LargePrefixEnd == capacity)
         {
             stats.ReplayedLargeBytes = capacity;

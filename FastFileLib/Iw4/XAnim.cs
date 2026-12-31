@@ -16,6 +16,7 @@ public sealed class XAnimParts : BaseAsset
     public required ZonePointer<string> NamePtr { get; init; }
     public ushort FrameCount { get; init; }
     public byte Flags { get; init; }
+    internal bool HasDelta { get; init; }
     public byte[] TrackGroups { get; init; } = [];
     public byte AssetType { get; init; }
     public byte DefaultFlag { get; init; }
@@ -46,7 +47,8 @@ public sealed class XAnimParts : BaseAsset
 internal static class XAnimReader
 {
     // The stream offsets are serialized back-to-back. Apply alignment only
-    // to nonempty LARGE arrays, and leave delta tracks to a separate layout.
+    // to nonempty LARGE arrays. An empty delta still has three pointer words.
+    // Callers reject nonempty delta tracks before replay.
     internal static long LargeEnd(XAnimParts clip, long block)
     {
         void Add(int bytes, int alignment)
@@ -56,6 +58,7 @@ internal static class XAnimReader
         var s = clip.Streams;
         Add(clip.BoneNameIds.Length * 2, 2);
         Add(clip.Notifications.Length * 8, 4);
+        if (clip.HasDelta) Add(12, 4);
         Add(s.Shorts - s.Bytes, 1);
         Add(s.Ints - s.Shorts, 2);
         Add(s.RandomShorts - s.Ints, 4);
@@ -132,7 +135,7 @@ internal static class XAnimReader
                 sampleInts, sampleInts + randomInts * 4, move?.Stream ?? default,
                 (turn4 ?? turn2)?.Stream ?? default, Iw4: true),
             TrackGroups = groups, AssetType = assetType, DefaultFlag = defaultFlag,
-            RootTranslation = move, RootRotation2 = turn2, RootRotation4 = turn4,
+            HasDelta = delta == -1, RootTranslation = move, RootRotation2 = turn2, RootRotation4 = turn4,
             BoneNameIds = boneIds, TrackDataOffset = tracks, TrackDataLength = context.Position - tracks,
             Offset = start, NamePtr = name, FrameCount = frames, Flags = flags,
             FrameRate = rate, Frequency = frequency, Notifications = notifications

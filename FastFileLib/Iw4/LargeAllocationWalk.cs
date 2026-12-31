@@ -61,6 +61,16 @@ internal sealed class LargeAllocationWalk
             _unsupported.Add(pointer);
         _spans.Add(pointer);
     }
+    // Immediate readers consume these fixed rows before resolving their children.
+    public void InlineRows<T>(int offset, int stride, T[] rows)
+    {
+        if (rows.Length == 0) return;
+        var pointer = new ZonePointer<T[]>(-1);
+        pointer.SetSourceSpan(offset, checked(stride * rows.Length));
+        pointer.SetResult(rows);
+        Begin(pointer);
+    }
+
     public void Sound(Pointer pointer) => _sounds.Add(pointer);
 
     public void ArrayReference(int field, Pointer pointer, int count)
@@ -122,6 +132,49 @@ internal sealed class LargeAllocationWalk
         }
     }
 
+    internal void Bridge(XAssetList pool, byte[] zone, Iw4Allocations stats, int previousEnd,
+        int floor, int limit, int fileEnd, int blockEnd)
+    {
+        var assets = pool.Assets;
+        if (previousEnd < 0 || limit <= previousEnd || blockEnd < floor ||
+            assets[previousEnd].XAssetPtr is not { HasSourceSpan: true } begin) return;
+        for (int j = previousEnd; j < limit; j++)
+        {
+            if (assets[j].XAssetPtr is not { Raw: -1, HasSourceSpan: true }) return;
+            if (assets[j].Type is not (XAssetType.Techset or XAssetType.MenuFile or XAssetType.Material
+                or XAssetType.RawFile or XAssetType.XModel or XAssetType.Fx or XAssetType.XAnim or XAssetType.Weapon
+                or XAssetType.Image or XAssetType.LightDef or XAssetType.Tracer or XAssetType.PhysPreset
+                or XAssetType.ImpactFx or XAssetType.LeaderboardDef or XAssetType.StringTable
+                or XAssetType.StructuredDataDef)) return;
+        }
+        int before = stats.CheckedIntermediateBytes;
+        Finish(pool, zone, fileEnd, blockEnd, stats, interval: (begin.SourceOffset, floor));
+        if (stats.CheckedIntermediateBytes > before && stats.LargePrefixEnd == floor &&
+            stats.LargePrefixFileEnd == begin.SourceOffset)
+        {
+            stats.LargePrefixEnd = blockEnd;
+            stats.LargePrefixFileEnd = fileEnd;
+        }
+    }
+
+    // Both later worlds must reuse the same path. The inline common-world
+    // name then supplies an independent end for the preceding allocations.
+    internal void ResolveWorldPrefix(XAssetList pool, byte[] zone, int capacity, Iw4Allocations stats)
+    {
+        if (stats.LargePrefixFileEnd is not int file || stats.LargePrefixEnd is not int floor) return;
+        var assets = pool.Assets;
+        int first = Array.FindIndex(assets, a => a.XAssetPtr?.SourceOffset == file);
+        int common = Array.FindIndex(assets, a => a.Type == XAssetType.ComMap);
+        if (first < 0 || common < first || common + 1 >= assets.Length ||
+            assets[common].XAssetPtr?.Result is not CommonWorld { GetDisplayName: { Length: > 0 } } world ||
+            assets[common + 1].XAssetPtr?.Result is not FxWorld fx ||
+            fx.NamePtr is not { StreamBlockIndex: (int)ZoneStreamBlock.Large } path || path.Offset >= capacity ||
+            !assets.Skip(common + 2).Any(a => a.XAssetPtr?.Result is GfxWorld map &&
+                map.Header.Name.Raw == path.Raw && map.Header.PrimaryLightCount == world.Lights.Length &&
+                map.Header.BaseName.Result == Path.GetFileNameWithoutExtension(world.GetDisplayName))) return;
+        Bridge(pool, zone, stats, first, floor, common, world.Offset, path.Offset);
+    }
+
     public void Finish(XAssetList list, byte[] zone, int end, int capacity, Iw4Allocations stats, bool prefixOnly = false,
         (int File, int Block)? interval = null)
     {
@@ -150,12 +203,17 @@ internal sealed class LargeAllocationWalk
                 ZonePointer<XModelSurfs> or ZonePointer<XSurface[]> or ZonePointer<XBoneInfo[]> or
                 ZonePointer<PhysCollmap> or ZonePointer<PhysPreset> or ZonePointer<Vec2[]> or
                 ZonePointer<XModelCollSurf[]> or ZonePointer<FxElemDef[]> or
-                ZonePointer<FxElemVelStateSample[]> or ZonePointer<FxElemVisStateSample[]>)))) return;
+                ZonePointer<FxElemVelStateSample[]> or ZonePointer<FxElemVisStateSample[]> or
+                ZonePointer<FxElemVisual[]> or ZonePointer<FxEffectDefRef> or
+                ZonePointer<FxElemExtendedDef> { Result.SparkFountainDef: not null } or
+                ZonePointer<PhysGeometry[]> or ZonePointer<PhysBrush> or ZonePointer<PhysSide[]> or
+                ZonePointer<PhysPlane> or ZonePointer<PhysPlane[]> or ZonePointer<LeaderboardColumn[]>)))) return;
         int addonEnd = 0, textEnd = 0;
         long block = interval?.Block ?? start + stats.PoolBytes;
         var values = new Dictionary<int, Pointer>();
         var cells = new Dictionary<int, Pointer>();
         var siblings = new Dictionary<Pointer, (int First, int Limit)>();
+        var cellHashes = new Dictionary<Pointer, int>();
         XAnimParts? animation = null;
         int aliasIndex = 0;
         foreach (var p in _spans)
@@ -163,6 +221,8 @@ internal sealed class LargeAllocationWalk
             if (file == end) break;
             if (interval.HasValue && p.SourceOffset < interval.Value.File) continue;
             if (!p.HasSourceSpan || p.SourceOffset != file || p.SourceLength > end - file) return;
+            if (p is ZonePointer<FxEffectDefRef> fxName && fxName.Result?.Name is { } name &&
+                name.SourceOffset == file && name.SourceLength == p.SourceLength) continue;
             int size = p.SourceLength;
             // Asset roots use TEMP. Child allocations resume in LARGE. The
             // external XModel and FX readers include the name in the root span.
@@ -178,9 +238,15 @@ internal sealed class LargeAllocationWalk
             }
             if (interval.HasValue && p is ZonePointer<BaseAsset> { Result: XAnimParts clip })
             {
-                if (clip.NamePtr.Raw != -1 || clip.NamePtr.SourceOffset != file + 88 ||
-                    clip.TrackDataOffset + clip.TrackDataLength != file + size ||
-                    System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(file + 84)) != 0) return;
+                if (clip.TrackDataOffset + clip.TrackDataLength != file + size ||
+                    clip.RootTranslation != null || clip.RootRotation2 != null || clip.RootRotation4 != null) return;
+                if (clip.NamePtr.Kind != PointerKind.Inline)
+                {
+                    block = XAnimReader.LargeEnd(clip, block);
+                    file += size;
+                    continue;
+                }
+                if (clip.NamePtr.Raw != -1 || clip.NamePtr.SourceOffset != file + 88) return;
                 animation = clip;
                 file += 88;
                 continue;
@@ -196,6 +262,10 @@ internal sealed class LargeAllocationWalk
             {
                 ZonePointer<BaseAsset> { Result: XModel } => 0x120,
                 ZonePointer<BaseAsset> { Result: FxEffectDef } => 32,
+                ZonePointer<BaseAsset> { Result: LightDefinition } => 16,
+                ZonePointer<BaseAsset> { Result: ImpactTable } => 8,
+                ZonePointer<BaseAsset> { Result: Leaderboard } => 24,
+                ZonePointer<BaseAsset> { Result: PhysPreset } => 44,
                 ZonePointer<XModelSurfs> => 36,
                 ZonePointer<PhysPreset> => 44,
                 ZonePointer<PhysCollmap> => 72,
@@ -220,6 +290,8 @@ internal sealed class LargeAllocationWalk
                 continue;
             }
 
+            if (p is ZonePointer<PhysBrush>) size = 68;
+            if (p is ZonePointer<PhysSide[]> { Result: { } sides }) size = 8 * sides.Length;
             if (p is ZonePointer<FxElemDef[]> { Result: { } elements })
             {
                 if (elements.Length > size / FxReader.FxElemDefSize) return;
@@ -237,8 +309,12 @@ internal sealed class LargeAllocationWalk
             {
                 if (table.Length != size / 8) return;
                 for (int i = 0; i < table.Length; i++)
-                    if (table[i].StringPtr is { Kind: PointerKind.Inline } text)
+                {
+                    if (table[i].StringPtr is not { } text) return;
+                    if (interval.HasValue) cellHashes.Add(text, table[i].Hash);
+                    if (text.Kind == PointerKind.Inline)
                         siblings.Add(text, (file + 8 * (i + 1), file + size));
+                }
             }
             if (p is ZonePointer<ZonePointer<string>[]> { Result: { } names })
                 for (int i = 0; i < names.Length; i++)
@@ -249,8 +325,9 @@ internal sealed class LargeAllocationWalk
                 System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(file)) != -1)) return;
             int alignment = p switch
             {
-                // Shader literal float4 arrays start on 16-byte LARGE boundaries.
+                // Both shader literals and material constant arrays contain aligned float4 data.
                 ZonePointer<float[]> when _literals.Contains(p) => 16,
+                ZonePointer<MaterialConstantDef[]> => 16,
                 ZonePointer<string> when _sounds.Contains(p) => 4,
                 ZonePointer<string> or ZonePointer<ExpressionString> or ZonePointer<byte[]> => 1,
                 ZonePointer<ushort[]> or ZonePointer<XModelQuat[]> => 2,
@@ -292,6 +369,13 @@ internal sealed class LargeAllocationWalk
             }
         }
         if (file != end || addonEnd != 0 || animation != null) return;
+        // A measured interval can contain the same tables as a suffix
+        // replay. Preserve the cell-to-cell hash check on this path too.
+        foreach (var (text, hash) in cellHashes)
+            if (text.StreamBlockIndex == (int)ZoneStreamBlock.Large &&
+                values.TryGetValue(text.Offset, out var provider) &&
+                cellHashes.TryGetValue(provider, out int sourceHash) && hash != sourceHash) return;
+
         if (prefixOnly)
         {
             // Require every reference in the run to match a real earlier string start.
@@ -504,6 +588,8 @@ internal sealed class LargeAllocationWalk
         ZonePointer<MaterialPixelShader> pixel => Bind(pixel, source),
         ZonePointer<XModel> model => Bind(model, source),
         ZonePointer<FxEffectDef> effect => Bind(effect, source),
+        ZonePointer<PhysPreset> preset => Bind(preset, source),
+        ZonePointer<PhysCollmap> collmap => Bind(collmap, source),
         ZonePointer<TracerDef> tracer => Bind(tracer, source),
         _ => false
     };

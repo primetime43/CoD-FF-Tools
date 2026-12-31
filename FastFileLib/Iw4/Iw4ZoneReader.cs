@@ -66,6 +66,7 @@ public sealed class Iw4ZoneReader
                 LargeAllocationWalk.ResolveLeadingTables(assetList, _buffer, _streamBlocks.LargeSize, _streamBlocks.Allocations);
             if (_streamBlocks.LargeWalk is { } links)
             {
+                links.ResolveWorldPrefix(assetList, _buffer, _streamBlocks.LargeSize, _streamBlocks.Allocations);
                 SoundAllocations.Resolve(assetList, _buffer, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations, links);
                 links.ResolveTableSuffix(assetList, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations);
             }
@@ -85,7 +86,8 @@ public sealed class Iw4ZoneReader
                 common.Lights.Length == graphics.Header.PrimaryLightCount && common.GetDisplayName is { Length: > 0 } name &&
                 (name == graphics.Header.Name.Result || Path.GetFileNameWithoutExtension(name) == graphics.Header.BaseName.Result))
             {
-                common.MatchDefinitions(graphics.Header, assets.OfType<LightDefinition>(), _streamBlocks.LargeSize);
+                common.MatchDefinitions(graphics.Header, assets.OfType<LightDefinition>(), _streamBlocks.LargeSize,
+                    _streamBlocks.Allocations, _streamBlocks.LargeWalk);
                 graphics.Header.Lights = common.Lights;
             }
         }

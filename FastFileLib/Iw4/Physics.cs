@@ -66,6 +66,7 @@ internal static class PhysicsReader
         if (count < 0 || ptr != (count == 0 ? 0 : -1) || count > (c.Span.Length - c.Position) / 68)
             throw new InvalidDataException($"Unsupported PhysCollmap at 0x{start:X}.");
         var geometry = new PhysGeometry[count];
+        c.Blocks?.LargeWalk?.InlineRows(c.Position, 68, geometry);
         for (int i = 0; i < count; i++)
         {
             int offset = c.Position;

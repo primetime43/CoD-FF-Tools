@@ -13,6 +13,26 @@ public sealed class FxWorld : BaseAsset
     public int PieceOffset { get; init; }
     public int GeometryCount { get; init; }
     public int GeometryOffset { get; init; }
+
+    internal void ResolveDefinitionCells(Iw4Allocations stats, int capacity)
+    {
+        if (stats.LargePrefixEnd is not int prefix || Definitions.Length < 2 ||
+            Definitions[0] is not { Preset.Result: { } preset, Material.Result: { } material,
+                ShatteredMaterial.Result: { } shattered } ||
+            Definitions.Skip(1).Any(d => d.InferredSource != 0)) return;
+        // The repeated triplet was checked while reading. Now verify its
+        // absolute location against the independently calculated array base.
+        long start = (prefix + 3L) & ~3L;
+        if (start + 44L * Definitions.Length > capacity || Definitions[1].Preset.Offset != start + 24) return;
+        foreach (var d in Definitions.Skip(1))
+        {
+            d.Preset.SetResult(preset);
+            d.Material.SetResult(material);
+            d.ShatteredMaterial.SetResult(shattered);
+            d.InferredSource = null;
+            stats.ResolvedLargeAliases += 3;
+        }
+    }
     public override string? GetDisplayName => NamePtr.Result;
 }
 
