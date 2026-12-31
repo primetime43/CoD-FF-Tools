@@ -73,6 +73,8 @@ Note many WeaponDef scalars the reader exposes (accuracy/aiSpread/playerSpread/m
 
 The IW4 bridge passes menu and item windows, alignment, material handles and shader tint to the shared menu preview. `Iw4SurfaceMaterial.FromMenuBackground` accepts the 2D material semantic as well as color maps. World and model texture selection keep their existing semantic checks. Companion lookup uses the owning FastFile's zone when decoding a mip. Unresolved packed material addresses stay unresolved.
 
+In both examined PS3 patch variants, `ui_mp/hud_720.menu` contains 13 inline bodies and five LARGE aliases in slots 1–3 and 9–10 (one-based). The editor infers read-only previews from the earlier `ui_mp/hud_480.menu` when the complete walk has a unique pair, matching inline names and a common aligned, in-bounds array base after subtracting each slot displacement. This pattern does not establish the source allocation address. The original pointers remain unbound. Two aliases in `ui_mp/patch_mp_menus.txt` remain unidentified.
+
 The sampled `patch_mp.ff` main menu references external artwork. The companion `code_post_gfx_mp.ff` supplies `menu_button_selection_bar`, `gradient_fadein` and `mw2_popup_bg_fogstencil`. The last is used only as an approximate fog layer when the main backdrop is missing. Named image files can supply missing layers. The preview estimates focus and mode visibility without executing menu scripts.
 
 ### PS3 gameplay fields

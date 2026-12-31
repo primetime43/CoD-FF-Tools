@@ -10,6 +10,46 @@ namespace FastFileLib.Iw4;
 
 internal static class MenufileReader
 {
+    // Both PS3 patch samples share fullscreen entries between the SD and HD arrays.
+    // Require one consistent array base and matching SD/HD neighbours. Leave the
+    // alias pointers untouched until the loader's LARGE allocations are verified.
+    internal static void MatchHudLists(MenuList[] lists, int largeSize)
+    {
+        if (lists.Where(l => l.GetDisplayName == "ui_mp/hud_480.menu").ToArray() is not [var sd] ||
+            lists.Where(l => l.GetDisplayName == "ui_mp/hud_720.menu").ToArray() is not [var hd] ||
+            sd.Offset >= hd.Offset || sd.Menus?.Result is not { } source ||
+            hd.Menus?.Result is not { } slots || slots.Length != source.Length)
+            return;
+
+        int? arrayBase = null;
+        int aliases = 0, pairs = 0;
+        for (int i = 0; i < slots.Length; i++)
+        {
+            if (source[i].Kind != PointerKind.Inline || source[i].Result?.GetDisplayName is not { Length: > 0 } name)
+                return;
+            var slot = slots[i];
+            if (slot.Kind == PointerKind.Inline)
+            {
+                if (slot.Result?.GetDisplayName is not { Length: > 0 } hdName ||
+                    !hdName.EndsWith("_hd", StringComparison.Ordinal) ||
+                    name != hdName[..^3] && name != hdName[..^3] + "_sd")
+                    return;
+                pairs++;
+                continue;
+            }
+
+            int start = slot.Offset - i * sizeof(int);
+            if (slot.Kind != PointerKind.Offset || slot.StreamBlockIndex != (int)ZoneStreamBlock.Large ||
+                start < 0 || start % sizeof(int) != 0 || start + slots.Length * sizeof(int) > largeSize ||
+                name.EndsWith("_sd", StringComparison.Ordinal) || arrayBase != null && arrayBase != start)
+                return;
+            arrayBase = start;
+            aliases++;
+        }
+        if (aliases >= 2 && pairs > 0)
+            hd.InferredHudSource = sd;
+    }
+
     public static BaseAsset Read(ref ZoneReadContext context)
     {
         var asset = new MenuList { Offset = context.Position };

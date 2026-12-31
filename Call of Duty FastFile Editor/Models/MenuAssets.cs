@@ -289,6 +289,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     public class MenuDef
     {
         public string? ReferenceTarget { get; set; }
+        public string? InferredSource { get; set; }
         public WindowDef Window { get; set; }
         public string Font { get; set; }            // 0xA4 - pointer
         public int Fullscreen { get; set; }         // 0xA8
@@ -352,6 +353,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public int MenuCount { get; set; }
         public bool HasVerifiedRanges { get; set; }
         public List<MenuDef> Menus { get; set; }
+        public List<string> UnresolvedReferences { get; } = new();
 
         // Zone parsing info
         public int StartOfFileHeader { get; set; }

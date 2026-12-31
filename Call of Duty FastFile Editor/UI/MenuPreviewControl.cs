@@ -280,7 +280,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            var g = e.Graphics;
+            PaintPreview(e.Graphics, ShowLayoutGuides);
+        }
+
+        private void PaintPreview(Graphics g, bool guides)
+        {
+            bool paintedContent = false;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             _hitBoxes.Clear();
@@ -295,7 +300,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
 
             var items = _menu.Items ?? new List<ItemDef>();
-            bool iw4 = _menu.Window?.IsIw4 == true && !ShowLayoutGuides;
+            bool iw4 = _menu.Window?.IsIw4 == true && !guides;
             bool multiplayerMain = iw4 && items.Any(i => i.Window?.BackgroundMaterial?.TrimStart(',') == "mw2_main_mp_image");
             float gamma = float.TryParse(PreviewSetting("r_gamma"), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out float previewGamma) && previewGamma > 0
@@ -333,7 +338,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             // Fit the view to the union of the game window and all NON-background item rects, so
             // nothing is clipped away and nothing bleeds into the panel.
             var bounds = gameWindow;
-            if (ShowLayoutGuides)
+            if (guides)
                 foreach (var (_, vr, bg) in resolved)
                     if (!bg) bounds = RectangleF.Union(bounds, vr);
             bounds.Inflate(bounds.Width * 0.02f, bounds.Height * 0.04f);
@@ -355,6 +360,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 var rect = ResolveRect(menuRect);
                 var destination = _menu.Fullscreen != 0 || rect.Width <= 0 || rect.Height <= 0 ? window : Map(rect);
+                paintedContent = true;
                 DrawTexture(background, destination, menuWindow);
             }
             using (var pen = new Pen(Color.FromArgb(120, 120, 132)))
@@ -387,7 +393,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                      targets.Contains(item.Window?.Name ?? "", StringComparer.OrdinalIgnoreCase));
                 bool hidden = (item.WaWVisibility == WaWMenuVisibility.Hidden && !shownOnFocus) ||
                     IsVisibleInPreview(item) == false;
-                if (hidden && !ShowLayoutGuides && !selected)
+                if (hidden && !guides && !selected)
                     continue;
 
                 var box = Map(vr);
@@ -397,7 +403,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 var color = TypeColor(item.Type);
                 bool button = iw4 && CanReceiveFocus(item);
                 bool focused = button && ReferenceEquals(PreviewFocus, item);
-                var bitmap = (!hidden || ShowLayoutGuides) && item.Window is { } itemWindow
+                var bitmap = (!hidden || guides) && item.Window is { } itemWindow
                     ? ResolveTexture?.Invoke(itemWindow.WaWBackground)
                     : null;
                 if (button && item.Window?.Style == 1)
@@ -406,6 +412,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     else if (bitmap == null && multiplayerMain)
                         bitmap = ResolveNamedTexture?.Invoke("menu_button_selection_bar");
                 }
+                if (box.IntersectsWith(window) && (bitmap != null || focused || item.WaWSlider != null))
+                    paintedContent = true;
                 if (bitmap != null)
                     DrawTexture(bitmap, box, item.Window!);
                 else if (iw4 && !hidden && materialName == "mw2_main_background")
@@ -420,33 +428,33 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     DrawSlider(item, box);
 
                 bool hasText = !string.IsNullOrEmpty(item.Text);
-                if (ShowLayoutGuides || bitmap != null || !hidden && (hasText || CanReceiveFocus(item) || item.WaWSlider != null))
-                    _hitBoxes.Add((item, ShowLayoutGuides ? box : RectangleF.Intersect(box, window)));
-                bool navigable = !hidden && !ShowLayoutGuides && Navigate != null &&
+                if (guides || bitmap != null || !hidden && (hasText || CanReceiveFocus(item) || item.WaWSlider != null))
+                    _hitBoxes.Add((item, guides ? box : RectangleF.Intersect(box, window)));
+                bool navigable = !hidden && !guides && Navigate != null &&
                     (item.WaWOpenMenu != null || item.WaWBackAction && GoBack != null || CanChangePreviewSetting(item));
                 if (navigable)
                     _navigationHitBoxes.Add((item, RectangleF.Intersect(box, window)));
 
-                if (ShowLayoutGuides && isBackground && !selected && bitmap == null)
+                if (guides && isBackground && !selected && bitmap == null)
                 {
                     using var pen = new Pen(Color.FromArgb(70, color)) { DashStyle = DashStyle.Dot };
                     g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
                     continue; // outline only — keeps the canvas readable
                 }
 
-                if (ShowLayoutGuides && bitmap == null)
+                if (guides && bitmap == null)
                 {
                     using var fill = new SolidBrush(Color.FromArgb(selected ? 165 : 110, color));
                     g.FillRectangle(fill, box);
                 }
-                if ((ShowLayoutGuides && bitmap == null) || selected)
+                if ((guides && bitmap == null) || selected)
                 {
                     using var pen = new Pen(selected ? Color.White : Color.FromArgb(215, color), selected ? 2f : 1f);
                     g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
                 }
 
-                string? label = hasText && (!hidden || ShowLayoutGuides) ? ResolveText(item.Text!)
-                    : (ShowLayoutGuides && bitmap == null) || selected
+                string? label = hasText && (!hidden || guides) ? ResolveText(item.Text!)
+                    : (guides && bitmap == null) || selected
                         ? !string.IsNullOrEmpty(item.Window?.Name) ? item.Window!.Name
                             : !item.StartOffset.HasValue || selected ? ((ItemType)item.Type).ToString() : null
                         : null;
@@ -489,18 +497,18 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 }
             }
 
-            if (ShowLayoutGuides)
+            if (guides)
             {
                 using var pen = new Pen(Color.FromArgb(80, 90, 110)) { DashStyle = DashStyle.Dash };
                 g.DrawRectangle(pen, screen.X, screen.Y, screen.Width, screen.Height);
                 TextRenderer.DrawText(g, "640 × 480 safe area", Font,
                     new Point((int)screen.X + 4, (int)screen.Y + 2), Color.FromArgb(150, 160, 180));
-                TextRenderer.DrawText(g, "Static layout · 16:9", Font,
+                TextRenderer.DrawText(g, ShowLayoutGuides ? "Static layout · 16:9" : "Layout preview · Artwork unavailable", Font,
                     new Point((int)window.X + 4, (int)(window.Bottom - 18)), Color.FromArgb(150, 160, 180));
             }
 
             var labelState = g.Save();
-            if (!ShowLayoutGuides)
+            if (!guides)
                 g.SetClip(window, CombineMode.Intersect);
             var paintedLabels = new List<RectangleF>();
             foreach (var (text, textBounds, _, gameFont) in labels.AsEnumerable().Reverse().OrderByDescending(label => label.Selected))
@@ -511,6 +519,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 paintedLabels.Add(textBounds);
             }
             g.Restore(labelState);
+
+            // Runtime HUD elements can have geometry without any static artwork or text.
+            if (iw4 && !multiplayerMain && resolved.Count > 0 && !paintedContent &&
+                (_menu.InferredSource != null || !paintedLabels.Any(bounds => bounds.IntersectsWith(window))))
+            {
+                PaintPreview(g, guides: true);
+                return;
+            }
 
             if (resolved.Count == 0)
             {
@@ -579,7 +595,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 var track = new RectangleF(start, centerY - 6 * scale, width, 12 * scale);
                 var hitArea = RectangleF.Intersect(new RectangleF(start - 5 * scale, box.Top,
                     width + 10 * scale, box.Height), window);
-                if (!ShowLayoutGuides && !hitArea.IsEmpty)
+                if (!guides && !hitArea.IsEmpty)
                     _sliderTracks.Add(new SliderTrack(item, track, hitArea));
 
                 float value = ReadSliderValue(slider);

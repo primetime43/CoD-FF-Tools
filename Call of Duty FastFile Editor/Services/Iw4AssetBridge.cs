@@ -142,7 +142,8 @@ namespace Call_of_Duty_FastFile_Editor.Services
             int dataStart = menus.Count > 0 ? menus[0].StartOffset : ml.Offset;
             int dataEnd = menus.Count > 0 ? menus[^1].EndOffset : ml.Offset;
 
-            return new MenuList
+            // Keep the serialized range above limited to this list's own bodies.
+            var list = new MenuList
             {
                 Name = ml.NamePtr is { IsResolved: true } ? ml.NamePtr.Result ?? string.Empty : string.Empty,
                 MenuCount = ml.MenuCount,
@@ -153,6 +154,33 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 DataEndOffset = dataEnd,
                 AdditionalData = "IW4 pointer-walk",
             };
+            if (ml.Menus?.Result is { } slots)
+            {
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    var slot = slots[i];
+                    if (slot.Kind != FastFileLib.Iw4.PointerKind.Offset || slot.Result != null)
+                        continue;
+                    if (ml.InferredHudSource?.Menus?.Result?[i].Result is not { } source)
+                    {
+                        list.UnresolvedReferences.Add($"Slot {i + 1} (0x{slot.Raw:X8})");
+                        continue;
+                    }
+
+                    var preview = new MenuDef
+                    {
+                        InferredSource = $"{ml.InferredHudSource.GetDisplayName} (0x{slot.Raw:X8})",
+                        Window = ToWindow(source.Window),
+                        Fullscreen = source.Fullscreen,
+                        ItemCount = source.ItemCount,
+                        StartOffset = source.Offset,
+                        EndOffset = NextBoundary(boundaries, source.Offset, zoneEnd),
+                    };
+                    AddItems(preview, source);
+                    menus.Insert(i, preview);
+                }
+            }
+            return list;
         }
 
         /// <summary>Smallest boundary strictly greater than <paramref name="offset"/>, or <paramref name="zoneEnd"/>.</summary>

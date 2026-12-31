@@ -2216,11 +2216,14 @@ namespace Call_of_Duty_FastFile_Editor
                         string label = MenuHasParserPlaceholderName(menu) ? $"menu #{i}" : menu.Name;
                         if (menu.ItemCount > 0)
                             label += $" [{menu.ItemCount} items]";
+                        if (menu.InferredSource != null)
+                            label += " (inferred reference)";
                         parentNode.Nodes.Add(new TreeNode(label) { Tag = menu });
                     }
                     int missing = menuList.MenuCount - menuList.Menus.Count;
                     if (missing > 0)
-                        parentNode.Nodes.Add(new TreeNode($"+{missing} menu(s) not located") { Tag = menuList });
+                        parentNode.Nodes.Add(new TreeNode(menuList.UnresolvedReferences.Count == missing
+                            ? $"+{missing} unresolved menu references" : $"+{missing} menu(s) not located") { Tag = menuList });
                     menuFilesTreeView.Nodes.Add(parentNode);
                 }
             }
@@ -2369,7 +2372,14 @@ namespace Call_of_Duty_FastFile_Editor
                 }
                 else
                 {
-                    AddPropRow("Menus located", menuList.Menus.Count.ToString());
+                    int inferred = menuList.Menus.Count(menu => menu.InferredSource != null);
+                    AddPropRow("Menus located", (menuList.Menus.Count - inferred).ToString());
+                    if (inferred > 0)
+                        AddPropRow("Inferred previews", inferred.ToString());
+                    foreach (string reference in menuList.UnresolvedReferences)
+                        AddPropRow("Unresolved reference", reference);
+                    if (menuList.UnresolvedReferences.Count > 0 && e.Node.Parent != null)
+                        _menuPreview.ShowMenu(null, "These menu references have no confirmed definition. See slot addresses below.");
                 }
             }
             else
@@ -2456,6 +2466,8 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
             AddPropRow("Name", MenuHasParserPlaceholderName(menu) ? "Unnamed menu" : menu.Name);
+            if (menu.InferredSource != null)
+                AddPropRow("Inferred source (read-only)", menu.InferredSource);
             AddPropRow("Item slots", menu.ItemCount.ToString());
             if (menu.ItemCount != menu.Items.Count)
                 AddPropRow("Items available", menu.Items.Count.ToString());

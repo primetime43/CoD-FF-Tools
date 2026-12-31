@@ -217,6 +217,39 @@ public class Iw4ZoneReaderTests
         Assert.Contains("Invalid XSurface index", ReadFirstBody(XAssetType.XModelSurfs, surfaces).Error);
     }
 
+    [Theory]
+    [InlineData(0x40000109, true)]
+    [InlineData(0x40000105, false)]
+    [InlineData(0x30000109, false)]
+    [InlineData(0x40010109, false)]
+    public void HudPreviewRequiresConsistentLargeSlotsAndPreservesPointers(int last, bool match)
+    {
+        static byte[] Menu(string name)
+        {
+            var root = new byte[752];
+            root.AsSpan(0, 4).Fill(255);
+            return [.. root, .. System.Text.Encoding.ASCII.GetBytes(name), 0];
+        }
+
+        byte[] header = [255,255,255,255, 0,0,0,3, 255,255,255,255];
+        byte[] sd = [.. header, .. "ui_mp/hud_480.menu\0"u8, .. Enumerable.Repeat((byte)255, 12),
+            .. Menu("fullscreen"), .. Menu("score_sd"), .. Menu("minimap")];
+        var slots = new byte[12];
+        BinaryPrimitives.WriteInt32BigEndian(slots, 0x40000101);
+        BinaryPrimitives.WriteInt32BigEndian(slots.AsSpan(4), -1);
+        BinaryPrimitives.WriteInt32BigEndian(slots.AsSpan(8), last);
+        byte[] hd = [.. header, .. "ui_mp/hud_720.menu\0"u8, .. slots, .. Menu("score_hd")];
+        var read = new Iw4ZoneReader(PairZone(XAssetType.MenuFile, sd, XAssetType.MenuFile, hd, 4096)).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var list = Assert.IsType<MenuList>(read.AssetList.Assets[1].XAssetPtr!.Result);
+        if (match)
+            Assert.Same(read.AssetList.Assets[0].XAssetPtr!.Result, list.InferredHudSource);
+        else
+            Assert.Null(list.InferredHudSource);
+        Assert.Null(list.Menus!.Result![2].Result);
+        Assert.Equal(last, list.Menus.Result[2].Raw);
+    }
+
     [Fact]
     public void StandaloneMenuAndMapEntityTextRespectNextSlot()
     {

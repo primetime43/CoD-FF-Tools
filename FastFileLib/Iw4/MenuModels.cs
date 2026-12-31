@@ -293,5 +293,8 @@ public class MenuList : BaseAsset
     public int MenuCount;
     public ZonePointer<ZonePointer<MenuDef>[]>? Menus { get; set; }
 
+    // Preview only. A matching slot pattern does not prove the LARGE allocation address.
+    public MenuList? InferredHudSource { get; internal set; }
+
     public override string? GetDisplayName => NamePtr is { IsResolved: true } ? NamePtr.Result : string.Empty;
 }
