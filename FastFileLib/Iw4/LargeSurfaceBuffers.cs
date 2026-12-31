@@ -397,6 +397,10 @@ internal static class LargeSurfaceBuffers
                 if (other.MinimumAddress == source.MinimumAddress)
                 {
                     if (!source.Unknown && !other.Unknown) continue;
+                    // A single inline image definition supplies only one pointer cell.
+                    if (source.Image != null && other.Image != null &&
+                        (gap > 0 ? source.Image.Offset >= other.Image.Offset : source.Image.Offset <= other.Image.Offset))
+                        continue;
                     // A zero-cost gap recorded just before a world table cannot supply
                     // an alias on the far side of that table.
                     if (gap < 0 && neighbor.Shape.Kind == StreamKind.WorldTable ||

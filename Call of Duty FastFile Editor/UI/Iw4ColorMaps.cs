@@ -32,6 +32,14 @@ internal sealed class Iw4ColorMaps(byte[] zone)
 
     private int remaining;
     public int Failed { get; private set; }
+    private readonly HashSet<string> missing = new(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyCollection<string> MissingNames => missing;
+
+    private static string? ImageName(Iw4SurfaceMaterial? material)
+    {
+        var name = material?.ColorName?.TrimStart(',');
+        return string.IsNullOrEmpty(name) || name.StartsWith("Image 0x", StringComparison.Ordinal) ? null : name;
+    }
 
     public ToolStripButton FolderButton(Action refresh)
     {
@@ -87,8 +95,7 @@ internal sealed class Iw4ColorMaps(byte[] zone)
                 streamed[source] = texture = LoadExpanded(source, folder);
             if (texture != null) return texture;
         }
-        if (material?.ColorName is not { Length: > 0 } name || name.StartsWith("Image 0x") ||
-            !paths.TryGetValue(name.TrimStart(','), out string? path)) return null;
+        if (ImageName(material) is not { } name || !paths.TryGetValue(name, out string? path)) return null;
         if (local.TryGetValue(path, out var cached)) return cached;
         try
         {
@@ -132,21 +139,25 @@ internal sealed class Iw4ColorMaps(byte[] zone)
     private readonly Dictionary<int, WaWModelTexture> swatches = [];
     private WaWModelTexture Swatch(Iw4SurfaceMaterial material)
     {
-        string name = (material.ColorName ?? material.Name ?? "").ToLowerInvariant();
+        string name = (ImageName(material) ?? material.Name ?? "").ToLowerInvariant();
         int rgb = name switch
         {
             _ when name.Contains("rust") => 0x996347,
             _ when name.Contains("sand") || name.Contains("desert") => 0xDBC295,
-            _ when name.Contains("dirt") || name.Contains("rock") => 0x978674,
+            _ when name.Contains("dirt") || name.Contains("mud") => 0x907256,
+            _ when name.Contains("rock") || name.Contains("cliff") => 0x978674,
+            _ when name.Contains("concrete") || name.Contains("cement") || name.Contains("rubble") => 0xA09D94,
+            _ when name.Contains("brick") => 0xA07560,
             _ when name.Contains("wood") || name.Contains("crate") => 0xAB885F,
-            _ when name.Contains("grass") || name.Contains("tree") || name.Contains("shrub") => 0x747854,
+            _ when name.Contains("drygrass") || name.Contains("dry_grass") => 0xAE995F,
+            _ when name.Contains("grass") || name.Contains("tree") || name.Contains("shrub") || name.Contains("foliage") => 0x747854,
             _ when name.Contains("glass") || name.Contains("window") => 0x67828D,
             _ when name.Contains("tire") || name.Contains("black") || name.Contains("asphalt") => 0x444447,
             _ when name.Contains("yellow") => 0xDAAD48,
             _ when name.Contains("red") => 0xA65045,
             _ when name.Contains("green") => 0x616D58,
             _ when name.Contains("white") => 0xD9D7CB,
-            _ when name.Contains("metal") || name.Contains("steel") => 0x858E92,
+            _ when name.Contains("metal") || name.Contains("steel") || name.Contains("pipe") || name.Contains("wire") => 0x858E92,
             _ => 0xB2AEA3
         };
         if (!swatches.TryGetValue(rgb, out var texture))
@@ -191,13 +202,19 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         WaWModelTexture? checker, out int mapped, bool previewColors = false)
     {
         mapped = 0;
+        missing.Clear();
         var triangles = new WaWModelTexture?[triangleCount];
         foreach (var range in ranges)
         {
             var texture = checker ?? Resolve(range.Material);
             if (texture != null) mapped++;
-            else if (previewColors && range.Material?.GetPreviewMaterial() is { } material) texture = Swatch(material);
-            else continue;
+            else
+            {
+                var material = range.Material?.GetPreviewMaterial();
+                if (ImageName(material) is { } name) missing.Add(name);
+                if (!previewColors || material == null) continue;
+                texture = Swatch(material);
+            }
             Array.Fill(triangles, texture, range.FirstTriangle, range.TriangleCount);
         }
         return mapped > 0 || previewColors ? new ModelTextureMapping(uv, triangles) : null;

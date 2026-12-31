@@ -189,9 +189,9 @@ Each 12-byte material texture entry has a pointer at +8. The PS3 reader tests wh
 
 All 1,843 confirmed material uses with a nonzero image semantic agreed with the byte at +0x19. The reader excludes incompatible nonzero candidates only for an address used consistently as color, normal or specular. Zero is common on default images and comma-prefixed references. Mixed uses stay unconstrained. The Images tab shows the role from the image header independently of the material use list. Neither the track nor an sRGB flag has been established from these bytes.
 
-The reader retains possible gaps for image definitions outside these tables. Plain inline pool entries already have known alias cells and do not introduce another candidate. Insert markers require separate allocation handling. A conflicting chain leaves the links unresolved. Inferred uses are labeled in the editor and CLI and preserve the original pointer and confirmed pool counts.
+The reader retains possible gaps for image definitions outside these tables. When multiple definitions share the same lower bound, distinct image addresses must still follow the serialized definition order. One untracked definition cannot supply multiple distinct pointer cells. Repeated uses of the same address share a single candidate set. Plain inline pool entries already have known alias cells and do not introduce another candidate. Insert markers require separate allocation handling. A conflicting chain leaves the links unresolved. Inferred uses are labeled in the editor and CLI and preserve the original pointer and confirmed pool counts.
 
-Offline checks yielded 606 inferred uses in Boneyard, 179 in Rust and five in code_post_gfx_mp. Across the two maps, 504 model slots have inferred color maps including repeated uses. These figures describe references, not additional image payloads.
+Offline checks yielded 1,951 inferred image uses in Boneyard and 1,081 in Rust. Across the two maps, 532 model slots have inferred color maps including repeated uses. These figures describe references, not additional image payloads.
 
 ### XModel material previews
 
@@ -272,6 +272,8 @@ The WaW **Map Editor → Scene** workspace opens a single MW2 graphics world rea
 | Rust | 3,344 / 3,356 | 0 / 0 | 332,131 | 855,817 |
 
 The viewer skips missing geometry. It caps expansion at four million positions and four million triangles. It does not simulate runtime visibility, animation or destruction.
+
+**Missing textures** lists distinct missing base color image names for the current selection. Copy these names to match PNGs in **Texture folder…**. Anonymous images and unresolved material slots have no usable filename and are excluded. With automatic detail and matching synthetic PNGs, Rust mapped 8,732 of 8,931 ranges from 99 names and Boneyard mapped 11,787 of 12,781 from 326 names. This checks preview binding only. Retail pixel content and layered blending remain unverified.
 
 **Lit color maps** uses baked lightmaps and prop lighting with local or expanded texture sources. **Preview colors** supplies flat colors based on material names where pixels are missing. The texture counter excludes these estimates. The sampled skies are single-level 1024-square BC1 cubemaps. The decoder accepts one complete six-face contribution, including per-face 128-byte alignment. Both retail skies require external data. When no sky pixels are available, Preview colors can draw a first-person gradient based on a repeated upward texel in at least three local reflection probes. Turn off Preview colors to suppress both estimates.
 

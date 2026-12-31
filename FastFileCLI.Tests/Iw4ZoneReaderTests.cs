@@ -1706,6 +1706,28 @@ public class Iw4ZoneReaderTests
         }
     }
 
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 1)]
+    [InlineData(3, 0)]
+    public void DistinctImageAliasesCannotReuseOneUntrackedLightImage(int aliases, int expected)
+    {
+        byte[] light = [0, 0, 0, 0, 255, 255, 255, 255, .. ImageRoot(0x8B, 0x01AAAB, 1, 1, 0), .. new byte[8]];
+        var targets = TextureMaterial(Enumerable.Range(0, aliases).Select(i => 0x40000101 + 12 * i).ToArray());
+        var template = PairZone(XAssetType.LightDef, light, XAssetType.Material, TextureMaterial(-1), 4096);
+        byte[] zone = [.. template[..75], .. template[67..75], .. template[75..], .. targets];
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x2C), 3);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal(expected, walk.Allocations.InferredImageLinks);
+        var material = Assert.IsType<Material>(walk.AssetList.Assets[2].XAssetPtr!.Result);
+        var textures = material.TextureTable!.Result!;
+        Assert.Null(textures[0].InferredImage);
+        Assert.All(textures, t => Assert.Null(t.Info!.Image!.Result));
+        if (expected == 1) Assert.Same(walk.Images[1], textures[1].InferredImage);
+    }
+
     private static byte[] TextureMaterial(params int[] pointers)
     {
         var body = new byte[168 + 12 * pointers.Length];

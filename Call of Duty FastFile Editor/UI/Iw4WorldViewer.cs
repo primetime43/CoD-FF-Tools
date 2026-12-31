@@ -93,11 +93,27 @@ internal sealed class Iw4WorldViewer : UserControl
         Controls.Add(toolbar);
         Controls.Add(status);
         var colors = new Iw4ColorMaps(zone);
+        var missing = new ToolStripButton { ToolTipText = "View and copy missing color image names for the current scene" };
+        missing.Click += (_, _) =>
+        {
+            using var dialog = new Form
+            {
+                Text = "Missing color images", StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(540, 460), MinimizeBox = false, ShowInTaskbar = false
+            };
+            dialog.Controls.Add(new TextBox
+            {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = false,
+                ScrollBars = ScrollBars.Both, Lines = colors.MissingNames.Order(StringComparer.OrdinalIgnoreCase).ToArray()
+            });
+            dialog.ShowDialog(this);
+        };
         toolbar.Items.Add(colors.FolderButton(() =>
         {
             if (mode.SelectedIndex == 5) ApplyDisplay();
             else mode.SelectedIndex = 5;
         }));
+        toolbar.Items.Add(missing);
         probes.SelectedIndexChanged += (_, _) =>
         {
             var probe = world.ReflectionProbes.ElementAtOrDefault(probes.SelectedIndex - 1);
@@ -200,6 +216,8 @@ internal sealed class Iw4WorldViewer : UserControl
             bool estimate = color && approximate.Checked;
             var diffuse = check || color ? colors.Map(mesh.TextureCoordinates, triangleCount,
                 mesh.ColorRanges, check ? checker.Value : null, out textured, estimate) : null;
+            missing.Available = color && colors.MissingNames.Count > 0;
+            missing.Text = $"Missing textures ({colors.MissingNames.Count:N0})…";
             var actualSky = color && mesh.Surfaces > 0 ? colors.Sky(world.Sky) : null;
             if ((actualSky ?? (estimate && mesh.Surfaces > 0 ? probeSky.Value : null)) is { } sky)
             {
@@ -242,6 +260,7 @@ internal sealed class Iw4WorldViewer : UserControl
             while (host.Controls.Count > 0) host.Controls[0].Dispose();
             preview = null;
             current = null;
+            missing.Available = false;
             counts.Text = "";
             bool collision = layers.SelectedIndex == collisionIndex;
             bool dynamicLayer = world.DynamicCount > 0 && layers.SelectedIndex is 3 or 4;
