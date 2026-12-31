@@ -238,6 +238,99 @@ public class Iw4ZoneReaderTests
         Assert.Contains("Unterminated", ReadFirstBody(XAssetType.MapEnts, [.. root, .. "map\0{}!"u8]).Error);
     }
 
+    private static byte[] WeaponZone(bool definition = true)
+    {
+        var template = BuildSyntheticZone((int)XAssetType.Weapon);
+        var variant = new byte[0x74];
+        var def = new byte[0x684];
+        BinaryPrimitives.WriteInt32BigEndian(variant.AsSpan(4), definition ? -1 : 0x40000001);
+        BinaryPrimitives.WriteInt32BigEndian(variant.AsSpan(0x14), 0x7FC00001); // Preserve unknown float bits.
+        BinaryPrimitives.WriteInt32BigEndian(def.AsSpan(0x5B4), -1);
+        def[0x682] = 0xA5;
+        def[0x683] = 0x5A;
+        byte[] children = definition ? [.. def, .. new byte[80]] : [];
+        byte[] zone = [.. template[..0x4B], .. variant, .. children, .. template[^16..]];
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        return zone;
+    }
+
+    [Fact]
+    public void WeaponEditChangesOnlySelectedBytesAndReopensTypedValues()
+    {
+        byte[] zone = WeaponZone();
+        byte[] expected = zone.ToArray();
+        const int start = 0x4B, def = start + 0x74;
+        var editor = Iw4WeaponEdit.Open(zone, start);
+        Assert.Equal(32 + 405 + 48 + 20, editor.Fields.Count);
+        Assert.Equal(WeaponValueType.Raw, editor.Fields.Single(f => f.Address == def + 0x420).Type);
+        var result = editor.Apply(zone, new Dictionary<int, string>
+        {
+            [start + 0x20] = "12", [start + 0x70] = "True",
+            [def + 0x26C] = "850", [def + 0x488] = "-4.125",
+            [def + 0x65E] = "True", [def + 0x3C] = "burst3", [def + 0x44] = "prone",
+            [def + 0x684 + 76] = "1.75"
+        });
+        BinaryPrimitives.WriteInt32BigEndian(expected.AsSpan(start + 0x20), 12);
+        expected[start + 0x70] = expected[def + 0x65E] = 1;
+        BinaryPrimitives.WriteInt32BigEndian(expected.AsSpan(def + 0x26C), 850);
+        BinaryPrimitives.WriteSingleBigEndian(expected.AsSpan(def + 0x488), -4.125f);
+        BinaryPrimitives.WriteInt32BigEndian(expected.AsSpan(def + 0x3C), 3);
+        BinaryPrimitives.WriteInt32BigEndian(expected.AsSpan(def + 0x44), 2);
+        BinaryPrimitives.WriteSingleBigEndian(expected.AsSpan(def + 0x684 + 76), 1.75f);
+        Assert.Equal(expected, zone);
+        Assert.True(result.Variant.motionTracker);
+        var parsed = result.Variant.WeaponDefPtr!.Result!;
+        Assert.True(parsed.BooleanFlags.BoltAction);
+        Assert.Equal(850, parsed.WeaponTimingFields[11]);
+        Assert.Equal(1.75f, parsed.LocationDamageMultipliers!.Result![19]);
+    }
+
+    [Fact]
+    public void WeaponEditRejectsPointersNonfiniteValuesAndStaleChangesAtomically()
+    {
+        var zone = WeaponZone();
+        const int start = 0x4B, def = start + 0x74;
+        var editor = Iw4WeaponEdit.Open(zone, start);
+        var original = zone.ToArray();
+        foreach (var (offset, text) in new[] { (start + 4, "0"), (def + 0x682, "True"),
+            (def + 0x480, "-1"), (def + 0x484, "NaN"), (def + 0x3C, "999"), (def + 0x654, "2") })
+        {
+            Assert.Throws<System.IO.InvalidDataException>(() => editor.Apply(zone,
+                new Dictionary<int, string> { [start + 0x20] = "42", [offset] = text }));
+            Assert.Equal(original, zone);
+        }
+        zone[start + 0x23] = 7;
+        Assert.Throws<System.IO.InvalidDataException>(() => editor.Apply(zone,
+            new Dictionary<int, string> { [start + 0x20] = "4" }));
+        Assert.Throws<System.IO.InvalidDataException>(() => Iw4WeaponEdit.Open(zone[..^1], start));
+    }
+
+    [Fact]
+    public void WeaponSaveRejectsAnIncompleteWalkWithoutReplacingTheWorkingZone()
+    {
+        using var dir = new TempDir();
+        var original = WeaponZone();
+        var path = dir.Write("weapon.zone", original);
+        Assert.Throws<System.IO.InvalidDataException>(() => Iw4VerifiedSave.Save(original[..^1], path, null));
+        Assert.Equal(original, System.IO.File.ReadAllBytes(path));
+        var edited = original.ToArray();
+        Iw4WeaponEdit.Open(edited, 0x4B).Apply(edited, new Dictionary<int, string> { [0x4B + 0x20] = "6" });
+        Assert.Equal(2, Iw4VerifiedSave.Save(edited, path, null));
+        Assert.Equal(6, Iw4WeaponEdit.Open(System.IO.File.ReadAllBytes(path), 0x4B).Variant.iClipSize);
+    }
+
+    [Fact]
+    public void WeaponWithSharedDefinitionCanOnlyEditItsOwnVariant()
+    {
+        var zone = WeaponZone(false);
+        var editor = Iw4WeaponEdit.Open(zone, 0x4B);
+        Assert.False(editor.HasDefinition);
+        Assert.Throws<System.IO.InvalidDataException>(() => editor.Apply(zone,
+            new Dictionary<int, string> { [0x4B + 0x74] = "10" }));
+        var result = editor.Apply(zone, new Dictionary<int, string> { [0x4B + 0x28] = "200" });
+        Assert.Equal(200, result.Variant.iFireTime);
+    }
+
     [Fact]
     public void WeaponGameplayMatchesBigEndianDefinitionFields()
     {

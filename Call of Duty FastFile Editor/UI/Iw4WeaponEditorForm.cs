@@ -1,196 +1,164 @@
-using System;
-using System.Drawing;
-using System.Windows.Forms;
 using Call_of_Duty_FastFile_Editor.Models;
+using FastFileLib.Iw4;
 
-namespace Call_of_Duty_FastFile_Editor.UI
+namespace Call_of_Duty_FastFile_Editor.UI;
+
+/// <summary>Fixed-layout PS3 weapon fields. Disk writes stay with File > Save.</summary>
+internal sealed class Iw4WeaponEditorForm : Form
 {
-    /// <summary>
-    /// Editor for an IW4 (MW2 PS3) weapon's validated scalar fields. Unlike the WaW-tuned
-    /// <c>WeaponEditorForm</c> (0x9AC layout, would corrupt IW4), this writes only the fields whose
-    /// byte offsets were verified against the zone: the enum block + damage/ammo in the WeaponDef, and
-    /// clip/fire/ADS-fov in the variant. All reads/writes are big-endian (PS3). Values are patched
-    /// directly into the in-memory zone; File → Save recompresses it.
-    /// </summary>
-    public sealed class Iw4WeaponEditorForm : Form
+    private readonly Iw4WeaponEdit _edit;
+    private readonly byte[] _zone;
+    private readonly Dictionary<int, string> _changes = [];
+    private readonly TextBox _search = new() { Dock = DockStyle.Fill, PlaceholderText = "Search fields, groups or offsets" };
+    private readonly ComboBox _groups = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly DataGridView _grid = new()
     {
-        // Variant (WeaponVariantDef) field offsets, relative to WeaponAsset.StartOffset.
-        private const int VarAdsZoomFov = 0x14;   // float
-        private const int VarClipSize = 0x20;     // int
-        private const int VarFireTime = 0x28;     // int
-        // WeaponDef field offsets, relative to WeaponAsset.WeaponDefOffset (verified vs patch_mp.ff).
-        private const int DefWeapType = 0x2C;
-        private const int DefWeapClass = 0x30;
-        private const int DefPenetrate = 0x34;
-        private const int DefInventory = 0x38;
-        private const int DefFireType = 0x3C;
-        private const int DefStartAmmo = 0x208;
-        private const int DefMaxAmmo = 0x21C;
-        private const int DefDamage = 0x230;
-        private const int DefMinDamage = 0x598;
+        Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+        RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+        SelectionMode = DataGridViewSelectionMode.CellSelect, MultiSelect = false,
+        EditMode = DataGridViewEditMode.EditOnEnter
+    };
+    private readonly Label _status = new() { AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly Button _apply = new() { Text = "Apply changes", AutoSize = true, Enabled = false };
+    private bool _loading;
+    private const int ValueColumn = 2;
+    internal WeaponVariantDef? UpdatedWeapon { get; private set; }
 
-        // Authoritative IW4 enum value lists (index = enum value).
-        private static readonly string[] WeapType = { "bullet", "grenade", "projectile", "riotshield" };
-        private static readonly string[] WeapClass = { "rifle", "sniper", "mg", "smg", "spread (shotgun)", "pistol", "grenade", "rocketlauncher", "turret", "throwingknife", "non-player", "item" };
-        private static readonly string[] PenetrateType = { "none", "small", "medium", "large" };
-        private static readonly string[] InventoryType = { "primary", "offhand", "item", "altmode", "exclusive", "scavenger" };
-        private static readonly string[] FireType = { "fullauto", "singleshot", "burst2", "burst3", "burst4", "doublebarrel" };
+    public Iw4WeaponEditorForm(WeaponAsset weapon, byte[] zone)
+    {
+        _zone = zone;
+        _edit = Iw4WeaponEdit.Open(zone, weapon.StartOffset);
+        if (_edit.Variant.InternalName != weapon.InternalName)
+            throw new InvalidDataException("The selected weapon changed. Reload the zone.");
 
-        private readonly WeaponAsset _weapon;
-        private readonly byte[] _zone;
-        private readonly bool _hasDef;
-
-        private ComboBox _cbType = null!, _cbClass = null!, _cbFire = null!, _cbPen = null!, _cbInv = null!;
-        private NumericUpDown _nDamage = null!, _nMinDamage = null!, _nMaxAmmo = null!, _nStartAmmo = null!, _nClip = null!, _nFireTime = null!, _nAdsFov = null!;
-
-        public bool ChangesSaved { get; private set; }
-
-        public Iw4WeaponEditorForm(WeaponAsset weapon, byte[] zoneData)
+        Text = $"Edit weapon · {weapon.InternalName}";
+        StartPosition = FormStartPosition.CenterParent;
+        Size = new Size(990, 680);
+        MinimumSize = new Size(760, 440);
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), ColumnCount = 2, RowCount = 4 };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var note = new Label { AutoSize = true, Padding = new Padding(2, 4, 2, 8),
+            Text = _edit.HasDefinition
+                ? "Definition and table edits can affect other variants sharing them. Gray fields are read-only. Use File > Save to write changes."
+                : "Only variant fields are available. The weapon definition is shared or absent." };
+        panel.Controls.Add(note, 0, 0);
+        panel.SetColumnSpan(note, 2);
+        panel.Controls.Add(_groups, 0, 1);
+        panel.Controls.Add(_search, 1, 1);
+        panel.Controls.Add(_grid, 0, 2);
+        panel.SetColumnSpan(_grid, 2);
+        panel.Controls.Add(_status, 0, 3);
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+        var reset = new Button { Text = "Reset selected", AutoSize = true };
+        var details = new Button { Text = "Weapon details…", AutoSize = true };
+        buttons.Controls.AddRange([cancel, _apply, reset, details]);
+        panel.Controls.Add(buttons, 1, 3);
+        Controls.Add(panel);
+        CancelButton = cancel;
+        details.Click += (_, _) =>
         {
-            _weapon = weapon;
-            _zone = zoneData;
-            _hasDef = weapon.WeaponDefOffset > 0;
-
-            Text = $"Edit Weapon: {weapon.InternalName}";
-            StartPosition = FormStartPosition.CenterParent;
-            Size = new Size(560, 620);
-            MinimumSize = new Size(440, 480);
-
-            var layout = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                Padding = new Padding(12, 10, 12, 10),
-                AutoScroll = true,
-            };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-            void AddHeader(string text)
-            {
-                var lbl = new Label { Text = text, Font = new Font(Font, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 10, 0, 4) };
-                layout.Controls.Add(lbl);
-                layout.SetColumnSpan(lbl, 2);
-            }
-            ComboBox AddCombo(string label, string[] items, int value)
-            {
-                layout.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 0, 0) });
-                var cb = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = _hasDef };
-                cb.Items.AddRange(items);
-                cb.SelectedIndex = value >= 0 && value < items.Length ? value : -1;
-                layout.Controls.Add(cb);
-                return cb;
-            }
-            NumericUpDown AddNum(string label, decimal value, bool enabled, decimal min = 0, decimal max = 100000, int decimals = 0)
-            {
-                layout.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 0, 0) });
-                var n = new NumericUpDown { Dock = DockStyle.Fill, Minimum = min, Maximum = max, DecimalPlaces = decimals, Enabled = enabled };
-                n.Value = Math.Min(Math.Max(value, min), max);
-                layout.Controls.Add(n);
-                return n;
-            }
-
-            AddHeader("Identity");
-            layout.Controls.Add(new Label { Text = "internalName", AutoSize = true, Anchor = AnchorStyles.Left });
-            layout.Controls.Add(new Label { Text = weapon.InternalName + (string.IsNullOrEmpty(weapon.DisplayName) ? "" : $"   ({weapon.DisplayName})"), AutoSize = true, Anchor = AnchorStyles.Left });
-
-            AddHeader("WeaponDef enums" + (_hasDef ? "" : "  (WeaponDef not inline — read-only)"));
-            int defB = weapon.WeaponDefOffset;
-            _cbType = AddCombo("type", WeapType, _hasDef ? ReadInt(defB + DefWeapType) : -1);
-            _cbClass = AddCombo("class", WeapClass, _hasDef ? ReadInt(defB + DefWeapClass) : -1);
-            _cbFire = AddCombo("fireType", FireType, _hasDef ? ReadInt(defB + DefFireType) : -1);
-            _cbPen = AddCombo("penetrateType", PenetrateType, _hasDef ? ReadInt(defB + DefPenetrate) : -1);
-            _cbInv = AddCombo("inventoryType", InventoryType, _hasDef ? ReadInt(defB + DefInventory) : -1);
-
-            AddHeader("Damage / Ammo");
-            _nDamage = AddNum("damage", _hasDef ? ReadInt(defB + DefDamage) : 0, _hasDef);
-            _nMinDamage = AddNum("minDamage", _hasDef ? ReadInt(defB + DefMinDamage) : 0, _hasDef);
-            _nMaxAmmo = AddNum("maxAmmo (reserve)", _hasDef ? ReadInt(defB + DefMaxAmmo) : 0, _hasDef);
-            _nStartAmmo = AddNum("startAmmo", _hasDef ? ReadInt(defB + DefStartAmmo) : 0, _hasDef);
-
-            AddHeader("Variant");
-            int varB = weapon.StartOffset;
-            _nClip = AddNum("clipSize", ReadInt(varB + VarClipSize), true);
-            _nFireTime = AddNum("fireTime (ms)", ReadInt(varB + VarFireTime), true);
-            _nAdsFov = AddNum("adsZoomFov", (decimal)ReadFloat(varB + VarAdsZoomFov), true, 1, 160, 2);
-
-            var save = new Button { Text = "Save", Dock = DockStyle.Right, Width = 100, DialogResult = DialogResult.OK };
-            save.Click += SaveClick;
-            var cancel = new Button { Text = "Cancel", Dock = DockStyle.Right, Width = 100, DialogResult = DialogResult.Cancel };
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(6) };
-            var details = new Button { Text = "Gameplay fields…", Dock = DockStyle.Left, Width = 150, Enabled = _hasDef };
-            details.Click += (_, _) =>
-            {
-                using var viewer = new WeaponDetailForm(weapon);
-                ThemeManager.ApplyTheme(viewer);
-                viewer.ShowDialog(this);
-            };
-            bar.Controls.Add(details);
-            bar.Controls.Add(save);
-            bar.Controls.Add(cancel);
-
-            Controls.Add(layout);
-            Controls.Add(bar);
-            AcceptButton = save;
-            CancelButton = cancel;
-        }
-
-        private void SaveClick(object? sender, EventArgs e)
+            using var viewer = new WeaponDetailForm(weapon);
+            ThemeManager.ApplyTheme(viewer);
+            viewer.ShowDialog(this);
+        };
+        foreach (var (title, weight) in new[] { ("Section", 100), ("Field", 165), ("Value", 125),
+                     ("Original", 115), ("Type", 65), ("Offset", 65), ("Zone", 80) })
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = title, FillWeight = weight,
+                ReadOnly = title != "Value", SortMode = DataGridViewColumnSortMode.NotSortable });
+        _groups.Items.AddRange(["All fields", "Changed fields"]);
+        foreach (var group in _edit.Fields.Select(f => f.Group).Distinct()) _groups.Items.Add(group);
+        _groups.SelectedIndex = 0;
+        _grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
-            int varB = _weapon.StartOffset;
-            WriteInt(varB + VarClipSize, (int)_nClip.Value);
-            WriteInt(varB + VarFireTime, (int)_nFireTime.Value);
-            WriteFloat(varB + VarAdsZoomFov, (float)_nAdsFov.Value);
-
-            if (_hasDef)
-            {
-                int defB = _weapon.WeaponDefOffset;
-                if (_cbType.SelectedIndex >= 0) WriteInt(defB + DefWeapType, _cbType.SelectedIndex);
-                if (_cbClass.SelectedIndex >= 0) WriteInt(defB + DefWeapClass, _cbClass.SelectedIndex);
-                if (_cbFire.SelectedIndex >= 0) WriteInt(defB + DefFireType, _cbFire.SelectedIndex);
-                if (_cbPen.SelectedIndex >= 0) WriteInt(defB + DefPenetrate, _cbPen.SelectedIndex);
-                if (_cbInv.SelectedIndex >= 0) WriteInt(defB + DefInventory, _cbInv.SelectedIndex);
-                WriteInt(defB + DefDamage, (int)_nDamage.Value);
-                WriteInt(defB + DefMinDamage, (int)_nMinDamage.Value);
-                WriteInt(defB + DefMaxAmmo, (int)_nMaxAmmo.Value);
-                WriteInt(defB + DefStartAmmo, (int)_nStartAmmo.Value);
-            }
-
-            // Keep the in-memory model consistent so the grid refreshes correctly.
-            _weapon.ClipSize = (int)_nClip.Value;
-            _weapon.FireTime = (int)_nFireTime.Value;
-            _weapon.AdsZoomFov = (float)_nAdsFov.Value;
-            if (_hasDef)
-            {
-                _weapon.Damage = (int)_nDamage.Value;
-                _weapon.MinDamage = (int)_nMinDamage.Value;
-                _weapon.MaxAmmo = (int)_nMaxAmmo.Value;
-                if (_cbType.SelectedIndex >= 0) _weapon.TypeName = WeapType[_cbType.SelectedIndex];
-                if (_cbClass.SelectedIndex >= 0) _weapon.ClassName = WeapClass[_cbClass.SelectedIndex];
-                if (_cbFire.SelectedIndex >= 0) _weapon.FireTypeName = FireType[_cbFire.SelectedIndex];
-                if (_cbPen.SelectedIndex >= 0) _weapon.PenetrateName = PenetrateType[_cbPen.SelectedIndex];
-                if (_cbInv.SelectedIndex >= 0) _weapon.InventoryName = InventoryType[_cbInv.SelectedIndex];
-            }
-
-            ChangesSaved = true;
-        }
-
-        private int ReadInt(int o)
-            => (o >= 0 && o + 4 <= _zone.Length)
-                ? (_zone[o] << 24) | (_zone[o + 1] << 16) | (_zone[o + 2] << 8) | _zone[o + 3]
-                : 0;
-
-        private float ReadFloat(int o) => BitConverter.Int32BitsToSingle(ReadInt(o));
-
-        private void WriteInt(int o, int v)
+            if (!_loading && _grid.IsCurrentCellDirty) _apply.Enabled = true;
+            if (!_loading && _grid.IsCurrentCellDirty && _grid.CurrentCell is DataGridViewComboBoxCell)
+                _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+        };
+        _grid.CellValueChanged += (_, e) =>
         {
-            if (o < 0 || o + 4 > _zone.Length) return;
-            _zone[o] = (byte)(v >> 24);
-            _zone[o + 1] = (byte)(v >> 16);
-            _zone[o + 2] = (byte)(v >> 8);
-            _zone[o + 3] = (byte)v;
-        }
+            if (_loading || e.ColumnIndex != ValueColumn || e.RowIndex < 0) return;
+            var row = _grid.Rows[e.RowIndex];
+            if (row.Tag is not WeaponValue field || field.Type == WeaponValueType.Raw) return;
+            string value = row.Cells[ValueColumn].Value?.ToString()?.Trim() ?? "";
+            if (value == field.Text) _changes.Remove(field.Address);
+            else _changes[field.Address] = value;
+            UpdateStatus();
+        };
+        reset.Click += (_, _) =>
+        {
+            if (_grid.CurrentRow?.Tag is WeaponValue field)
+            {
+                _grid.CancelEdit();
+                _changes.Remove(field.Address);
+                ShowFields();
+            }
+        };
+        _groups.SelectedIndexChanged += (_, _) => ShowFields();
+        _search.TextChanged += (_, _) => ShowFields();
+        _apply.Click += (_, _) => Apply();
+        ShowFields();
+    }
 
-        private void WriteFloat(int o, float v) => WriteInt(o, BitConverter.SingleToInt32Bits(v));
+    private void ShowFields()
+    {
+        _grid.EndEdit();
+        _loading = true;
+        _grid.SuspendLayout();
+        try
+        {
+            _grid.Rows.Clear();
+            foreach (var field in _edit.Fields)
+            {
+                if (_groups.SelectedIndex == 1 && !_changes.ContainsKey(field.Address) ||
+                    _groups.SelectedIndex > 1 && field.Group != _groups.Text) continue;
+                string offset = $"+0x{field.RelativeOffset:X3}", zone = $"0x{field.Address:X}";
+                if (!$"{field.Group} {field.Name} {field.ResolvedName} {offset} {zone}".Contains(_search.Text.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                var row = _grid.Rows[_grid.Rows.Add(field.Group, field.Name, null, field.Text, field.Type, offset, zone)];
+                row.Tag = field;
+                if (field.Choices != null)
+                    row.Cells[ValueColumn] = new DataGridViewComboBoxCell { DataSource = field.Choices.ToArray(),
+                        DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton };
+                row.Cells[ValueColumn].Value = _changes.GetValueOrDefault(field.Address, field.Text);
+                if (field.Type == WeaponValueType.Raw)
+                {
+                    row.ReadOnly = true;
+                    row.DefaultCellStyle.ForeColor = SystemColors.GrayText;
+                }
+            }
+        }
+        finally
+        {
+            _grid.ResumeLayout();
+            _loading = false;
+        }
+        UpdateStatus();
+    }
+
+    private void UpdateStatus()
+    {
+        _status.Text = $"{_grid.Rows.Count} shown · {_changes.Count} changed";
+        _apply.Enabled = _changes.Count != 0;
+    }
+
+    private void Apply()
+    {
+        if (!_grid.EndEdit()) return;
+        UpdateStatus();
+        if (_changes.Count == 0) return;
+        try
+        {
+            UpdatedWeapon = _edit.Apply(_zone, _changes).Variant;
+            DialogResult = DialogResult.OK;
+        }
+        catch (InvalidDataException error)
+        {
+            MessageBox.Show(this, error.Message, "Weapon edit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 }

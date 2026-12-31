@@ -55,11 +55,7 @@ The **asset selector** (`AssetSelectionDialog`) exposes per-type load toggles �
 
 **StringTables** open a rows×cols cell grid (`StringTableViewerForm`, from `RowCount`/`ColumnCount`/`Cells`).
 
-**Weapons** are **editable** for MW2 PS3 via `Iw4WeaponEditorForm` (double-click) — NOT the WaW-tuned `WeaponEditorForm`/`AdvancedWeaponEditorForm` (those use the 0x9AC WaW layout and would corrupt the IW4 0x684 layout, so they're bypassed for `IsStructuredView` weapons). The IW4 editor reads/writes **only byte-offset-verified scalar fields**, all big-endian:
-- In the variant (at `WeaponAsset.StartOffset`): adsZoomFov +0x14, clipSize +0x20, fireTime +0x28
-- In the WeaponDef (at `WeaponAsset.WeaponDefOffset`): weapType +0x2C, weapClass +0x30, penetrateType +0x34, inventoryType +0x38, fireType +0x3C, iStartAmmo +0x208, iMaxAmmo +0x21C, damage +0x230, minDamage +0x598 (all verified against patch_mp.ff)
-
-It patches the in-memory `zone.Data` directly. The bridge also fills `WeaponAsset.IsStructuredView` + `DetailFields` (the read-only `WeaponDetailForm` is still available for the fuller field dump).
+**Weapons** opens the PS3 IW4 editor from either edit command. The reader validates a 0x74-byte variant and, when present inline, a 0x684-byte definition. The WaW editor uses a different layout. See [PS3 gameplay fields](#ps3-gameplay-fields) for editing and verification.
 
 The grid's **Type/Class/Fire Type/Penetrate/Impact/Inventory** columns are decoded from the WeaponDef enum cluster — the reader stores it as the 8-int `PlayerAnimTypeThroughStance` block whose OpenAssetTools IW4 order is `[0]`=playerAnimType, `[1]`=weapType, `[2]`=weapClass, `[3]`=penetrateType, `[4]`=inventoryType, `[5]`=fireType, `[6]`=offhandClass, `[7]`=stance (there is **no** impactType in the block — Impact uses the per-variant `impactType`), mapped through the **authoritative IW4 enum value lists** (per OAT — note IW4's values differ from WaW's, e.g. `WEAPCLASS_SPREAD=4`).
 
@@ -75,9 +71,15 @@ Note many WeaponDef scalars the reader exposes (accuracy/aiSpread/playerSpread/m
 
 ### PS3 gameplay fields
 
-**Weapons → Gameplay fields** shows a read-only snapshot. Filter by field, section or hexadecimal offset. The variant supplies raise times, kick center speeds and drop ammo maximum. Location damage multipliers retain their serialized indices. Missing definitions leave variant data visible.
+**Weapons** displays the original and edited values, type, offset within the variant, definition or table, and absolute zone offset. Search by field, section, resolved name or offset. **Changed fields** limits the view to pending values. **Reset selected** restores one value. **Apply changes** checks every changed field against a fresh walk, edits a copy and reopens it before updating the working zone. **File → Save** and **Save As** stage and reopen the output. Cancel discards the dialog edits.
 
-WeaponGameplay assigns 148 labels to big-endian words relative to the start of the 0x684-byte WeaponDef. The labels and integer/float interpretations are inferred from [IW4x WeaponDef](https://github.com/iw4x/iw4x-client/blob/develop/src/Game/Structs.hpp#L5119-L5309) and PS3 values. They do not authorize writes.
+The editor accounts for every byte of both fixed roots. It exposes 19 variant values, up to 322 additional inline definition values, and the available inline damage multipliers, bounce coefficients and accuracy graph coordinates. A graph edit preserves the number of points. Unresolved definitions leave variant settings available. Links, indices, packed counts, padding, two PS3 tail bytes and unsupported encodings are read-only. Editing an inline definition or table can affect any variants sharing it.
+
+The field order and enum labels use the [IW4x reference](https://github.com/iw4x/iw4x-client/blob/develop/src/Game/Structs.hpp#L5010-L5474) alongside PS3 reader and sample evidence. These names are inferred. The 47 sound slots retain their original pointer words. Inline alias labels omit the nested XString marker. The impact list uses the IW4 ordering, including shotgun explosion at 6 and projectile dud at 10.
+
+Offline validation covered 15 weapon records across the two patch samples and so_defense_invasion. Eleven definitions were inline. Four variants used shared definitions. Changing and restoring 4,185 editable values reproduced the original decompressed bytes. Separate sample saves reopened at the declared end. These checks do not establish gameplay behavior.
+
+The following 148 fields come from the original WeaponGameplay groups. Their big-endian values are checked against the parsed definition when the editor opens.
 
 | Start | Words | Interpretation |
 | --- | ---: | --- |

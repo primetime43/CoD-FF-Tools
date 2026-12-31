@@ -299,26 +299,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 : BitConverter.Int32BitsToSingle(bits);
         }
 
-        // Authoritative IW4 enum value lists (weapType_t / weapClass_t from OpenAssetTools; the
-        // rest are the standard IW4 lineage enums). The WeaponDef's enum cluster is the 8-int block
-        // the reader stores as PlayerAnimTypeThroughStance: [0]=playerAnimType, [1]=weapType,
-        // [2]=weapClass, [3]=penetrateType, [4]=impactType(default), [5]=inventoryType, [6]=fireType,
-        // [7]=clipType. Validated against patch_mp.ff (model1887 → bullet/spread shotgun; airdrop
-        // marker → grenade/grenade/item). Impact for display uses the per-variant impactType override.
-        private static readonly string[] Iw4WeapType = { "bullet", "grenade", "projectile", "riotshield" };
-        private static readonly string[] Iw4WeapClass =
-            { "rifle", "sniper", "mg", "smg", "spread (shotgun)", "pistol", "grenade", "rocketlauncher", "turret", "throwingknife", "non-player", "item" };
-        private static readonly string[] Iw4PenetrateType = { "none", "small", "medium", "large" };
-        private static readonly string[] Iw4InventoryType = { "primary", "offhand", "item", "altmode", "exclusive", "scavenger" };
-        private static readonly string[] Iw4FireType = { "fullauto", "singleshot", "burst2", "burst3", "burst4", "doublebarrel" };
-        private static readonly string[] Iw4ImpactType =
-        {
-            "none", "bullet small", "bullet large", "bullet ap", "bullet xtreme", "shotgun",
-            "grenade bounce", "grenade explode", "rifle grenade", "rocket explode",
-            "rocket explode xtreme", "projectile dud", "mortar shell", "tank shell",
-        };
-
-        private static string EnumName(string[] table, int v) => v >= 0 && v < table.Length ? table[v] : v.ToString();
+        private static string EnumName(IReadOnlyList<string> table, int v) => v >= 0 && v < table.Count ? table[v] : v.ToString();
 
         // IW4 WeaponDef field byte offsets (validated against patch_mp.ff PS3 — see comments below).
         // Same layout PC/PS3 up through these fields (the PC/PS3 size delta is the bool-flag tail).
@@ -334,7 +315,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
         private const int WeaponDefMaxDamageRange = 0x5A0;
         private const int WeaponDefMinDamageRange = 0x5A4;
 
-        private static WeaponAsset ToWeaponAsset(FastFileLib.Iw4.WeaponVariantDef wp, byte[] zoneData)
+        internal static WeaponAsset ToWeaponAsset(FastFileLib.Iw4.WeaponVariantDef wp, byte[] zoneData)
         {
             // The IW4 walk is the correct MW2 weapon reader. The enum cluster + ammo/damage ints live
             // in regions the ported reader stores as opaque blocks, but at known byte offsets (from the
@@ -379,7 +360,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 AdditionalData = "IW4 pointer-walk",
                 // Impact comes from the per-variant impactType (the WeaponDef enum block has no
                 // impactType field; e.g. model1887 → shotgun).
-                ImpactName = EnumName(Iw4ImpactType, (int)wp.impactType),
+                ImpactName = EnumName(FastFileLib.Iw4.Iw4WeaponEdit.ImpactType, (int)wp.impactType),
             };
 
             // The WeaponDef enum cluster the reader stores as the 8-int PlayerAnimTypeThroughStance
@@ -388,11 +369,11 @@ namespace Call_of_Duty_FastFile_Editor.Services
             var anim = def?.PlayerAnimTypeThroughStance;
             if (anim != null && anim.Length >= 8)
             {
-                weapon.TypeName = EnumName(Iw4WeapType, anim[1]);
-                weapon.ClassName = EnumName(Iw4WeapClass, anim[2]);
-                weapon.PenetrateName = EnumName(Iw4PenetrateType, anim[3]);
-                weapon.InventoryName = EnumName(Iw4InventoryType, anim[4]);
-                weapon.FireTypeName = EnumName(Iw4FireType, anim[5]);
+                weapon.TypeName = EnumName(FastFileLib.Iw4.Iw4WeaponEdit.WeapType, anim[1]);
+                weapon.ClassName = EnumName(FastFileLib.Iw4.Iw4WeaponEdit.WeapClass, anim[2]);
+                weapon.PenetrateName = EnumName(FastFileLib.Iw4.Iw4WeaponEdit.PenetrateType, anim[3]);
+                weapon.InventoryName = EnumName(FastFileLib.Iw4.Iw4WeaponEdit.InventoryType, anim[4]);
+                weapon.FireTypeName = EnumName(FastFileLib.Iw4.Iw4WeaponEdit.FireType, anim[5]);
             }
 
             var d = weapon.DetailFields;

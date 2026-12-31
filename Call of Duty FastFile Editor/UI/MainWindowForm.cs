@@ -1325,6 +1325,11 @@ namespace Call_of_Duty_FastFile_Editor
             }
             if (result.EntityTextPatches.Count == 0 && result.MapBinaryPatches.Count == 0)
             {
+                if (IsMw2Ps3Open && result.OtherChangeCount > 0)
+                {
+                    FastFileLib.Iw4.Iw4VerifiedSave.Save(zone.Data, file.ZoneFilePath, writeFastFile ? destination : null);
+                    return;
+                }
                 File.WriteAllBytes(file.ZoneFilePath, zone.Data);
                 if (writeFastFile)
                     FastFileSave.Save(file.ZoneFilePath, destination, file);
@@ -3359,22 +3364,9 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            // IW4 pointer-walk weapons (MW2 PS3) are read-only — the WaW-tuned editor uses the wrong
-            // byte layout. Show the structure detail view instead of the offset editor.
             if (weapon.IsStructuredView)
             {
-                // MW2 PS3 (IW4): the WaW-tuned editor would corrupt the 0x684 layout, so use the
-                // IW4 editor that writes only the byte-offset-verified scalar fields.
-                byte[] iw4Zone = _openedFastFile.OpenedFastFileZone.Data;
-                using (var editor = new Iw4WeaponEditorForm(weapon, iw4Zone))
-                {
-                    if (editor.ShowDialog(this) == DialogResult.OK && editor.ChangesSaved)
-                    {
-                        PopulateWeapons();
-                        _hasUnsavedChanges = true;
-                        _directZoneValueEdits++;
-                    }
-                }
+                EditIw4Weapon(weapon);
                 return;
             }
 
@@ -3443,22 +3435,9 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
-            // IW4 pointer-walk weapons (MW2 PS3): the WaW-tuned byte-offset editor would write the
-            // wrong layout and corrupt the zone, so show the read-only structure view instead.
             if (weapon.IsStructuredView)
             {
-                // MW2 PS3 (IW4): the WaW-tuned editor would corrupt the 0x684 layout, so use the
-                // IW4 editor that writes only the byte-offset-verified scalar fields.
-                byte[] iw4Zone = _openedFastFile.OpenedFastFileZone.Data;
-                using (var editor = new Iw4WeaponEditorForm(weapon, iw4Zone))
-                {
-                    if (editor.ShowDialog(this) == DialogResult.OK && editor.ChangesSaved)
-                    {
-                        PopulateWeapons();
-                        _hasUnsavedChanges = true;
-                        _directZoneValueEdits++;
-                    }
-                }
+                EditIw4Weapon(weapon);
                 return;
             }
 
@@ -3487,6 +3466,29 @@ namespace Call_of_Duty_FastFile_Editor
                                    "Note: Changes are in memory. Use File > Save to write to disk.",
                                    "Weapon Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
+            }
+        }
+
+        private void EditIw4Weapon(WeaponAsset weapon)
+        {
+            var zone = _openedFastFile.OpenedFastFileZone.Data;
+            try
+            {
+                using var editor = new Iw4WeaponEditorForm(weapon, zone);
+                ThemeManager.ApplyTheme(editor);
+                if (editor.ShowDialog(this) != DialogResult.OK || editor.UpdatedWeapon == null) return;
+                _weapons[_weapons.IndexOf(weapon)] = Iw4AssetBridge.ToWeaponAsset(editor.UpdatedWeapon, zone);
+                _hasUnsavedChanges = true;
+                _directZoneValueEdits++;
+                PopulateWeapons();
+                QueueWorkspace();
+            }
+            catch (InvalidDataException error)
+            {
+                MessageBox.Show(this, error.Message, "Weapon editing unavailable", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                using var viewer = new WeaponDetailForm(weapon);
+                ThemeManager.ApplyTheme(viewer);
+                viewer.ShowDialog(this);
             }
         }
 
