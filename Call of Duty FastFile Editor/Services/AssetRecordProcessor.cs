@@ -131,7 +131,8 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     FastFileLib.Mw2Ps3DataEditor.InlineTable(zone.Data, body.StartOffset, out int end) is { } iw4Table &&
                     end == body.EndOffset)
                     result.StringTables.Add(Iw4AssetBridge.ToStringTable(iw4Table));
-                if (file.IsCod5File && entry.TypeName == "stringtable" &&
+                if ((file.IsCod5File || file.IsCod4File && !file.IsXbox360 && !file.IsPC && !file.IsWii) &&
+                    entry.TypeName == "stringtable" &&
                     FastFileLib.WaWStringTableReader.TryRead(zone.Data, body.StartOffset, file.IsPC, out var table) &&
                     table.EndOffset == body.EndOffset)
                 {

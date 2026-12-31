@@ -73,7 +73,7 @@ public static class WaWPs3RawFileEditor
         int? blockSize = relocation?.RequiredSize;
         if (blockSize == null && before.HasLegacyRawAllocation)
             blockSize = before.VerifiedEndBlockOffset;
-        var updated = WaWRawFileResize.Splice(zone, replacements, edits, delta, blockSize);
+        var updated = InlineRawFileResize.Splice(zone, replacements, edits, delta, blockSize);
         relocation?.VerifyResult(before, updated);
         return updated;
     }

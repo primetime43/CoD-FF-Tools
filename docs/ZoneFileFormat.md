@@ -490,6 +490,16 @@ The CLI lists, extracts and patches verified files and reports the first unverif
 
 Uncompressed payloads require a trailing NUL outside the declared length. For MW2 a compressed payload must contain a complete zlib stream producing the declared uncompressed size within its stored length. The console builder's extra leading word can occur only at the first body boundary. A preceding pool pointer is outside that body.
 
+### CoD4 PS3 inline patches
+
+One modified unsigned PS3 patch contained 89 inline raw files and an empty, extensionless raw file footer. Its 90 pool records run from `0x34` to `0x304`. The last body ends at `0x1F9C14`, followed by zero padding. Block 4 equals that end offset and the declared zone size is the end offset minus `0x24`. This is evidence from a modified patch only.
+
+[CoD4Ps3RawFileEditor](../FastFileLib/CoD4Ps3RawFileEditor.cs) also recognizes the project's `ZoneBuilder` layout. It counts the zone from `0x34` and sets block 4 to the serialized body bytes before the footer, excluding the pool. Inline localized entries may follow the raw files in this layout. Their Latin-1 values keep their original allocation, with spaces added for shorter replacements.
+
+Both resize paths require an empty script list, complete inline records, a footer and matching sizes. The editor stages text and size changes until **Save** or **Save As**. The CLI accepts `patch` and `--keep-allocation`. The shared splice preserves the pool, unrelated bytes, footer and padding. The save checks the reopened zone and shifted record boundaries before replacing the destination.
+
+The catalog also reads inline CSV tables at type `0x22` using WaW's 16-byte header and four-byte cell pointers. This layout has synthetic test coverage only. Shared cells remain unresolved. Tables are read-only and disable resizing. The walk stops at the first unknown body.
+
 ### CoD4 / WaW inline rawfile (12-byte header)
 ```
 [4 bytes]  Name pointer (0xFFFFFFFF for an inline name)

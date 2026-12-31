@@ -9,6 +9,27 @@ public partial class InlineAssetReaderTests
 {
     private const uint Inline = uint.MaxValue;
 
+    [Fact]
+    public void CoD4Ps3StringTableEndsAtNextLocalizedRecord()
+    {
+        byte[] body = [.. new byte[16], .. "rules.csv\0"u8, .. new byte[8], .. "value\0"u8];
+        Word(body, 0, Inline);
+        Word(body, 4, 2);
+        Word(body, 8, 1);
+        Word(body, 12, Inline);
+        Word(body, 26, Inline);
+        ZoneAssetCatalog Read() => ReadPair(body, (uint)CoD4AssetTypePS3.stringtable, GameVersion.CoD4);
+        var catalog = Read();
+        var table = catalog.Entries[0];
+        Assert.Equal(AssetParseLevel.Full, table.Level);
+        Assert.False(table.Editable);
+        Assert.Equal("rules.csv", table.Body!.Name);
+        Assert.Equal(table.Body.EndOffset, catalog.Entries[1].Body!.StartOffset);
+        Assert.Equal("NEXT", catalog.Entries[1].Body!.Name);
+        Word(body, 8, uint.MaxValue);
+        Assert.Equal(0, Read().Total.Verified);
+    }
+
     private static void Word(byte[] bytes, int offset, uint value, bool pc = false)
     {
         if (pc) BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset), value);

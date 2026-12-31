@@ -205,6 +205,8 @@ public sealed class ZoneAssetCatalog
         {
             entries[^1] = last with { IsZoneFooter = true };
         }
+        if (game == GameVersion.CoD4 && !isXbox360 && !isPC && !isWii)
+            CoD4Ps3RawFileEditor.MarkResizable(zone, entries);
         Dictionary<int, WaWStringTable>? nativeTables = null;
         WaWNativeBlock? trace = null;
         if (game == GameVersion.WaW && (isPC || isWii || isXbox360))
@@ -500,7 +502,7 @@ public sealed class ZoneAssetCatalog
                     if (Mw2Ps3DataEditor.InlineTable(zone, body, out cursor) is not { } mw2Table) yield break;
                     yield return new(pool, type, body, cursor, mw2Table.Name, true, true, Detail: "Inline IW4 string table");
                     continue;
-                case "stringtable" when game == GameVersion.WaW:
+                case "stringtable" when game == GameVersion.WaW || game == GameVersion.CoD4 && !xbox && !pc && !wii:
                     if (!WaWStringTableReader.TryRead(zone, body, pc, out var table)) yield break;
                     cursor = table.EndOffset;
                     bool resolved = !table.Cells.Any(cell => cell.IsUnresolved);

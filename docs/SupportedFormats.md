@@ -320,6 +320,7 @@ Check **Asset Pool → Coverage** or `ffcli report file.ff` for the open file. *
 | WaW PS3 | The validator walks supported assets in stream order. A verified range can contain a partially understood model, weapon or named reference. |
 | WaW Xbox 360 | The console reader follows supported string-bearing assets. |
 | MW2 PS3 | The IW4 pointer reader follows inline bodies and children up to a known boundary. |
+| CoD4 PS3 | Inline raw files, localized strings and read-only CSV string tables. The editor and CLI can resize raw files in [verified inline patches](ZoneFileFormat.md#cod4-ps3-inline-patches). Retail mixed zones remain unverified. |
 | Other CoD4, WaW and MW2 layouts | The catalog follows consecutive supported inline raw files and localized strings until a boundary is unknown. |
 | Ghosts PS3 | Pool entries and separately recovered files are available. The catalog does not infer body ownership from their order. |
 

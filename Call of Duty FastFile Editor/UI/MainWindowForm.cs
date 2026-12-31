@@ -1136,7 +1136,7 @@ namespace Call_of_Duty_FastFile_Editor
                     selectedFileCurrentSizeStatusLabel.ToolTipText = body.CanResizeRawFile
                         ? "Storage and affected pointers are checked on save." : "The edited file must fit its existing storage.";
                 }
-                if (WaWFeatures.FixedLayout && UsesWaWPendingEdits)
+                if (UsesCatalogRawSizes && UsesWaWPendingEdits)
                     selectedFileMaxSizeStatusLabel.Text += CanResizeWaWRawFile(raw) ? " · Resizable" : " · Fixed size";
                 return;
             }
@@ -1894,7 +1894,7 @@ namespace Call_of_Duty_FastFile_Editor
                                 }
                                 return;
                             }
-                            if (WaWFeatures.FixedLayout)
+                            if (UsesCatalogRawSizes)
                             {
                                 if (!UsesWaWPendingEdits) throw new InvalidDataException("Cannot inject into a zone with unverified asset ranges.");
                                 if (!CanChangeWaWLayout()) return;
@@ -5438,7 +5438,7 @@ namespace Call_of_Duty_FastFile_Editor
             var entry = _localizedEntries[index];
             string currentKey = entry.Key ?? "(no key)";
             string? newText = PromptForLocalizeEdit(currentKey, entry.DisplayText, entry.IsReadOnlyText,
-                UsesWaWPendingEdits && WaWFeatures.FixedLayout ? entry : null);
+                UsesWaWPendingEdits && UsesCatalogRawSizes ? entry : null);
             if (newText == null)
                 return;
             if (string.Equals(entry.LocalizedText, newText, StringComparison.Ordinal))
@@ -6195,16 +6195,21 @@ namespace Call_of_Duty_FastFile_Editor
 
         private WaWEditorCapabilities WaWFeatures => WaWEditorCapabilities.For(_openedFastFile);
         private bool IsWaWPs3Open => WaWFeatures.Ps3Layout;
-        private bool CanResizeWaWRawFiles => IsWaWPs3Open || WaWFeatures.FixedLayout && _assetCatalog.HasResizableRawFiles;
+        private bool IsCoD4Ps3Open => _openedFastFile is { IsCod4File: true, IsXbox360: false, IsPC: false, IsWii: false };
+        private bool UsesCatalogRawSizes => WaWFeatures.FixedLayout || IsCoD4Ps3Open;
+        private bool CanResizeWaWRawFiles => IsWaWPs3Open || UsesCatalogRawSizes && _assetCatalog.HasResizableRawFiles;
         private bool CanResizeWaWRawFile(RawFileNode node) => IsWaWPs3Open ||
-            WaWFeatures.FixedLayout && _assetCatalog.CanResizeRawFile(node.StartOfFileHeader);
-        private bool UsesWaWPendingEdits => IsWaWPs3Open || WaWFeatures.Target is { } target &&
+            UsesCatalogRawSizes && _assetCatalog.CanResizeRawFile(node.StartOfFileHeader);
+        private bool UsesWaWPendingEdits => IsWaWPs3Open || IsCoD4Ps3Open && _assetCatalog.HasResizableRawFiles ||
+            WaWFeatures.Target is { } target &&
             WaWFixedLayoutSave.Supports(_assetCatalog, target);
 
         private bool CheckWaWRawResize(RawFileNode? node = null)
         {
             if (node == null ? CanResizeWaWRawFiles : CanResizeWaWRawFile(node)) return true;
-            string reason = WaWFeatures.Target == Platform.Xbox360
+            string reason = IsCoD4Ps3Open
+                ? "Resizing requires a complete CoD4 PS3 inline raw file patch with a verified footer and sizes."
+                : WaWFeatures.Target == Platform.Xbox360
                 ? "Resizing requires a complete Xbox 360 asset walk with verified allocations and references."
                 : "Resizing requires verified allocations and references, or an inline raw file at the end of the asset list. Other files must fit their existing allocation.";
             MessageBox.Show(this, reason,
@@ -6277,7 +6282,7 @@ namespace Call_of_Duty_FastFile_Editor
                 });
                 return;
             }
-            if (IsWaWPs3Open || WaWFeatures.FixedLayout)
+            if (IsWaWPs3Open || UsesCatalogRawSizes)
             {
                 if (!CheckWaWRawResize(selectedNode)) return;
                 PromptWaWRawSize(selectedNode);
@@ -6399,10 +6404,10 @@ namespace Call_of_Duty_FastFile_Editor
                 });
                 return;
             }
-            if (WaWFeatures.FixedLayout && !CheckWaWRawResize()) return;
+            if (UsesCatalogRawSizes && !CheckWaWRawResize()) return;
             bool verifiedTransfer = CanResizeWaWRawFiles;
             if (verifiedTransfer && !CanChangeWaWLayout()) return;
-            var candidates = WaWFeatures.FixedLayout ? _rawFileNodes.Where(CanResizeWaWRawFile).ToList() : _rawFileNodes;
+            var candidates = UsesCatalogRawSizes ? _rawFileNodes.Where(CanResizeWaWRawFile).ToList() : _rawFileNodes;
             if (verifiedTransfer && candidates.Count < 2)
             {
                 MessageBox.Show(this, "A transfer requires two resizable raw files.", "Transfer unavailable",
@@ -6418,7 +6423,7 @@ namespace Call_of_Duty_FastFile_Editor
                         var donor = transferForm.SelectedDonor;
                         var recipient = transferForm.SelectedRecipient;
                         int bytesToTransfer = transferForm.BytesToTransfer;
-                        if (verifiedTransfer && WaWFeatures.FixedLayout)
+                        if (verifiedTransfer && UsesCatalogRawSizes)
                         {
                             SaveWaWEdits(null, transfer: new Dictionary<int, int>
                             {

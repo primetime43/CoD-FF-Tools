@@ -443,7 +443,26 @@ public partial class MainWindowForm
         int? scriptOffset = _activeScript != null ? ScriptArea.Caret.Offset : null;
         int verified;
         List<string> verifiedEdits;
-        if (WaWFeatures.FixedLayout)
+        if (IsCoD4Ps3Open)
+        {
+            var nodes = _rawFileNodes.Where(n => n.HasUnsavedChanges || _pendingWaWRawSizes.ContainsKey(n) ||
+                transfer?.ContainsKey(n.StartOfFileHeader) == true);
+            var rawFiles = PrepareRawFiles(nodes, _pendingWaWRawSizes, transfer);
+            if (injected != null)
+            {
+                foreach (var (header, bytes) in injected)
+                {
+                    var node = _rawFileNodes.Single(n => n.StartOfFileHeader == header);
+                    byte[] padded = new byte[Math.Max(node.MaxSize, bytes.Length)];
+                    bytes.CopyTo(padded, 0);
+                    rawFiles.Add(header, padded);
+                }
+            }
+            var textEdits = _pendingWaWLocalize.ToDictionary(e => e.StartOfFileHeader, e => e.LocalizedText);
+            verified = CoD4Ps3RawFileEditor.Save(file.OpenedFastFileZone.Data, zonePath, target, rawFiles, textEdits);
+            verifiedEdits = [$"{rawFiles.Count + textEdits.Count} edits"];
+        }
+        else if (WaWFeatures.FixedLayout)
         {
             if (!UsesWaWPendingEdits)
                 throw new InvalidOperationException($"This file is read-only. Only {_assetCatalog.Total.Verified:N0} of " +
@@ -644,19 +663,27 @@ public partial class MainWindowForm
         finally { File.Delete(temp); }
     }
 
-    private static (byte[] Data, WaWPs3SavePlan Plan, List<string> Edits) PrepareWaWSave(
-        FastFile file, AssetRecordCollection records, EditState edits)
+    private static Dictionary<int, byte[]> PrepareRawFiles(IEnumerable<RawFileNode> nodes,
+        Dictionary<RawFileNode, int> sizes, IReadOnlyDictionary<int, int>? transfer = null)
     {
-        byte[] data = (byte[])file.OpenedFastFileZone.Data.Clone();
         var rawFiles = new Dictionary<int, byte[]>();
-        foreach (var node in edits.Raw.Keys.Union(edits.Sizes.Keys))
+        foreach (var node in nodes)
         {
             byte[] content = node.GetContentBytes();
-            int size = WaWRawSaveSize(node, edits.Sizes);
+            int size = transfer != null && transfer.TryGetValue(node.StartOfFileHeader, out int allocation)
+                ? allocation : WaWRawSaveSize(node, sizes);
             ValidateWaWRawSize(node, size);
             Array.Resize(ref content, size);
             rawFiles.Add(node.StartOfFileHeader, content);
         }
+        return rawFiles;
+    }
+
+    private static (byte[] Data, WaWPs3SavePlan Plan, List<string> Edits) PrepareWaWSave(
+        FastFile file, AssetRecordCollection records, EditState edits)
+    {
+        byte[] data = (byte[])file.OpenedFastFileZone.Data.Clone();
+        var rawFiles = PrepareRawFiles(edits.Raw.Keys.Union(edits.Sizes.Keys), edits.Sizes);
 
         var plan = new WaWPs3SavePlan(file.ZoneFilePath, records.Catalog, rawFiles);
         foreach (var (offset, change) in edits.Values)

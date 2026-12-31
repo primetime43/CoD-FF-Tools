@@ -1142,7 +1142,8 @@ class Program
         bool isPC = FastFileInfo.IsZoneDataPC(zoneData);
         byte[] newContent = File.ReadAllBytes(contentPath);
         var rawFiles = ReadRawFiles(zonePath, zoneData, out Platform? wawPlatform, out var catalog);
-        bool mw2Ps3 = FastFileSaveService.DetectFromZone(zoneData, GameVersion.Unknown) == (GameVersion.MW2, "PS3");
+        var format = FastFileSaveService.DetectFromZone(zoneData, GameVersion.Unknown);
+        bool mw2Ps3 = format == (GameVersion.MW2, "PS3");
         if (args.Skip(3).Contains("--add"))
         {
             if (!mw2Ps3 || args.Length != 4)
@@ -1177,7 +1178,8 @@ class Program
             return 0;
         }
 
-        if (wawPlatform != null)
+        bool cod4Ps3 = format == (GameVersion.CoD4, "PS3");
+        if (wawPlatform != null || cod4Ps3)
         {
             int contentLength = newContent.Length;
             if (args.Skip(3).Contains("--keep-allocation"))
@@ -1186,9 +1188,14 @@ class Program
                     throw new InvalidDataException("The replacement is larger than the current allocation.");
                 Array.Resize(ref newContent, target.DataSize);
             }
-            if (wawPlatform != Platform.PS3)
+            if (cod4Ps3)
             {
-                WaWFixedLayoutSave.Save(zoneData, wawPlatform.Value, zonePath, null,
+                CoD4Ps3RawFileEditor.Save(zoneData, zonePath, null,
+                    new Dictionary<int, byte[]> { [target.HeaderOffset] = newContent });
+            }
+            else if (wawPlatform is { } platform && platform != Platform.PS3)
+            {
+                WaWFixedLayoutSave.Save(zoneData, platform, zonePath, null,
                     new Dictionary<int, byte[]> { [target.HeaderOffset] = newContent },
                     new Dictionary<int, string>(), [],
                     rawAllocations: new Dictionary<int, int> { [target.HeaderOffset] = newContent.Length });

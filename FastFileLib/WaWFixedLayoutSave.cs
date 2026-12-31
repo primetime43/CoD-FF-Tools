@@ -27,6 +27,29 @@ public static class WaWFixedLayoutSave
         return null;
     }
 
+    internal static Dictionary<int, string> ApplyInlineText(byte[] source, byte[] data, Platform platform,
+        IReadOnlyDictionary<int, ZoneAssetEntry> byHeader, IReadOnlyDictionary<int, string> textByHeader,
+        bool canResize, bool shrinkLocalizedText)
+    {
+        var resizedText = new Dictionary<int, string>();
+        foreach (var (header, value) in textByHeader)
+        {
+            if (!byHeader.TryGetValue(header, out var entry) || !entry.Editable || entry.TypeName != "localize" ||
+                entry.Body is not { Name: { } key } body || body.EndOffset - header < 10 ||
+                source.AsSpan(header, 8).ContainsAnyExcept((byte)0xFF))
+                throw new InvalidDataException($"No editable inline localized text at 0x{header:X}.");
+            int length = source.AsSpan(header + 8, body.EndOffset - header - 8).IndexOf((byte)0);
+            if (LocalizedTextError(key, value, length, platform, canResize) is { } error)
+                throw new InvalidDataException(error);
+            // Keep space padding for existing callers unless they requested exact lengths.
+            if (value.Length > length || shrinkLocalizedText && canResize && value.Length < length)
+                resizedText.Add(entry.PoolOffset, value);
+            else
+                Encoding.Latin1.GetBytes(value.PadRight(length), data.AsSpan(header + 8, length));
+        }
+        return resizedText;
+    }
+
     internal static Dictionary<int, WaWStringTable> InlineTables(IReadOnlyList<ZoneAssetEntry> entries,
         byte[] zone, bool pc)
     {
@@ -260,22 +283,7 @@ public static class WaWFixedLayoutSave
                 data.AsSpan(raw.DataOffset + content.Length, raw.DataSize - content.Length).Clear();
             }
         }
-        var resizedText = new Dictionary<int, string>();
-        foreach (var (header, value) in textByHeader)
-        {
-            if (!byHeader.TryGetValue(header, out var entry) || !entry.Editable || entry.TypeName != "localize" ||
-                entry.Body is not { Name: { } key } body || body.EndOffset - header < 10 ||
-                source.AsSpan(header, 8).ContainsAnyExcept((byte)0xFF))
-                throw new InvalidDataException($"No editable inline localized text at 0x{header:X}.");
-            int length = source.AsSpan(header + 8, body.EndOffset - header - 8).IndexOf((byte)0);
-            if (LocalizedTextError(key, value, length, platform, before.HasNativeLayout) is { } error)
-                throw new InvalidDataException(error);
-            // Keep space padding for existing callers unless they requested exact lengths.
-            if (value.Length > length || shrinkLocalizedText && before.HasNativeLayout && value.Length < length)
-                resizedText.Add(entry.PoolOffset, value);
-            else
-                Encoding.Latin1.GetBytes(value.PadRight(length), data.AsSpan(header + 8, length));
-        }
+        var resizedText = ApplyInlineText(source, data, platform, byHeader, textByHeader, before.HasNativeLayout, shrinkLocalizedText);
         if (weapons is { Count: > 0 })
         {
             var seen = new HashSet<(int, int)>();
@@ -357,9 +365,9 @@ public static class WaWFixedLayoutSave
         {
             VerifyFixed(data);
             previews?.Clear();
-            var resized = WaWRawFileResize.ResizeTail(data, replacements, resizedFiles, pc);
+            var resized = InlineRawFileResize.ResizeTail(data, replacements, resizedFiles, pc);
             return VerifiedZoneSave.Save(GameVersion.WaW, resized, zonePath, fastFilePath, platform, signed, original,
-                reopened => WaWRawFileResize.VerifyTail(before, Read(reopened), data, reopened, replacements, pc));
+                reopened => InlineRawFileResize.VerifyTail(before, Read(reopened), data, reopened, replacements, pc, GameVersion.WaW));
         }
         return VerifiedZoneSave.Save(GameVersion.WaW, data, zonePath, fastFilePath, platform, signed, original, VerifyFixed);
 

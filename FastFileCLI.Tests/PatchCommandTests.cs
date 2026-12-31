@@ -14,6 +14,80 @@ namespace FastFileCLI.Tests;
 /// </summary>
 public class PatchCommandTests
 {
+    [Fact]
+    public void CoD4Ps3BuilderPatchMovesLocalizedTextAndPreservesItsAllocation()
+    {
+        using var dir = new TempDir();
+        var zone = new ZoneBuilder(GameVersion.CoD4, "patch_mp", "PS3")
+            .AddRawFile(new RawFile("a.cfg", [0, 1, 2]))
+            .AddLocalizedEntry(new LocalizedEntry("KEY", "hello")).Build();
+        var before = ZoneAssetCatalog.FromZone(zone, GameVersion.CoD4, false, false, false);
+        int text = before.Entries[1].Body!.StartOffset;
+        var path = dir.Write("patch.zone", zone);
+        var edits = new Dictionary<int, byte[]> { [before.Entries[0].Body!.StartOffset] = [1, 2, 3, 4] };
+        var values = new Dictionary<int, string> { [text] = "too long" };
+        Assert.Throws<InvalidDataException>(() => CoD4Ps3RawFileEditor.Save(zone, path, null, edits, values));
+        Assert.Equal(zone, File.ReadAllBytes(path));
+        values[text] = "café";
+        CoD4Ps3RawFileEditor.Save(zone, path, null, edits, values);
+        var saved = File.ReadAllBytes(path);
+        Assert.Equal("café \0KEY\0", Encoding.Latin1.GetString(saved, text + 9, 10));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CoD4Ps3ResizesAndReopensBothPatchLayouts(bool modified)
+    {
+        using var dir = new TempDir();
+        var path = WriteZone(dir, GameVersion.CoD4, "PS3", ("maps/a.gsc", "abc"), ("b.cfg", "tail"));
+        var zone = File.ReadAllBytes(path);
+        if (modified)
+        {
+            uint end = BinaryPrimitives.ReadUInt32BigEndian(zone) + 0x34;
+            BinaryPrimitives.WriteUInt32BigEndian(zone, end - 0x24);
+            BinaryPrimitives.WriteUInt32BigEndian(zone.AsSpan(0x18), end);
+            zone.AsSpan(0x28, 4).Clear();
+        }
+        var before = ZoneAssetCatalog.FromZone(zone, GameVersion.CoD4, false, false, false);
+        Assert.True(before.HasResizableRawFiles);
+        Assert.True(before.Entries[^1].IsZoneFooter);
+        Assert.False(before.CanResizeRawFile(before.Entries[^1].Body!.StartOffset));
+        int header = before.Entries[0].Body!.StartOffset;
+        var ff = Path.ChangeExtension(path, ".ff");
+        byte[] bytes = [0, 255, 1, 0, 2];
+        Assert.Equal(3, CoD4Ps3RawFileEditor.Save(zone, path, ff,
+            new Dictionary<int, byte[]> { [header] = bytes }));
+        var reopened = dir.Write("reopened.zone", []);
+        FastFileProcessor.Decompress(ff, reopened);
+        var saved = File.ReadAllBytes(reopened);
+        Assert.Equal(zone.Length + 2, saved.Length);
+        var catalog = ZoneAssetCatalog.FromZone(saved, FastFileInfo.FromFile(ff));
+        var raw = RawFileScanner.ReadVerified(saved, catalog, GameVersion.CoD4, false, false);
+        Assert.Equal(bytes, raw[0].Data);
+        Assert.Equal("tail"u8.ToArray(), raw[1].Data);
+        Assert.Equal(before.Entries[^1].Body!.EndOffset + 2, catalog.Entries[^1].Body!.EndOffset);
+        var original = dir.Write("original", "abc"u8.ToArray());
+        Assert.Equal(0, CliRunner.Run("patch", reopened, "maps/a.gsc", original).ExitCode);
+        Assert.Equal(zone, File.ReadAllBytes(reopened));
+    }
+
+    [Theory]
+    [InlineData(0x18)]
+    [InlineData(0x3F)]
+    [InlineData(-1)]
+    public void CoD4Ps3RejectsInvalidAllocationUnknownRecordOrNonzeroTail(int offset)
+    {
+        using var dir = new TempDir();
+        var path = WriteZone(dir, GameVersion.CoD4, "PS3", ("a.gsc", "abc"), ("b.cfg", "tail"));
+        var zone = File.ReadAllBytes(path);
+        zone[offset < 0 ? zone.Length - 1 : offset] ^= 1;
+        File.WriteAllBytes(path, zone);
+        var content = dir.Write("replacement", "changed"u8.ToArray());
+        Assert.NotEqual(0, CliRunner.Run("patch", path, "a.gsc", content).ExitCode);
+        Assert.Equal(zone, File.ReadAllBytes(path));
+    }
+
     [Theory]
     [InlineData("Xbox360")]
     [InlineData("PC")]
