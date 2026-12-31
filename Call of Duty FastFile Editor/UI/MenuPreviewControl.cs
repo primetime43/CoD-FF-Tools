@@ -15,7 +15,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
     /// <summary>
     /// Previews a parsed <see cref="MenuDef"/> and exposes item selection to its properties pane.
     /// </summary>
-    public sealed class MenuPreviewControl : Panel
+    public sealed partial class MenuPreviewControl : Panel
     {
         // MW2 UI virtual resolution. Menu/item rects are authored in this space.
         private const float VirtualW = 640f;
@@ -434,6 +434,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     g.DrawLine(rule, band.Left, band.Bottom, band.Right, band.Bottom);
                     paintedContent = true;
                 }
+            }
+
+            if (iw4 && IsWeaponHud(_menu))
+            {
+                DrawWeaponHud(g, resolved, Map, window, scale, DrawTexture);
+                return;
             }
 
             var previewFont = ResolvePreviewFont?.Invoke();

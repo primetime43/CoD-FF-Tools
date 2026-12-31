@@ -43,6 +43,8 @@ public partial class MainWindowForm
             _menuPreviewFont, _menuPreviewReset, _menuDependencyStatus]);
         container.Controls.Add(_menuDependencyToolbar);
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
+        _menuPreview.SampleWeapon = () => _weapons?.FirstOrDefault(w =>
+            w.InventoryName == "primary" && w.ClipSize > 0 && !string.IsNullOrWhiteSpace(w.InternalName));
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
         _menuPreview.ResolveNamedTexture = name => _menuDependencies?.FindNamedTexture(name);
         _menuPreview.ResolveButtonGlyph = code => IsMw2Ps3Open && code is '□' or '△' or '×' or '○'
@@ -430,6 +432,8 @@ public partial class MainWindowForm
             source = "Inferred menu references";
         if (IsMw2Ps3Open && missing.Any(name => name.StartsWith("@", StringComparison.Ordinal)))
             source = string.Join("  •  ", new[] { source, "Estimated labels" }.Where(s => s.Length > 0));
+        if (!_menuPreview.ShowLayoutGuides && MenuPreviewControl.IsWeaponHud(menu))
+            source = "Sample weapon HUD • Select a compass or warning item to preview it";
         string details = missing.Length == 0 ? "" :
             $"Missing: {string.Join(", ", missing.Take(2))}{(missing.Length > 2 ? $" and {missing.Length - 2} more" : "")}";
         _menuDependencyStatus.Text = string.Join("  •  ", new[] { source, details }.Where(s => s.Length > 0));

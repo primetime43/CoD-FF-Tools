@@ -63,6 +63,32 @@ foreach ($inputFile in Get-Item -Path $Path) {
                 $guides.Checked = $mode
                 $preview.DrawToBitmap($bitmap,$preview.ClientRectangle)
             }
+            if ($menu.Name -in 'weaponbar_hd','weaponbar_sd') {
+                $status = Get-EditorField _menuDependencyStatus
+                if (!$status.Text.Contains('Sample weapon HUD')) { throw 'Unlabelled weapon preview' }
+                # At 960x540 both variants anchor the clip and D-pad in the lower right.
+                foreach ($left in 570,730) {
+                    $bright = 0
+                    for ($y = 450; $y -lt 490; $y += 2) {
+                        for ($x = $left; $x -lt $left + 55; $x += 2) {
+                            if ($bitmap.GetPixel($x,$y).GetBrightness() -gt 0.65) { $bright++ }
+                        }
+                    }
+                    if ($bright -lt 12) { throw "Missing weapon HUD detail near $left in $($menu.Name)" }
+                }
+                $warning = $menu.Items | Where-Object { $_.Window.OwnerDraw -eq 120 }
+                $selector.SelectedIndex = $menu.Items.IndexOf($warning) + 1
+                $preview.DrawToBitmap($bitmap,$preview.ClientRectangle)
+                $orange = 0
+                for ($y = 270; $y -lt 330; $y += 2) {
+                    for ($x = 430; $x -lt 530; $x += 2) {
+                        $pixel = $bitmap.GetPixel($x,$y)
+                        if ($pixel.R -gt 150 -and $pixel.G -gt 75 -and $pixel.B -lt 65) { $orange++ }
+                    }
+                }
+                if ($orange -lt 5) { throw "Missing low-ammo preview in $($menu.Name)" }
+                $selector.SelectedIndex = 0
+            }
             if ($menu.Name -like 'prestige_reset*') {
                 # At 960x540 the 300x204 centered popup spans roughly x330..630, y168..372.
                 # Its fog band spans the game width, while the text stays in the center.
