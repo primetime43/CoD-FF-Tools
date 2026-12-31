@@ -226,11 +226,11 @@ namespace Call_of_Duty_FastFile_Editor.Services
         // editor writes them back in the same order, so editing round-trips.
         private static float[] ColorToFloats(FastFileLib.Iw4.Vec4 c) => new[] { c.A, c.R, c.G, c.B };
 
-        private static WindowDef ToWindow(FastFileLib.Iw4.Window? window)
+        private static WindowDef ToWindow(FastFileLib.Iw4.Window? window, FastFileLib.Iw4.Material? inferredBackground = null)
         {
             if (window == null) return new WindowDef { Name = string.Empty, IsIw4 = true };
             var background = window.Background is { Raw: not 0 } pointer
-                ? FastFileLib.Iw4.Iw4SurfaceMaterial.FromMenuBackground(pointer.Raw, pointer.Result) : null;
+                ? FastFileLib.Iw4.Iw4SurfaceMaterial.FromMenuBackground(pointer.Raw, pointer.Result ?? inferredBackground) : null;
             return new WindowDef
             {
                 IsIw4 = true, Name = window.Name, Rect = ToRect(window.Rect), RectClient = ToRect(window.RectClient),
@@ -265,12 +265,13 @@ namespace Call_of_Duty_FastFile_Editor.Services
 
                 menu.Items.Add(new ItemDef
                 {
-                    Window = ToWindow(it.Window),
+                    Window = ToWindow(it.Window, it.InferredBackground),
+                    HasInferredContent = it.InferredText != null || it.InferredBackground != null,
                     TextAlignMode = it.TextAlignMode, TextAlignX = it.TextAlignX, TextAlignY = it.TextAlignY,
                     TextScale = it.TextScale,
                     Type = it.Type,
                     DataType = it.DataType,
-                    Text = S(it.Text),
+                    Text = it.Text?.Result ?? it.InferredText ?? string.Empty,
                     Dvar = S(it.Dvar),
                     DvarTest = S(it.DvarTest),
                     EnableDvar = S(it.EnableDvar),

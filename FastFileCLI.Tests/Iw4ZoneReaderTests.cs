@@ -228,7 +228,17 @@ public class Iw4ZoneReaderTests
         {
             var root = new byte[752];
             root.AsSpan(0, 4).Fill(255);
-            return [.. root, .. System.Text.Encoding.ASCII.GetBytes(name), 0];
+            byte[] label = [.. System.Text.Encoding.ASCII.GetBytes(name), 0];
+            if (!name.StartsWith("score_", StringComparison.Ordinal))
+                return [.. root, .. label];
+
+            root[187] = 1;
+            root.AsSpan(296, 4).Fill(255);
+            var item = new byte[460];
+            bool sd = name == "score_sd";
+            BinaryPrimitives.WriteInt32BigEndian(item.AsSpan(300), sd ? -1 : 0x40000201);
+            byte[] text = sd ? "@TEST_PROMPT\0"u8.ToArray() : [];
+            return [.. root, .. label, 255, 255, 255, 255, .. item, .. text];
         }
 
         byte[] header = [255,255,255,255, 0,0,0,3, 255,255,255,255];
@@ -248,6 +258,10 @@ public class Iw4ZoneReaderTests
             Assert.Null(list.InferredHudSource);
         Assert.Null(list.Menus!.Result![2].Result);
         Assert.Equal(last, list.Menus.Result[2].Raw);
+        var item = list.Menus.Result[1].Result!.Items!.Result![0].Result!;
+        Assert.Equal(match ? "@TEST_PROMPT" : null, item.InferredText);
+        Assert.Null(item.Text!.Result);
+        Assert.Equal(0x40000201, item.Text.Raw);
     }
 
     [Fact]

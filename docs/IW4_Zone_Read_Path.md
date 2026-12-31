@@ -75,6 +75,8 @@ The IW4 bridge passes menu and item windows, alignment, material handles and sha
 
 In both examined PS3 patch variants, `ui_mp/hud_720.menu` contains 13 inline bodies and five LARGE aliases in slots 1–3 and 9–10 (one-based). The editor infers read-only previews from the earlier `ui_mp/hud_480.menu` when the complete walk has a unique pair, matching inline names and a common aligned, in-bounds array base after subtracting each slot displacement. This pattern does not establish the source allocation address. The original pointers remain unbound. Two aliases in `ui_mp/patch_mp_menus.txt` remain unidentified.
 
+For paired HUD definitions with equal item counts the preview also infers shared LARGE text and material references from inline SD items at matching indices, checking type, alignment mode, style, owner-draw ID and name. These display hints do not bind the pointers. The preview approximates alignments 8–10 using the virtual safe area. Localized strings take priority over estimated English labels. The AC-130 prompt estimates use the default PS3 bindings in `buttons_default.cfg` and the thermal command in `_ac130.gsc`. Button icons are drawn by the editor. No live telemetry or player-specific bindings are available.
+
 The sampled `patch_mp.ff` main menu references external artwork. The companion `code_post_gfx_mp.ff` supplies `menu_button_selection_bar`, `gradient_fadein` and `mw2_popup_bg_fogstencil`. The last is used only as an approximate fog layer when the main backdrop is missing. Named image files can supply missing layers. The preview estimates focus and mode visibility without executing menu scripts.
 
 ### PS3 gameplay fields

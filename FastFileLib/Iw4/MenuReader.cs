@@ -46,8 +46,39 @@ internal static class MenufileReader
             arrayBase = start;
             aliases++;
         }
-        if (aliases >= 2 && pairs > 0)
-            hd.InferredHudSource = sd;
+        if (aliases < 2 || pairs == 0)
+            return;
+
+        hd.InferredHudSource = sd;
+        for (int i = 0; i < slots.Length; i++)
+        {
+            if (slots[i].Result?.Items?.Result is not { } items ||
+                source[i].Result?.Items?.Result is not { } originals || items.Length != originals.Length)
+                continue;
+
+            for (int j = 0; j < items.Length; j++)
+            {
+                if (items[j].Result is { } item && originals[j].Result is { } original)
+                    MatchHudItem(item, original, largeSize);
+            }
+        }
+    }
+
+    private static void MatchHudItem(ItemDef item, ItemDef original, int largeSize)
+    {
+        bool IsShared(Pointer? p) => p is { Kind: PointerKind.Offset, StreamBlockIndex: (int)ZoneStreamBlock.Large }
+            && p.Offset < largeSize;
+
+        if (item.Window is not { } window || original.Window is not { } other ||
+            item.Type != original.Type || item.TextAlignMode != original.TextAlignMode ||
+            window.Style != other.Style || window.OwnerDraw != other.OwnerDraw ||
+            window.Name != other.Name)
+            return;
+
+        if (IsShared(item.Text) && original.Text is { Kind: PointerKind.Inline, Result: { Length: > 0 } text })
+            item.InferredText = text;
+        if (IsShared(window.Background) && other.Background is { Kind: PointerKind.Inline, Result: { } material })
+            item.InferredBackground = material;
     }
 
     public static BaseAsset Read(ref ZoneReadContext context)
@@ -237,10 +268,9 @@ internal static class MenuReader
             context.ResolveInlinePointer(asset.OpenSoundExp!, ReadStatementPointerValue);
             context.ResolveInlinePointer(asset.CloseSoundExp!, ReadStatementPointerValue);
         }
-        if (context.IsPC)
-            context.ResolveInlinePointer(asset.Items!, ReadItems);
-        else
-            context.ResolveInlinePointerDeferred(asset.Items!, ReadItems);
+        // Queue items after the menu's name and other inline fields even when
+        // there is no later asset or sibling menu waiting in the resolver queue.
+        context.ResolveInlinePointer(asset.Items!, ReadItems);
 
         void ReadItems(ref ZoneReadContext pointerContext, ZonePointer<ZonePointer<ItemDef>[]> pointer)
         {

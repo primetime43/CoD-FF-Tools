@@ -270,6 +270,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public float TextScale { get; set; }
         public int TextStyle { get; set; }
         public string Text { get; set; }
+        public bool HasInferredContent { get; set; }
         public string Dvar { get; set; }
         public string DvarTest { get; set; }
         public string EnableDvar { get; set; }

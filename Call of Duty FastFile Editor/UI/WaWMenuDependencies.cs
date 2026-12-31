@@ -185,6 +185,38 @@ internal sealed class WaWMenuDependencies(string activePath, byte[] activeZone) 
         _ => null
     };
 
+    internal Bitmap FindPs3Button(char symbol)
+    {
+        string key = $"button:{symbol}";
+        if (namedTextures.TryGetValue(key, out var cached) && cached != null)
+            return cached;
+
+        var bitmap = new Bitmap(40, 40);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        graphics.FillEllipse(Brushes.Black, 1, 1, 38, 38);
+        graphics.DrawEllipse(Pens.Gray, 1, 1, 38, 38);
+        using var pen = new Pen(symbol switch
+        {
+            '□' => Color.HotPink,
+            '△' => Color.MediumSpringGreen,
+            '○' => Color.Salmon,
+            _ => Color.DeepSkyBlue
+        }, 3);
+        switch (symbol)
+        {
+            case '□': graphics.DrawRectangle(pen, 10, 10, 20, 20); break;
+            case '△': graphics.DrawPolygon(pen, new Point[] { new(20, 8), new(32, 29), new(8, 29) }); break;
+            case '○': graphics.DrawEllipse(pen, 9, 9, 22, 22); break;
+            case '×':
+                graphics.DrawLine(pen, 10, 10, 30, 30);
+                graphics.DrawLine(pen, 10, 30, 30, 10);
+                break;
+        }
+        namedTextures[key] = bitmap;
+        return bitmap;
+    }
+
     internal Bitmap? FindNamedTexture(string name)
     {
         foreach (Source source in OrderedSources())

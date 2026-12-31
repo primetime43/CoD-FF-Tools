@@ -45,7 +45,9 @@ public partial class MainWindowForm
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
         _menuPreview.ResolveNamedTexture = name => _menuDependencies?.FindNamedTexture(name);
-        _menuPreview.ResolveButtonGlyph = code => WaWFeatures.Ps3Layout ? _menuDependencies?.FindButtonGlyph(code) : null;
+        _menuPreview.ResolveButtonGlyph = code => IsMw2Ps3Open && code is '□' or '△' or '×' or '○'
+            ? _menuDependencies?.FindPs3Button(code)
+            : WaWFeatures.Ps3Layout ? _menuDependencies?.FindButtonGlyph(code) : null;
         _menuPreview.ResolvePreviewFont = () => _menuPreviewFont.SelectedIndex > 0 && _menuPreviewFont.SelectedItem is string name
             ? _menuDependencies?.FindFont(name)
             : null;
@@ -416,6 +418,10 @@ public partial class MainWindowForm
         if (IsMw2Ps3Open && missing.Contains("mw2_main_background", StringComparer.OrdinalIgnoreCase) &&
             !_menuPreview.ShowLayoutGuides)
             source = "Estimated backdrop • Missing mw2_main_background";
+        if (menu.Items.Any(item => item.HasInferredContent))
+            source = "Inferred HUD references";
+        if (IsMw2Ps3Open && missing.Any(name => name.StartsWith("@", StringComparison.Ordinal)))
+            source = string.Join("  •  ", new[] { source, "Estimated labels" }.Where(s => s.Length > 0));
         string details = missing.Length == 0 ? "" :
             $"Missing: {string.Join(", ", missing.Take(2))}{(missing.Length > 2 ? $" and {missing.Length - 2} more" : "")}";
         _menuDependencyStatus.Text = string.Join("  •  ", new[] { source, details }.Where(s => s.Length > 0));

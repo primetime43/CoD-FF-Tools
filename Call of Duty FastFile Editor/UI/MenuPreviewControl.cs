@@ -87,10 +87,22 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 if (_menu?.Window?.IsIw4 != true || ShowLayoutGuides) return translated;
                 if (translated.Length != 0)
-                    return translated.Replace('\x01', '×').Replace('\x02', '○');
+                    return translated.Replace('\x01', '×').Replace('\x02', '○')
+                        .Replace('\x03', '□').Replace('\x04', '△');
             }
             if (_menu?.Window?.IsIw4 != true || ShowLayoutGuides) return text;
+            // Default PS3 controls from buttons_default.cfg and the AC-130 script.
+            // Keep the actual localization key on the item for dependency lookup.
             string label = text[1..];
+            switch (label)
+            {
+                case "PLATFORM_UI_AC130_TOGGLE_THERMAL": return "□  Toggle thermal";
+                case "PLATFORM_UI_AC130_CHANGE_WEAPON": return "△  Change weapon";
+                case "AC130_RELOADING": return "RELOADING";
+                case "AC130_HUD_WEAPON_105MM": return "105 mm";
+                case "AC130_HUD_WEAPON_40MM": return "40 mm";
+                case "AC130_HUD_WEAPON_25MM": return "25 mm";
+            }
             if (label.StartsWith("MENU_") || label.StartsWith("PLATFORM_"))
                 label = label[(label.IndexOf('_') + 1)..];
             if (label.EndsWith("_CAPS")) label = label[..^5];
@@ -98,6 +110,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
         }
 
         private static bool IsGlyphCode(char c) => char.IsControl(c) && c is not ('\t' or '\r' or '\n');
+
+        private static bool HasGlyph(char c) => IsGlyphCode(c) || c is '□' or '△' or '×' or '○';
 
         private static string EscapeControls(string value) => value.Any(IsGlyphCode)
             ? string.Concat(value.Select(c => IsGlyphCode(c) ? $"\\x{(int)c:X2}" : c.ToString()))
@@ -252,7 +266,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
             float width = client.W;
             float height = client.H;
             bool inheritAlignment = client.HorzAlign == 0 && client.VertAlign == 0;
-            switch (inheritAlignment ? menuRect.HorzAlign : client.HorzAlign)
+            // IW4 uses 8/9/10 for safe-area near, center and far anchors.
+            // Use the preview's virtual safe area in place of console overscan settings.
+            int Anchor(int alignment) => item.IsIw4 && alignment is >= 8 and <= 10 ? alignment - 7 : alignment;
+            switch (Anchor(inheritAlignment ? menuRect.HorzAlign : client.HorzAlign))
             {
                 case 2: x += VirtualW / 2; break;
                 case 3: x += VirtualW; break;
@@ -262,7 +279,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     width *= scale;
                     break;
             }
-            switch (inheritAlignment ? menuRect.VertAlign : client.VertAlign)
+            switch (Anchor(inheritAlignment ? menuRect.VertAlign : client.VertAlign))
             {
                 case 2: y += VirtualH / 2; break;
                 case 3: y += VirtualH; break;
@@ -328,7 +345,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (!float.IsFinite(vr.X) || !float.IsFinite(vr.Y) ||
                     !float.IsFinite(vr.Width) || !float.IsFinite(vr.Height))
                     continue;
-                if (vr.Width <= 0.5f || vr.Height <= 0.5f) { vr.Width = 18; vr.Height = 12; }
+                if (vr.Width <= 0.5f || vr.Height <= 0.5f)
+                {
+                    if (!item.Window.IsIw4 || vr.Width <= 0.5f) vr.Width = 18;
+                    if (!item.Window.IsIw4 || vr.Height <= 0.5f) vr.Height = 12;
+                }
                 bool oversized = vr.Width >= gameW * 0.97f
                     || vr.Height >= VirtualH * 0.97f
                     || vr.Width * vr.Height > gameArea * 0.5f;
@@ -463,7 +484,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (hasText && !hidden && (item.WaWVisibility.HasValue || iw4))
                 {
                     float lineHeight = iw4 ? labelFont.GetHeight(g) + 2 : 12f;
-                    float width = label.Any(IsGlyphCode)
+                    float width = label.Any(HasGlyph)
                         ? MeasureGlyphLabel(label, lineHeight, previewFont)
                         : previewFont?.Covers(label) == true ? previewFont.Measure(label, lineHeight).Width
                             : g.MeasureString(label, labelFont).Width;
@@ -490,7 +511,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     if (navigable)
                         _navigationHitBoxes.Add((item, RectangleF.Intersect(textRect, window)));
                 }
-                else if (box.Height > 10 && (box.Width > 26 || label.Any(IsGlyphCode)))
+                else if (box.Height > 10 && (box.Width > 26 || label.Any(HasGlyph)))
                 {
                     var textRect = new RectangleF(box.X + 2, box.Y + (box.Height - 11) / 2, box.Width - 4, 11);
                     labels.Add((label, textRect, selected, null));
@@ -622,7 +643,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 int start = 0;
                 for (int i = 0; i < text.Length; i++)
                 {
-                    if (!IsGlyphCode(text[i]) || ResolveButtonGlyph?.Invoke(text[i]) is not { } icon)
+                    if (!HasGlyph(text[i]) || ResolveButtonGlyph?.Invoke(text[i]) is not { } icon)
                         continue;
                     MeasureRun(text[start..i]);
                     width += lineHeight * icon.Width / icon.Height;
@@ -642,7 +663,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             void DrawLabel(string text, RectangleF bounds, WaWFontAtlas? gameFont)
             {
                 const float gameLineHeight = 12f;
-                if (ResolveButtonGlyph == null || !text.Any(IsGlyphCode))
+                if (ResolveButtonGlyph == null || !text.Any(HasGlyph))
                 {
                     if (gameFont?.Covers(text) == true)
                         gameFont.Draw(g, text, bounds.Location, gameLineHeight);
@@ -657,7 +678,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 int start = 0;
                 for (int i = 0; i < text.Length && x < bounds.Right; i++)
                 {
-                    if (!IsGlyphCode(text[i]) || ResolveButtonGlyph(text[i]) is not { } icon)
+                    if (!HasGlyph(text[i]) || ResolveButtonGlyph(text[i]) is not { } icon)
                         continue;
                     DrawTextRun(text[start..i]);
                     float width = bounds.Height * icon.Width / icon.Height;
