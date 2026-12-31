@@ -9,6 +9,7 @@ public enum AssetParseLevel { Unsupported, Partial, Full }
 public sealed record ZoneAssetBody(int PoolOffset, uint TypeId, int StartOffset, int EndOffset, string? Name,
     bool Verified = false, bool Full = false, bool Editable = false, string? Detail = null)
 {
+    public IReadOnlyList<Iw4.UnresolvedField> MissingFields { get; internal init; } = [];
     public bool CanResizeRawFile { get; internal init; }
     internal bool HasSharedFooterName { get; init; }
     public bool HasPlayerClips { get; internal init; }
@@ -84,7 +85,7 @@ public sealed class ZoneAssetCatalog
     private sealed record LayoutCheck(WeakReference<byte[]> Source, Platform Platform, byte[] Header, string? Issue);
     private LayoutCheck? _layout;
     internal sealed record Iw4Coverage(int EndOffset, int StoppedAtIndex, Iw4.XAssetType? StoppedAtType, string? Error,
-        int? PoolBlockOffset, int ResolvedAliases, int PhysicalBytes, int? ReplayedLargeBytes, int LargeDirect, int? TablePrefixEnd);
+        int? PoolBlockOffset, int ResolvedAliases, int PhysicalBytes, int? ReplayedLargeBytes, int LargeDirect, int? LargePrefixEnd);
     private Iw4Coverage? _iw4;
     internal Iw4Coverage? GetIw4Coverage(byte[] zone) =>
         MatchesNativeHeader(zone, Platform.PS3) ? _iw4 : null;
@@ -329,7 +330,7 @@ public sealed class ZoneAssetCatalog
                 result._iw4 = new(iw4.EndOffset, iw4.StoppedAtIndex, iw4.StoppedAtType, iw4.Error,
                     iw4.Allocations.PoolBlockOffset, iw4.Allocations.ResolvedAliases + iw4.Allocations.ResolvedLargeAliases,
                     iw4.Allocations.PhysicalBytes, iw4.Allocations.ReplayedLargeBytes, iw4.Allocations.ResolvedLargeDirect,
-                    iw4.Allocations.LargeTablePrefixEnd);
+                    iw4.Allocations.LargePrefixEnd);
                 return result;
             }
             return Read(zone, start, count, game);
@@ -379,16 +380,12 @@ public sealed class ZoneAssetCatalog
             string? name = value.GetDisplayName;
             bool full = !string.IsNullOrEmpty(name) && value switch
             {
-                Iw4.MenuList list => asset.UnresolvedFields == 0 && list.IsComplete,
-                Iw4.MenuDef menu => asset.UnresolvedFields == 0 && menu.IsComplete,
-                Iw4.WeaponVariantDef weapon => asset.UnresolvedFields == 0 && weapon.IsComplete,
-                Iw4.StringTable table => table.IsComplete,
-                Iw4.StructuredDataDefSet definitions => definitions.IsComplete,
                 Iw4.LocalizeEntry entry => entry.ValuePtr?.Result != null,
                 Iw4.RawFile raw => raw.BufferPtr is { Kind: Iw4.PointerKind.Inline, IsResolved: true } &&
                     RawFileScanner.TryParseAt(zone, pointer.SourceOffset, GameVersion.MW2, false) is { } file &&
                     file.EndOffset == end && file.Name == name && file.DataOffset == raw.DataOffset,
-                _ => false
+                _ => asset.MissingFields.Count == 0 && walk.ReachedPayloadEnd &&
+                    Iw4.Iw4AssetContent.Complete(value, walk, zone)
             };
             bool editable = !string.IsNullOrEmpty(name) && !name.StartsWith(',') && value switch
             {
@@ -408,19 +405,8 @@ public sealed class ZoneAssetCatalog
                 } && offset < walk.Header.BlockSize[4];
             yield return new ZoneAssetBody(asset.PoolOffset, (uint)asset.Type, pointer.SourceOffset,
                 end, name, true, full, editable, sharedFooter ? "Inferred zone footer (shared name unresolved)" :
-                    value switch
-                    {
-                        Iw4.MaterialTechniqueSet when name?.StartsWith(',') == true => "External techset reference",
-                        Iw4.StringTable => full ? "String table decoded" : "Unresolved table cells or name",
-                        Iw4.StructuredDataDefSet => full ? "Schema decoded" : "Incomplete schema or unresolved names",
-                        Iw4.MenuList or Iw4.MenuDef or Iw4.WeaponVariantDef when asset.UnresolvedFields > 0 =>
-                            $"{asset.UnresolvedFields} unresolved fields, first at 0x{asset.FirstMissingField:X}",
-                        Iw4.MenuList or Iw4.MenuDef => full ? "Menu definitions decoded" : "Menu data or links incomplete",
-                        Iw4.WeaponVariantDef => full ? "Weapon definition decoded" : "Weapon data or links incomplete",
-                        Iw4.RawFile when !full => "IW4 range verified, raw file payload unavailable",
-                        _ => "IW4 pointer walk"
-                    })
-                { HasSharedFooterName = sharedFooter };
+                    Iw4.Iw4AssetContent.Detail(value, asset, full))
+                { HasSharedFooterName = sharedFooter, MissingFields = asset.MissingFields };
         }
     }
 

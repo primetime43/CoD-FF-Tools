@@ -64,7 +64,7 @@ internal sealed class QueuedZonePointerResolver<T>(
             context.AlignStreamAndPosition(alignment);
 
         var start = context.Position;
-        context.Blocks?.LargeWalk?.Begin(pointer);
+        context.Blocks?.LargeWalk?.Begin(pointer, block);
         Memory.ResolvePointer(pointer, context.Position);
 
         try
@@ -263,12 +263,12 @@ internal ref struct ZoneReadContext
         return pointer;
     }
 
-    public ZonePointer<T> ReadPointer<T>()
+    public ZonePointer<T> ReadPointer<T>(string? label = null)
     {
         EnsureAvailable(4, $"Pointer<{typeof(T).Name}>");
         if (IsPC) return new ZonePointer<T>(ReadInt32());
         var value = Memory.ReadPointer<T>(_span, ref Position);
-        Blocks?.LargeWalk?.Direct(Position - 4, value);
+        Blocks?.LargeWalk?.Direct(Position - 4, value, label);
         AdvanceStream(4);
         return value;
     }

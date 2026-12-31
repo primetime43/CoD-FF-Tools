@@ -81,12 +81,16 @@ public class XAssetList
         : Array.Empty<XAsset>();
 }
 
+public sealed record UnresolvedField(int Offset, int Raw, string Target)
+{
+    public override string ToString() => $"0x{Offset:X}  {Target}  0x{Raw:X8}";
+}
+
 public class XAsset
 {
     /// <summary>A model with no supported LODs. The body pointer stays unresolved.</summary>
     public XModel? PartialModel { get; internal set; }
-    internal int? UnresolvedFields { get; set; }
-    internal int? FirstMissingField { get; set; }
+    public IReadOnlyList<UnresolvedField> MissingFields { get; internal set; } = [];
     public int PoolOffset { get; init; }
     public XAssetType Type { get; set; }
     public ZonePointer<BaseAsset>? XAssetPtr { get; set; }

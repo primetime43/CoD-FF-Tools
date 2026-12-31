@@ -37,10 +37,7 @@ internal sealed class WaWAssetContent(byte[] zone, WaWStringReferences reference
                 data.Tree.All(n => n.Axis < 0 ? n.First == n.NodeIndices.Count && n.NodeIndices.All(i => i < data.NodeCount)
                     : n.Axis <= 2 && (n.First == 0 || n.LeftIndex.HasValue) && (n.Second == 0 || n.RightIndex.HasValue));
         if (asset.Animation is { } animation)
-            return animation.Bones.Count == animation.BoneCount && animation.Notifies.Count == animation.NotifyCount &&
-                animation.Bones.All(b => b.ScriptString == 0 || b.Name != null) &&
-                animation.Notifies.All(n => n.ScriptString == 0 || n.Name != null) &&
-                animation.DecodePose(zone, out _) != null;
+            return AnimationComplete(animation, zone);
         if (asset.CollisionMap is { } collision)
             return Collision(asset.StartOffset, collision);
         if (asset.GraphicsWorld is { } graphics)
@@ -95,6 +92,12 @@ internal sealed class WaWAssetContent(byte[] zone, WaWStringReferences reference
         }
         return false;
     }
+
+    internal static bool AnimationComplete(WaWXAnim animation, byte[] bytes) =>
+        animation.Bones.Count == animation.BoneCount && animation.Notifies.Count == animation.NotifyCount &&
+        animation.Bones.All(b => b.ScriptString == 0 || b.Name != null) &&
+        animation.Notifies.All(n => n.ScriptString == 0 || n.Name != null) &&
+        animation.DecodePose(bytes, out _) != null;
 
     private uint Word(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(zone.AsSpan(offset));
     private ushort Half(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(offset));

@@ -134,6 +134,7 @@ internal static class TechniqueReader
         };
 
         var argCount = pass.ArgCount;
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, pass.Args, argCount);
         if (argCount > MaxArgCount)
             throw new InvalidDataException(
                 $"MaterialPass arg count {argCount} exceeds {MaxArgCount} at zone offset 0x{pass.Offset:X8}; pass root desynced.");
@@ -177,6 +178,7 @@ internal static class TechniqueReader
             or MaterialShaderArgumentType.MTL_ARG_LITERAL_PIXEL_CONST)
         {
             arg.LiteralConst = new ZonePointer<float[]>(arg.Raw);
+            context.Blocks?.LargeWalk?.ShaderLiteral(context.Position - 4, arg.LiteralConst);
             context.ResolvePointerInBlock(arg.LiteralConst, ZoneStreamBlock.Large,
                 (ref ZoneReadContext c, ZonePointer<float[]> p) =>
                 {

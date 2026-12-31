@@ -62,7 +62,7 @@ public sealed class Iw4ZoneReader
         {
             if (_streamBlocks.LargeWalk is { } replay)
                 replay.Finish(assetList, _buffer, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations);
-            else
+            if (_streamBlocks.Allocations.ReplayedLargeBytes == null && _streamBlocks.Allocations.LargePrefixEnd == null)
                 LargeAllocationWalk.ResolveLeadingTables(assetList, _buffer, _streamBlocks.LargeSize, _streamBlocks.Allocations);
             CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
             var assets = assetList.Assets.Select(a => a.XAssetPtr?.Result).ToArray();
@@ -84,6 +84,7 @@ public sealed class Iw4ZoneReader
                 graphics.Header.Lights = common.Lights;
             }
         }
+        _streamBlocks.LargeWalk?.RecordMissingFields(assetList, _position);
         _streamBlocks.FinishPhysical(complete);
         Iw4ImagePreview.Populate(_streamBlocks, _position);
         _streamBlocks.Models.AddRange(_streamBlocks.ModelDefinitions.Select(m => Iw4ModelGeometry.FromModel(m, assetList.ScriptStrings)));

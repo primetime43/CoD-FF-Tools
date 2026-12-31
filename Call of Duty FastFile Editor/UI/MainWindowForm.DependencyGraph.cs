@@ -18,12 +18,28 @@ public partial class MainWindowForm
 
     private void UpdateReferenceButton()
     {
+        if (IsMw2Ps3Open)
+        {
+            _showReferences.Enabled = SelectedSourceIndex is int selected &&
+                _assetCatalog.Entries[selected].Body?.MissingFields.Count > 0;
+            return;
+        }
         _showReferences.Enabled = _dependencyGraphTab != null && SelectedSourceIndex is int index &&
             _processResult?.WaWDependencies?.ExternalReferences.Any(r => r.SourceAssetIndex == index) == true;
     }
 
     private void ShowSelectedReferences()
     {
+        if (IsMw2Ps3Open && SelectedSourceIndex is int selected)
+        {
+            var entry = _assetCatalog.Entries[selected];
+            if (entry.Body is { MissingFields.Count: > 0 } body)
+            {
+                using var viewer = new Iw4UnresolvedFieldsForm(entry.DisplayName, body);
+                viewer.ShowDialog(this);
+            }
+            return;
+        }
         if (_dependencyGraphTab?.Controls[0] is not WaWDependencyGraph graph || SelectedSourceIndex is not int index)
             return;
 
@@ -34,6 +50,15 @@ public partial class MainWindowForm
     private void PopulateDependencyGraph()
     {
         ClearDependencyGraph();
+        _showReferences.Text = IsMw2Ps3Open ? "Unresolved fields…" : "References";
+        _showReferences.AccessibleName = IsMw2Ps3Open ? "Inspect unresolved pointer fields" :
+            "Show the selected asset's external references in Graph";
+        _showReferences.Visible = IsMw2Ps3Open && _assetCatalog.Entries.Any(e => e.Body?.MissingFields.Count > 0);
+        if (IsMw2Ps3Open)
+        {
+            UpdateReferenceButton();
+            return;
+        }
         if (WaWFeatures.Target is not { } platform || _processResult is not { WaWDependencies: { } dependencies } result ||
             _openedFastFile == null)
             return;

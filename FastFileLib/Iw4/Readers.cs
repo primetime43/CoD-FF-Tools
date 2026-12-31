@@ -320,6 +320,7 @@ internal static class XAssetReaderRegistry
         {
             var row = context.Span.Slice(lights + i * 68, 68);
             uint pointer = BinaryPrimitives.ReadUInt32BigEndian(row[64..]);
+            context.Blocks?.LargeWalk?.TrackPacked(lights + i * 68 + 64, pointer, "Light definition name");
             entries[i] = new(i, row[0], WaWGraphicsWorld.ReadVector(row[4..]), WaWGraphicsWorld.ReadVector(row[16..]),
                 WaWGraphicsWorld.ReadVector(row[28..]), BinaryPrimitives.ReadSingleBigEndian(row[40..]),
                 BinaryPrimitives.ReadSingleBigEndian(row[44..]), BinaryPrimitives.ReadSingleBigEndian(row[48..]),

@@ -2757,6 +2757,102 @@ public class Iw4ZoneReaderTests
     }
 
     [Theory]
+    [InlineData(96, 100, true)]
+    [InlineData(97, 100, false)]
+    [InlineData(96, 99, false)]
+    public void ShaderLiteralAlignmentIsBlockOnlyAndRequiresCapacity(int target, int capacity, bool resolved)
+    {
+        var set = new byte[156];
+        set.AsSpan(0, 4).Fill(255);
+        set.AsSpan(8, 4).Fill(255);
+        var technique = new byte[32];
+        technique.AsSpan(0, 4).Fill(255);
+        technique[7] = 1;
+        technique[20] = 1;
+        technique.AsSpan(28, 4).Fill(255);
+        byte[] literal = [0,1,0,0, 255,255,255,255, .. new byte[16]];
+        // Pool ends at 24. Name + technique + argument end at 68.
+        // The 16-byte literal starts at 80 in LARGE and consumes no file padding.
+        var zone = PairZone(XAssetType.Techset, [.. set, .. "set\0"u8, .. technique, .. literal, .. "lit\0"u8],
+            XAssetType.Localize, [0x40,0,0,(byte)(target + 1), 0,0,0,0], capacity);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var localized = Assert.IsType<LocalizeEntry>(read.AssetList.Assets[1].XAssetPtr!.Result);
+        Assert.Equal(resolved ? "lit" : null, localized.ValuePtr!.Result);
+        Assert.Equal(resolved ? 0 : 1, read.AssetList.Assets[1].MissingFields.Count);
+    }
+
+    [Theory]
+    [InlineData(32, true)]
+    [InlineData(33, false)]
+    public void MixedPrefixResolvesLocalizedValuesWithoutGrantingEdits(int target, bool resolved)
+    {
+        byte[] header = BuildSyntheticZone((int)XAssetType.Localize)[..75];
+        header[47] = 3;
+        byte[] zone = [.. header, 0,0,0,(byte)XAssetType.LightDef, 255,255,255,255,
+            255,255,255,255, 255,255,255,255, .. "val\0key\0"u8,
+            0x40,0,0,(byte)(target + 1), 255,255,255,255, .. "two\0"u8, .. new byte[16]];
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        var read = new Iw4ZoneReader(zone).Read();
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        Assert.Null(read.Allocations.ReplayedLargeBytes);
+        Assert.Equal(resolved ? 44 : (int?)null, read.Allocations.LargeTablePrefixEnd);
+        var catalog = FastFileLib.ZoneAssetCatalog.FromTable(zone, 59, 3, FastFileLib.GameVersion.MW2,
+            false, false, false, read);
+        var entry = catalog.Entries[1];
+        Assert.False(entry.Editable);
+        Assert.Equal(resolved, entry.Level == FastFileLib.AssetParseLevel.Full);
+        if (!resolved)
+        {
+            var field = Assert.Single(entry.Body!.MissingFields);
+            Assert.Equal(99, field.Offset);
+            Assert.Equal(0x40000022, field.Raw);
+            Assert.Contains("unresolved", entry.Detail);
+        }
+        var truncated = new Iw4ZoneReader(zone[..^1]).Read();
+        Assert.False(truncated.ReachedPayloadEnd);
+        Assert.Null(Assert.IsType<LocalizeEntry>(truncated.AssetList.Assets[1].XAssetPtr!.Result).ValuePtr!.Result);
+    }
+
+    [Theory]
+    [InlineData(24, true)]
+    [InlineData(25, false)]
+    [InlineData(32, false)]
+    public void MaterialStateBitsResolveOnlyFromEarlierTypedCells(int address, bool valid)
+    {
+        byte[] Root()
+        {
+            var root = new byte[168];
+            root[63] = 1;
+            root.AsSpan(160, 4).Fill(255);
+            return root;
+        }
+        var bits = new byte[16];
+        bits.AsSpan(0, 4).Fill(255);
+        bits[11] = 7;
+        var shared = new byte[8];
+        BinaryPrimitives.WriteInt32BigEndian(shared, 0x40000001 + address);
+        // Two eight-byte LARGE tables. The two state words live in TEMP.
+        var read = ReadPair(XAssetType.Material, [.. Root(), .. bits], XAssetType.Material, [.. Root(), .. shared], 40);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        Assert.Equal(40, read.Allocations.ReplayedLargeBytes);
+        var second = Assert.IsType<Material>(read.AssetList.Assets[1].XAssetPtr!.Result);
+        var target = Assert.Single(second.StateBitTable!.Result!).LoadBits!;
+        Assert.Equal(valid ? 7 : (int?)null, target.Result?[0]);
+        Assert.False(target.HasSourceSpan);
+        Assert.Equal(valid ? 0 : 1, read.AssetList.Assets[1].MissingFields.Count);
+    }
+
+    [Fact]
+    public void FontRejectsImpossibleGlyphCountBeforeAllocation()
+    {
+        var font = new byte[24];
+        BinaryPrimitives.WriteInt32BigEndian(font.AsSpan(8), int.MaxValue);
+        font.AsSpan(20, 4).Fill(255);
+        Assert.Contains("font glyph count", ReadFirstBody(XAssetType.Font, font).Error);
+    }
+
+    [Theory]
     [InlineData(53, 60, true)]
     [InlineData(54, 60, false)]
     [InlineData(53, 55, false)]

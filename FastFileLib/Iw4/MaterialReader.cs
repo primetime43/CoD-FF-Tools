@@ -137,12 +137,15 @@ internal static class MaterialReader
 
         if (texture.Semantic == MaterialTextureSemantic.TS_WATER_MAP)
         {
+            context.Blocks?.LargeWalk?.Track(context.Position - 4, texture.Info.Water!, "Water");
             context.ResolvePointer(texture.Info.Water!, ReadWaterPointerValue);
         }
         else
         {
             // The image is allocated from TEMP (its name from LARGE, its pixel data from the
             // physical/runtime block) — see ImageReader.
+            context.Blocks?.LargeWalk?.Track(context.Position - 4, texture.Info.Image!, "Texture image");
+            context.Blocks?.LargeWalk?.Alias(context.Position - 4, texture.Info.Image!);
             ImageReader.ResolveImagePointer(ref context, texture.Info.Image!);
         }
 
@@ -163,9 +166,11 @@ internal static class MaterialReader
     {
         var stateBits = new GfxStateBits
         {
-            LoadBits = context.ReadPointer<int[]>(),
+            LoadBits = context.ReadPointer<int[]>("State bits"),
             Unknown = context.ReadInt32(),
         };
+        // The LARGE table contains the pointer cell, not the two TEMP words.
+        context.Blocks?.LargeWalk?.Alias(context.Position - 8, stateBits.LoadBits!);
         // LoadBits (int[2]) is allocated from TEMP on PS3.
         context.ResolvePointerInBlock(stateBits.LoadBits!, ZoneStreamBlock.Temp,
             (ref ZoneReadContext c, ZonePointer<int[]> p) =>

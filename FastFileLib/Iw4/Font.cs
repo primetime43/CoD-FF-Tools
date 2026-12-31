@@ -5,11 +5,8 @@
 //        FastFile.Models/Assets/Fonts/FontAsset.cs (FontAsset + FontGlyph).
 //
 // Font_s is a 24-byte root (name + pixelHeight + glyphCount + material + glowMaterial +
-// glyphs pointers); the name, glyph table, and materials all live in other (LARGE/shared)
-// blocks, i.e. Offset pointers. The local inline engine resolves only inline (-1) pointers,
-// so for a typical font nothing is consumed past the 24-byte root and the walk simply
-// advances to the next asset. This is what lets the body walk step past the fonts that sit
-// right before the big localize block in zones like code_post_gfx_mp.ff.
+// glyphs pointers). Glyph rows occupy 24 bytes in LARGE. Materials may be
+// inline, inserted or shared through an earlier typed cell.
 // =============================================================================
 
 namespace FastFileLib.Iw4;
@@ -56,7 +53,9 @@ internal static class FontReader
         asset.Glyphs = context.ReadPointer<FontGlyph[]>(
             (ref ZoneReadContext pointerContext, ZonePointer<FontGlyph[]> pointer) =>
             {
-                var glyphs = new FontGlyph[Math.Max(0, asset.GlyphCount)];
+                if (asset.GlyphCount < 0 || asset.GlyphCount > (pointerContext.Span.Length - pointerContext.Position) / 24)
+                    throw new InvalidDataException($"Invalid font glyph count at 0x{asset.Offset:X}.");
+                var glyphs = new FontGlyph[asset.GlyphCount];
                 for (var i = 0; i < glyphs.Length; i++)
                     glyphs[i] = ReadGlyph(ref pointerContext);
                 pointer.SetResult(glyphs);

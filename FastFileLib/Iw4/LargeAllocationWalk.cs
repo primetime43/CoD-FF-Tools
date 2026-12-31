@@ -2,12 +2,21 @@ namespace FastFileLib.Iw4;
 
 // Replay typed allocations after the pool. Queued readers report serialized spans,
 // including some children read synchronously. Memory alignment consumes no file bytes.
-// Full replay requires both declared ends. A leading string-table run can
-// independently prove each address up to the next recorded asset boundary.
+// A complete replay must reach both declared ends. For mixed zones a
+// prefix also needs agreement from every recorded shared string within it.
 internal sealed class LargeAllocationWalk
 {
     private readonly List<Pointer> _spans = [];
-    private readonly List<(int Field, Pointer Pointer)> _fields = [];
+    private readonly List<(int Field, Pointer Pointer, string? Label)> _fields = [];
+    public void Track(int field, Pointer pointer, string? label = null)
+    {
+        if (pointer.Kind != PointerKind.Null) _fields.Add((field, pointer, label));
+    }
+
+    public void TrackPacked(int field, uint raw, string label)
+    {
+        if (raw != 0 && raw < uint.MaxValue - 1) Track(field, new Pointer((int)raw), label);
+    }
     private readonly List<(int Field, Pointer Pointer)> _direct = [];
     private readonly List<(int Field, Pointer Pointer)> _aliases = [];
     private readonly Dictionary<Pointer, int> _uses = [];
@@ -15,13 +24,29 @@ internal sealed class LargeAllocationWalk
     private readonly HashSet<Pointer> _sounds = [];
 
     public void RecordUse(Pointer pointer, int position) => _uses.TryAdd(pointer, position);
-    private bool _unsupported;
+    private Pointer? _unsupported;
+    private readonly HashSet<Pointer> _temporary = [];
+    private readonly HashSet<Pointer> _literals = [];
 
-    public void Begin<T>(ZonePointer<T> pointer)
+    public void ShaderLiteral(int field, ZonePointer<float[]> pointer)
     {
+        _literals.Add(pointer);
+        Direct(field, pointer);
+        ArrayReference(field, pointer, 4);
+    }
+
+    public void Begin<T>(ZonePointer<T> pointer, ZoneStreamBlock? block = null)
+    {
+        if (_unsupported != null) return;
+        if (block == ZoneStreamBlock.Temp) _temporary.Add(pointer);
         // Reject unmodelled child streams, even if the final size happens to match.
         if (pointer is not (ZonePointer<BaseAsset> or ZonePointer<MenuDef> or ZonePointer<Material>
             or ZonePointer<TracerDef> or ZonePointer<XModel> or ZonePointer<FxEffectDef>
+            or ZonePointer<MaterialTechnique> or ZonePointer<MaterialTechniqueSet>
+            or ZonePointer<MaterialVertexDeclaration> or ZonePointer<MaterialVertexShader> or ZonePointer<MaterialPixelShader>
+            or ZonePointer<MaterialShaderArgument[]> or ZonePointer<FontGlyph[]> or ZonePointer<GfxImage>
+            or ZonePointer<GfxImageLoadDef> or ZonePointer<MaterialTextureDef[]> or ZonePointer<MaterialConstantDef[]>
+            or ZonePointer<GfxStateBits[]> or ZonePointer<int[]>
             or ZonePointer<WeaponDef> or ZonePointer<string> or ZonePointer<byte[]>
             or ZonePointer<ushort[]> or ZonePointer<float[]> or ZonePointer<StringTableCell[]>
             or ZonePointer<StructuredDataDef[]> or ZonePointer<StructuredDataEnum[]>
@@ -34,7 +59,7 @@ internal sealed class LargeAllocationWalk
             or ZonePointer<ConditionalScript> or ZonePointer<EditFieldDef> or ZonePointer<TextScrollDef>
             or ZonePointer<NewsTickerDef> or ZonePointer<ItemKeyHandler> or ZonePointer<ListBoxDef>) &&
             !typeof(Pointer[]).IsAssignableFrom(typeof(T)))
-            _unsupported = true;
+            _unsupported = pointer;
         _spans.Add(pointer);
     }
     public void Sound(Pointer pointer) => _sounds.Add(pointer);
@@ -48,11 +73,11 @@ internal sealed class LargeAllocationWalk
         }
     }
 
-    public void Direct(int field, Pointer pointer)
+    public void Direct(int field, Pointer pointer, string? label = null)
     {
-        if (pointer.Kind != PointerKind.Null) _fields.Add((field, pointer));
+        Track(field, pointer, label);
         if (pointer is { Kind: PointerKind.Offset, StreamBlockIndex: (int)ZoneStreamBlock.Large } &&
-            pointer is ZonePointer<string> or ZonePointer<WeaponDef> or ZonePointer<Statement> or
+            pointer is ZonePointer<string> or ZonePointer<MaterialTechnique> or ZonePointer<MaterialVertexDeclaration> or ZonePointer<WeaponDef> or ZonePointer<Statement> or
                 ZonePointer<ExpressionString> or ZonePointer<ExpressionSupportingData>)
             _direct.Add((field, pointer));
     }
@@ -100,9 +125,27 @@ internal sealed class LargeAllocationWalk
 
     public void Finish(XAssetList list, byte[] zone, int end, int capacity, Iw4Allocations stats, bool prefixOnly = false)
     {
-        if (_unsupported || list.AssetsPtr is not { HasSourceSpan: true } pool || stats.PoolBlockOffset is not int start)
+        if (list.AssetsPtr is not { HasSourceSpan: true } pool || stats.PoolBlockOffset is not int start)
             return;
+        if (!prefixOnly)
+        {
+            // Stop at the first unmodelled root. Never use a later asset to
+            // restart the block cursor or infer the size of a missing record.
+            foreach (var slot in list.Assets)
+            {
+                if (slot.XAssetPtr is not { HasSourceSpan: true } body) return;
+                if (slot.Type is XAssetType.RawFile or XAssetType.Localize or XAssetType.StringTable
+                    or XAssetType.StructuredDataDef or XAssetType.Menu or XAssetType.MenuFile or XAssetType.Weapon
+                    or XAssetType.Techset or XAssetType.Font or XAssetType.AddonMapEnts or XAssetType.Material)
+                    continue;
+                end = body.SourceOffset;
+                prefixOnly = true;
+                break;
+            }
+        }
+        if (_unsupported != null && _unsupported.SourceOffset < end) return;
         int file = pool.SourceOffset + pool.SourceLength;
+        int addonEnd = 0, textEnd = 0;
         long block = start + stats.PoolBytes;
         var values = new Dictionary<int, Pointer>();
         var cells = new Dictionary<int, Pointer>();
@@ -110,14 +153,25 @@ internal sealed class LargeAllocationWalk
         int aliasIndex = 0;
         foreach (var p in _spans)
         {
+            if (file == end) break;
             if (!p.HasSourceSpan || p.SourceOffset != file || p.SourceLength > end - file) return;
             int size = p.SourceLength;
             // Asset roots use TEMP. Child allocations resume in LARGE. The
             // external XModel and FX readers include the name in the root span.
-            int root = p switch
+            if (p is ZonePointer<BaseAsset> { Result: MapEntities { Type: XAssetType.AddonMapEnts } addon })
+            {
+                // The immediate reader includes its inline name, entity bytes
+                // and 4-aligned trigger tables in the root span.
+                addonEnd = file + size;
+                textEnd = addon.EntityTextOffset + addon.EntityTextLength + 1;
+                if (textEnd > addonEnd) return;
+                file += 36;
+                continue;
+            }
+            int root = _temporary.Contains(p) ? size : p switch
             {
                 ZonePointer<BaseAsset> or ZonePointer<MenuDef> or ZonePointer<Material> or
-                    ZonePointer<TracerDef> => size,
+                    ZonePointer<TracerDef> or ZonePointer<GfxImage> or ZonePointer<GfxImageLoadDef> => size,
                 ZonePointer<XModel> => 0x120,
                 ZonePointer<FxEffectDef> => 32,
                 _ => 0
@@ -161,6 +215,8 @@ internal sealed class LargeAllocationWalk
                 System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(file)) != -1)) return;
             int alignment = p switch
             {
+                // Shader literal float4 arrays start on 16-byte LARGE boundaries.
+                ZonePointer<float[]> when _literals.Contains(p) => 16,
                 ZonePointer<string> when _sounds.Contains(p) => 4,
                 ZonePointer<string> or ZonePointer<ExpressionString> or ZonePointer<byte[]> => 1,
                 ZonePointer<ushort[]> => 2,
@@ -183,15 +239,26 @@ internal sealed class LargeAllocationWalk
             }
             file += size;
             block += size;
+            if (addonEnd != 0)
+            {
+                if (p is not ZonePointer<string> || file > textEnd) return;
+                block += textEnd - file;
+                if (addonEnd > textEnd) block = ((block + 3) & ~3L) + addonEnd - textEnd;
+                if (block > capacity) return;
+                file = addonEnd;
+                addonEnd = 0;
+            }
         }
-        if (file != end) return;
+        if (file != end || addonEnd != 0) return;
         if (prefixOnly)
         {
             // Require every reference in the run to match a real earlier string start.
-            if (_direct.Count == 0 || _direct.Any(r =>
+            var strings = _direct.Where(r => r.Field < end && r.Pointer is ZonePointer<string>).ToArray();
+            if (strings.Length == 0 || _fields.Any(x => x.Field < end && x.Pointer is ZonePointer<string>
+                { Kind: PointerKind.Offset } text && text.StreamBlockIndex != (int)ZoneStreamBlock.Large) || strings.Any(r =>
                 !values.TryGetValue(r.Pointer.Offset, out var target) || target is not ZonePointer<string> ||
                 !Earlier(target, r.Field))) return;
-            stats.LargeTablePrefixEnd = (int)block;
+            stats.LargePrefixEnd = (int)block;
         }
         else
         {
@@ -206,6 +273,7 @@ internal sealed class LargeAllocationWalk
             if (values.TryGetValue(pointer.Offset, out var source) &&
                 (Earlier(source, field) || _uses.TryGetValue(pointer, out int use) &&
                     source.SourceOffset + source.SourceLength <= use) &&
+                _literals.Contains(pointer) == _literals.Contains(source) &&
                 _sounds.Contains(pointer) == _sounds.Contains(source) && BindDirect(pointer, source, zone))
                 stats.ResolvedLargeDirect++;
         foreach (var (field, pointer) in _aliases)
@@ -214,29 +282,55 @@ internal sealed class LargeAllocationWalk
                 BindAlias(pointer, source))
                 stats.ResolvedLargeAliases++;
 
-        if (!prefixOnly) RecordMissingFields(list, end);
     }
 
-    private void RecordMissingFields(XAssetList list, int end)
+    internal void RecordMissingFields(XAssetList list, int end)
     {
-        // Fields are read in file order. Associate each with its enclosing top-level
-        // record only after the replay has proved both ends and bound the aliases.
-        int next = _fields.Count;
+        // Immediate readers may revisit a field in an earlier array row.
+        // Sort only unresolved targets and keep the original encoded address.
+        var missing = _fields.Where(x => !x.Pointer.HasTarget).OrderBy(x => x.Field).ToArray();
+        int next = missing.Length;
         for (int i = list.Assets.Length - 1; i >= 0; i--)
         {
             var asset = list.Assets[i];
             if (asset.XAssetPtr is not { SourceOffset: >= 0 } body) continue;
-            int count = 0;
-            while (next > 0 && _fields[next - 1].Field >= body.SourceOffset)
+            List<UnresolvedField>? fields = null;
+            while (next > 0 && missing[next - 1].Field >= body.SourceOffset)
             {
-                var (field, pointer) = _fields[--next];
-                if (field >= end || pointer.HasTarget) continue;
-                asset.FirstMissingField = field;
-                count++;
+                var (field, pointer, label) = missing[--next];
+                if (field >= end) continue;
+                label ??= SlotLabel(asset.XAssetPtr.Result, field) ??
+                    pointer.GetType().GenericTypeArguments.FirstOrDefault()?.Name ?? "Pointer";
+                (fields ??= []).Add(new(field, pointer.Raw, label));
             }
-            asset.UnresolvedFields = count;
+            if (fields != null)
+            {
+                fields.Reverse();
+                asset.MissingFields = fields;
+            }
             end = body.SourceOffset;
         }
+    }
+
+    private static string? SlotLabel(BaseAsset? asset, int field)
+    {
+        if (asset is LocalizeEntry localized)
+            return field == localized.Offset ? "Localized value" : "Localization key";
+        if (asset is StringTable { ColumnCount: > 0, StringsPtr: { HasSourceSpan: true } cells } table &&
+            field >= cells.SourceOffset && field < cells.SourceOffset + cells.SourceLength)
+        {
+            int index = (field - cells.SourceOffset) / 8;
+            return $"Cell [{index / table.ColumnCount}, {index % table.ColumnCount}]";
+        }
+        if (asset is MaterialTechniqueSet set && field >= set.Offset + 8 && field < set.Offset + 156)
+            return $"Technique slot {(field - set.Offset - 8) / 4}";
+        if (asset is ImpactTable { TableOffset: >= 0 } impacts &&
+            field >= impacts.TableOffset && field < impacts.TableOffset + impacts.Slots.Count * 4)
+        {
+            int index = (field - impacts.TableOffset) / 4;
+            return $"Impact [{index / ImpactTable.SlotsPerRow}, {index % ImpactTable.SlotsPerRow}]";
+        }
+        return null;
     }
 
     private bool BindDirect(Pointer pointer, Pointer source, byte[] zone)
@@ -276,6 +370,10 @@ internal sealed class LargeAllocationWalk
                 f.Length == _counts[pointer]: return Bind(floats, source);
             case ZonePointer<ushort[]> tags when source is ZonePointer<ushort[]> { Result: { } u } &&
                 u.Length == _counts[pointer]: return Bind(tags, source);
+            case ZonePointer<MaterialVertexDeclaration> decl: return Bind(decl, source);
+            case ZonePointer<MaterialShaderArgument[]> args when source is ZonePointer<MaterialShaderArgument[]> { Result: { } a } &&
+                a.Length == _counts[pointer]: return Bind(args, source);
+            case ZonePointer<MaterialTechnique> technique: return Bind(technique, source);
             case ZonePointer<Statement> statement: return Bind(statement, source);
             case ZonePointer<WeaponDef> weapon: return Bind(weapon, source);
             case ZonePointer<ExpressionSupportingData> data: return Bind(data, source);
@@ -287,6 +385,10 @@ internal sealed class LargeAllocationWalk
     {
         ZonePointer<MenuDef> menu => Bind(menu, source),
         ZonePointer<Material> material => Bind(material, source),
+        ZonePointer<GfxImage> image => Bind(image, source),
+        ZonePointer<int[]> bits when source is ZonePointer<int[]> { Result.Length: 2 } => Bind(bits, source),
+        ZonePointer<MaterialVertexShader> vertex => Bind(vertex, source),
+        ZonePointer<MaterialPixelShader> pixel => Bind(pixel, source),
         ZonePointer<XModel> model => Bind(model, source),
         ZonePointer<FxEffectDef> effect => Bind(effect, source),
         ZonePointer<TracerDef> tracer => Bind(tracer, source),

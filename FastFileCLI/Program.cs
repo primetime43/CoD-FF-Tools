@@ -404,8 +404,8 @@ class Program
             Console.WriteLine($"  LARGE pool: 0x{pool:X} to 0x{pool + allocations.PoolBytes:X} (exclusive).");
         if (allocations.ReplayedLargeBytes is int large)
             Console.WriteLine($"  LARGE replay: {large:N0} bytes, {allocations.ResolvedLargeDirect:N0} direct references, {allocations.ResolvedLargeAliases:N0} non-pool aliases");
-        if (allocations.LargeTablePrefixEnd is int prefixEnd)
-            Console.WriteLine($"  LARGE string tables through 0x{prefixEnd:X} (exclusive): {allocations.ResolvedLargeDirect:N0} shared strings");
+        if (allocations.LargePrefixEnd is int prefixEnd)
+            Console.WriteLine($"  LARGE prefix through 0x{prefixEnd:X} (exclusive): {allocations.ResolvedLargeDirect:N0} direct references");
         if (allocations.AliasCount > 0)
             Console.WriteLine($"  Typed aliases bound to pool slots: {allocations.ResolvedAliases:N0} / {allocations.AliasCount:N0} tracked ({allocations.ResolvedLargeAliases:N0} bound outside the pool)");
         Console.WriteLine($"  PHYSICAL: {allocations.PhysicalBytes:N0} / {r.Header.BlockSize[1]:N0} bytes. Shared attributes: {allocations.ResolvedAttributes:N0} / {allocations.SharedAttributeCount:N0}.");
@@ -817,7 +817,7 @@ class Program
                 if (references != null)
                     PrintWaWConsoleAssetRanges(zone, poolStart, assetCount, blockLarge, references, isXbox360);
                 if (showAssetRanges && catalog.Total.Verified > 0)
-                    PrintAssetRanges(catalog);
+                    PrintAssetRanges(catalog, gv == GameVersion.MW2 && !isPC && !isXbox360 && !isWii);
             }
         }
 
@@ -855,16 +855,26 @@ class Program
 
     }
 
-    static void PrintAssetRanges(ZoneAssetCatalog catalog)
+    static void PrintAssetRanges(ZoneAssetCatalog catalog, bool iw4)
     {
         Console.WriteLine();
         Console.WriteLine("  Record  Type                      Pool offset  Start        End (excl.)  Size        Name");
         foreach (var entry in catalog.Entries)
         {
-            if (entry.Body is not { Verified: true } range) continue;
+            if (entry.Body is not { Verified: true } range)
+            {
+                if (iw4) Console.WriteLine($"  {entry.Index + 1,6}  {entry.TypeName,-24}  0x{entry.PoolOffset:X8}   {entry.Level} · {entry.Detail}");
+                continue;
+            }
             string size = $"0x{range.EndOffset - range.StartOffset:X}";
             string name = (range.Name ?? entry.DisplayName).Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
             Console.WriteLine($"  {entry.Index + 1,6}  {entry.TypeName,-24}  0x{entry.PoolOffset:X8}   0x{range.StartOffset:X8}   0x{range.EndOffset:X8}   {size,-10}  {name}");
+            if (iw4)
+            {
+                Console.WriteLine($"          {entry.Level} · {entry.Detail}");
+                foreach (var field in range.MissingFields)
+                    Console.WriteLine($"          {field}");
+            }
         }
     }
 
