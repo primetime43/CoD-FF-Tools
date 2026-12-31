@@ -421,7 +421,9 @@ public class ZoneBuilder
         bool isFirst = true;
         foreach (var rawFile in _rawFiles)
         {
-            byte[] compressed = CompressionHelper.CompressZlib(rawFile.Data);
+            byte[] compressed = !_isPC && !_isXbox360
+                ? CompressionHelper.CompressMw2RawFile(rawFile.Data)
+                : CompressionHelper.CompressZlib(rawFile.Data);
 
             // First file on PS3/Xbox 360 carries an extra leading FF marker (20-byte header).
             // MW2 PC does not appear to use this variant — all entries are 16-byte.

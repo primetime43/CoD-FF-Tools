@@ -30,7 +30,7 @@ public sealed class RawFileLocation
     /// <summary>Compressed payload length (MW2 only). 0 for uncompressed entries.</summary>
     public int CompressedSize { get; set; }
 
-    /// <summary>12 for CoD4/WaW, 16 for MW2 subsequent files, 20 for the MW2 first file.</summary>
+    /// <summary>12 for CoD4/WaW, 16 for standard MW2 files, 20 for the legacy first file.</summary>
     public int HeaderSize { get; set; }
 
     /// <summary>Exclusive serialized end, including the terminator for uncompressed data.</summary>
@@ -52,10 +52,10 @@ public sealed class RawFileLocation
 ///     [FF FF FF FF][len BE][FF FF FF FF][name\0][data][\0]
 ///     PC size words are little-endian.
 ///
-///   MW2 PS3/Xbox 360 (subsequent files, 16-byte header):
+///   MW2 PS3/Xbox 360 (standard, 16-byte header):
 ///     [FF FF FF FF][compressedLen BE][len BE][FF FF FF FF][name\0][zlib data]
 ///
-///   MW2 PS3/Xbox 360 (first file, 20-byte header):
+///   MW2 PS3/Xbox 360 (legacy first file, 20-byte header):
 ///     [FF FF FF FF][FF FF FF FF][compressedLen BE][len BE][FF FF FF FF][name\0][zlib data]
 ///
 ///   MW2 PC (16-byte header, LE size fields):

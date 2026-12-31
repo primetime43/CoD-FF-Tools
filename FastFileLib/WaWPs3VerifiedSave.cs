@@ -5,7 +5,7 @@ public static class WaWPs3VerifiedSave
     /// <summary>Stages a PS3 zone and verifies the reopened output before committing it.</summary>
     public static int Save(byte[] data, string zonePath, string? fastFilePath, WaWPs3SavePlan? plan = null)
     {
-        return WaWZoneSave.Save(data, zonePath, fastFilePath, Platform.PS3, false, null, reopened =>
+        return VerifiedZoneSave.Save(GameVersion.WaW, data, zonePath, fastFilePath, Platform.PS3, false, null, reopened =>
         {
             WaWStringReferences? references = null;
             var structure = plan?.NeedsAssetMetadata == true

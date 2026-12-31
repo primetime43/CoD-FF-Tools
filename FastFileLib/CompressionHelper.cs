@@ -7,6 +7,11 @@ namespace FastFileLib;
 /// </summary>
 public static class CompressionHelper
 {
+    // A zero compressedLen selects a plain, null-terminated IW4 buffer. Keep
+    // compressed empty scripts as a complete zlib stream with Adler-32 of 1.
+    internal static byte[] CompressMw2RawFile(byte[] data, CompressionLevel level = CompressionLevel.Optimal) =>
+        data.Length == 0 ? [0x78, 0x9C, 3, 0, 0, 0, 0, 1] : CompressZlib(data, level);
+
     // ZLibStream can return all decoded bytes before a truncated checksum reaches EOF.
     internal static uint Adler32(ReadOnlySpan<byte> data, uint previous = 1)
     {

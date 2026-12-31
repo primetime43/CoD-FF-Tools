@@ -329,7 +329,7 @@ public static class WaWFixedLayoutSave
                 WaWRawFileResize.ResizeTracked(data, platform, replacements, resizedFiles);
             if (cells.Count > 0 || resizedText.Count > 0)
                 resized = WaWStringTableEditor.Replace(resized, cells, platform, resizedText);
-            return WaWZoneSave.Save(resized, zonePath, fastFilePath, platform, signed, original,
+            return VerifiedZoneSave.Save(GameVersion.WaW, resized, zonePath, fastFilePath, platform, signed, original,
                 reopened =>
                 {
                     var relocated = Read(reopened);
@@ -358,10 +358,10 @@ public static class WaWFixedLayoutSave
             VerifyFixed(data);
             previews?.Clear();
             var resized = WaWRawFileResize.ResizeTail(data, replacements, resizedFiles, pc);
-            return WaWZoneSave.Save(resized, zonePath, fastFilePath, platform, signed, original,
+            return VerifiedZoneSave.Save(GameVersion.WaW, resized, zonePath, fastFilePath, platform, signed, original,
                 reopened => WaWRawFileResize.VerifyTail(before, Read(reopened), data, reopened, replacements, pc));
         }
-        return WaWZoneSave.Save(data, zonePath, fastFilePath, platform, signed, original, VerifyFixed);
+        return VerifiedZoneSave.Save(GameVersion.WaW, data, zonePath, fastFilePath, platform, signed, original, VerifyFixed);
 
         int VerifyFixed(byte[] reopened)
         {

@@ -187,9 +187,9 @@ The asset count includes all raw files + localized entries + 1 final entry for t
 
 ## Raw File Format
 
-Raw files in MW2 PS3 zones use a compressed format with variable header sizes.
+Retail PS3 raw files use a 16-byte root, including the first file. The legacy ZoneBuilder layout adds a four-byte marker before the first root. The catalog distinguishes these layouts at the declared pool boundary.
 
-### First Raw File Header (20 bytes)
+### Legacy First Raw File Header (20 bytes)
 
 | Offset | Size | Field | Description |
 |--------|------|-------|-------------|
@@ -201,7 +201,7 @@ Raw files in MW2 PS3 zones use a compressed format with variable header sizes.
 | 0x14 | var | filename | Null-terminated ASCII string |
 | var | var | data | Zlib-compressed data (if compressedLen > 0) |
 
-### Subsequent Raw File Headers (16 bytes)
+### Standard Raw File Headers (16 bytes)
 
 | Offset | Size | Field | Description |
 |--------|------|-------|-------------|
@@ -223,14 +223,25 @@ Raw files in MW2 PS3 zones use a compressed format with variable header sizes.
 ...
 ```
 
-**Do NOT add null terminators between raw files.** This was a key bug that caused game crashes.
+Compressed buffers end at the declared stored length. Plain buffers include one trailing zero after the logical content, including binary files such as `savedata/icon0.png`.
 
 ### Compression Detection
 
-A raw file is compressed if:
-1. `compressedLen > 0`
-2. `compressedLen != uncompressedLen`
-3. Data starts with zlib header (`0x78` followed by `0x01`, `0x5E`, `0x9C`, or `0xDA`)
+A positive `compressedLen` selects zlib even if both sizes are equal. The decoder must produce exactly `len` bytes within that allocation. A compressed empty script still needs a complete zlib stream.
+
+### Editing raw files
+
+The editor and `ffcli patch` use the same MW2 PS3 writer. Text edits remain pending until Save or Save As. Inject File asks before immediately saving the selected game path. The CLI operates on decompressed zones.
+
+```powershell
+ffcli patch patch_mp.zone maps/mp/mp_afghan.gsc replacement.gsc --keep-allocation
+ffcli patch custom.zone scripts/new.gsc new.gsc --add
+```
+
+- Fixed compressed slots retain their original `compressedLen` and zero-fill spare bytes, as observed in a modified patch. Plain fixed slots require an exact byte count.
+- The writer resizes only the final run of verified inline raw files. It adjusts XFile.Size and LARGE by the stored byte difference, preserves the footer and recalculates zero block padding. Earlier records keep their allocation because moving later mixed assets could invalidate packed addresses.
+- Adding a path requires an entirely inline raw-only pool and a verified footer. The new slot and body precede the footer. For retail-style zones the inferred LARGE increase counts the eight-byte pool slot, name with terminator and stored buffer. The legacy builder counts the serialized record instead.
+- The writer reopens the zone and compares replacements and untouched bodies before saving. Offline checks cover sample fixed-slot replacements and synthetic structural edits. In-game behavior remains unverified.
 
 ---
 

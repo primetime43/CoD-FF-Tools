@@ -1,6 +1,6 @@
 namespace FastFileLib;
 
-internal static class WaWZoneSave
+internal static class VerifiedZoneSave
 {
     private static byte[] ReadZone(string path)
     {
@@ -14,7 +14,7 @@ internal static class WaWZoneSave
     }
 
     // Commit the working zone and its container only after both byte comparison and platform checks.
-    internal static int Save(byte[] data, string zonePath, string? fastFilePath, Platform platform,
+    internal static int Save(GameVersion game, byte[] data, string zonePath, string? fastFilePath, Platform platform,
         bool signed, string? original, Func<byte[], int> verify)
     {
         if (fastFilePath != null && string.Equals(Path.GetFullPath(zonePath), Path.GetFullPath(fastFilePath),
@@ -29,10 +29,10 @@ internal static class WaWZoneSave
         {
             File.WriteAllBytes(stagedZone, data);
             if (stagedFastFile != null)
-                FastFileSaveService.WriteStaged(stagedZone, stagedFastFile, GameVersion.WaW, platform.ToString(), signed, original);
+                FastFileSaveService.WriteStaged(stagedZone, stagedFastFile, game, platform.ToString(), signed, original);
 
             byte[] reopened = stagedFastFile == null ? File.ReadAllBytes(stagedZone) :
-                platform == Platform.PS3 ? WaWPs3FastFileReader.ReadZone(stagedFastFile, out _) : ReadZone(stagedFastFile);
+                game == GameVersion.WaW && platform == Platform.PS3 ? WaWPs3FastFileReader.ReadZone(stagedFastFile, out _) : ReadZone(stagedFastFile);
             if (!reopened.AsSpan().SequenceEqual(data))
                 throw new InvalidDataException("The reopened zone bytes differ from the prepared edits.");
 
@@ -61,7 +61,7 @@ internal static class WaWZoneSave
                 throw;
             }
             FastFileSaveService.CleanUp(rollbackZone);
-            FastFileSaveService.LogSave("Verified", fastFilePath!, GameVersion.WaW, platform.ToString(), signed);
+            FastFileSaveService.LogSave("Verified", fastFilePath!, game, platform.ToString(), signed);
             return count;
         }
         finally

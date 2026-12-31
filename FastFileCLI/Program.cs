@@ -122,7 +122,7 @@ class Program
         Console.WriteLine("  compress, c <file.zone> <out.ff>       Compress a zone into a FastFile");
         Console.WriteLine("  list, ls <file.ff|.zone> [-v]          List raw files in a FF/zone");
         Console.WriteLine("  extract, x <file> <dir> [--filter X]   Extract raw files");
-        Console.WriteLine("  patch, p <file.zone> <name> <content> [--keep-allocation]  Patch a raw file");
+        Console.WriteLine("  patch, p <file.zone> <name> <content> [--keep-allocation | --add]  Patch a raw file");
         Console.WriteLine("  help [command]                         Detailed help for a command");
         Console.WriteLine();
         Console.WriteLine("Globs: most read commands accept shell-style wildcards.");
@@ -222,11 +222,13 @@ class Program
 
             case "patch":
             case "p":
-                Console.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file> [--keep-allocation]");
+                Console.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file> [--keep-allocation | --add]");
                 Console.WriteLine();
                 Console.WriteLine("Replaces a raw file in the zone. WaW supports resizing when the loader");
                 Console.WriteLine("layout is verified or the file is in a safe PC or Wii raw file suffix.");
                 Console.WriteLine("Use --keep-allocation on WaW to pad shorter content and reject growth.");
+                Console.WriteLine("MW2 PS3 resizes inline raw file tails. --keep-allocation preserves the stored size.");
+                Console.WriteLine("Use --add to insert a new game path in a raw-only MW2 PS3 zone.");
                 break;
 
             default:
@@ -1106,7 +1108,7 @@ class Program
     {
         if (args.Length < 3)
         {
-            Console.Error.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file> [--keep-allocation]");
+            Console.Error.WriteLine("Usage: ffcli patch <file.zone> <rawfile_name> <content_file> [--keep-allocation | --add]");
             return 1;
         }
 
@@ -1123,6 +1125,16 @@ class Program
         bool isPC = FastFileInfo.IsZoneDataPC(zoneData);
         byte[] newContent = File.ReadAllBytes(contentPath);
         var rawFiles = ReadRawFiles(zonePath, zoneData, out Platform? wawPlatform, out var catalog);
+        bool mw2Ps3 = FastFileSaveService.DetectFromZone(zoneData, GameVersion.Unknown) == (GameVersion.MW2, "PS3");
+        if (args.Skip(3).Contains("--add"))
+        {
+            if (!mw2Ps3 || args.Length != 4)
+                throw new InvalidDataException("--add requires an MW2 PS3 zone and cannot be combined with other options.");
+            var added = Mw2Ps3RawFileEditor.Add(zoneData, rawFileName, newContent);
+            Mw2Ps3RawFileEditor.Save(added, zonePath, null);
+            Console.WriteLine($"Added: {rawFileName} ({newContent.Length} bytes).");
+            return 0;
+        }
         var matches = rawFiles.Where(rf => rf.Name.Equals(rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (matches.Length == 0)
             matches = rawFiles.Where(rf => rf.Name.EndsWith("/" + rawFileName, StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -1137,6 +1149,15 @@ class Program
             foreach (var rf in rawFiles.Take(10)) Console.Error.WriteLine($"  {rf.Name}");
             if (rawFiles.Count > 10) Console.Error.WriteLine($"  ... and {rawFiles.Count - 10} more");
             return 1;
+        }
+
+        if (mw2Ps3)
+        {
+            var updated = Mw2Ps3RawFileEditor.Replace(zoneData,
+                new Dictionary<int, byte[]> { [target.HeaderOffset] = newContent }, args.Skip(3).Contains("--keep-allocation"));
+            Mw2Ps3RawFileEditor.Save(updated, zonePath, null);
+            Console.WriteLine($"Patched: {target.Name} ({target.DataSize} -> {newContent.Length} bytes).");
+            return 0;
         }
 
         if (wawPlatform != null)

@@ -54,6 +54,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// Forces a full zone rebuild on save (set after import or when changes can't be patched in place).
         /// </summary>
         private bool _localizeNeedsRebuild;
+        private bool _mw2LocalizedTextChanged;
 
         /// <summary>
         /// Original count of localize entries when file was loaded.
@@ -646,6 +647,7 @@ namespace Call_of_Duty_FastFile_Editor
             _pendingWaWProviders.Clear();
             _directZoneValueEdits = 0;
             _localizeNeedsRebuild = false;
+            _mw2LocalizedTextChanged = false;
         }
 
         private void BindAssetRecords(AssetRecordCollection records)
@@ -943,7 +945,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void filesTreeView_BeforeSelect(object sender, TreeViewCancelEventArgs e)
         {
-            if (UsesWaWPendingEdits)
+            if (UsesWaWPendingEdits || IsMw2Ps3Open)
                 return;
             if (_previousSelectedNode?.Tag is RawFileNode prevNode && prevNode.HasUnsavedChanges)
             {
@@ -1190,6 +1192,7 @@ namespace Call_of_Duty_FastFile_Editor
                 _hasUnsavedChanges = false;
                 _directZoneValueEdits = 0;
                 _localizeNeedsRebuild = false;
+                _mw2LocalizedTextChanged = false;
 
                 // Remove asterisk from title
                 if (this.Text.EndsWith("*"))
@@ -1262,6 +1265,7 @@ namespace Call_of_Duty_FastFile_Editor
                         _hasUnsavedChanges = false;
                         _directZoneValueEdits = 0;
                         _localizeNeedsRebuild = false;
+                        _mw2LocalizedTextChanged = false;
 
                         // Remove asterisk from title
                         if (this.Text.EndsWith("*"))
@@ -1283,10 +1287,14 @@ namespace Call_of_Duty_FastFile_Editor
         /// <summary>
         /// Result of applying changes to zone data.
         /// </summary>
+        private bool IsMw2Ps3Open => _openedFastFile is
+            { IsMW2File: true, IsPC: false, IsXbox360: false, IsWii: false };
+
         private class ApplyChangesResult
         {
             public bool Success { get; set; } = true;
             public int RawFileChangeCount { get; set; }
+            public Dictionary<int, byte[]> Mw2RawFiles { get; } = new();
             public int MenuChangeCount { get; set; }
             public int LocalizeChangeCount { get; set; }
             /// <summary>Direct in-place value edits already written to zone.Data (IW4 weapon fields,
@@ -1308,6 +1316,13 @@ namespace Call_of_Duty_FastFile_Editor
             destination ??= file.FfFilePath;
             if (writeFastFile && SamePath(file.ZoneFilePath, destination))
                 throw new InvalidOperationException("Choose a FastFile destination other than the open zone.");
+            if (result.Mw2RawFiles.Count > 0)
+            {
+                var data = Mw2Ps3RawFileEditor.Replace(zone.Data, result.Mw2RawFiles);
+                Mw2Ps3RawFileEditor.Save(data, file.ZoneFilePath, writeFastFile ? destination : null);
+                RefreshZoneData();
+                return;
+            }
             if (result.EntityTextPatches.Count == 0 && result.MapBinaryPatches.Count == 0)
             {
                 File.WriteAllBytes(file.ZoneFilePath, zone.Data);
@@ -1381,6 +1396,12 @@ namespace Call_of_Duty_FastFile_Editor
 
                 foreach (var node in _rawFileNodes)
                 {
+                    if (node.HasUnsavedChanges && IsMw2Ps3Open)
+                    {
+                        result.Mw2RawFiles.Add(node.StartOfFileHeader, node.GetContentBytes());
+                        result.RawFileChangeCount++;
+                        continue;
+                    }
                     if (node.HasUnsavedChanges && (IsWaWPs3Open || !string.IsNullOrEmpty(node.RawFileContent)))
                     {
                         byte[] newContent = node.GetContentBytes();
@@ -1506,7 +1527,8 @@ namespace Call_of_Duty_FastFile_Editor
             }
 
             // Apply localize changes in place (if the form-level dirty flag indicates changes)
-            if (_hasUnsavedChanges && _localizedEntries != null && _localizedEntries.Count > 0)
+            if (_hasUnsavedChanges && _localizedEntries != null && _localizedEntries.Count > 0 &&
+                (!IsMw2Ps3Open || _mw2LocalizedTextChanged || _localizeNeedsRebuild))
             {
                 // If import was done, force rebuild; otherwise check if we can patch in place
                 bool canPatch = !_localizeNeedsRebuild && CanPatchLocalizeInPlace();
@@ -1520,6 +1542,8 @@ namespace Call_of_Duty_FastFile_Editor
                 }
                 else
                 {
+                    if (result.Mw2RawFiles.Count != 0)
+                        throw new InvalidOperationException("The localized text requires rebuilding. Save raw file edits separately.");
                     // Can't patch in place - need to rebuild zone
                     if (_hasUnsupportedAssets)
                     {
@@ -1741,6 +1765,37 @@ namespace Call_of_Duty_FastFile_Editor
                         rawFileNameFromHeader = gamePath;
                         rawFileContent = record;
                         newFileMaxSize = rawFileContent.Length;
+                    }
+
+                    if (IsMw2Ps3Open)
+                    {
+                        if (!CanChangeWaWLayout()) return;
+                        try
+                        {
+                            if (_hasUnsavedChanges) throw new InvalidOperationException("Save pending changes before injecting.");
+                            var matches = _rawFileNodes.Where(n => string.Equals(n.FileName, rawFileNameFromHeader,
+                                StringComparison.OrdinalIgnoreCase)).ToArray();
+                            if (matches.Length > 1)
+                                throw new InvalidDataException("Multiple raw files have this name. Select the specific record in the editor.");
+                            string action = matches.Length == 0 ? "Add" : "Replace";
+                            if (MessageBox.Show(this, $"{action} '{rawFileNameFromHeader}' and save immediately?",
+                                    "Inject raw file", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                                return;
+                            var zone = _openedFastFile.OpenedFastFileZone.Data;
+                            var data = matches.Length == 0
+                                ? Mw2Ps3RawFileEditor.Add(zone, rawFileNameFromHeader, rawFileContent)
+                                : Mw2Ps3RawFileEditor.Replace(zone,
+                                    new Dictionary<int, byte[]> { [matches[0].StartOfFileHeader] = rawFileContent });
+                            Mw2Ps3RawFileEditor.Save(data, _openedFastFile.ZoneFilePath,
+                                _openedFastFile.IsFromZoneFile ? null : _openedFastFile.FfFilePath);
+                            RefreshZoneData();
+                            MessageBox.Show(this, $"Saved and verified '{rawFileNameFromHeader}'.", "Inject Complete");
+                        }
+                        catch (Exception ex)
+                        {
+                            MessageBox.Show(this, ex.Message, "Injection Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                        return;
                     }
 
                     // Check if a file with the same header name already exists.
@@ -5216,6 +5271,7 @@ namespace Call_of_Duty_FastFile_Editor
                 TrackLocalizedText(entry, newText);
             }
 
+            if (IsMw2Ps3Open) _mw2LocalizedTextChanged = true;
             entry.LocalizedText = newText;
             UpdateLocalizeListViewRow(index, entry);
             _processResult.LocalizedEntries = _localizedEntries;
@@ -5852,6 +5908,12 @@ namespace Call_of_Duty_FastFile_Editor
 
                     if (result == DialogResult.Yes)
                     {
+                        if (IsMw2Ps3Open)
+                        {
+                            saveFastFileToolStripMenuItem_Click(sender, EventArgs.Empty);
+                            e.Cancel = _rawFileNodes.Any(n => n.HasUnsavedChanges);
+                            return;
+                        }
                         // Save each dirty file's content into the zone bytes.
                         foreach (var node in dirtyNodes)
                         {
