@@ -49,6 +49,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 }
                 switch (body)
                 {
+                    case FastFileLib.Iw4.MapEntities entities:
+                        result.Iw4Entities.Add(entities);
+                        break;
                     case FastFileLib.Iw4.CollisionMap collision:
                         result.Iw4Collisions.Add(collision.Offset, collision);
                         break;
@@ -388,7 +391,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
             }
 
             var d = weapon.DetailFields;
-            d.Add(("Variant", ""));
+            d.Add(("", "Variant"));
             d.Add(("internalName", wp.InternalName));
             d.Add(("displayName", S(wp.DisplayNamePtr)));
             d.Add(("altWeaponName", S(wp.szAltWeaponName)));
@@ -418,10 +421,28 @@ namespace Call_of_Duty_FastFile_Editor.Services
             d.Add(("adsZoomFov", wp.fAdsZoomFov.ToString("0.###")));
             d.Add(("penetrateMultiplier", wp.fPenetrateMultiplier.ToString("0.###")));
             d.Add(("accuracyGraphKnots", wp.accuracyGraphKnotCount.ToString()));
+            d.Add(("adsViewKickCenterSpeed", wp.fAdsViewKickCenterSpeed.ToString("G7")));
+            d.Add(("hipViewKickCenterSpeed", wp.fHipViewKickCenterSpeed.ToString("G7")));
+            d.Add(("firstRaiseTime", $"{wp.iFirstRaiseTime} ms"));
+            d.Add(("altRaiseTime", $"{wp.iAltRaiseTime} ms"));
+            d.Add(("dropAmmoMax", wp.iDropAmmoMax.ToString()));
 
             if (def != null)
             {
-                d.Add(("WeaponDef", ""));
+                foreach (var group in FastFileLib.Iw4.WeaponGameplay.Read(def).GroupBy(f => f.Group))
+                {
+                    d.Add(("", $"{group.Key} (inferred)"));
+                    foreach (var field in group)
+                        d.Add(($"+0x{field.Offset:X3}  {field.Name}", field.DisplayValue));
+                }
+                d.Add(("", "WeaponDef"));
+                d.Add(("sharedAmmo", def.SharedAmmo.ToString()));
+                d.Add(("lockonSupported", def.LockonSupported.ToString()));
+                d.Add(("requireLockonToFire", def.RequireLockonToFire.ToString()));
+                d.Add(("bigExplosion", def.BigExplosion.ToString()));
+                if (def.LocationDamageMultipliers?.Result is { } multipliers)
+                    for (int i = 0; i < multipliers.Length; i++)
+                        d.Add(($"locationDamageMultiplier[{i}]", multipliers[i].ToString("G7")));
                 d.Add(("arcs (L/R/T/B)", $"{def.LeftArc:0.#} / {def.RightArc:0.#} / {def.TopArc:0.#} / {def.BottomArc:0.#}"));
                 d.Add(("accuracy", def.Accuracy.ToString("0.####")));
                 d.Add(("aiSpread", def.AiSpread.ToString("0.###")));
@@ -445,8 +466,6 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     d.Add(("flags", flags));
             }
 
-            // Drop section headers whose section turned out empty / fields that are blank strings
-            // would clutter the view; keep all here — the detail form renders blanks as "—".
             return weapon;
         }
 

@@ -69,13 +69,18 @@ public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? Color
     public Iw4SurfaceMaterial GetPreviewMaterial() => InferredProvider ?? this;
 
     internal static Iw4SurfaceMaterial FromHandle(ZonePointer<Material> handle)
+        => FromMaterial(handle.Raw, handle.Result);
+
+    internal static Iw4SurfaceMaterial FromMaterial(int pointer, Material? material)
     {
-        var material = handle.Result;
         var colors = material?.TextureTable?.Result?
             .Where(t => t.Semantic == MaterialTextureSemantic.TS_COLOR_MAP).ToArray();
-        var color = colors is { Length: 1 } ? colors[0] : null;
+        // Layered materials may also have colorMap1, colorMap2, etc. Only colorMap uses the base UVs.
+        var primary = colors?.Where(t => t.NameHash == 0xA0AB1041).ToArray();
+        var color = primary is { Length: 1 } ? primary[0] :
+            colors is { Length: 1 } && colors[0].NameEnd is not (>= 48 and <= 57) ? colors[0] : null;
         var image = color?.Info?.Image?.Result ?? color?.InferredImage;
-        return new(handle.Raw, material?.GetDisplayName, image?.DisplayName,
+        return new(pointer, material?.GetDisplayName, image?.DisplayName,
             image?.StreamLevels.MaxBy(l => l.ByteCount), image?.Preview)
         {
             DefinitionOffset = material?.Offset,

@@ -215,6 +215,8 @@ Output is unsigned. The converter checks the rebuilt [zone structure](ZoneFileFo
 
 ### MW2 PS3 Notes
 
+**Weapons → Gameplay fields** shows [148 inferred definition fields](IW4_Zone_Read_Path.md#ps3-gameplay-fields) with offsets and a search box. These fields are read-only. **XModels** and **Graphics World** accept [local color map PNGs](IW4_Zone_Read_Path.md#ps3-color-map-previews) for preview. Use **Lit color maps** for textured geometry with lighting. Six additional standalone readers have synthetic coverage only.
+
 The [IW4 reader](IW4_Zone_Read_Path.md#mw2-ps3-coverage-and-limits) reads variable-length console headers, script slots and asset bodies in pool order. It handles PS3 models, surfaces, effects, images, animation track ranges, lights and glass in the tested layouts. All 12 PS3 samples reached their declared payload ends, including Rust and Boneyard.
 
 The [Sounds tab](IW4_Zone_Read_Path.md#ps3-sound-playback) plays and exports embedded MP3s. External stream ranges need a user-selected matching archive and remain unverified. The [XAnims tab](IW4_Zone_Read_Path.md#ps3-animation-playback) plays decoded clips on bone-matched models from the same zone, with local track values when a skeleton is unavailable. Both previews are read-only.

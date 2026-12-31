@@ -7,7 +7,17 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal static class WaWTextureBitmap
 {
-    public static int[] ReadPng(string path, int width, int height)
+    public static int[] ReadPng(string path, int width, int height) =>
+        ReadPng(path, ref width, ref height, int.MaxValue);
+
+    public static WaWModelTexture LoadPreview(string path, int maxPixels)
+    {
+        int width = 0, height = 0;
+        var pixels = ReadPng(path, ref width, ref height, maxPixels);
+        return WaWModelTexture.FromArgb(width, height, pixels);
+    }
+
+    private static int[] ReadPng(string path, ref int width, ref int height, int maxPixels)
     {
         using var file = File.OpenRead(path);
         Span<byte> header = stackalloc byte[24];
@@ -17,6 +27,13 @@ internal static class WaWTextureBitmap
             throw new InvalidDataException("Select a valid PNG image.");
         uint w = BinaryPrimitives.ReadUInt32BigEndian(header[16..]);
         uint h = BinaryPrimitives.ReadUInt32BigEndian(header[20..]);
+        if (width == 0 && height == 0)
+        {
+            if (w is 0 or > 8192 || h is 0 or > 8192 || (long)w * h > maxPixels)
+                throw new InvalidDataException("PNG dimensions exceed the preview limit.");
+            width = (int)w;
+            height = (int)h;
+        }
         if (w != width || h != height)
             throw new InvalidDataException($"The PNG is {w} × {h}. This texture requires {width} × {height} pixels.");
         file.Position = 0;

@@ -73,9 +73,39 @@ Note many WeaponDef scalars the reader exposes (accuracy/aiSpread/playerSpread/m
 
 **StructuredDataDef** assets get a dedicated code-built **Struct Data** tab (`PopulateStructuredDataDefs`, lazily added) listing each DefSet, with a double-click `StructuredDataDefViewerForm` showing the read-only layout dump — enums (entry name = value), structs (`+offset  name : type`), indexed/enumed arrays, and root type — rendered by `Iw4AssetBridge` from the fully-parsed `StructuredDataReader` output. `MW2GameDefinition.IsStructuredDataDefType` (id PS3 `0x26`/Xbox360 `0x25`/PC `0x27`) makes the pool view name them. The original `raw/mp/*.def` source format isn't shipped, so this is a view/dump, not an editor.
 
+### PS3 gameplay fields
+
+**Weapons → Gameplay fields** shows a read-only snapshot. Filter by field, section or hexadecimal offset. The variant supplies raise times, kick center speeds and drop ammo maximum. Location damage multipliers retain their serialized indices. Missing definitions leave variant data visible.
+
+WeaponGameplay assigns 148 labels to big-endian words relative to the start of the 0x684-byte WeaponDef. The labels and integer/float interpretations are inferred from [IW4x WeaponDef](https://github.com/iw4x/iw4x-client/blob/develop/src/Game/Structs.hpp#L5119-L5309) and PS3 values. They do not authorize writes.
+
+| Start | Words | Interpretation |
+| --- | ---: | --- |
+| +0x240 | 40 | Timing in milliseconds |
+| +0x2E0 | 10 | Aim and movement |
+| +0x330 | 38 | Bob, spread, idle and sway |
+| +0x3D4 | 5 | Ammo |
+| +0x3E8 | 7 | Explosion |
+| +0x404 | 7 | Projectile motion |
+| +0x438 | 3 | Stickiness, low ammo warning and ricochet |
+| +0x474 | 3 | ADS pitch and crosshair |
+| +0x480 | 17 | ADS recoil and spread |
+| +0x4C4 | 16 | Hip recoil |
+| +0x504 | 2 | AI distances |
+
+All 1,628 raw values matched the corresponding zone bytes across 11 inline definitions, including both patch copies. Model 1887 had 850 at +0x26C (reload) and AT4 had 2500 at +0x404 (projectile speed). Byte agreement checks offsets. The field meanings still need runtime confirmation.
+
 ## MW2 PS3 coverage and limits
 
+The registry covers 33 of 42 asset types. Standalone PhysCollmap, XModelSurfs, PixelShader, VertexShader, Menu and MapEnts reuse the nested readers. Synthetic zones check their boundaries with a following asset and exercise malformed inputs. None of the 12 sampled files contains these six as standalone bodies. ColMapSp, GameMapSp, UiMap, SndDriverGlobals, AiType, MpType, Character, XModelAlias and Vehicle remain unregistered.
+
 Use `ffcli assets mp_rust.zone --mw2-ps3` or `ffcli zoneheader mp_rust.zone --mw2-ps3` when the game is known and detection reports Unknown. The switch applies to undetected non-PC zone files. The header report compares the body cursor to the exclusive payload end and checks trailing block padding independently. Block allocations and external dependencies remain unverified.
+
+### PS3 color map previews
+
+XModels and Graphics World share a preview resolver. Try embedded pixels first. **PNG folder…** selects a flat folder for the current viewer. Match the image name without a leading comma to a unique PNG basename, ignoring case. For example, Rust can use me_metal_rusty02_col.png. Missing or ambiguous matches leave the surface untextured. The cache allows 32 megapixels of PNG base levels with a maximum side of 8192. No pixels are imported into the zone.
+
+Boneyard supplied color names for 3,556 world surfaces and Rust for 1,364. Both maps require external pixels. With two generated PNGs named for common world and prop images per map, the preview mapped 875 ranges in Boneyard and 1,027 in Rust. This checks the lookup and drawing path without validating original retail textures or shader blending.
 
 ### Block 4 and shared assets
 
@@ -157,7 +187,7 @@ Offline checks yielded 553 inferred uses in Boneyard, 152 in Rust and five in co
 
 The sampled attribute stream uses two big-endian half floats at +4 and +6 of each 16-byte record. All 3,388 drawable surface occurrences yielded finite coordinates, including 494 with inferred attribute or LOD providers. The UV checker is a generated test pattern. Missing or nonfinite UVs leave the geometry visible.
 
-For surface i, use the owning model's material handle at LOD SurfIndex + i even when another model supplies the geometry. Only a single resolved color-map semantic can supply a texture. The sample set yielded one drawable surface with a local color map (fx10). Rust and Boneyard have external textures. Unresolved material aliases stay untextured.
+For surface i, use the owning model's material handle at LOD SurfIndex + i even when another model supplies the geometry. Prefer a unique colorMap slot (name hash 0xA0AB1041). Otherwise accept a single color semantic without a numeric suffix. The preview uses the base layer only. The sample set yielded one drawable surface with a local color map (fx10). Rust and Boneyard have external textures. Unresolved material aliases stay untextured.
 
 #### Shared material handles in LARGE
 
@@ -220,7 +250,7 @@ The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All
 | Boneyard | 120,550 | 5,500 / 5,507 | 5,310 | 657,942 |
 | Rust | 128,535 | 3,344 / 3,356 | 3,281 | 302,027 |
 
-The existing **Graphics World** tab and renderer are shared with WaW. MW2 opens a read-only viewer with Shaded, Wireframe, Baked lighting and UV checker modes. The preview omits external color textures and in-game visibility. Expansion limits protect the software renderer from excessive repeated instances.
+The existing **Graphics World** tab and renderer are shared with WaW. MW2 opens a read-only viewer with Shaded, Wireframe, Baked lighting and UV checker modes. Color maps and Lit color maps use per-triangle material ranges for world surfaces and static props. Prop UVs follow the appended vertices and triangle ranges start after preceding geometry. The preview omits in-game visibility. Expansion limits protect the software renderer from excessive repeated instances.
 
 #### PS3 world layers and baked lighting
 

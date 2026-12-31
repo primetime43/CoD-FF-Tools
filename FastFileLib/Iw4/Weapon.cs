@@ -9,8 +9,9 @@
 
 namespace FastFileLib.Iw4;
 
-public sealed class PhysCollmap
+public sealed class PhysCollmap() : BaseAsset(XAssetType.PhysCollmap)
 {
+    public override string? GetDisplayName => NamePtr?.Result;
     public ZonePointer<string>? NamePtr { get; init; }
     public int GeometryCount { get; init; }
 }
@@ -178,8 +179,12 @@ internal static class PhysicsReader
         return context.ReadPointer<PhysCollmap>(ReadCollmap);
     }
 
-    public static void ReadCollmap(ref ZoneReadContext c, ZonePointer<PhysCollmap> p)
+    public static void ReadCollmap(ref ZoneReadContext c, ZonePointer<PhysCollmap> p) =>
+        p.SetResult(ReadCollmap(ref c));
+
+    public static PhysCollmap ReadCollmap(ref ZoneReadContext c)
     {
+        int start = c.Position;
         var name = c.ReadPointer<string>();
         int count = c.ReadInt32();
         int ptr = c.ReadInt32();
@@ -215,7 +220,7 @@ internal static class PhysicsReader
             if (edgePtr.Kind == PointerKind.Inline) c.Skip(edges);
             if (planes.Kind == PointerKind.Inline) c.Skip(sides * 20);
         }
-        p.SetResult(new PhysCollmap { NamePtr = name, GeometryCount = count });
+        return new PhysCollmap { Offset = start, NamePtr = name, GeometryCount = count };
     }
 
     public static PhysPreset ReadPreset(ref ZoneReadContext c)

@@ -215,6 +215,12 @@ internal static class XAssetReaderRegistry
     private static readonly IReadOnlyDictionary<XAssetType, XAssetReader> Readers =
         new Dictionary<XAssetType, XAssetReader>
         {
+            [XAssetType.PhysCollmap] = PhysicsReader.ReadCollmap,
+            [XAssetType.XModelSurfs] = XSurfaceReader.Read,
+            [XAssetType.PixelShader] = TechniqueReader.ReadPixelShader,
+            [XAssetType.VertexShader] = TechniqueReader.ReadVertexShader,
+            [XAssetType.Menu] = MenuReader.Read,
+            [XAssetType.MapEnts] = CollisionMapReader.ReadMapEntities,
             [XAssetType.XAnim] = XAnimReader.Read,
             [XAssetType.PhysPreset] = PhysicsReader.ReadPreset,
             [XAssetType.XModel] = XModelReader.Read,

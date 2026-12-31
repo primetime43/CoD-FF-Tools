@@ -11,6 +11,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     {
         public FastFileLib.ZoneAssetCatalog Catalog { get; set; } = FastFileLib.ZoneAssetCatalog.Empty;
         public Dictionary<int, FastFileLib.WaWAssetRange> Iw4Previews { get; } = new();
+        public List<FastFileLib.Iw4.MapEntities> Iw4Entities { get; } = [];
         public Dictionary<int, FastFileLib.Iw4.CollisionMap> Iw4Collisions { get; } = new();
         public Dictionary<int, FastFileLib.Iw4.Iw4WorldGeometry> Iw4Worlds { get; } = new();
         public Dictionary<int, FastFileLib.Iw4.Iw4ModelGeometry> Iw4Models { get; } = new();

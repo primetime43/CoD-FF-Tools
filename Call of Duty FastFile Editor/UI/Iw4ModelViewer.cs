@@ -33,6 +33,14 @@ internal sealed class Iw4ModelViewer : UserControl
         CollisionPreview? preview = null;
         for (int i = 0; i < model.Lods.Length; i++)
             lod.Items.Add($"LOD {i}" + (model.Lods[i].InferredProvider != null ? " (inferred)" : ""));
+        var colors = new Iw4ColorMaps(zone);
+        var mapped = new ToolStripStatusLabel();
+        status.Items.Insert(1, mapped);
+        bar.Items.Add(colors.FolderButton(() =>
+        {
+            if (texture.SelectedIndex == 0) ApplyTextures();
+            else texture.SelectedIndex = 0;
+        }));
         lod.SelectedIndexChanged += (_, _) =>
         {
             surface.Items.Clear();
@@ -68,25 +76,19 @@ internal sealed class Iw4ModelViewer : UserControl
         void ApplyTextures()
         {
             if (preview == null || current == null) return;
-            var triangles = new WaWModelTexture?[current.Indices.Length / 3];
-            var decoded = new Dictionary<WaWModelImage, WaWModelTexture?>();
-            foreach (var range in current.UvRanges)
-            {
-                WaWModelTexture? map = null;
-                if (texture.SelectedIndex == 1) map = checker.Value;
-                else if (texture.SelectedIndex == 0 && range.Material?.GetPreviewMaterial().ColorImage is { } image &&
-                         !decoded.TryGetValue(image, out map))
-                    decoded[image] = map = image.DecodeBaseMip(zone);
-                Array.Fill(triangles, map, range.FirstTriangle, range.TriangleCount);
-            }
-            preview.SetTextures(triangles.Any(t => t != null)
-                ? new ModelTextureMapping(current.TextureCoordinates, triangles) : null);
+            int count = 0;
+            preview.SetTextures(texture.SelectedIndex == 2 ? null :
+                colors.Map(current.TextureCoordinates, current.Indices.Length / 3, current.UvRanges,
+                    texture.SelectedIndex == 1 ? checker.Value : null, out count));
+            mapped.Text = texture.SelectedIndex == 0 ? $"  •  {count} textured" +
+                (colors.Failed > 0 ? $" ({colors.Failed} PNGs skipped)" : "") : "";
         }
 
         void RefreshMesh()
         {
             if (surface.SelectedIndex < 0) return;
             while (host.Controls.Count > 0) host.Controls[0].Dispose();
+            mapped.Text = "";
             preview = null;
             current = null;
             texture.Enabled = false;
@@ -118,8 +120,7 @@ internal sealed class Iw4ModelViewer : UserControl
                 current = mesh;
                 texture.Enabled = mode.Mode == SurfaceMode.Shaded && mesh.UvRanges.Length > 0;
                 counts.Text += $"  •  UV surfaces {mesh.UvRanges.Length}" +
-                    (mesh.UvRanges.Any(r => r.Inferred) ? " (includes inferred)" : "") +
-                    $"  •  Local maps {mesh.UvRanges.Count(r => r.Material?.GetPreviewMaterial().ColorImage != null)}";
+                    (mesh.UvRanges.Any(r => r.Inferred) ? " (includes inferred)" : "");
                 ApplyTextures();
                 host.Controls.Add(preview);
             }

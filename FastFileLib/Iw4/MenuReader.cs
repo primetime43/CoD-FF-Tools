@@ -105,6 +105,9 @@ internal static class MenuReader
             asset.CloseSoundExp = ReadStatementPointer(ref context, resolve: false);
         }
         asset.Items = context.ReadPointer<ZonePointer<ItemDef>[]>();
+        if (!context.IsPC && (asset.ItemCount < 0 || asset.ItemCount > context.Span.Length / 4 ||
+            (asset.ItemCount > 0 && asset.Items.Kind == PointerKind.Null)))
+            throw new InvalidDataException($"Invalid PS3 item array at 0x{asset.Offset:X}.");
         if (context.IsPC && (asset.ItemCount is < 0 or > 100_000 ||
             (asset.ItemCount > 0 && asset.Items.Kind != PointerKind.Inline)))
             throw new InvalidDataException($"Invalid PC item array at 0x{asset.Offset:X}.");

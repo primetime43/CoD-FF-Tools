@@ -118,6 +118,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
             save.Click += SaveClick;
             var cancel = new Button { Text = "Cancel", Dock = DockStyle.Right, Width = 100, DialogResult = DialogResult.Cancel };
             var bar = new Panel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(6) };
+            var details = new Button { Text = "Gameplay fields…", Dock = DockStyle.Left, Width = 150, Enabled = _hasDef };
+            details.Click += (_, _) =>
+            {
+                using var viewer = new WeaponDetailForm(weapon);
+                ThemeManager.ApplyTheme(viewer);
+                viewer.ShowDialog(this);
+            };
+            bar.Controls.Add(details);
             bar.Controls.Add(save);
             bar.Controls.Add(cancel);
 

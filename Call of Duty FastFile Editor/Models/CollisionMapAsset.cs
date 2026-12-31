@@ -360,7 +360,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public static MapEntsData? ParseVerifiedMapEnts(byte[] data, WaWMapEntities entities) =>
             ParseMapEntsText(data, entities.HeaderOffset + 8, entities.TextOffset, entities.TextLength);
 
-        public static MapEntsData? ParseVerifiedMapEnts(byte[] data, FastFileLib.Iw4.CollisionMap map)
+        public static MapEntsData? ParseVerifiedMapEnts(byte[] data, FastFileLib.Iw4.MapEntities map)
         {
             var result = ParseMapEntsText(data, map.EntityHeaderOffset + 8, map.EntityTextOffset, map.EntityTextLength);
             if (result != null) result.IsReadOnly = true;

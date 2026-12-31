@@ -284,6 +284,13 @@ public sealed class WaWModelTexture
     public ReadOnlyMemory<int> Pixels => _mips[0].Pixels;
     public ReadOnlySpan<Mip> MipLevels => _mips;
 
+    public static WaWModelTexture FromArgb(int width, int height, ReadOnlySpan<int> pixels)
+    {
+        if (width <= 0 || height <= 0 || (long)width * height != pixels.Length)
+            throw new ArgumentException("Texture dimensions do not match the pixel count.");
+        return new(width, height, pixels.ToArray());
+    }
+
     public static WaWModelTexture CreateUvChecker()
     {
         var pixels = new int[128 * 128];

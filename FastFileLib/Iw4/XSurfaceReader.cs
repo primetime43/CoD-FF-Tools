@@ -13,28 +13,33 @@ internal static class XSurfaceReader
             if (lod.SurfIndex + lod.NumSurfs > model.NumSurfs)
                 throw new InvalidDataException($"XModel LOD exceeds surface count at 0x{model.Offset:X}.");
             context.ResolveInlinePointerNow(lod.ModelSurfs!, (ref ZoneReadContext c, ZonePointer<XModelSurfs> p) =>
-            {
-                int start = c.Position;
-                var name = c.ReadPointer<string>();
-                var surfaces = c.ReadPointer<XSurface[]>();
-                ushort count = c.ReadUInt16();
-                c.Skip(26); // padding and six part masks
-                GenericReader.ResolveStringPointerNow(ref c, name);
-                bool external = count == 0 && surfaces.Kind == PointerKind.Null && name.Result?.StartsWith(',') == true;
-                if (!external && (count != lod.NumSurfs || surfaces.Kind != PointerKind.Inline))
-                    throw new InvalidDataException($"Invalid XModelSurfs at 0x{start:X}, expected {lod.NumSurfs}, found {count}.");
-                c.ResolveInlinePointerNow(surfaces, (ref ZoneReadContext s, ZonePointer<XSurface[]> array) =>
-                {
-                    int roots = s.Position;
-                    s.Skip(count * SurfaceSize);
-                    var values = new XSurface[count];
-                    for (int i = 0; i < count; i++)
-                        values[i] = ReadSurface(ref s, roots + i * SurfaceSize);
-                    array.SetResult(values);
-                });
-                p.SetResult(new XModelSurfs { Offset = start, NamePtr = name, Count = count, Surfaces = surfaces });
-            });
+                p.SetResult(ReadGroup(ref c, lod.NumSurfs)));
         }
+    }
+
+    public static XModelSurfs Read(ref ZoneReadContext c) => ReadGroup(ref c, null);
+
+    private static XModelSurfs ReadGroup(ref ZoneReadContext c, int? expected)
+    {
+        int start = c.Position;
+        var name = c.ReadPointer<string>();
+        var surfaces = c.ReadPointer<XSurface[]>();
+        ushort count = c.ReadUInt16();
+        c.Skip(26); // padding and six part masks
+        GenericReader.ResolveStringPointerNow(ref c, name);
+        bool external = count == 0 && surfaces.Kind == PointerKind.Null && name.Result?.StartsWith(',') == true;
+        if (!external && (expected.HasValue && count != expected.Value || surfaces.Kind != PointerKind.Inline))
+            throw new InvalidDataException($"Invalid XModelSurfs at 0x{start:X}, expected {expected?.ToString() ?? "inline array"}, found {count}.");
+        c.ResolveInlinePointerNow(surfaces, (ref ZoneReadContext s, ZonePointer<XSurface[]> array) =>
+        {
+            int roots = s.Position;
+            s.Skip(count * SurfaceSize);
+            var values = new XSurface[count];
+            for (int i = 0; i < count; i++)
+                values[i] = ReadSurface(ref s, roots + i * SurfaceSize);
+            array.SetResult(values);
+        });
+        return new XModelSurfs { Offset = start, NamePtr = name, Count = count, Surfaces = surfaces };
     }
 
     private static XSurface ReadSurface(ref ZoneReadContext c, int offset)

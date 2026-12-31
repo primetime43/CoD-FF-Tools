@@ -112,7 +112,9 @@ public partial class MainWindowForm
 
         var iw4 = _processResult?.Iw4Collisions.Values.Where(m => m.EntityTextLength > 0 &&
             (ShowAssetType("map_ents") || ShowAssetType("col_map_mp"))).ToArray() ?? [];
-        showEntities |= iw4.Length > 0;
+        var iw4Entities = iw4.Select(m => m.Entities!).Concat(ShowAssetType("map_ents")
+            ? _processResult?.Iw4Entities ?? [] : []).DistinctBy(m => m.Offset).ToArray();
+        showEntities |= iw4Entities.Length > 0;
 
         // Insert ahead of the asset inspectors, keeping Raw Files first when present.
         int slot = mainTabControl.TabPages.Contains(rawFilesPage) ? 1 : 0;
@@ -146,7 +148,7 @@ public partial class MainWindowForm
         var sources = new Lazy<(string? Name, MapEntsData Data)[]>(() =>
         {
             var parsed = bodies.Select(s => (s.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, s.Body!.Value)))
-                .Concat(iw4.Select(m => (Name: m.GetDisplayName, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, m))))
+                .Concat(iw4Entities.Select(m => (Name: m.GetDisplayName, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, m))))
                 .Where(s => s.Data != null).Select(s => (s.Name, Data: s.Data!)).ToArray();
             foreach (var (_, data) in parsed)
             {
@@ -183,7 +185,7 @@ public partial class MainWindowForm
         int selected = 0, revision = _textureRevision;
 
         if (showEntities || workspace) _mapTargets = MapTargets;
-        if (iw4.Length == 0 && (showEntities || workspace)) _wallSources = () => sources.Value.Select(s => s.Data);
+        if (iw4Entities.Length == 0 && (showEntities || workspace)) _wallSources = () => sources.Value.Select(s => s.Data);
         IEnumerable<(MapEntity Entity, Action? Show)> MapTargets()
         {
             foreach (var (_, source) in sources.Value)

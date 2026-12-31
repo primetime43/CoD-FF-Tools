@@ -4,12 +4,7 @@ using Call_of_Duty_FastFile_Editor.Models;
 
 namespace Call_of_Duty_FastFile_Editor.UI
 {
-    /// <summary>
-    /// Read-only viewer for an IW4 (MW2 PS3) weapon's parsed structure. The IW4 reader is
-    /// byte-faithful (no per-field write offsets) and the classic weapType/weapClass enums aren't
-    /// recovered, so this is a view — not an editor. Shows the WeaponVariantDef + WeaponDef fields
-    /// the pointer-walk exposes (clip/fire/ADS, arcs, ranges, accuracy, turn speeds, strings, flags).
-    /// </summary>
+    /// <summary>Read-only snapshot of parsed IW4 variant and definition fields.</summary>
     public sealed class WeaponDetailForm : Form
     {
         public WeaponDetailForm(WeaponAsset weapon)
@@ -37,18 +32,21 @@ namespace Call_of_Duty_FastFile_Editor.UI
             var fieldCol = new DataGridViewTextBoxColumn
             {
                 HeaderText = "Field",
-                FillWeight = 35,
+                FillWeight = 50,
                 SortMode = DataGridViewColumnSortMode.NotSortable,
             };
             var valueCol = new DataGridViewTextBoxColumn
             {
                 HeaderText = "Value",
-                FillWeight = 65,
+                FillWeight = 50,
                 SortMode = DataGridViewColumnSortMode.NotSortable,
             };
             grid.Columns.Add(fieldCol);
             grid.Columns.Add(valueCol);
 
+            var search = new TextBox { Dock = DockStyle.Top, PlaceholderText = "Filter by field, offset or section" };
+            var bold = new Font(grid.Font, FontStyle.Bold);
+            Disposed += (_, _) => bold.Dispose();
             foreach (var (label, value) in weapon.DetailFields)
             {
                 if (string.IsNullOrEmpty(label))
@@ -57,7 +55,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     int idx = grid.Rows.Add(string.Empty, value);
                     var row = grid.Rows[idx];
                     row.DefaultCellStyle.BackColor = ThemeManager.IsDark ? ThemeManager.InfoBackground : SystemColors.ControlLight;
-                    row.DefaultCellStyle.Font = new Font(grid.Font, FontStyle.Bold);
+                    row.DefaultCellStyle.Font = bold;
                 }
                 else
                 {
@@ -84,7 +82,29 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 DialogResult = DialogResult.OK,
             };
 
+            search.TextChanged += (_, _) =>
+            {
+                string filter = search.Text.Trim();
+                grid.CurrentCell = null;
+                DataGridViewRow? section = null;
+                bool matchSection = false;
+                foreach (DataGridViewRow row in grid.Rows)
+                {
+                    var (label, value) = weapon.DetailFields[row.Index];
+                    if (label.Length == 0)
+                    {
+                        section = row;
+                        row.Visible = matchSection = value.Contains(filter, StringComparison.OrdinalIgnoreCase);
+                    }
+                    else
+                    {
+                        row.Visible = matchSection || label.Contains(filter, StringComparison.OrdinalIgnoreCase);
+                        if (row.Visible && section != null) section.Visible = true;
+                    }
+                }
+            };
             Controls.Add(grid);
+            Controls.Add(search);
             Controls.Add(header);
             Controls.Add(closeButton);
             AcceptButton = closeButton;

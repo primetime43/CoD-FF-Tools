@@ -26,7 +26,7 @@ internal sealed class Iw4WorldViewer : Form
         views.Items.AddRange(["Top", "Front", "Side", "Isometric", "Free orbit"]);
         views.SelectedIndex = 3;
         var mode = Picker("Display mode", 130);
-        mode.Items.AddRange(["Shaded", "Wireframe", "Baked lighting", "UV checker"]);
+        mode.Items.AddRange(["Shaded", "Wireframe", "Baked lighting", "UV checker", "Color maps", "Lit color maps"]);
         var atlases = world.Atlases.Select(pair => new Lazy<WaWModelTexture?>(() => pair.DecodePreview(zone))).ToArray();
         var checker = new Lazy<WaWModelTexture>(WaWModelTexture.CreateUvChecker);
         mode.SelectedIndex = atlases.Length > 0 || world.HasLightGrid ? 2 : 0;
@@ -51,6 +51,12 @@ internal sealed class Iw4WorldViewer : Form
         Controls.Add(toolbar);
         Controls.Add(status);
         CollisionPreview? preview = null;
+        var colors = new Iw4ColorMaps(zone);
+        toolbar.Items.Add(colors.FolderButton(() =>
+        {
+            if (mode.SelectedIndex == 5) ApplyDisplay();
+            else mode.SelectedIndex = 5;
+        }));
         probes.SelectedIndexChanged += (_, _) =>
         {
             var probe = world.ReflectionProbes.ElementAtOrDefault(probes.SelectedIndex - 1);
@@ -80,30 +86,34 @@ internal sealed class Iw4WorldViewer : Form
         {
             if (preview == null || current == null) return;
             var mesh = current;
-            bool baked = mode.SelectedIndex == 2;
+            bool baked = mode.SelectedIndex is 2 or 5;
+            bool color = mode.SelectedIndex is 4 or 5;
             bool check = mode.SelectedIndex == 3;
             ModelTextureMapping? mapping = null;
             int mapped = 0;
-            if ((baked || check) && mesh.LayerRanges.Length > 0)
+            if (baked && mesh.LayerRanges.Length > 0)
             {
                 var triangles = new WaWModelTexture?[mesh.Indices.Length / 3];
                 foreach (var range in mesh.LayerRanges)
                 {
-                    var texture = check ? checker.Value :
-                        range.LightmapIndex >= 0 ? atlases[range.LightmapIndex].Value : null;
+                    var texture = range.LightmapIndex >= 0 ? atlases[range.LightmapIndex].Value : null;
                     if (texture == null) continue;
                     Array.Fill(triangles, texture, range.FirstTriangle, range.TriangleCount);
                     mapped++;
                 }
                 if (mapped > 0)
-                    mapping = new ModelTextureMapping(check ? mesh.TextureCoordinates : mesh.LightmapCoordinates, triangles);
+                    mapping = new ModelTextureMapping(mesh.LightmapCoordinates, triangles);
             }
-            preview.SetTextures(check ? mapping : null);
+            int textured = 0;
+            preview.SetTextures(check || color ? colors.Map(mesh.TextureCoordinates, mesh.Indices.Length / 3,
+                mesh.ColorRanges, check ? checker.Value : null, out textured) : null);
             preview.SetBakedLighting(baked ? mapping : null, baked && mesh.PropLighting.Length > 0
                 ? new ModelBakedLighting(mesh.FirstPropTriangle, mesh.PropLighting) : null);
             preview.SetSurfaceMode(mode.SelectedIndex == 1 ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
             counts.Text = $"{mesh.Surfaces:N0} surfaces  •  {mesh.Indices.Length / 3:N0} triangles";
-            if ((baked || check) && mesh.Surfaces > 0) counts.Text += $"  •  {mapped:N0} {(baked ? "lightmapped" : "UV surfaces")}";
+            if (baked && mesh.Surfaces > 0) counts.Text += $"  •  {mapped:N0} lightmapped";
+            if (check || color) counts.Text += $"  •  {textured:N0}/{mesh.ColorRanges.Length:N0} {(check ? "UV" : "textured")} surfaces";
+            if (color && colors.Failed > 0) counts.Text += $"  •  {colors.Failed} PNGs skipped";
             if (layers.SelectedIndex != 0)
             {
                 bool collision = layers.SelectedIndex == collisionIndex;

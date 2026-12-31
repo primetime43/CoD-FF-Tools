@@ -178,6 +178,88 @@ public class Iw4ZoneReaderTests
         Assert.False(part.TryReadSkin(zone, 2, out _));
     }
 
+    [Theory]
+    [InlineData(XAssetType.VertexShader, 12)]
+    [InlineData(XAssetType.PixelShader, 24)]
+    public void StandaloneShadersReadNameAndProgramBeforeNextSlot(XAssetType type, int size)
+    {
+        var root = new byte[size];
+        root.AsSpan(0, 8).Fill(255);
+        root[11] = 4;
+        var read = ReadFirstBody(type, [.. root, .. "shader\0"u8, 1, 2, 3, 4]);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var shader = read.AssetList.Assets[0].XAssetPtr!.Result;
+        Assert.Equal("shader", shader!.GetDisplayName);
+        var program = shader is MaterialVertexShader vs ? vs.ProgramData : ((MaterialPixelShader)shader).ProgramData;
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, program!.Result);
+        root[8] = 0x7F;
+        Assert.Contains("Shader program data size", ReadFirstBody(type, root).Error);
+    }
+
+    [Fact]
+    public void StandalonePhysicsAndSurfacesShareNestedReaders()
+    {
+        var physics = new byte[72 + 68];
+        physics[7] = 1;
+        physics.AsSpan(8, 4).Fill(255);
+        var read = ReadFirstBody(XAssetType.PhysCollmap, physics);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        Assert.Equal(1, Assert.IsType<PhysCollmap>(read.AssetList.Assets[0].XAssetPtr!.Result).GeometryCount);
+        physics[75] = 2;
+        Assert.Contains("brush pointer", ReadFirstBody(XAssetType.PhysCollmap, physics).Error);
+
+        var surfaces = ModelBody(0x15, -1)[0x120..];
+        read = ReadFirstBody(XAssetType.XModelSurfs, surfaces);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var group = Assert.IsType<XModelSurfs>(read.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.True(Assert.Single(group.Surfaces!.Result!).HasGeometry);
+        surfaces[^1] = 3;
+        Assert.Contains("Invalid XSurface index", ReadFirstBody(XAssetType.XModelSurfs, surfaces).Error);
+    }
+
+    [Fact]
+    public void StandaloneMenuAndMapEntityTextRespectNextSlot()
+    {
+        var menu = new byte[752];
+        menu.AsSpan(0, 4).Fill(255);
+        var read = ReadFirstBody(XAssetType.Menu, [.. menu, .. "settings\0"u8]);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        Assert.Equal("settings", Assert.IsType<MenuDef>(read.AssetList.Assets[0].XAssetPtr!.Result).GetDisplayName);
+        menu[187] = 1;
+        Assert.Contains("Invalid PS3 item array", ReadFirstBody(XAssetType.Menu, menu).Error);
+        var root = new byte[44];
+        root.AsSpan(0, 8).Fill(255);
+        root[11] = 3;
+        read = ReadFirstBody(XAssetType.MapEnts, [.. root, .. "map\0{}\0"u8]);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var map = Assert.IsType<MapEntities>(read.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal("map", map.GetDisplayName);
+        Assert.Equal(2, map.EntityTextLength);
+        Assert.Contains("Unterminated", ReadFirstBody(XAssetType.MapEnts, [.. root, .. "map\0{}!"u8]).Error);
+    }
+
+    [Fact]
+    public void WeaponGameplayMatchesBigEndianDefinitionFields()
+    {
+        var variant = new byte[0x74];
+        variant.AsSpan(4, 4).Fill(255);
+        var def = new byte[0x684];
+        BinaryPrimitives.WriteInt32BigEndian(def.AsSpan(0x26C), 850);
+        BinaryPrimitives.WriteSingleBigEndian(def.AsSpan(0x488), -30);
+        BinaryPrimitives.WriteInt32BigEndian(def.AsSpan(0x404), 2500);
+        var walk = ReadFirstBody(XAssetType.Weapon, [.. variant, .. def]);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var weapon = Assert.IsType<WeaponVariantDef>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        var fields = WeaponGameplay.Read(weapon.WeaponDefPtr!.Result!).ToDictionary(f => f.Offset);
+        Assert.Equal(148, fields.Count);
+        Assert.Equal("reload", fields[0x26C].Name);
+        Assert.Equal(850, fields[0x26C].Raw);
+        Assert.Equal("-30", fields[0x488].DisplayValue);
+        Assert.Equal(2500, fields[0x404].Raw);
+        foreach (var field in fields.Values)
+            Assert.Equal(BinaryPrimitives.ReadInt32BigEndian(def.AsSpan(field.Offset)), field.Raw);
+    }
+
     [Fact]
     public void NotifyOnlyAnimation_LeavesFollowingBodyAligned()
     {
@@ -643,6 +725,7 @@ public class Iw4ZoneReaderTests
         BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(world.LayerOffset + 4), float.PositiveInfinity);
         var invalid = preview.ReadMesh(zone);
         Assert.Empty(invalid.LayerRanges);
+        Assert.Empty(invalid.ColorRanges);
         Assert.Equal(3, invalid.Indices.Length);
     }
 
@@ -712,6 +795,11 @@ public class Iw4ZoneReaderTests
         var mesh = new Iw4WorldGeometry(world).ReadMesh(zone,
             models: walk.Models.ToDictionary(m => m.Offset), propsOnly: true);
         Assert.Equal(valid ? 1 : 0, mesh.Props);
+        Assert.Equal(mesh.Positions.Length, mesh.TextureCoordinates.Length);
+        if (valid)
+            Assert.Equal(0, Assert.Single(mesh.ColorRanges).FirstTriangle);
+        else
+            Assert.Empty(mesh.ColorRanges);
         if (valid)
             Assert.Equal(new System.Numerics.Vector3(14, 2, 6), mesh.Positions[0]);
         else
@@ -1231,15 +1319,24 @@ public class Iw4ZoneReaderTests
         Assert.Equal(new ImageStreamRange(3, 100, 500, 2816, 68352, 8192), levels[1].Range);
     }
 
-    [Fact]
-    public void ModelMapsLodMaterialSlotAndRejectsNonfiniteUvsWithoutLosingGeometry()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ModelMapsLodMaterialSlotAndRejectsNonfiniteUvsWithoutLosingGeometry(bool layered)
     {
         var model = ModelBody(0x15, -1);
         model[6] = 2;
         model[0x47] = 1;
         model.AsSpan(0x3C, 4).Fill(255);
-        var material = new byte[168 + 12];
-        material[61] = 1;
+        var material = new byte[168 + (layered ? 24 : 12)];
+        material[61] = (byte)(layered ? 2 : 1);
+        if (layered)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(material.AsSpan(168), 0xA0AB1041);
+            BinaryPrimitives.WriteUInt32BigEndian(material.AsSpan(180), 0xB60D1850);
+            material[186] = (byte)'1';
+            material[187] = (byte)MaterialTextureSemantic.TS_COLOR_MAP;
+        }
         material.AsSpan(152, 4).Fill(255);
         material[175] = (byte)MaterialTextureSemantic.TS_COLOR_MAP;
         material.AsSpan(176, 4).Fill(255);

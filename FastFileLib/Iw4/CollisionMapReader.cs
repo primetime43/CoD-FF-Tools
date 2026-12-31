@@ -8,17 +8,10 @@ public readonly record struct TriggerHull(Vector3 Center, Vector3 HalfSize, uint
 public readonly record struct TriggerSlab(Vector3 Direction, float Midpoint, float HalfSize);
 public readonly record struct MapStage(string? Name, int NamePointer, Vector3 Origin, int TriggerIndex, byte SunIndex);
 
-public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
+public sealed class MapEntities(ZonePointer<string> name) : BaseAsset(XAssetType.MapEnts)
 {
-    public CollisionMap() : base(XAssetType.ColMapMp) { }
-    public required ZonePointer<string> NamePtr { get; init; }
-    public override string? GetDisplayName => NamePtr.Result;
-    public int VertexCount { get; init; }
-    public int TriangleCount { get; init; }
-    public int BrushCount { get; init; }
-    public int VertexOffset { get; internal set; }
-    public int IndexOffset { get; internal set; }
-    public int EntityHeaderOffset { get; internal set; } = -1;
+    public override string? GetDisplayName => name.Result;
+    public int EntityHeaderOffset => Offset;
     public IReadOnlyList<TriggerModel> Triggers { get; internal set; } = [];
     public IReadOnlyList<TriggerHull> Hulls { get; internal set; } = [];
     public IReadOnlyList<TriggerSlab> Slabs { get; internal set; } = [];
@@ -36,6 +29,27 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
 
     public int EntityTextOffset { get; internal set; } = -1;
     public int EntityTextLength { get; internal set; }
+}
+
+public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
+{
+    public CollisionMap() : base(XAssetType.ColMapMp) { }
+    public required ZonePointer<string> NamePtr { get; init; }
+    public override string? GetDisplayName => NamePtr.Result;
+    public int VertexCount { get; init; }
+    public int TriangleCount { get; init; }
+    public int BrushCount { get; init; }
+    public int VertexOffset { get; internal set; }
+    public int IndexOffset { get; internal set; }
+    public MapEntities? Entities { get; internal set; }
+    public int EntityHeaderOffset => Entities?.Offset ?? -1;
+    public int EntityTextOffset => Entities?.EntityTextOffset ?? -1;
+    public int EntityTextLength => Entities?.EntityTextLength ?? 0;
+    public IReadOnlyList<TriggerModel> Triggers => Entities?.Triggers ?? [];
+    public IReadOnlyList<TriggerHull> Hulls => Entities?.Hulls ?? [];
+    public IReadOnlyList<TriggerSlab> Slabs => Entities?.Slabs ?? [];
+    public IReadOnlyList<MapStage> Stages => Entities?.Stages ?? [];
+    public TriggerModel? FindTrigger(string? model) => Entities?.FindTrigger(model);
     public int DynamicModelCount => DynamicEntities.Count;
     public IReadOnlyList<CollisionEntity> DynamicEntities { get; internal set; } = [];
     public IReadOnlyList<CollisionInstance> StaticInstances { get; internal set; } = [];
@@ -198,7 +212,7 @@ internal static class CollisionMapReader
         if (nodePointer < -2 || (nodePointer == 0) != (staticNodes == 0))
             throw new InvalidDataException($"Invalid static collision nodes at 0x{start + 0xA4:X}.");
         if (nodePointer is -1 or -2) c.Skip(staticNodes * 28);
-        if (Word(root, 0x9C) is -1 or -2) ReadMapEntities(ref c, map);
+        if (Word(root, 0x9C) is -1 or -2) map.Entities = ReadMapEntities(ref c);
         var dynamicEntities = new List<CollisionEntity>();
         for (int i = 0; i < 2; i++)
         {
@@ -227,7 +241,7 @@ internal static class CollisionMapReader
         return map;
     }
 
-    private static void ReadMapEntities(ref ZoneReadContext c, CollisionMap map)
+    public static MapEntities ReadMapEntities(ref ZoneReadContext c)
     {
         int start = c.Position;
         var name = c.ReadPointer<string>();
@@ -235,8 +249,7 @@ internal static class CollisionMapReader
         var root = c.Span.Slice(start, 44);
         GenericReader.ResolveStringPointerNow(ref c, name);
         int length = Word(root, 8);
-        map.EntityHeaderOffset = start;
-        map.EntityTextOffset = c.Position;
+        var map = new MapEntities(name) { Offset = start, EntityTextOffset = c.Position };
         if (Word(root, 4) != -1 || length < 1)
             throw new InvalidDataException($"Invalid MapEnts at 0x{start:X}.");
         c.Skip(length);
@@ -286,6 +299,7 @@ internal static class CollisionMapReader
                 WaWGraphicsWorld.ReadVector(row[4..]), U16(row, 16), row[18]);
         }
         map.Stages = records;
+        return map;
     }
 
     private static int ReadArray(ref ZoneReadContext c, ReadOnlySpan<byte> root, int offset, int stride)

@@ -190,7 +190,7 @@ internal static class TechniqueReader
         return arg;
     }
 
-    private static MaterialVertexShader ReadVertexShader(ref ZoneReadContext context)
+    internal static MaterialVertexShader ReadVertexShader(ref ZoneReadContext context)
     {
         var shader = new MaterialVertexShader
         {
@@ -204,7 +204,7 @@ internal static class TechniqueReader
         return shader;
     }
 
-    private static MaterialPixelShader ReadPixelShader(ref ZoneReadContext context)
+    internal static MaterialPixelShader ReadPixelShader(ref ZoneReadContext context)
     {
         var shader = new MaterialPixelShader
         {

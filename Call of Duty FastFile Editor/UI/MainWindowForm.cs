@@ -2943,8 +2943,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                 if (weapon.IsStructuredView)
                 {
-                    // IW4 (MW2 PS3): enum columns come from the WeaponDef enum block decoded with the
-                    // IW4 enum lists; numeric Damage/MaxAmmo aren't located in the layout yet → "—".
+                    // Variants with a shared WeaponDef can lack local damage and ammo values.
                     lvi.SubItems.Add(Dash(weapon.TypeName));
                     lvi.SubItems.Add(Dash(weapon.ClassName));
                     lvi.SubItems.Add(Dash(weapon.FireTypeName));
