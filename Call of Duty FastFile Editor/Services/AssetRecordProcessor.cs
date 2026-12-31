@@ -151,9 +151,9 @@ namespace Call_of_Duty_FastFile_Editor.Services
                         : CoD5GameDefinition.TryParseLocalizeAtOffset(zone.Data, body.StartOffset, body.EndOffset).entry;
                     if (localized != null)
                     {
-                        localized.StartOfFileData = body.StartOffset + 8;
+                        localized.StartOfFileData = body.StartOffset + zone.AssetLayout.PointerSize * 2;
                         localized.EndOfFileData = body.EndOffset;
-                        localized.LayoutReadOnly = file.IsCod5File && !entry.Editable && body.LocalizedText?.IsShared != true;
+                        localized.LayoutReadOnly = zone.AssetLayout.IsMw2Pc64 || file.IsCod5File && !entry.Editable && body.LocalizedText?.IsShared != true;
                         localized.AdditionalData = entry.Detail;
                         result.LocalizedEntries.Add(localized);
                         record.Content = localized.DisplayText;

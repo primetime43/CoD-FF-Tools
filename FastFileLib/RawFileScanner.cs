@@ -30,7 +30,7 @@ public sealed class RawFileLocation
     /// <summary>Compressed payload length (MW2 only). 0 for uncompressed entries.</summary>
     public int CompressedSize { get; set; }
 
-    /// <summary>12 for CoD4/WaW, 16 for standard MW2 files, 20 for the legacy first file.</summary>
+    /// <summary>12 for CoD4/WaW, 16 for classic MW2, 20 for the legacy first file, 24 for 64-bit MW2 PC.</summary>
     public int HeaderSize { get; set; }
 
     /// <summary>Exclusive serialized end, including the terminator for uncompressed data.</summary>
@@ -67,6 +67,8 @@ public static class RawFileScanner
 
     public static IReadOnlyList<RawFileLocation> ReadForRebuild(byte[] zone, FastFileInfo info, ZoneAssetCatalog catalog)
     {
+        if (info.GameVersion == GameVersion.MW2 && info.IsPC && Mw2Pc64ZoneLayout.MatchesHeader(zone))
+            throw new InvalidDataException("64-bit MW2 PC zones are read-only.");
         if (catalog.Entries.Count == 0 || catalog.Entries.Any(e => !e.TypeId.HasValue))
             throw new InvalidDataException("No raw files could be verified. The asset table is empty or unreadable.");
         var files = ReadVerified(zone, catalog, info.GameVersion, info.IsPC, includeFooter: false);
@@ -80,6 +82,8 @@ public static class RawFileScanner
     internal static RawFileLocation? ReadBody(byte[] zone, ZoneAssetBody body, GameVersion game, bool pc)
     {
         if (body is not { Verified: true, Name: { Length: > 0 } name }) return null;
+        if (game == GameVersion.MW2 && pc && Mw2Pc64ZoneLayout.MatchesHeader(zone))
+            return ReadMw2Pc64(zone, body.StartOffset, body.EndOffset, name);
         // PC inline records use the standard reader, including its large Bink checks.
         // A packed name is available only after the catalog resolves it through block 4.
         var file = game == GameVersion.WaW && (!pc || !IsFfMarker(zone, body.StartOffset))
@@ -387,7 +391,7 @@ public static class RawFileScanner
         int headerSize;
         int headerStart;
 
-        // MW2 PC always uses 16-byte rawfile headers per docs/MW2_PC_FastFile_Format.md.
+        // Classic MW2 PC uses 16-byte rawfile headers per docs/MW2_PC_FastFile_Format.md.
         // The asset table sentinel preceding the first rawfile entry on PC is
         // `[type LE][FF FF FF FF]`, so a naive "20-byte header = two FF markers in a row"
         // check false-positives on PC. Gate the 20-byte detection to console-only.
@@ -415,7 +419,27 @@ public static class RawFileScanner
             ? ReadInt32LittleEndian(data, lenOffset)
             : ReadInt32BigEndian(data, lenOffset);
 
-        if (uncompressedLen < 0 || (knownStart == null && uncompressedLen == 0) || uncompressedLen > MaxRawFileSize) return null;
+        return DecodeMw2(data, headerStart, headerSize, lenOffset, nameStart, nameEnd, compressedLen,
+            uncompressedLen, knownStart.HasValue);
+    }
+
+    internal static RawFileLocation? ReadMw2Pc64(byte[] data, int start, int end, string name)
+    {
+        if (start < 0 || end > data.Length || end - start <= 24) return null;
+        int nameEnd = Array.IndexOf(data, (byte)0, start + 24, end - start - 24);
+        if (nameEnd < 0 || Encoding.UTF8.GetString(data, start + 24, nameEnd - start - 24) != name) return null;
+        int compressed = ReadInt32LittleEndian(data, start + 8);
+        int size = ReadInt32LittleEndian(data, start + 12);
+        if ((compressed > 0 ? compressed : size + 1L) != end - nameEnd - 1) return null;
+        var file = DecodeMw2(data, start, 24, start + 12, start + 24, nameEnd, compressed, size, true);
+        if (file != null) file.Name = name;
+        return file;
+    }
+
+    private static RawFileLocation? DecodeMw2(byte[] data, int headerStart, int headerSize, int lenOffset,
+        int nameStart, int nameEnd, int compressedLen, int uncompressedLen, bool allowEmpty)
+    {
+        if (uncompressedLen < 0 || (!allowEmpty && uncompressedLen == 0) || uncompressedLen > MaxRawFileSize) return null;
         if (compressedLen < 0 || compressedLen > MaxRawFileSize) return null;
 
         int dataOffset = nameEnd + 1;

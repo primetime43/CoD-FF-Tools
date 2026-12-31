@@ -776,11 +776,12 @@ namespace Call_of_Duty_FastFile_Editor
             QueueWorkspace();
 
             // Enable relevant menu items
-            bool poolOnly = _openedFastFile?.OpenedFastFileZone.AssetLayout.IsMw2Pc64 == true;
-            rawFileToolsMenuItem.Enabled = !poolOnly;
-            renameRawFileToolStripMenuItem.Enabled = !poolOnly;
-            saveFastFileToolStripMenuItem.Enabled = !poolOnly;
-            saveFastFileAsToolStripMenuItem.Enabled = !poolOnly;
+            rawFileToolsMenuItem.Enabled = !IsReadOnlyMw2Pc64 || filesTreeView.Nodes.Count > 0;
+            injectFileToolStripMenuItem.Enabled = increaseRawFileSizeToolStripMenuItem.Enabled =
+                transferSpaceToolStripMenuItem.Enabled = importLocalizeFromTxtMenuItem.Enabled = !IsReadOnlyMw2Pc64;
+            renameRawFileToolStripMenuItem.Enabled = !IsReadOnlyMw2Pc64;
+            saveFastFileToolStripMenuItem.Enabled = !IsReadOnlyMw2Pc64;
+            saveFastFileAsToolStripMenuItem.Enabled = !IsReadOnlyMw2Pc64;
             localizeToolsMenuItem.Enabled = _localizedEntries != null && _localizedEntries.Count > 0;
             fileInfoToolStripMenuItem.Enabled = true;
             fileReportToolStripMenuItem.Enabled = true;
@@ -1062,6 +1063,8 @@ namespace Call_of_Duty_FastFile_Editor
             ShowRawFile(e.Node?.Tag as RawFileNode);
         }
 
+        private bool IsReadOnlyMw2Pc64 => _openedFastFile?.OpenedFastFileZone.AssetLayout.IsMw2Pc64 == true;
+
         private void ShowRawFile(RawFileNode? node)
         {
             QueueWorkspace();
@@ -1075,7 +1078,8 @@ namespace Call_of_Duty_FastFile_Editor
             textEditorControlEx1.TextChanged -= textEditorControlEx1_TextChanged;
             try
             {
-                textEditorControlEx1.IsReadOnly = WaWFeatures.FixedLayout && !UsesWaWPendingEdits;
+                textEditorControlEx1.IsReadOnly = IsReadOnlyMw2Pc64 ||
+                    WaWFeatures.FixedLayout && !UsesWaWPendingEdits;
                 textEditorControlEx1.Visible = image == null;
                 textEditorControlEx1.SetTextAndRefresh(image != null ? string.Empty : node?.RawFileContent ?? string.Empty);
             }
@@ -1105,7 +1109,10 @@ namespace Call_of_Duty_FastFile_Editor
             if (raw != null)
             {
                 selectedItemStatusLabel.Text = text && textEditorControlEx1.IsReadOnly
-                    ? $"{raw.FileName} · Read-only (incomplete asset ranges)" : raw.FileName;
+                    ? IsReadOnlyMw2Pc64
+                        ? $"{raw.FileName} · 64-bit read-only"
+                        : $"{raw.FileName} · Read-only (incomplete asset ranges)"
+                    : raw.FileName;
                 selectedItemStatusLabel.Visible = selectedFileMaxSizeStatusLabel.Visible = true;
                 UIManager.UpdateRawFileSizes(selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel,
                     raw, CanResizeWaWRawFile(raw), WaWRawAllocation(raw));
@@ -2141,7 +2148,9 @@ namespace Call_of_Duty_FastFile_Editor
                 lvi.SubItems.Add($"0x{size:X}");
                 lvi.SubItems.Add(entry.DisplayText);
                 if (entry.IsReadOnlyText)
-                    lvi.ToolTipText = entry.LayoutReadOnly ? "Read-only · Incomplete layout or unresolved string aliases" : "Shared string · Read-only";
+                    lvi.ToolTipText = IsReadOnlyMw2Pc64
+                        ? "64-bit MW2 PC · Read-only"
+                        : entry.LayoutReadOnly ? "Read-only · Incomplete layout or unresolved string aliases" : "Shared string · Read-only";
 
                 // Add the ListViewItem to the ListView.
                 localizeListView.Items.Add(lvi);
@@ -5463,7 +5472,9 @@ namespace Call_of_Duty_FastFile_Editor
 
             textbox.TextChanged += (s, e) => UpdateCharCount();
             if (readOnly)
-                charCountLabel.Text = native?.LayoutReadOnly == true ? "Unverified layout · Read-only" : "Shared string · Read-only";
+                charCountLabel.Text = IsReadOnlyMw2Pc64
+                    ? "64-bit MW2 PC · Read-only"
+                    : native?.LayoutReadOnly == true ? "Unverified layout · Read-only" : "Shared string · Read-only";
             else
                 UpdateCharCount();
 

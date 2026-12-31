@@ -316,9 +316,8 @@ public sealed class ZoneAssetCatalog
     {
         if (start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / ZoneAssetPool.RecordSize)
             return Empty;
-        // No verified 64-bit body readers yet. Never send this stream through the 32-bit walkers.
         if (ZoneAssetLayout.Detect(zone, game, xbox, pc, wii).IsMw2Pc64)
-            return Read(zone, start, count, game, xbox, pc, wii);
+            return Read(zone, start, count, game, xbox, pc, wii, Mw2Pc64AssetReader.Read(zone, start, count));
         if (game == GameVersion.WaW && !xbox && !pc && !wii)
             return WaWPs3Validator.VerifyStructure(zone, out _).Catalog;
         if (game == GameVersion.WaW && xbox)

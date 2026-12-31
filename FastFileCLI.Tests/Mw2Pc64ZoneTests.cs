@@ -23,6 +23,111 @@ public class Mw2Pc64ZoneTests
         return zone;
     }
 
+    private static byte[] WithBodies(uint first, uint second, Action<BinaryWriter> write)
+    {
+        using var buffer = new MemoryStream();
+        using var writer = new BinaryWriter(buffer);
+        writer.Write(CreateMw2Pc64Zone());
+        write(writer);
+        byte[] zone = buffer.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(zone.AsSpan(Table), first);
+        BinaryPrimitives.WriteUInt32LittleEndian(zone.AsSpan(Table + 16), second);
+        BinaryPrimitives.WriteInt32LittleEndian(zone, zone.Length - 0x28);
+        return zone;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReadsInlineLocalizationAndRawFileWithoutEnablingEditing(bool compressed)
+    {
+        byte[] content = "test\0bytes"u8.ToArray();
+        using var stream = new MemoryStream();
+        using (var encoder = new System.IO.Compression.ZLibStream(stream, System.IO.Compression.CompressionLevel.Optimal, true))
+            encoder.Write(content);
+        byte[] zone = WithBodies(27, 36, writer =>
+        {
+            writer.Write(ulong.MaxValue);
+            writer.Write(ulong.MaxValue);
+            writer.Write("hello\0KEY\0"u8);
+            writer.Write(ulong.MaxValue);
+            writer.Write(compressed ? (int)stream.Length : 0);
+            writer.Write(content.Length);
+            writer.Write(ulong.MaxValue);
+            writer.Write("scripts/test.gsc\0"u8);
+            writer.Write(compressed ? stream.ToArray() : content);
+            if (!compressed) writer.Write((byte)0);
+        });
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        Assert.Equal(2, catalog.Total.Full);
+        Assert.Equal(0, catalog.Total.Editable);
+        var loc = catalog.Entries[0].Body!;
+        Assert.Equal("KEY", loc.Name);
+        Assert.Equal(Table + 32 + 16, loc.LocalizedText!.TextOffset);
+        Assert.Equal(5, loc.LocalizedText.TextLength);
+        var raw = Assert.Single(RawFileScanner.ReadVerified(zone, catalog, GameVersion.MW2, true));
+        Assert.Equal(loc.EndOffset, raw.HeaderOffset);
+        Assert.Equal(24, raw.HeaderSize);
+        Assert.Equal("scripts/test.gsc", raw.Name);
+        Assert.Equal(content, raw.Data);
+        Assert.Equal(zone.Length, raw.EndOffset);
+
+        // A byte outside the declared payload cannot complete a body.
+        BinaryPrimitives.WriteInt32LittleEndian(zone, zone.Length - 0x28 - 1);
+        Assert.Equal(1, ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false).Total.Verified);
+    }
+
+    [Fact]
+    public void WalksTechniquePassAndPreservesSharedTextAsUnresolved()
+    {
+        byte[] zone = WithBodies(9, 27, writer =>
+        {
+            writer.Write(ulong.MaxValue);
+            writer.Write(new byte[16]);
+            writer.Write(ulong.MaxValue);
+            writer.Write(new byte[47 * 8]);
+            writer.Write("set\0"u8);
+            writer.Write(ulong.MaxValue);
+            writer.Write((ushort)0);
+            writer.Write((ushort)1);
+            writer.Write(0);
+            writer.Write(new byte[40]);
+            writer.Write("pass\0"u8);
+            writer.Write(0x30000011UL);
+            writer.Write(ulong.MaxValue);
+            writer.Write("KEY\0"u8);
+        });
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        Assert.Equal(2, catalog.Total.Verified);
+        Assert.Equal(2, catalog.Total.Partial);
+        Assert.Equal("set", catalog.Entries[0].DisplayName);
+        Assert.Equal("KEY", catalog.Entries[1].DisplayName);
+        Assert.Null(catalog.Entries[1].Body!.LocalizedText);
+        Assert.Contains("0x30000011", catalog.Entries[1].Detail);
+
+        // Invalid pass count must not trigger a search for the next readable key.
+        zone[Table + 32 + 408 + 4 + 11] = 0xFF;
+        Assert.Equal(0, ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false).Total.Verified);
+    }
+
+    [Fact]
+    public void DoesNotVerifyLastBodyWithUnexplainedTrailingData()
+    {
+        byte[] zone = WithBodies(27, 27, writer =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                writer.Write(ulong.MaxValue);
+                writer.Write(ulong.MaxValue);
+                writer.Write("value\0key\0"u8);
+            }
+            writer.Write((byte)1);
+        });
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        Assert.True(catalog.Entries[0].Verified);
+        Assert.Null(catalog.Entries[1].Body);
+    }
+
     [Fact]
     public void Detects64BitLayoutOnlyForMw2Pc()
     {

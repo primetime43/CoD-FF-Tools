@@ -151,7 +151,13 @@ The [issue #67](https://github.com/primetime43/CoD-FF-Tools/issues/67) sample `i
 | 0x40 | 64-bit asset table pointer |
 | 0x48 | Start of 8-byte script string slots |
 
-The reader consumes the slots before the inline NUL-terminated strings. Null slots consume no string bytes. The 67 slots in this sample lead to a table at `0x60D` with 1,731 records ending at `0x723D` exclusive. Each record contains a little-endian type ID, four zero bytes and an eight-byte inline marker. The reader validates the full marker and the table bounds. The editor opens this layout on Asset Pool in read-only mode. The body descriptions below apply to classic PC zones only.
+The reader consumes the slots before the inline NUL-terminated strings. Null slots consume no string bytes. The 67 slots in this sample lead to a table at `0x60D` with 1,731 records ending at `0x723D` exclusive. Each record contains a little-endian type ID, four zero bytes and an eight-byte inline marker. The reader validates the full marker and the table bounds. The editor opens this layout on Asset Pool in read-only mode. The shared `Mw2Pc64AssetReader` walks the serialized bodies in pool order. It consumes inline data from full-width pointer fields and counts, without inserting file padding for runtime alignment. Its layouts are inferred from the Steam sample. Unsupported structures or truncated arrays stop the walk. Later records remain visible as pool entries.
+
+- Raw files have a 24-byte header with a name pointer, two 32-bit lengths (compressed and uncompressed), and a buffer pointer. Localization has two eight-byte pointers (text, then key). Inline values can be decoded. Packed references are reported separately.
+- Technique sets, models, materials, sound aliases and the supported world and collision variants have range readers. A verified range does not imply that every field is decoded. Complex geometry, glass, collision and vehicle variants can stop the walk.
+- In `iw4_credits.ff`, the first script starts at `0x41FF5C`, localization at `0x4200B4`, and the second script at `0x4345FA`. The final empty raw file has a shared name and ends at `0xFBAED6`. These are verification points for this sample only.
+
+The body descriptions below apply to classic PC zones only.
 
 ## Classic PC zone layout — 56-byte header
 
