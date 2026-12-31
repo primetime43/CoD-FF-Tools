@@ -441,6 +441,19 @@ internal sealed class LargeAllocationWalk
         }
 
         _buffers.Commit(stats);
+        foreach (var asset in list.Assets)
+        {
+            if (asset.XAssetPtr?.Result is not CollisionMap map || map.SideCount == 0) continue;
+            foreach (var (address, span) in values)
+                if (span is ArraySpan && span.SourceOffset == map.SideOffset && span.SourceLength == map.SideCount * 8)
+                    map.SideAddress = address;
+            var planes = new Pointer(System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(map.Offset + 12)));
+            if (planes.Kind == PointerKind.Offset && planes.StreamBlockIndex == (int)ZoneStreamBlock.Large &&
+                values.TryGetValue(planes.Offset, out var table) && table is ArraySpan &&
+                world != null && table.SourceOffset == world.PlaneOffset &&
+                table.SourceLength == map.PlaneCount * 20L && world.Planes.Length == map.PlaneCount)
+                map.SharedPlanes = world.Planes;
+        }
         bool Earlier(Pointer source, int field) => source.SourceOffset < field ||
             siblings.TryGetValue(source, out var range) && field >= range.First && field < range.Limit;
 

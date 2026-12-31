@@ -1655,7 +1655,18 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
-    public void WalkCameraLandsOnlyOnSolidAxisAlignedBrushes()
+    public void PreviewMipBudgetPreservesAlphaAndRejectsEmptyBudgets()
+    {
+        var image = FastFileLib.WaWModelTexture.FromArgb(2, 2, [0, 0, -1, -1]);
+        Assert.Same(image, image.LimitPixels(4));
+        var reduced = image.LimitPixels(1);
+        Assert.Equal(1, reduced.Width);
+        Assert.Equal(127u, (uint)reduced.Sample(default) >> 24);
+        Assert.Throws<ArgumentOutOfRangeException>(() => image.LimitPixels(0));
+    }
+
+    [Fact]
+    public void WalkCameraSkipsUnresolvedBrushSides()
     {
         var root = new byte[256];
         root[0x8D] = 1;

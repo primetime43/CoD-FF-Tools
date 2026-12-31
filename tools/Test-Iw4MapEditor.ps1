@@ -31,6 +31,34 @@ foreach ($inputFile in Get-Item -Path $Path) {
         $zone = $file.OpenedFastFileZone
         $type.GetField('_openedFastFile',$flags).SetValue($form,$file)
         $records = [Call_of_Duty_FastFile_Editor.Services.AssetRecordProcessor]::ProcessAssetRecords($file,$zone.ZoneFileAssets.ZoneAssetRecords)
+        $world = $records.Iw4Worlds.Values | Select-Object -First 1
+        $collision = $records.Iw4Collisions.Values | Select-Object -First 1
+        $walking = $world.ReadWalkWorld($zone.Data, $collision, $records.Iw4Models)
+        if (!$walking.AngledBrushCount -or !$walking.DecodedPropCount) { throw 'Missing brush or prop collision' }
+
+        # Use a real cutout and a translucent material, with generated alpha pixels in nested folders.
+        $sample = $world.ReadMesh($zone.Data, [NullString]::Value, $records.Iw4Models, $false, -1, $false, $false, $true)
+        $examples = @{}
+        foreach ($range in $sample.ColorRanges) {
+            if (!$range.Material) { continue }
+            $material = $range.Material.GetPreviewMaterial()
+            if (!$material.ColorName -or $material.Name -match 'glass|water' -or
+                $material.Technique -notmatch '_(b|t)0c0') { continue }
+            $key = $Matches[1]
+            if ($examples.ContainsKey($key)) { continue }
+            $name = $material.ColorName.TrimStart(',')
+            if ($name -notmatch '^[a-z0-9_#.-]+$') { continue }
+            $examples[$key] = $range.FirstTriangle
+            $images = $work.CreateSubdirectory('textures/images')
+            $bitmap = [Drawing.Bitmap]::new(4,4)
+            try {
+                $bitmap.SetPixel(0,0,[Drawing.Color]::FromArgb(117,100,150,200))
+                $bitmap.Save((Join-Path $images.FullName "$name.png"),[Drawing.Imaging.ImageFormat]::Png)
+            } finally { $bitmap.Dispose() }
+            if ($examples.Count -eq 2) { break }
+        }
+        if ($examples.Count -ne 2) { throw 'Missing texture test materials' }
+        $sample = $null
         Invoke-EditorMethod ApplyAssetRecords @($records)
         Invoke-EditorMethod PrepareMapTabs
         $page = Get-EditorField _renderedMapPage
@@ -48,12 +76,38 @@ foreach ($inputFile in Get-Item -Path $Path) {
         $group = $list.Controls | Where-Object AccessibleName -eq 'Entity class'
         $points = $list.Controls | Where-Object AccessibleName -eq 'Map markers'
         $total = $points.Items.Count
+        $landed = 0
+        $hits = @{}
+        foreach ($marker in $points.Items) {
+            $eye = [Numerics.Vector3]::Zero
+            if (!$walking.TryLand($marker.Position + [Numerics.Vector3]::UnitZ * 60, [ref]$eye)) { continue }
+            $landed++
+            foreach ($axis in [Numerics.Vector3]::UnitX,[Numerics.Vector3]::UnitY) {
+                foreach ($direction in -1,1) {
+                    $hit = $null
+                    [void]$walking.Move($eye, $axis * ($direction * 160), [ref]$hit)
+                    if ($hit.Source) { $hits[$hit.Source.Kind.ToString()]++ }
+                }
+            }
+        }
+        if (!$hits.XModel -or !$hits.PlayerClip -or !$hits.Brush) { throw 'Walk did not encounter expected blockers' }
         $group.SelectedItem = 'mp_dm_spawn'
         if (!$points.Items.Count -or $points.Items.Count -ge $total) { throw "Spawn filter failed for $inputFile" }
         $points.SelectedIndex = 0
         if ($points.SelectedItem.Entity.ClassName -ne 'mp_dm_spawn') { throw 'Incorrect marker' }
         $view = $scene.GetType().GetField('preview',$flags)
         $preview = $view.GetValue($scene)
+        $mapping = $preview.GetType().GetField('_textures',$flags).GetValue($preview)
+        foreach ($triangle in $examples.Values) {
+            $image = $mapping.Triangles[$triangle]
+            if (!$image -or $image.Width -ne 4 -or ($image.Sample([Numerics.Vector2]::Zero) -shr 24) -ne 117) {
+                throw "Nested PNG lookup or alpha failed at triangle $triangle"
+            }
+        }
+        if ($mapping.Environment.Triangles[$examples.t].AlphaTest -ne 'AtLeast128' -or
+            $mapping.Layers.BlendTriangles -notcontains $examples.b -or
+            $mapping.Layers.BlendTriangles -contains $examples.t) { throw 'Incorrect cutout or blend pass' }
+        $mapping = $null
         $spawnOffset = $points.SelectedItem.Entity.SourceOffset
         $newPosition = $points.SelectedItem.Position + [Numerics.Vector3]::UnitX
         $preview.GetType().GetField('_moveEntity',$flags).GetValue($preview).Invoke($newPosition)
@@ -137,7 +191,8 @@ foreach ($inputFile in Get-Item -Path $Path) {
             $placement.Scale -ne $newPose.Scale -or [Math]::Abs($placement.Pose.Angles.Y - $newPose.Angles.Y) -gt 0.1) {
             throw "Edited map verification failed for $inputFile"
         }
-        [pscustomobject]@{ File=$inputFile.Name; Spawns=$total; PlayerOnly=$only; AllClips=$all; EntityLinks=$edgeCount; Reopened=$true }
+        [pscustomobject]@{ File=$inputFile.Name; Spawns=$total; PlayerOnly=$only; AllClips=$all; EntityLinks=$edgeCount;
+            Landed=$landed; PropHits=$hits.XModel; WalkProps=$walking.DecodedPropCount; AngledBrushes=$walking.AngledBrushCount; Reopened=$true }
     } finally {
         $form.Dispose()
         $work.Delete($true)

@@ -10,16 +10,15 @@ internal sealed class Iw4ColorMaps(byte[] zone)
     private readonly Dictionary<string, WaWModelTexture?> local = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> paths = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Iw4StreamTexture, WaWModelTexture?> streamed = [];
-    private string? folder;
+    private Dictionary<string, string> archives = new(StringComparer.OrdinalIgnoreCase);
     private WaWMapCube? sky;
     private bool checkedSky;
 
     public WaWMapCube? Sky(Iw4StreamTexture? source)
     {
-        if (checkedSky || folder == null || source?.Levels is not [{ Range: { } range }]) return sky;
+        if (checkedSky || archives.Count == 0 || source?.Levels is not [{ Range: { } range }]) return sky;
         checkedSky = true;
-        string path = Path.Combine(folder, $"imagefile{range.ArchiveId}.raw");
-        if (!File.Exists(path)) return null;
+        if (!archives.TryGetValue($"imagefile{range.ArchiveId}", out var path)) return null;
         try
         {
             using var file = File.OpenRead(path);
@@ -30,7 +29,9 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         return sky;
     }
 
+    private const int PixelBudget = 32 * 1024 * 1024;
     private int remaining;
+    private int perImage = PixelBudget;
     public int Failed { get; private set; }
     private readonly HashSet<string> missing = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> external = new(StringComparer.OrdinalIgnoreCase);
@@ -47,7 +48,7 @@ internal sealed class Iw4ColorMaps(byte[] zone)
     {
         var button = new ToolStripButton("Texture folder…")
         {
-            ToolTipText = "Select named PNGs or expanded MW2 PS3 streams (imagefile1.raw, imagefile2.raw, …)."
+            ToolTipText = "Search this folder and subfolders for unique PNG names or expanded MW2 PS3 streams (imagefile1.raw, imagefile2.raw, …)."
         };
         button.Click += (_, _) =>
         {
@@ -67,18 +68,47 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         return button;
     }
 
-    internal void LoadFolder(string folder)
+    internal void LoadAdjacent(string? file)
     {
-        paths = Directory.EnumerateFiles(folder, "*.png")
+        if (Path.GetDirectoryName(file) is not { Length: > 0 } directory) return;
+        try { IndexFiles(Enumerate(directory, false)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Failed++; }
+    }
+
+    internal void LoadFolder(string folder) => IndexFiles(Enumerate(folder, true));
+
+    private static IEnumerable<string> Enumerate(string directory, bool recursive)
+    {
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = recursive, AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false
+        };
+        foreach (var path in Directory.EnumerateFiles(directory, "*", options))
+            if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                path.EndsWith(".raw", StringComparison.OrdinalIgnoreCase) &&
+                Path.GetFileName(path).StartsWith("imagefile", StringComparison.OrdinalIgnoreCase))
+                yield return path;
+        if (recursive) yield break;
+        foreach (var child in Directory.EnumerateDirectories(directory, "*", options))
+            if (Path.GetFileName(child).ToLowerInvariant() is "images" or "textures")
+                foreach (var path in Enumerate(child, true)) yield return path;
+    }
+
+    private void IndexFiles(IEnumerable<string> files)
+    {
+        var byExtension = files.ToLookup(Path.GetExtension, StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> Unique(string extension) => byExtension[extension]
             .GroupBy(path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.OrdinalIgnoreCase);
-        this.folder = folder;
+        paths = Unique(".png");
+        archives = Unique(".raw");
         sky = null;
         checkedSky = false;
         streamed.Clear();
         local.Clear();
-        remaining = 32 * 1024 * 1024;
+        remaining = PixelBudget;
         Failed = 0;
     }
 
@@ -91,17 +121,18 @@ internal sealed class Iw4ColorMaps(byte[] zone)
                 embedded[image] = texture = image.DecodeBaseMip(zone);
             if (texture != null) return texture;
         }
-        if (folder != null && material?.StreamTexture is { } source)
+        if (archives.Count != 0 && material?.StreamTexture is { } source)
         {
             if (!streamed.TryGetValue(source, out var texture))
-                streamed[source] = texture = LoadExpanded(source, folder);
+                streamed[source] = texture = LoadExpanded(source);
             if (texture != null) return texture;
         }
         if (ImageName(material) is not { } name || !paths.TryGetValue(name, out string? path)) return null;
         if (local.TryGetValue(path, out var cached)) return cached;
         try
         {
-            var map = WaWTextureBitmap.LoadPreview(path, remaining);
+            if (remaining <= 0) return null;
+            var map = WaWTextureBitmap.LoadPreview(path, PixelBudget).LimitPixels(Math.Min(remaining, perImage));
             remaining -= map.Width * map.Height;
             return local[path] = map;
         }
@@ -113,15 +144,14 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         }
     }
 
-    private WaWModelTexture? LoadExpanded(Iw4StreamTexture source, string directory)
+    private WaWModelTexture? LoadExpanded(Iw4StreamTexture source)
     {
         // Prefer a moderate mip for large worlds so the preview can cover many materials.
         foreach (var level in source.Levels.OrderByDescending(l => l.ByteCount))
         {
             if (level.Range is not { } range || level.Width > 512 || level.Height > 512 ||
-                level.Width * level.Height > remaining) continue;
-            string path = Path.Combine(directory, $"imagefile{range.ArchiveId}.raw");
-            if (!File.Exists(path)) continue;
+                level.Width * level.Height > Math.Min(remaining, perImage)) continue;
+            if (!archives.TryGetValue($"imagefile{range.ArchiveId}", out var path)) continue;
             try
             {
                 using var file = File.OpenRead(path);
@@ -224,7 +254,6 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         foreach (var range in mesh.ColorRanges)
         {
             if (shadows && range.CastsShadow) Array.Fill(casters, true, range.FirstTriangle, range.TriangleCount);
-            if (!surfaceDetail && !range.GlassPane) continue;
             var material = range.Material?.GetPreviewMaterial();
             if (material == null && !range.GlassPane) continue;
             material ??= new(0, null, null, null, null);
@@ -232,13 +261,14 @@ internal sealed class Iw4ColorMaps(byte[] zone)
             {
                 string technique = material.Technique ?? "";
                 string name = material.Name ?? "";
-                bool cutout = technique.Contains("_t0c0", StringComparison.Ordinal);
+                bool cutout = technique.Contains("_t0c0", StringComparison.Ordinal) ||
+                    technique.EndsWith("_atest", StringComparison.Ordinal);
                 bool translucent = technique.Contains("_b0c0", StringComparison.Ordinal);
                 bool glass = range.GlassPane || translucent && name.Contains("glass", StringComparison.OrdinalIgnoreCase);
                 bool water = translucent && (name.Contains("/water_", StringComparison.OrdinalIgnoreCase) ||
                     name.Contains("_river_water", StringComparison.OrdinalIgnoreCase));
-                var specular = Resolve(material.Specular);
-                var normal = Resolve(material.Normal);
+                var specular = surfaceDetail ? Resolve(material.Specular) : null;
+                var normal = surfaceDetail ? Resolve(material.Normal) : null;
                 WaWMapCube? probe = null;
                 if (specular != null || glass || water)
                 {
@@ -254,7 +284,9 @@ internal sealed class Iw4ColorMaps(byte[] zone)
                 cache.Add((material, range.Probe, range.GlassPane), detail);
             }
             Array.Fill(details, detail, range.FirstTriangle, range.TriangleCount);
-            if (detail.Glass || detail.ReflectiveWater)
+            // Use the diffuse alpha directly for blended decals and translucent props.
+            if (detail.Glass || detail.ReflectiveWater ||
+                material.Technique?.Contains("_b0c0", StringComparison.Ordinal) == true && Resolve(material) != null)
             {
                 if (opacity.Length == 0)
                 {
@@ -265,10 +297,11 @@ internal sealed class Iw4ColorMaps(byte[] zone)
                 {
                     blended.Add(i);
                     for (int j = i * 3; j < i * 3 + 3; j++)
-                        opacity[mesh.Indices[j]] = detail.Glass ? (byte)107 : (byte)184;
+                        opacity[mesh.Indices[j]] = detail.Glass ? (byte)107 : detail.ReflectiveWater ? (byte)184 : byte.MaxValue;
                 }
                 continue;
             }
+            if (!surfaceDetail) continue;
             for (int layer = 0; layer < range.ExtraLayers; layer++)
             {
                 if (material.Layers[layer] is not { } channel) continue;
@@ -289,6 +322,14 @@ internal sealed class Iw4ColorMaps(byte[] zone)
     public ModelTextureMapping? Map(System.Numerics.Vector2[] uv, int triangleCount, Iw4UvRange[] ranges,
         WaWModelTexture? checker, out int mapped, bool previewColors = false)
     {
+        // Reserve space for each distinct base image before loading optional material channels.
+        if (checker == null && ranges.Length > 0 && remaining == PixelBudget)
+        {
+            int count = ranges.Select(r => ImageName(r.Material?.GetPreviewMaterial()))
+                .Where(name => name != null && (archives.Count != 0 || paths.ContainsKey(name)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            perImage = PixelBudget / Math.Max(1, count);
+        }
         mapped = 0;
         missing.Clear();
         external.Clear();

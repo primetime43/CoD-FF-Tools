@@ -5756,7 +5756,7 @@ namespace Call_of_Duty_FastFile_Editor
                 using var viewerForm = new Form { Text = world.Name ?? "Graphics world", Size = new Size(1100, 760),
                     StartPosition = FormStartPosition.CenterParent };
                 viewerForm.Controls.Add(new Iw4WorldViewer(world, zone, _processResult.Iw4Models, null, [],
-                    LightDefinitions(_processResult.Iw4Previews.Values))
+                    LightDefinitions(_processResult.Iw4Previews.Values), sourceFile: _openedFastFile?.FfFilePath)
                     { Dock = DockStyle.Fill });
                 ThemeManager.ApplyTheme(viewerForm);
                 viewerForm.ShowDialog(this);
@@ -5769,7 +5769,7 @@ namespace Call_of_Duty_FastFile_Editor
                     Text = $"XModel – {iw4.DisplayName}", Size = new Size(1050, 730),
                     StartPosition = FormStartPosition.CenterParent
                 };
-                dialog.Controls.Add(new Iw4ModelViewer(iw4, zone) { Dock = DockStyle.Fill });
+                dialog.Controls.Add(new Iw4ModelViewer(iw4, zone, _openedFastFile?.FfFilePath) { Dock = DockStyle.Fill });
                 ThemeManager.ApplyTheme(dialog);
                 dialog.ShowDialog(this);
                 return true;

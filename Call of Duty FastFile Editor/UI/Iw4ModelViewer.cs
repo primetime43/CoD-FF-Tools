@@ -6,7 +6,7 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 
 internal sealed class Iw4ModelViewer : UserControl
 {
-    public Iw4ModelViewer(Iw4ModelGeometry model, byte[] zone)
+    public Iw4ModelViewer(Iw4ModelGeometry model, byte[] zone, string? sourceFile = null)
     {
         var host = new Panel { Dock = DockStyle.Fill };
         var lod = Picker("Level of detail");
@@ -34,6 +34,7 @@ internal sealed class Iw4ModelViewer : UserControl
         for (int i = 0; i < model.Lods.Length; i++)
             lod.Items.Add($"LOD {i}" + (model.Lods[i].InferredProvider != null ? " (inferred)" : ""));
         var colors = new Iw4ColorMaps(zone);
+        colors.LoadAdjacent(sourceFile);
         var mapped = new ToolStripStatusLabel();
         status.Items.Insert(1, mapped);
         bar.Items.Add(colors.FolderButton(() =>

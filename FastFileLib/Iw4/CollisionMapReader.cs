@@ -122,7 +122,35 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
     private uint BrushContents(ReadOnlySpan<byte> zone, int i) =>
         BinaryPrimitives.ReadUInt32BigEndian(zone[(BoundsOffset + 24 * BrushCount + 4 * i)..]);
 
-    // Preview only. Additional planes on bevelled brushes need block-4 side resolution.
+    internal int SideOffset, SideCount, PlaneCount;
+    internal int SideAddress = -1;
+    internal WorldPlane[]? SharedPlanes;
+
+    private WaWPlane[]? ReadBrushPlanes(byte[] zone, int record)
+    {
+        int count = BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(record));
+        if (count == 0) return [];
+        if (count > 1024 || SideAddress < 0 || SharedPlanes == null ||
+            !WaWModel.Contains(zone, SideOffset, SideCount, 8)) return null;
+        var sides = new Pointer(BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(record + 4)));
+        var planes = new Pointer(BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(Offset + 12)));
+        int delta = sides.Offset - SideAddress;
+        if (sides.Kind != PointerKind.Offset || sides.StreamBlockIndex != (int)ZoneStreamBlock.Large ||
+            delta < 0 || delta % 8 != 0 || delta / 8 > SideCount - count) return null;
+        var result = new WaWPlane[count];
+        for (int i = 0; i < count; i++)
+        {
+            var p = new Pointer(BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(SideOffset + delta + i * 8)));
+            int offset = p.Offset - planes.Offset;
+            if (p.Kind != PointerKind.Offset || p.StreamBlockIndex != (int)ZoneStreamBlock.Large ||
+                offset < 0 || offset % 20 != 0 || offset / 20 >= PlaneCount) return null;
+            var (normal, distance, type, signBits) = SharedPlanes[offset / 20];
+            if (!(Math.Abs(normal.LengthSquared() - 1) < 0.01f) || !float.IsFinite(distance)) return null;
+            result[i] = new(normal, distance, type, signBits);
+        }
+        return result;
+    }
+
     public WaWWalkWorld ReadWalkWorld(byte[] zone, Func<WaWPlayerClip, WaWClipState>? current = null)
     {
         if (!TryReadGeometry(zone, out var points, out var indices, out var bounds) ||
@@ -134,7 +162,6 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
         for (int i = 0; i < bounds.Length; i++)
         {
             int record = BrushRecord(i);
-            if (BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(record)) != 0) continue;
             uint contents = BrushContents(zone, i);
             if (edits != null && edits.TryGetValue(i, out var state))
             {
@@ -144,7 +171,8 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
             }
             if ((contents & WaWCollisionTriangle.PlayerMask) == 0) continue;
             bool clip = (contents & WaWPlayerClip.Player) != 0;
-            walk.AddBrush(new(true, bounds[i].Minimum, bounds[i].Maximum), [],
+            if (ReadBrushPlanes(zone, record) is not { } planes) continue;
+            walk.AddBrush(new(true, bounds[i].Minimum, bounds[i].Maximum), planes,
                 source: new(clip ? WaWWalkKind.PlayerClip : WaWWalkKind.Brush, i, record, BrushMaterial(zone, record)));
         }
         return walk;
@@ -246,6 +274,9 @@ internal static partial class CollisionMapReader
         }
         int sides = ReadArray(ref c, root, 0x20, 8);
         int sideStart = c.Position - sides * 8;
+        map.SideOffset = sideStart;
+        map.SideCount = sides;
+        map.PlaneCount = Word(root, 8);
         for (int i = 0; i < sides; i++)
             if (Word(c.Span, sideStart + i * 8) is -1 or -2) c.SkipLarge(20);
         ReadArray(ref c, root, 0x28, 1); // brush edges

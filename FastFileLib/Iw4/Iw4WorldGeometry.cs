@@ -106,6 +106,41 @@ public sealed class Iw4WorldGeometry
             }).ToArray();
     }
 
+    public WaWWalkWorld ReadWalkWorld(byte[] zone, CollisionMap map, IReadOnlyDictionary<int, Iw4ModelGeometry> models,
+        Func<WaWPlayerClip, WaWClipState>? current = null, IReadOnlyDictionary<int, WaWPropPose>? edits = null)
+    {
+        var walk = map.ReadWalkWorld(zone, current);
+        var cache = new Dictionary<(int Model, int Surface), Iw4Mesh>();
+        int remaining = MapPropLod.MaxIndices;
+        foreach (var prop in _collision)
+        {
+            if (prop.Transform is not { } transform || prop.Model is not int offset ||
+                !models.TryGetValue(offset, out var model) || model.CollisionLod is not int level) continue;
+            var lod = model.Lods[level];
+            if (lod.AvailableSurfaces != lod.SurfaceCount || lod.PreviewSurfaces.Length != model.CollisionContents.Length) continue;
+            if (edits != null && edits.TryGetValue(prop.Index, out var pose))
+                transform = Matrix4x4.CreateScale(pose.Scale) * pose.Rotation * Matrix4x4.CreateTranslation(pose.Position);
+            var source = new WaWWalkSource(WaWWalkKind.XModel, prop.Index,
+                Header.Placements[prop.Index].Collider!.Value.Offset, model.Name);
+            bool added = false;
+            for (int i = 0; i < model.CollisionContents.Length; i++)
+            {
+                uint contents = model.CollisionContents[i];
+                if ((contents & WaWCollisionTriangle.PlayerMask) == 0) continue;
+                if (!cache.TryGetValue((offset, i), out var mesh))
+                    cache.Add((offset, i), mesh = lod.ReadMesh(zone, i));
+                if ((remaining -= mesh.Indices.Length) < 0)
+                    throw new InvalidDataException("Too many static collision triangles for Walk.");
+                Vector3 Point(int j) => Vector3.Transform(mesh.Positions[mesh.Indices[j]], transform);
+                for (int j = 0; j < mesh.Indices.Length; j += 3)
+                    walk.AddTriangle(new(Point(j), Point(j + 1), Point(j + 2), contents), source);
+                added |= mesh.Indices.Length != 0;
+            }
+            if (added) walk.DecodedPropCount++;
+        }
+        return walk;
+    }
+
     private static WorldGlassPane[] ReadGlass(FxWorld? fx)
     {
         if (fx == null || fx.Pieces.Length == 0) return [];

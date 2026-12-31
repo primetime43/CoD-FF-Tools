@@ -339,6 +339,14 @@ public sealed class WaWModelTexture
         _mips = levels.ToArray();
     }
 
+    public WaWModelTexture LimitPixels(int maximum)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximum);
+        int first = 0;
+        while ((long)_mips[first].Width * _mips[first].Height > maximum) first++;
+        return first == 0 ? this : new(_mips[first..]);
+    }
+
     public int Sample(Vector2 uv) => _mips[0].Sample(uv);
     public int SampleClamped(Vector2 uv) => _mips[0].SampleClamped(uv);
 

@@ -14,7 +14,8 @@ public readonly record struct WaWWalkHit(WaWWalkStop Reason, WaWWalkSource? Sour
 public sealed class WaWWalkWorld
 {
     public const float EyeHeight = 60;
-    public int DecodedPropCount { get; private set; }
+    public int DecodedPropCount { get; internal set; }
+    public int AngledBrushCount { get; private set; }
     private const float Radius = 15, Height = 70, Step = 18, Walkable = 0.65f;
     private const float CellSize = 128;
     private readonly Dictionary<(int, int), List<int>> _cells = [];
@@ -111,6 +112,7 @@ public sealed class WaWWalkWorld
         WaWWalkSource? source = null)
     {
         Index(bounds.Minimum, bounds.Maximum, ~_brushes.Count);
+        if (planes.Length > 0) AngledBrushCount++;
         _brushes.Add(new(bounds, planes, current, source ?? new(WaWWalkKind.Brush, _brushes.Count, -1, null)));
     }
 

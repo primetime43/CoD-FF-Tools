@@ -32,6 +32,7 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
     }
 
     public int? CollisionLod { get; init; }
+    internal uint[] CollisionContents { get; init; } = [];
     internal Iw4SurfaceMaterial[] Handles { get; init; } = [];
 
     internal static Iw4ModelGeometry FromModel(XModel model, IReadOnlyList<string?> strings)
@@ -52,6 +53,7 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
         return new(model.Offset, model.Name, model.NumBones, model.NumSurfs, lods)
         {
             Handles = handles, Skeleton = ReadSkeleton(model, strings),
+            CollisionContents = model.CollSurfs?.Result?.Select(s => (uint)s.Contents).ToArray() ?? [],
             CollisionLod = collision < lods.Length && count > 0 && lods[collision].SurfaceCount == count ? collision : null
         };
     }

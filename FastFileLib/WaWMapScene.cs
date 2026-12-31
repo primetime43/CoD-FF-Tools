@@ -86,14 +86,8 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
                 Vector2 uv = Coordinates[a] * (1 - u - v) + Coordinates[b] * u + Coordinates[c] * v;
                 if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y)) continue;
                 uint alpha = (uint)image.Sample(uv) >> 24;
-                bool visible = environment?.Triangles[triangle]?.AlphaTest switch
-                {
-                    WaWAlphaTest.Disabled => true,
-                    WaWAlphaTest.Below128 => alpha < 128,
-                    WaWAlphaTest.GreaterThanZero => alpha > 0,
-                    _ => alpha >= 128
-                };
-                if (!visible) continue;
+                var test = environment?.Triangles[triangle]?.AlphaTest ?? WaWAlphaTest.Unspecified;
+                if (!test.Passes(alpha)) continue;
             }
             closest = distance;
             hit = i;

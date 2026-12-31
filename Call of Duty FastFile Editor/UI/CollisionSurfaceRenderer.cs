@@ -246,7 +246,8 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                     colors.Length == 0 || colors[triangle] == 0 ? Color.Empty : Color.FromArgb(colors[triangle]),
                     image ?? textures?.Triangles[triangle], uv ?? textures?.Coordinates,
                     lightmaps != null && triangle < lightmaps.Triangles.Length ? lightmaps.Triangles[triangle] : null,
-                    lightmaps?.Coordinates, bakedLight, interactive, alpha, 0, highlight.Contains(a));
+                    lightmaps?.Coordinates, bakedLight, interactive, alpha, 0, highlight.Contains(a),
+                    textures?.Environment?.Triangles[triangle]?.AlphaTest ?? WaWAlphaTest.Unspecified);
         }
     }
 
@@ -271,7 +272,8 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
     private void Rasterize(int first, int second, int third, Vector3[] vertices,
         int width, int start, int end, int[] pixels, float[] depth, Color materialColor,
         WaWModelTexture? texture, Vector2[]? coordinates, WaWModelTexture? lightmap, Vector2[]? lightmapCoordinates, int bakedLight,
-        bool interactive, byte[]? alpha, int waterColor, bool selected = false)
+        bool interactive, byte[]? alpha, int waterColor, bool selected = false,
+        WaWAlphaTest alphaTest = WaWAlphaTest.Unspecified)
     {
         Vector3 a = _screenVertices[first], b = _screenVertices[second], c = _screenVertices[third];
         float minY = Math.Min(a.Y, Math.Min(b.Y, c.Y)), maxY = Math.Max(a.Y, Math.Max(b.Y, c.Y));
@@ -356,7 +358,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
                     {
                         Vector2 uv = uv0 + u * uv1 + v * uv2;
                         texel = filter ? mip.SampleBilinear(uv) : mip.Sample(uv);
-                        if (alpha == null && (uint)texel >> 24 < 128)
+                        if (alpha == null && !alphaTest.Passes((uint)texel >> 24))
                             continue;
                     }
                     int shaded = color;

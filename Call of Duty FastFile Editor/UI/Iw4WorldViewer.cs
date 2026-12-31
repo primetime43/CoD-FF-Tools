@@ -36,7 +36,7 @@ internal sealed class Iw4WorldViewer : UserControl, IMapInspectorHost
 
     public Iw4WorldViewer(Iw4WorldGeometry world, byte[] zone, IReadOnlyDictionary<int, Iw4ModelGeometry> models,
         CollisionMap? collision, IReadOnlyList<MapEntity> entities,
-        IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Iw4MapTools? edits = null)
+        IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions, Iw4MapTools? edits = null, string? sourceFile = null)
     {
         Text = "MW2 PS3 • Graphics world";
         Size = new Size(1100, 760);
@@ -121,6 +121,7 @@ internal sealed class Iw4WorldViewer : UserControl, IMapInspectorHost
         Controls.Add(toolbar);
         Controls.Add(status);
         var colors = new Iw4ColorMaps(zone);
+        colors.LoadAdjacent(sourceFile);
         var missing = new ToolStripButton();
         const string externalHelp = "This FastFile references textures stored in separate image archives. " +
             "Use Texture folder… to load expanded image streams or matching PNGs.";
@@ -363,7 +364,7 @@ internal sealed class Iw4WorldViewer : UserControl, IMapInspectorHost
                 var extent = bounds ?? MeshBounds(current);
                 preview.EnterFirstPerson(new FirstPersonCamera(selected, entities, current.Positions,
                     current.Indices.AsSpan(0, current.FirstPropTriangle * 3), extent, preview.RefreshCamera,
-                    settings, collision == null ? null : () => walk ??= collision.ReadWalkWorld(zone, edits?.ClipState)));
+                    settings, collision == null ? null : () => walk ??= world.ReadWalkWorld(zone, collision, models, edits?.ClipState, edits?.Placements)));
             }
             preview.Focus();
         };
@@ -514,7 +515,7 @@ internal sealed class Iw4WorldViewer : UserControl, IMapInspectorHost
                 preview.LightSelectionChanged += (_, _) => RefreshLights();
                 if (edits != null && collision != null && mesh.Placements.Count > 0)
                 {
-                    propTools = new Iw4PropTools(preview, mesh, world.Header, collision, edits);
+                    propTools = new Iw4PropTools(preview, mesh, world.Header, collision, edits with { Changed = () => { walk = null; edits.Changed(); } });
                     Inspectors.Controls.Add(propTools.Inspector);
                     ThemeManager.ApplyTheme(propTools.Inspector);
                 }
@@ -522,8 +523,21 @@ internal sealed class Iw4WorldViewer : UserControl, IMapInspectorHost
                 if (!editProps.Enabled) editProps.Checked = false;
                 if (collision != null)
                 {
-                    walkInspector = new WalkInspector(preview, false, source =>
+                    walkInspector = new WalkInspector(preview, propTools != null, source =>
                     {
+                        if (source.Kind == WaWWalkKind.XModel && propTools != null)
+                        {
+                            editProps.Checked = true;
+                            if (preview.PropScene?.Invoke() is not { } scene) return false;
+                            foreach (var prop in scene.Props)
+                            {
+                                if (prop.ModelIndex != source.Index) continue;
+                                preview.SelectProp(scene, prop);
+                                preview.Focus();
+                                return true;
+                            }
+                            return false;
+                        }
                         if (source.Kind != WaWWalkKind.PlayerClip) return false;
                         clips.Checked = true;
                         return clipInspector?.SelectBrush(source.Index) == true;

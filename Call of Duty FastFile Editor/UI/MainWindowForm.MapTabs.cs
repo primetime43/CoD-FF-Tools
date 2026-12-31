@@ -254,7 +254,7 @@ public partial class MainWindowForm
                         CanEditIw4Map && paired != null && source >= 0 ? new Iw4MapTools(
                             (entity, position) => StageCollisionEntityMove(sources.Value[source].Data, entity, position),
                             entity => EditEntityOrigin(sources.Value[source].Data, entity), ClipState, StagePlayerClip,
-                            _iw4Placements, MapEditChanged) : null) { Dock = DockStyle.Fill };
+                            _iw4Placements, MapEditChanged) : null, _openedFastFile?.FfFilePath) { Dock = DockStyle.Fill };
                     if (source >= 0) scene.EntityActivated += entity => SelectMapEntity(source, entity);
                     AttachInspectors(scene);
                     _renderedMapPage.Controls.Add(scene);

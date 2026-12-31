@@ -704,7 +704,7 @@ public partial class MainWindowForm
             if (split.Panel2.Controls.Count > 0)
                 split.Panel2.Controls[0].Dispose();
             Control detail = row?.Tag is FastFileLib.Iw4.Iw4ModelGeometry iw4
-                ? new Iw4ModelViewer(iw4, zone)
+                ? new Iw4ModelViewer(iw4, zone, _openedFastFile?.FfFilePath)
                 : row?.Tag is WaWAssetRange { Model: { } model } asset
                 ? new WaWModelViewer(asset, model, zone, OpenWaWMaterialInspector)
                 : new Label

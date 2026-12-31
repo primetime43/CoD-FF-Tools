@@ -10,6 +10,17 @@ public enum WaWBlendFactor
 public enum WaWBlendOperation { Disabled, Add, Subtract, ReverseSubtract, Minimum, Maximum }
 public enum WaWCullMode { Unspecified, None, Back, Front }
 public enum WaWAlphaTest { Unspecified, GreaterThanZero, Below128, AtLeast128, Disabled }
+public static class WaWAlphaTestExtensions
+{
+    public static bool Passes(this WaWAlphaTest test, uint alpha) => test switch
+    {
+        WaWAlphaTest.Disabled => true,
+        WaWAlphaTest.Below128 => alpha < 128,
+        WaWAlphaTest.GreaterThanZero => alpha > 0,
+        _ => alpha >= 128
+    };
+}
+
 public enum WaWDepthTest { Always, Less, Equal, LessOrEqual, Disabled }
 public enum WaWPolygonOffset { None, Offset1, Offset2, ShadowMap }
 public enum WaWStencilOperation { Keep, Zero, Replace, IncrementSaturate, DecrementSaturate, Invert, Increment, Decrement }

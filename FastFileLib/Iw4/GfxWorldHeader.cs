@@ -24,6 +24,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
 {
     public IReadOnlyList<CollisionEntity> DynamicEntities { get; internal set; } = [];
     internal FxWorld? GlassWorld { get; set; }
+    internal int PlaneOffset { get; private set; } = -1;
     public WorldPlane[] Planes { get; private set; } = [];
     public ushort[] BspWords { get; private set; } = [];
     public WorldBspNode[] Bsp { get; private set; } = [];
@@ -106,6 +107,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x38, PlaneCount))
         {
             int start = c.Position;
+            PlaneOffset = start;
             c.SkipLarge(checked(PlaneCount * 20));
             Planes = new WorldPlane[PlaneCount];
             for (int i = 0; i < PlaneCount; i++)
