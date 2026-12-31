@@ -29,13 +29,14 @@ namespace Call_of_Duty_FastFile_Editor.Models
             !string.IsNullOrEmpty(name) && ImageExtensions.Contains(Path.GetExtension(name));
 
         // Only text edits are re-encoded by the save path. Unedited bytes may not be valid UTF-8.
+        internal Encoding TextEncoding { get; init; } = Encoding.UTF8;
         private bool HasTextEdit => HasUnsavedChanges && !IsMedia;
         public int ContentByteCount => HasTextEdit
-            ? Encoding.UTF8.GetByteCount(RawFileContent ?? string.Empty)
+            ? (TextEncoding.IsSingleByte ? RawFileContent?.Length ?? 0 : Encoding.UTF8.GetByteCount(RawFileContent ?? string.Empty))
             : RawFileBytes?.Length ?? 0;
 
         internal byte[] GetContentBytes() => HasTextEdit
-            ? Encoding.UTF8.GetBytes(RawFileContent ?? string.Empty)
+            ? TextEncoding.GetBytes(RawFileContent ?? string.Empty)
             : RawFileBytes;
 
         internal bool FitsAllocation(int size)

@@ -318,7 +318,7 @@ public sealed class ZoneAssetCatalog
         if (start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / ZoneAssetPool.RecordSize)
             return Empty;
         if (ZoneAssetLayout.Detect(zone, game, xbox, pc, wii).IsMw2Pc64)
-            return Read(zone, start, count, game, xbox, pc, wii, Mw2Pc64AssetReader.Read(zone, start, count));
+            return Mw2Pc64RawFileEditor.Catalog(zone, start, count);
         if (game == GameVersion.WaW && !xbox && !pc && !wii)
             return WaWPs3Validator.VerifyStructure(zone, out _).Catalog;
         if (game == GameVersion.WaW && xbox)

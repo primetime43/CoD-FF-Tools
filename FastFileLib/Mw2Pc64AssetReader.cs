@@ -3,19 +3,22 @@ using System.Text;
 
 namespace FastFileLib;
 
-/// <summary>Read-only Steam IW4 loader. File bytes are contiguous even when the
+/// <summary>Steam IW4 loader. File bytes are contiguous even when the
 /// destination structures are aligned. Packed pointers consume no inline data.</summary>
 internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
 {
     private const ulong Inline = ulong.MaxValue;
     private int pos;
 
-    internal static IEnumerable<ZoneAssetBody> Read(byte[] zone, int table, int count)
+    private Mw2Pc64RawFileEditor.Trace? trace;
+
+    internal static IEnumerable<ZoneAssetBody> Read(byte[] zone, int table, int count,
+        Mw2Pc64RawFileEditor.Trace? trace = null)
     {
         int stride = Mw2Pc64ZoneLayout.Layout.RecordSize;
         if (!Mw2Pc64ZoneLayout.TryGetPayloadEnd(zone, out int limit) || table < 0 ||
             count > (limit - table) / stride) yield break;
-        var reader = new Mw2Pc64AssetReader(zone, limit) { pos = table + count * stride };
+        var reader = new Mw2Pc64AssetReader(zone, limit) { pos = table + count * stride, trace = trace };
         long pool = (table - Mw2Pc64ZoneLayout.Layout.HeaderSize + 3L) & ~3L;
         reader.Anchor(pool + count * stride);
         for (int i = 0; i < count; i++)
@@ -55,6 +58,7 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
         ulong value = Ptr(a);
         if (value >= Inline - 1) return true;
         Require(value < 0x80000000); // packed offset into one of eight zone blocks
+        if (value >> 28 == 3) trace?.Pointers.Add(a);
         return false;
     }
 
@@ -93,7 +97,7 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
         materialDetails.Clear();
         string? name;
         bool full = false;
-        bool sharedFooter = false;
+        bool sharedFooter = false, editable = false, canResize = false;
         Require(end - start >= 8 && Ptr(start) != 0);
         if (type is not (27 or 36 or 11 or 9)) virtualOffset = null;
         switch (type)
@@ -138,13 +142,22 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
                 int compressed = U(raw + 8), size = U(raw + 12);
                 Require(compressed >= 0 && size >= 0 && size < int.MaxValue && HasData(raw + 16));
                 name = Text(raw);
+                if (trace != null && virtualOffset is long address)
+                    trace.Buffers[raw] = (int)address;
                 int payload = Take(compressed > 0 ? compressed : size + 1);
                 Allocate(pos - payload, 1);
                 Require(compressed > 0 || data[pos - 1] == 0);
                 sharedFooter = name == null && size == 0 && compressed == 0 && pos == end &&
                     Ptr(raw) >> 28 == 3 && ((int)Ptr(raw) & 0x0FFFFFFF) - 1 is >= 0 and var offset &&
                     offset < U(0x14);
-                full = HasData(raw) && name is { Length: > 0 } && RawFileScanner.ReadMw2Pc64(data, raw, pos, name) != null;
+                if (HasData(raw) && name is { Length: > 0 } &&
+                    RawFileScanner.ReadMw2Pc64(data, raw, pos, name) is { } file)
+                {
+                    full = true;
+                    editable = Ptr(raw) == Inline && Ptr(raw + 16) == Inline && !name.StartsWith(',') &&
+                        Path.GetExtension(name).Length > 0 && Mw2Pc64RawFileEditor.IsText(file.Data);
+                    canResize = editable && virtualOffset.HasValue;
+                }
                 break;
             default: throw new InvalidDataException();
         }
@@ -153,9 +166,9 @@ internal sealed partial class Mw2Pc64AssetReader(byte[] data, int end)
         if (localized?.TextPointer is uint shared) detail += $" (shared text 0x{shared:X8})";
         if (name == null) detail += $" (unresolved name 0x{Ptr(start + (type == 27 ? 8 : 0)):X})";
         else if (type == 27 && !full) detail += $" (unresolved text 0x{Ptr(start):X})";
-        return new(slot, type, start, pos, name, Verified: true, Full: full, Detail: detail)
+        return new(slot, type, start, pos, name, Verified: true, Full: full, Editable: editable, Detail: detail)
         {
-            LocalizedText = localized, HasSharedFooterName = sharedFooter,
+            LocalizedText = localized, HasSharedFooterName = sharedFooter, CanResizeRawFile = canResize,
             Iw4Preview = sound == null && lights == null && model == null && material == null &&
                 graphics == null && graph == null && entities == null ? null :
                 new WaWAssetRange(slot, type, start, pos) {

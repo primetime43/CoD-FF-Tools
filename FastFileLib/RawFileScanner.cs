@@ -68,7 +68,7 @@ public static class RawFileScanner
     public static IReadOnlyList<RawFileLocation> ReadForRebuild(byte[] zone, FastFileInfo info, ZoneAssetCatalog catalog)
     {
         if (info.GameVersion == GameVersion.MW2 && info.IsPC && Mw2Pc64ZoneLayout.MatchesHeader(zone))
-            throw new InvalidDataException("64-bit MW2 PC zones are read-only.");
+            throw new InvalidDataException("Rebuilding 64-bit MW2 PC zones from raw files is unsupported. Use the verified raw file editor.");
         if (catalog.Entries.Count == 0 || catalog.Entries.Any(e => !e.TypeId.HasValue))
             throw new InvalidDataException("No raw files could be verified. The asset table is empty or unreadable.");
         var files = ReadVerified(zone, catalog, info.GameVersion, info.IsPC, includeFooter: false);

@@ -103,7 +103,7 @@ public partial class MainWindowForm
     {
         ClearMapViews();
         var zone = _openedFastFile.OpenedFastFileZone;
-        IReadOnlyList<WaWAssetRange> ranges = IsReadOnlyMw2Pc64 && _processResult != null
+        IReadOnlyList<WaWAssetRange> ranges = IsMw2Pc64Open && _processResult != null
             ? _processResult.Iw4Previews.Values.ToArray() : _processResult?.WaWAssetRanges ?? [];
         var collisions = ranges.Where(r => r.CollisionMap.HasValue).ToArray();
         var geometry = collisions.Where(r => ShowAssetType("col_map") ||
@@ -113,7 +113,7 @@ public partial class MainWindowForm
         var bodies = ranges.Select(r => (r.Name, Body: r.CollisionMap?.MapEntities ?? r.MapEntities))
             .Where(s => s.Body is { TextLength: > 0 }).DistinctBy(s => s.Body!.Value.HeaderOffset).ToArray();
         bool showEntities = bodies.Length > 0 && (ShowAssetType("map_ents") ||
-            IsReadOnlyMw2Pc64 && ShowAssetType("col_map_sp") || geometry.Any(r => r.CollisionMap?.MapEntities != null));
+            IsMw2Pc64Open && ShowAssetType("col_map_sp") || geometry.Any(r => r.CollisionMap?.MapEntities != null));
 
         var iw4 = _processResult?.Iw4Collisions.Values.Where(m => m.EntityTextLength > 0 &&
             (ShowAssetType("map_ents") || ShowAssetType("col_map_mp"))).ToArray() ?? [];
@@ -158,7 +158,7 @@ public partial class MainWindowForm
         // Both maps and the tree share the same editable entity instances.
         var sources = new Lazy<(string? Name, MapEntsData Data)[]>(() =>
         {
-            var parsed = bodies.Select(s => (s.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, s.Body!.Value, IsReadOnlyMw2Pc64)))
+            var parsed = bodies.Select(s => (s.Name, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, s.Body!.Value, IsMw2Pc64Open)))
                 .Concat(iw4Entities.Select(m => (Name: m.GetDisplayName, Data: ClipMapParser.ParseVerifiedMapEnts(zone.Data, m))))
                 .Where(s => s.Data != null).Select(s => (s.Name, Data: s.Data!)).ToArray();
             foreach (var (_, data) in parsed)
@@ -184,7 +184,7 @@ public partial class MainWindowForm
                 TypeOf(collision) == "col_map_mp" ? "game_map_mp" : "game_map_sp";
             WaWAssetRange MatchWorld(IEnumerable<WaWAssetRange> candidates)
             {
-                if (IsReadOnlyMw2Pc64 && world.UnresolvedNamePointer is uint pointer)
+                if (IsMw2Pc64Open && world.UnresolvedNamePointer is uint pointer)
                 {
                     var matches = candidates.Where(r => r.UnresolvedNamePointer == pointer).Take(2).ToArray();
                     if (matches.Length == 1) return matches[0];
@@ -287,7 +287,7 @@ public partial class MainWindowForm
         };
         _openMapAsset = asset =>
         {
-            if (IsReadOnlyMw2Pc64 && showEntities && asset.MapEntities.HasValue)
+            if (IsMw2Pc64Open && showEntities && asset.MapEntities.HasValue)
             {
                 OpenMapPage(_entitiesPage);
                 return true;

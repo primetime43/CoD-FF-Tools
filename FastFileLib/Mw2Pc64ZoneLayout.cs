@@ -5,7 +5,7 @@ namespace FastFileLib;
 /// <summary>
 /// Steam MW2 PC 64-bit zone rules (issue #67). Both PC builds use FastFile version
 /// 0x114. Only the decompressed XAssetList distinguishes this layout from classic PC.
-/// See docs/MW2_PC_FastFile_Format.md for the sample offsets and read-only limits.
+/// See docs/MW2_PC_FastFile_Format.md for the sample offsets and editing limits.
 /// </summary>
 internal static class Mw2Pc64ZoneLayout
 {

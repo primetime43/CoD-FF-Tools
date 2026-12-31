@@ -347,6 +347,110 @@ public class Mw2Pc64ZoneTests
         Assert.Equal(0, catalog.Total.Editable);
     }
 
+    private static byte[] EditableScriptZone()
+    {
+        byte[] zone = WithBodies(36, 27, writer =>
+        {
+            writer.Write(27UL);
+            writer.Write(ulong.MaxValue); // third pool slot
+            writer.Write(ulong.MaxValue);
+            writer.Write(8);
+            writer.Write(0);
+            writer.Write(ulong.MaxValue);
+            writer.Write("a.gsc\0"u8);
+            writer.Write(new byte[] { 0x78, 0x9C, 3, 0, 0, 0, 0, 1 });
+            writer.Write(ulong.MaxValue);
+            writer.Write(ulong.MaxValue);
+            writer.Write("value\0ONE\0"u8);
+            writer.Write(0x30000053UL); // 20 script bytes + 48 pool bytes + 6 name + 8 compressed + bias
+            writer.Write(ulong.MaxValue);
+            writer.Write("TWO\0"u8);
+        });
+        zone[0x38] = 3;
+        zone[0x14] = 96;
+        return zone;
+    }
+
+    [Fact]
+    public void GrowingPcScriptRelocatesSharedStringsAndReopensWithTheSameText()
+    {
+        byte[] zone = EditableScriptZone();
+        byte[] original = zone.ToArray();
+        int offset = Table + 48;
+        var replacement = "main() { println(123); }"u8.ToArray();
+        byte[] updated = Mw2Pc64RawFileEditor.Replace(zone, new Dictionary<int, byte[]> { [offset] = replacement });
+        Assert.Equal(original, zone);
+        int growth = updated.Length - zone.Length;
+        Assert.True(growth > 0);
+        Assert.Equal(0, growth % 8);
+        Assert.Equal(96 + growth, BinaryPrimitives.ReadInt32LittleEndian(updated.AsSpan(0x14)));
+        Assert.Equal(updated.Length - 40, BinaryPrimitives.ReadInt32LittleEndian(updated));
+        var catalog = ZoneAssetCatalog.FromZone(updated, GameVersion.MW2, false, true, false);
+        Assert.Equal(3, catalog.Total.Full);
+        Assert.Equal(1, catalog.Total.Editable);
+        Assert.True(catalog.Entries[0].Editable);
+        Assert.Equal(replacement, Assert.Single(RawFileScanner.ReadVerified(updated, catalog, GameVersion.MW2, true)).Data);
+        var text = catalog.Entries[2].Body!.LocalizedText!;
+        Assert.Equal((uint)(0x30000053 + growth), text.TextPointer);
+        Assert.Equal(catalog.Entries[1].Body!.LocalizedText!.TextOffset, text.TextOffset);
+        Assert.True(updated.AsSpan(text.TextOffset, text.TextLength).SequenceEqual("value"u8));
+        var cleared = Mw2Pc64RawFileEditor.Replace(updated, new Dictionary<int, byte[]> { [offset] = [] });
+        Assert.Equal(updated.Length, cleared.Length);
+        var empty = ZoneAssetCatalog.FromZone(cleared, GameVersion.MW2, false, true, false);
+        Assert.Empty(Assert.Single(RawFileScanner.ReadVerified(cleared, empty, GameVersion.MW2, true)).Data);
+    }
+
+    [Fact]
+    public void RejectsIncompleteWalkWrongOffsetsAndPointersIntoEditedData()
+    {
+        byte[] zone = EditableScriptZone();
+        int offset = Table + 48;
+        var replacements = new Dictionary<int, byte[]> { [offset] = "test"u8.ToArray() };
+        Assert.Throws<InvalidDataException>(() => Mw2Pc64RawFileEditor.Replace(zone,
+            new Dictionary<int, byte[]> { [offset + 1] = "test"u8.ToArray() }));
+        var catalog = ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false);
+        int shared = catalog.Entries[2].Body!.StartOffset;
+        BinaryPrimitives.WriteUInt64LittleEndian(zone.AsSpan(shared), 0x3000004B);
+        Assert.Throws<InvalidDataException>(() => Mw2Pc64RawFileEditor.Replace(zone, replacements));
+        zone[Table + 32] = 99;
+        Assert.Equal(0, ZoneAssetCatalog.FromZone(zone, GameVersion.MW2, false, true, false).Total.Editable);
+        Assert.Throws<InvalidDataException>(() => Mw2Pc64RawFileEditor.Replace(zone, replacements));
+    }
+
+    [Fact]
+    public void ResizesLastUncompressedScriptWithoutConsumingZonePadding()
+    {
+        byte[] original = WithBodies(27, 36, writer =>
+        {
+            writer.Write(ulong.MaxValue);
+            writer.Write(ulong.MaxValue);
+            writer.Write("hello\0key\0"u8);
+            writer.Write(ulong.MaxValue);
+            writer.Write(0);
+            writer.Write(3);
+            writer.Write(ulong.MaxValue);
+            writer.Write("a.cfg\0abc\0"u8);
+        });
+        original[0x14] = 72;
+        byte[] zone = [.. original, 0x42, 0x99];
+        int offset = Table + 32 + 16 + 10;
+        var updated = Mw2Pc64RawFileEditor.Replace(zone, new Dictionary<int, byte[]> { [offset] = "long string"u8.ToArray() });
+        Assert.True(updated.AsSpan()[^3..].SequenceEqual(new byte[] { 0, 0x42, 0x99 }));
+        var restored = Mw2Pc64RawFileEditor.Replace(updated, new Dictionary<int, byte[]> { [offset] = "abc"u8.ToArray() });
+        Assert.Equal(zone, restored);
+    }
+
+    [Fact]
+    public void RoundTripsLegacyScriptEncodingAndRejectsUnrepresentableText()
+    {
+        byte[] bytes = [0x92, 0xA0, 0xA9];
+        var encoding = Mw2Pc64RawFileEditor.TextEncoding(bytes);
+        Assert.Equal(1252, encoding.CodePage);
+        Assert.Equal(bytes, encoding.GetBytes(encoding.GetString(bytes)));
+        Assert.Throws<System.Text.EncoderFallbackException>(() => encoding.GetBytes("雪"));
+        Assert.Equal(65001, Mw2Pc64RawFileEditor.TextEncoding("雪"u8.ToArray()).CodePage);
+    }
+
     [Fact]
     public void Detects64BitLayoutOnlyForMw2Pc()
     {

@@ -27,6 +27,8 @@ internal static class ChangeComparison
 
     public static FileComparison RawFile(string original, RawFileNode file, int allocation)
     {
+        if (file.HeaderSize == 24 && file.IsCompressed)
+            return new(original, file.RawFileContent, $"Original compressed storage {file.CompressedSize:N0} bytes · {file.TextEncoding.WebName}");
         string note = file.MaxSize == allocation ? "" : $"Reserved bytes {file.MaxSize:N0} → {allocation:N0}";
         if (!file.FitsAllocation(allocation))
             note = $"{file.ContentByteCount:N0} bytes exceed the selected allocation of {allocation:N0} bytes";

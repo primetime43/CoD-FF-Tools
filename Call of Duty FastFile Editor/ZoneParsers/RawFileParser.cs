@@ -21,8 +21,10 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         /// </summary>
         internal static RawFileNode ToRawFileNode(RawFileLocation loc)
         {
+            var encoding = loc.HeaderSize == 24 ? Mw2Pc64RawFileEditor.TextEncoding(loc.Data) : Encoding.UTF8;
             return new RawFileNode
             {
+                TextEncoding = encoding,
                 PatternIndexPosition = loc.NameOffset >= 0 ? loc.NameOffset : loc.HeaderOffset,
                 StartOfFileHeader = loc.HeaderOffset,
                 CodeStartPosition = loc.DataOffset,
@@ -30,7 +32,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 FileName = loc.Name,
                 MaxSize = loc.DataSize,
                 RawFileBytes = loc.Data,
-                RawFileContent = RawFileNode.IsMediaFile(loc.Name) ? string.Empty : Encoding.UTF8.GetString(loc.Data),
+                RawFileContent = RawFileNode.IsMediaFile(loc.Name) ? string.Empty : encoding.GetString(loc.Data),
                 RawFileEndPosition = loc.EndOffset,
                 IsCompressed = loc.WasCompressed,
                 CompressedSize = loc.CompressedSize,

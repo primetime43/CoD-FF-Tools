@@ -151,7 +151,7 @@ The [issue #67](https://github.com/primetime43/CoD-FF-Tools/issues/67) sample `i
 | 0x40 | 64-bit asset table pointer |
 | 0x48 | Start of 8-byte script string slots |
 
-The reader consumes the slots before the inline NUL-terminated strings. Null slots consume no string bytes. The 67 slots in this sample lead to a table at `0x60D` with 1,731 records ending at `0x723D` exclusive. Each record contains a little-endian type ID, four zero bytes and an eight-byte inline marker. The reader validates the full marker and the table bounds. The editor opens this layout on Asset Pool in read-only mode. The shared `Mw2Pc64AssetReader` walks the serialized bodies in pool order. It consumes inline data from full-width pointer fields and counts, without inserting file padding for runtime alignment. Its layouts are inferred from the Steam sample. Unsupported structures or truncated arrays stop the walk. Later records remain visible as pool entries.
+The reader consumes the slots before the inline NUL-terminated strings. Null slots consume no string bytes. The 67 slots in this sample lead to a table at `0x60D` with 1,731 records ending at `0x723D` exclusive. Each record contains a little-endian type ID, four zero bytes and an eight-byte inline marker. The reader validates the full marker and the table bounds. The editor opens this layout on Asset Pool. Only verified inline text raw files are editable. The shared `Mw2Pc64AssetReader` walks the serialized bodies in pool order. It consumes inline data from full-width pointer fields and counts, without inserting file padding for runtime alignment. Its layouts are inferred from the Steam sample. Unsupported structures or truncated arrays stop the walk. Later records remain visible as pool entries.
 
 - Raw files have a 24-byte header with a name pointer, two 32-bit lengths (compressed and uncompressed), and a buffer pointer. Localization has two eight-byte pointers (text, then key). Inline strings are indexed by their one-based virtual block 3 addresses. Packed strings resolve only at previously recorded starts. Missing or conflicting addresses stay unresolved.
 - The virtual cursor is separate from the file position. The reader stops tracking across unsupported allocation layouts. It can resume when the leaf-brush references partition the full array or the first sound alias points back to its inline list name. The Steam sample indicates 128-byte brush and brush-bound alignment, four-byte alias alignment and eight-byte insertion slots. These allocation rules are inferred from this sample.
@@ -160,6 +160,14 @@ The reader consumes the slots before the inline NUL-terminated strings. Null slo
 - The shared read-only previews use 32-byte interleaved model vertices and 44-byte world vertices. Material tables, primary lights, path nodes and links, and the entity text embedded in the collision map are available for inspection. The geometry preview does not reproduce the retail lighting, shaders or external textures.
 - Technique sets, models, materials, sound aliases and the supported world and collision variants have range readers. A verified range does not imply that every field is decoded. Complex geometry, glass, collision and vehicle variants can stop the walk.
 - In `iw4_credits.ff`, the first script starts at `0x41FF5C`, localization at `0x4200B4`, and the second script at `0x4345FA`. The final empty raw file has a shared name and ends at `0xFBAED6`. These are verification points for this sample only.
+
+### Editing Steam 64-bit raw files
+
+In an unsigned MW2 PC FastFile or a standalone zone, edit the existing text in Raw Files. Switching documents keeps edits pending until Save or Save As. Valid UTF-8 is retained. The editor uses Windows-1252 for legacy text such as the credits script and rejects unrepresentable edits. Binary data, references, the footer and incomplete walks stay read-only.
+
+`Mw2Pc64RawFileEditor` works from the original header offsets. Compressed replacements reuse the old allocation when possible. Growth rounds the extra storage up to a multiple of eight to preserve downstream alignment. Uncompressed replacements must retain alignment unless last. Resizing requires a tracked virtual buffer and supported downstream layouts. Only typed block-3 pointer fields are adjusted. A pointer into a changing payload blocks the edit. Pool restructuring and general compilation from raw files are unsupported.
+
+The editor reparses the prepared bytes, checks asset boundaries and decoded replacements, stages the zone and optional FastFile, and compares the decompressed output before committing. These checks are offline and do not establish in-game compatibility.
 
 The body descriptions below apply to classic PC zones only.
 

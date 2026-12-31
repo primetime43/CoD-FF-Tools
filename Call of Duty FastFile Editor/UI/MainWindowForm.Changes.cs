@@ -12,14 +12,14 @@ public partial class MainWindowForm
         var review = new ToolStripMenuItem("Review changes…") { Enabled = false };
         fileToolStripMenuItem.DropDownItems.Insert(fileToolStripMenuItem.DropDownItems.IndexOf(saveFastFileToolStripMenuItem), review);
         fileToolStripMenuItem.DropDownOpening += (_, _) =>
-            review.Enabled = mainTabControl.Visible && (HasIw4MapChanges || UsesWaWPendingEdits && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true));
+            review.Enabled = mainTabControl.Visible && (HasMw2Pc64Changes || HasIw4MapChanges || UsesWaWPendingEdits && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true));
         review.Click += (_, _) => ReviewChanges();
         InitializeEditHistory();
     }
 
     private void ReviewChanges()
     {
-        if (!HasIw4MapChanges && (!UsesWaWPendingEdits || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave)) return;
+        if (!HasMw2Pc64Changes && !HasIw4MapChanges && (!UsesWaWPendingEdits || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave)) return;
         try
         {
             var changes = PendingChanges().OrderBy(c => c.Type).ThenBy(c => c.Name).ThenBy(c => c.Offset).ToArray();
@@ -44,7 +44,7 @@ public partial class MainWindowForm
         }
         foreach (var file in _rawFileNodes)
         {
-            string Original() => Encoding.UTF8.GetString(file.RawFileBytes);
+            string Original() => file.TextEncoding.GetString(file.RawFileBytes);
             if (file.HasUnsavedChanges)
                 yield return new(ChangeArea.RawFile, "Raw file", file.FileName, file.StartOfFileHeader,
                     () => ChangeComparison.RawFile(Original(), file, WaWRawSaveSize(file)), () =>
@@ -57,6 +57,7 @@ public partial class MainWindowForm
                     () => [new("Reserved bytes", $"{file.MaxSize:N0}", $"{size:N0}")],
                     () => _pendingWaWRawSizes.Remove(file));
         }
+        if (IsMw2Pc64Open) yield break;
         foreach (var (key, edit) in _pendingCells)
         {
             var table = _stringTables.Single(t => t.WaWPool == edit.Pool).WaWTable!;
@@ -104,10 +105,11 @@ public partial class MainWindowForm
             Encoding.UTF8.GetByteCount(text.AsSpan().TrimEnd('\0')) > allocation)
             throw new InvalidDataException($"Restored text would exceed the {allocation:N0}-byte allocation for {file.FileName}. Increase or revert its allocation first.");
         file.RawFileContent = text;
-        file.HasUnsavedChanges = text != Encoding.UTF8.GetString(file.RawFileBytes);
+        file.HasUnsavedChanges = text != file.TextEncoding.GetString(file.RawFileBytes);
         if (ReferenceEquals(filesTreeView.SelectedNode?.Tag, file)) ShowRawFile(file);
         ScriptSourcesChanged();
-        UpdateWaWSaveState();
+        if (IsMw2Pc64Open) { _hasUnsavedChanges = HasMw2Pc64Changes; QueueWorkspace(); }
+        else UpdateWaWSaveState();
         RefreshSelectionStatus();
     }
 
@@ -132,6 +134,13 @@ public partial class MainWindowForm
 
         var parsed = values.Length == 0 ? null : RestoreValues(values.ToDictionary(c => c.Offset, _ => (ValueChange?)null));
         foreach (var change in changes) change.Revert();
+        if (IsMw2Pc64Open)
+        {
+            ShowRawFile(filesTreeView.SelectedNode?.Tag as RawFileNode);
+            _hasUnsavedChanges = HasMw2Pc64Changes;
+            QueueWorkspace();
+            return;
+        }
         if (IsMw2Ps3Open)
         {
             RefreshMapEdits();

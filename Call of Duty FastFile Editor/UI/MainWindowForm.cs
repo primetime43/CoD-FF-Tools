@@ -700,7 +700,7 @@ namespace Call_of_Duty_FastFile_Editor
             _hasUnsupportedAssets = _openedFastFile.IsGhostsFile || _assetCatalog.Total.Verified != zone.AssetCount ||
                 !ZoneFileBuilder.ContainsOnlySupportedAssets(zone, _openedFastFile);
             // Capture completeness before edits can add or remove entries.
-            _canRebuildFromDecodedAssets = !_openedFastFile.IsGhostsFile &&
+            _canRebuildFromDecodedAssets = !IsMw2Pc64Open && !_openedFastFile.IsGhostsFile &&
                 _assetCatalog.Total.Total == zone.AssetCount &&
                 _assetCatalog.Entries.All(e => e.TypeId.HasValue &&
                     (e.TypeName is not ("rawfile" or "localize") || e.Level == FastFileLib.AssetParseLevel.Full)) &&
@@ -776,12 +776,13 @@ namespace Call_of_Duty_FastFile_Editor
             QueueWorkspace();
 
             // Enable relevant menu items
-            rawFileToolsMenuItem.Enabled = !IsReadOnlyMw2Pc64 || filesTreeView.Nodes.Count > 0;
+            rawFileToolsMenuItem.Enabled = !IsMw2Pc64Open || filesTreeView.Nodes.Count > 0;
             injectFileToolStripMenuItem.Enabled = increaseRawFileSizeToolStripMenuItem.Enabled =
-                transferSpaceToolStripMenuItem.Enabled = importLocalizeFromTxtMenuItem.Enabled = !IsReadOnlyMw2Pc64;
-            renameRawFileToolStripMenuItem.Enabled = !IsReadOnlyMw2Pc64;
-            saveFastFileToolStripMenuItem.Enabled = !IsReadOnlyMw2Pc64;
-            saveFastFileAsToolStripMenuItem.Enabled = !IsReadOnlyMw2Pc64;
+                transferSpaceToolStripMenuItem.Enabled = importLocalizeFromTxtMenuItem.Enabled = !IsMw2Pc64Open;
+            increaseFileSizeToolStripMenuItem.Enabled = deleteRawFileToolStripMenuItem.Enabled =
+                renameRawFileToolStripMenuItem.Enabled = !IsMw2Pc64Open;
+            saveFastFileToolStripMenuItem.Enabled = saveFastFileAsToolStripMenuItem.Enabled =
+                !IsMw2Pc64Open || CanSaveMw2Pc64;
             localizeToolsMenuItem.Enabled = _localizedEntries != null && _localizedEntries.Count > 0;
             fileInfoToolStripMenuItem.Enabled = true;
             fileReportToolStripMenuItem.Enabled = true;
@@ -976,7 +977,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void filesTreeView_BeforeSelect(object sender, TreeViewCancelEventArgs e)
         {
-            if (UsesWaWPendingEdits || IsMw2Ps3Open)
+            if (UsesWaWPendingEdits || IsMw2Ps3Open || IsMw2Pc64Open)
                 return;
             if (_previousSelectedNode?.Tag is RawFileNode prevNode && prevNode.HasUnsavedChanges)
             {
@@ -1063,7 +1064,17 @@ namespace Call_of_Duty_FastFile_Editor
             ShowRawFile(e.Node?.Tag as RawFileNode);
         }
 
-        private bool IsReadOnlyMw2Pc64 => _openedFastFile?.OpenedFastFileZone.AssetLayout.IsMw2Pc64 == true;
+        private bool IsMw2Pc64Open => _openedFastFile?.OpenedFastFileZone.AssetLayout.IsMw2Pc64 == true;
+
+        private bool CanSaveMw2Pc64 => IsMw2Pc64Open && _member == null &&
+            (_openedFastFile.IsFromZoneFile || !_openedFastFile.IsSigned) && _assetCatalog.Total.Editable > 0;
+
+        private bool HasMw2Pc64Changes => IsMw2Pc64Open && _rawFileNodes?.Any(n => n.HasUnsavedChanges) == true;
+
+        private ZoneAssetBody? EditableMw2Pc64Raw(RawFileNode? node) =>
+            node is not { IsMedia: false } || !CanSaveMw2Pc64 ? null :
+            _assetCatalog.Entries.FirstOrDefault(e => e.Editable && e.TypeName == "rawfile" &&
+                e.Body?.StartOffset == node.StartOfFileHeader && e.Body.Name == node.FileName)?.Body;
 
         private void ShowRawFile(RawFileNode? node)
         {
@@ -1078,7 +1089,7 @@ namespace Call_of_Duty_FastFile_Editor
             textEditorControlEx1.TextChanged -= textEditorControlEx1_TextChanged;
             try
             {
-                textEditorControlEx1.IsReadOnly = IsReadOnlyMw2Pc64 ||
+                textEditorControlEx1.IsReadOnly = IsMw2Pc64Open ? EditableMw2Pc64Raw(node) == null :
                     WaWFeatures.FixedLayout && !UsesWaWPendingEdits;
                 textEditorControlEx1.Visible = image == null;
                 textEditorControlEx1.SetTextAndRefresh(image != null ? string.Empty : node?.RawFileContent ?? string.Empty);
@@ -1109,13 +1120,22 @@ namespace Call_of_Duty_FastFile_Editor
             if (raw != null)
             {
                 selectedItemStatusLabel.Text = text && textEditorControlEx1.IsReadOnly
-                    ? IsReadOnlyMw2Pc64
+                    ? IsMw2Pc64Open
                         ? $"{raw.FileName} · 64-bit read-only"
                         : $"{raw.FileName} · Read-only (incomplete asset ranges)"
                     : raw.FileName;
                 selectedItemStatusLabel.Visible = selectedFileMaxSizeStatusLabel.Visible = true;
                 UIManager.UpdateRawFileSizes(selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel,
                     raw, CanResizeWaWRawFile(raw), WaWRawAllocation(raw));
+                if (EditableMw2Pc64Raw(raw) is { } body)
+                {
+                    selectedFileMaxSizeStatusLabel.Text = raw.IsCompressed
+                        ? $"Compressed: {raw.CompressedSize:N0} B" : $"Stored: {raw.MaxSize:N0} B";
+                    selectedFileCurrentSizeStatusLabel.Text = $"Content: {raw.ContentByteCount:N0} B · {raw.TextEncoding.WebName}";
+                    selectedFileCurrentSizeStatusLabel.ForeColor = ThemeManager.Text;
+                    selectedFileCurrentSizeStatusLabel.ToolTipText = body.CanResizeRawFile
+                        ? "Storage and affected pointers are checked on save." : "The edited file must fit its existing storage.";
+                }
                 if (WaWFeatures.FixedLayout && UsesWaWPendingEdits)
                     selectedFileMaxSizeStatusLabel.Text += CanResizeWaWRawFile(raw) ? " · Resizable" : " · Fixed size";
                 return;
@@ -1154,7 +1174,13 @@ namespace Call_of_Duty_FastFile_Editor
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
                 if (selectedNode == _activeScript) ScriptChanged();
                 // Mark the file as having unsaved changes (dirty)
-                if (UsesWaWPendingEdits)
+                if (IsMw2Pc64Open)
+                {
+                    selectedNode.HasUnsavedChanges = selectedNode.RawFileContent != selectedNode.TextEncoding.GetString(selectedNode.RawFileBytes);
+                    _hasUnsavedChanges = HasMw2Pc64Changes;
+                    QueueWorkspace();
+                }
+                else if (UsesWaWPendingEdits)
                 {
                     selectedNode.HasUnsavedChanges = !string.Equals(selectedNode.RawFileContent,
                         Encoding.UTF8.GetString(selectedNode.RawFileBytes), StringComparison.Ordinal);
@@ -1354,6 +1380,15 @@ namespace Call_of_Duty_FastFile_Editor
             destination ??= file.FfFilePath;
             if (writeFastFile && SamePath(file.ZoneFilePath, destination))
                 throw new InvalidOperationException("Choose a FastFile destination other than the open zone.");
+            if (IsMw2Pc64Open)
+            {
+                if (!CanSaveMw2Pc64) throw new InvalidOperationException("This 64-bit zone is read-only.");
+                Mw2Pc64RawFileEditor.Save(zone.Data, result.Mw2RawFiles, file.ZoneFilePath,
+                    writeFastFile ? destination : null, file.IsFromZoneFile ? null : file.FfFilePath);
+                RefreshZoneData();
+                EnableUI_Elements();
+                return;
+            }
             if (IsMw2Ps3Open && HasPendingMapEdits)
             {
                 if (!CanEditIw4Map || _pendingEntityMoves.Count > 1 ||
@@ -1422,6 +1457,21 @@ namespace Call_of_Duty_FastFile_Editor
         private ApplyChangesResult ApplyAllChangesToZone()
         {
             var result = new ApplyChangesResult();
+            if (IsMw2Pc64Open)
+            {
+                foreach (var node in _rawFileNodes.Where(n => n.HasUnsavedChanges))
+                {
+                    if (EditableMw2Pc64Raw(node) == null)
+                        throw new InvalidOperationException($"{node.FileName} is read-only.");
+                    try { result.Mw2RawFiles.Add(node.StartOfFileHeader, node.GetContentBytes()); }
+                    catch (EncoderFallbackException ex)
+                    {
+                        throw new InvalidDataException($"{node.FileName} contains text that cannot be saved as {node.TextEncoding.WebName}.", ex);
+                    }
+                }
+                result.RawFileChangeCount = result.Mw2RawFiles.Count;
+                return result;
+            }
             if (IsMw2Ps3Open) result.OtherChangeCount = _pendingClips.Count + _iw4Placements.Count;
             foreach (var (offset, patch) in _pendingLightEdits)
                 result.MapBinaryPatches.Add(offset, patch);
@@ -2148,7 +2198,7 @@ namespace Call_of_Duty_FastFile_Editor
                 lvi.SubItems.Add($"0x{size:X}");
                 lvi.SubItems.Add(entry.DisplayText);
                 if (entry.IsReadOnlyText)
-                    lvi.ToolTipText = IsReadOnlyMw2Pc64
+                    lvi.ToolTipText = IsMw2Pc64Open
                         ? "64-bit MW2 PC · Read-only"
                         : entry.LayoutReadOnly ? "Read-only · Incomplete layout or unresolved string aliases" : "Shared string · Read-only";
 
@@ -4873,6 +4923,24 @@ namespace Call_of_Duty_FastFile_Editor
                 ResetAllViews();
                 return;
             }
+            if (IsMw2Pc64Open)
+            {
+                if (HasMw2Pc64Changes)
+                {
+                    var choice = MessageBox.Show(this, "Save pending raw file changes before closing?", "Unsaved Changes",
+                        MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                    if (choice == DialogResult.Cancel) return;
+                    if (choice == DialogResult.Yes)
+                    {
+                        saveFastFileToolStripMenuItem_Click(this, EventArgs.Empty);
+                        if (HasMw2Pc64Changes) return;
+                    }
+                }
+                if (deleteZoneFile) DeleteWorkingZone(_openedFastFile);
+                _openedFastFile = null;
+                ResetAllViews();
+                return;
+            }
             if (!ConfirmPendingMapEdits())
                 return;
             try
@@ -5472,7 +5540,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             textbox.TextChanged += (s, e) => UpdateCharCount();
             if (readOnly)
-                charCountLabel.Text = IsReadOnlyMw2Pc64
+                charCountLabel.Text = IsMw2Pc64Open
                     ? "64-bit MW2 PC · Read-only"
                     : native?.LayoutReadOnly == true ? "Unverified layout · Read-only" : "Shared string · Read-only";
             else
@@ -5808,7 +5876,7 @@ namespace Call_of_Duty_FastFile_Editor
         {
             if (_soundPreviewSource?.Zone != zone)
                 _soundPreviewSource = new WaWSoundPreviewSource(zone, _openedFastFile?.FfFilePath,
-                    IsReadOnlyMw2Pc64 ? Platform.PC : WaWFeatures.Target ?? Platform.PS3)
+                    IsMw2Pc64Open ? Platform.PC : WaWFeatures.Target ?? Platform.PS3)
                     { IsIw4 = _processResult?.Iw4Previews.Count > 0 };
             return _soundPreviewSource;
         }
@@ -6068,7 +6136,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                     if (result == DialogResult.Yes)
                     {
-                        if (IsMw2Ps3Open)
+                        if (IsMw2Ps3Open || IsMw2Pc64Open)
                         {
                             saveFastFileToolStripMenuItem_Click(sender, EventArgs.Empty);
                             e.Cancel = _rawFileNodes.Any(n => n.HasUnsavedChanges);
