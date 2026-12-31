@@ -268,10 +268,12 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public float TextScale { get; set; }
         public int TextStyle { get; set; }
         public string Text { get; set; }
+        internal FastFileLib.Iw4.ItemDef? Iw4Source { get; set; }
         public int? TextReference { get; set; }
         public bool UnresolvedText { get; set; }
         internal string PreviewLabel => !string.IsNullOrEmpty(Window?.Name) ? Window.Name
             : !string.IsNullOrEmpty(Window?.BackgroundMaterial) ? Window.BackgroundMaterial.TrimStart(',')
+            : Window?.WaWBackground.Pointer is > 0 and < 0xFFFFFFFE ? $"Material 0x{Window.WaWBackground.Pointer:X8}"
             : UnresolvedText ? $"Text reference 0x{TextReference:X8}"
             : HasTextExpression ? "Runtime text"
             : Window is { OwnerDraw: not 0 } ? $"Owner draw {Window.OwnerDraw}"

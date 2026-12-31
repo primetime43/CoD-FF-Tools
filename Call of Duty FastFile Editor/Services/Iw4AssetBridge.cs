@@ -284,7 +284,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     .Select(a => a[1]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 menu.Items.Add(new ItemDef
                 {
-                    Window = window, SlotIndex = index,
+                    Iw4Source = it, Window = window, SlotIndex = index,
                     StartOffset = ip.HasSourceSpan ? ip.SourceOffset : null,
                     WaWOpenMenu = links.Length == 1 ? links[0] : null,
                     WaWBackAction = links.Length == 0 && ZoneParsers.Cod5MenuDeserializer.ClosesMenu(actions, menu.Name),

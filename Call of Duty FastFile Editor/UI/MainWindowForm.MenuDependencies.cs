@@ -15,6 +15,7 @@ public partial class MainWindowForm
     private Button? _menuPreviewBack;
     private Button? _menuPreviewReset;
     private CheckBox? _menuLayoutGuides;
+    private CheckBox? _menuLayers;
     private ComboBox? _menuPreviewFont;
     private bool _menuDependenciesSearched;
     private readonly Stack<TreeNode> _menuPreviewHistory = new();
@@ -33,23 +34,27 @@ public partial class MainWindowForm
         _menuPreviewReset = new Button { Text = "Reset preview", AutoSize = true, Enabled = false };
         _menuPreviewReset.Click += (_, _) => ResetMenuPreviewSettings();
         _menuLayoutGuides = new CheckBox { Text = "Layout guides", AutoSize = true, Anchor = AnchorStyles.Left };
+        _menuLayers = new CheckBox { Text = "Layers", AutoSize = true, Anchor = AnchorStyles.Left };
+        _menuLayers.CheckedChanged += (_, _) =>
+        {
+            if (_menuLayers.Checked) _menuLayoutGuides.Checked = false;
+            _menuPreview!.ShowLayers = _menuLayers.Checked;
+            _menuPreview.Invalidate();
+        };
         _menuPreviewFont = new ComboBox
         {
             AccessibleName = "Menu preview font", DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, Visible = false
         };
         _menuPreviewFont.SelectedIndexChanged += (_, _) => _menuPreview?.Invalidate();
         _menuDependencyStatus = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
-        _menuDependencyToolbar.Controls.AddRange([_menuPreviewBack, _menuDependencyBrowse, _menuLayoutGuides,
+        _menuDependencyToolbar.Controls.AddRange([_menuPreviewBack, _menuDependencyBrowse, _menuLayoutGuides, _menuLayers,
             _menuPreviewFont, _menuPreviewReset, _menuDependencyStatus]);
         container.Controls.Add(_menuDependencyToolbar);
         _menuPreview!.Localize = key => _menuDependencies?.FindText(key);
-        _menuPreview.SampleWeapon = () => _weapons?.FirstOrDefault(w =>
-            w.InventoryName == "primary" && w.ClipSize > 0 && !string.IsNullOrWhiteSpace(w.InternalName));
         _menuPreview.ResolveTexture = material => _menuDependencies?.FindTexture(material, _menuDefinitionSource);
         _menuPreview.ResolveNamedTexture = name => _menuDependencies?.FindNamedTexture(name);
-        _menuPreview.ResolveButtonGlyph = code => IsMw2Ps3Open && code is '□' or '△' or '×' or '○'
-            ? _menuDependencies?.FindPs3Button(code)
-            : WaWFeatures.Ps3Layout ? _menuDependencies?.FindButtonGlyph(code) : null;
+        _menuPreview.ResolveButtonGlyph = code => IsMw2Ps3Open || WaWFeatures.Ps3Layout
+            ? _menuDependencies?.FindButtonGlyph(code) : null;
         _menuPreview.ResolvePreviewFont = () => _menuPreviewFont.SelectedIndex > 0 && _menuPreviewFont.SelectedItem is string name
             ? _menuDependencies?.FindFont(name)
             : null;
@@ -57,6 +62,7 @@ public partial class MainWindowForm
         _menuPreview.PreviewSettingsChanged += (_, _) => _menuPreviewReset.Enabled = _menuPreview.HasPreviewOverrides;
         _menuLayoutGuides.CheckedChanged += (_, _) =>
         {
+            if (_menuLayoutGuides.Checked) _menuLayers.Checked = false;
             UpdateMenuDependencyVisibility();
             if (_menuPreview?.Menu is { } menu)
             {
@@ -212,6 +218,7 @@ public partial class MainWindowForm
     {
         if (_menuDependencyToolbar != null)
             _menuDependencyToolbar.Visible = IsWaWMenuPreview || IsMw2Ps3Open;
+        if (_menuLayers != null) _menuLayers.Visible = IsMw2Ps3Open;
         if (_menuPreviewReset != null) _menuPreviewReset.Visible = IsWaWMenuPreview;
         if (_menuPreview != null)
             _menuPreview.ShowLayoutGuides = !(IsWaWMenuPreview || IsMw2Ps3Open) || _menuLayoutGuides?.Checked == true;
@@ -425,15 +432,10 @@ public partial class MainWindowForm
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         string source = _selectedMenuDef?.ReferenceTarget != null && _menuDefinitionSource != null
             ? $"Defined in {Path.GetFileName(_menuDefinitionSource.Path)}" : "";
-        if (IsMw2Ps3Open && missing.Contains("mw2_main_background", StringComparer.OrdinalIgnoreCase) &&
-            !_menuPreview.ShowLayoutGuides)
-            source = "Estimated backdrop • Missing mw2_main_background";
-        if (menu.HasInferredName || menu.Items.Any(item => item.HasInferredContent))
+        if (menu.HasInferredName || menu.InferredSource != null || menu.Items.Any(item => item.HasInferredContent))
             source = "Inferred menu references";
-        if (IsMw2Ps3Open && missing.Any(name => name.StartsWith("@", StringComparison.Ordinal)))
-            source = string.Join("  •  ", new[] { source, "Estimated labels" }.Where(s => s.Length > 0));
-        if (!_menuPreview.ShowLayoutGuides && MenuPreviewControl.IsWeaponHud(menu))
-            source = "Sample weapon HUD • Select a compass or warning item to preview it";
+        if (IsMw2Ps3Open && menu.Items.Any(i => i.Window?.OwnerDraw != 0 || i.HasTextExpression || i.Iw4Source?.FloatExpressionCount > 0))
+            source = string.Join("  •  ", new[] { source, "Runtime layers" }.Where(s => s.Length > 0));
         string details = missing.Length == 0 ? "" :
             $"Missing: {string.Join(", ", missing.Take(2))}{(missing.Length > 2 ? $" and {missing.Length - 2} more" : "")}";
         _menuDependencyStatus.Text = string.Join("  •  ", new[] { source, details }.Where(s => s.Length > 0));

@@ -2399,7 +2399,8 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void MenuPreview_SelectionChanged(object? sender, EventArgs e)
         {
-            if (_menuItemSelector is { Visible: true } && _menuPreview?.Menu is { } previewMenu)
+            if (_menuItemSelector != null && _menuPreview?.Menu is { } previewMenu &&
+                _menuItemSelector.Items.Count == previewMenu.Items.Count + 1)
             {
                 int index = _menuPreview.SelectedItem is ItemDef selected ? previewMenu.Items.IndexOf(selected) + 1 : 0;
                 if (_menuItemSelector.SelectedIndex != index)
@@ -2622,9 +2623,35 @@ namespace Call_of_Duty_FastFile_Editor
             AddPropRow("Item type", typeName);
             if (item.SlotIndex is int slot) AddPropRow("Item slot", (slot + 1).ToString());
             if (item.HasInferredContent) AddPropRow("Source", "Includes inferred menu references");
+            if (item.Iw4Source is { } source)
+            {
+                if (source.Window?.Background is { Raw: not 0 } material)
+                {
+                    AddPropRow("Stored material", $"0x{material.Raw:X8}");
+                    if (source.InferredBackground is { } candidate)
+                        AddPropRow("Inferred material source", $"Zone 0x{candidate.Offset:X}");
+                }
+                AddPropRow("Window flags", $"0x{source.Window?.StaticFlags:X8}");
+                AddPropRow("Owner draw flags", $"0x{source.Window?.OwnerDrawFlags:X8}");
+                if (source.FloatExpressions?.Result is { Length: > 0 } expressions)
+                    foreach (var expression in expressions)
+                        AddStatement($"Float target {(int)expression.Target}", expression.Expression);
+                AddStatement("Visibility", source.VisibleExp);
+                AddStatement("Disabled", source.DisabledExp);
+                AddStatement("Text", source.TextExp);
+                AddStatement("Material", source.MaterialExp);
+
+                void AddStatement(string field, FastFileLib.Iw4.ZonePointer<FastFileLib.Iw4.Statement>? pointer)
+                {
+                    if (pointer == null || pointer.Raw == 0) return;
+                    AddPropRow(field + " expression", pointer.Result is { } statement
+                        ? $"Zone 0x{pointer.SourceOffset:X} · {statement.NumEntries} entries"
+                        : $"Reference 0x{pointer.Raw:X8}");
+                }
+            }
             if (item.TextReference is int address) AddPropRow("Text reference", $"0x{address:X8}");
             if (item.UnresolvedText) AddPropRow("Text", "Unresolved shared reference");
-            if (item.HasTextExpression) AddPropRow("Text expression", string.IsNullOrEmpty(item.Text)
+            if (item.HasTextExpression) AddPropRow("Text preview", string.IsNullOrEmpty(item.Text)
                 ? "Requires game state" : "Static preview");
             if (item.WaWOpenMenu is { } link) AddPropRow("Opens menu", link);
             if (item.Window is { OwnerDraw: not 0 } owner) AddPropRow("Owner draw", owner.OwnerDraw.ToString());

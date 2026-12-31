@@ -242,13 +242,13 @@ public class Iw4ZoneReaderTests
         }
 
         byte[] header = [255,255,255,255, 0,0,0,3, 255,255,255,255];
-        byte[] sd = [.. header, .. "ui_mp/hud_480.menu\0"u8, .. Enumerable.Repeat((byte)255, 12),
+        byte[] sd = [.. header, .. "other/source.menu\0"u8, .. Enumerable.Repeat((byte)255, 12),
             .. Menu("fullscreen"), .. Menu("score_sd"), .. Menu("minimap")];
         var slots = new byte[12];
         BinaryPrimitives.WriteInt32BigEndian(slots, 0x40000101);
         BinaryPrimitives.WriteInt32BigEndian(slots.AsSpan(4), -1);
         BinaryPrimitives.WriteInt32BigEndian(slots.AsSpan(8), last);
-        byte[] hd = [.. header, .. "ui_mp/hud_720.menu\0"u8, .. slots, .. Menu("score_hd")];
+        byte[] hd = [.. header, .. "other/alternate.menu\0"u8, .. slots, .. Menu("score_hd")];
         var read = new Iw4ZoneReader(PairZone(XAssetType.MenuFile, sd, XAssetType.MenuFile, hd, 4096)).Read();
         Assert.True(read.ReachedPayloadEnd, read.Error);
         var list = Assert.IsType<MenuList>(read.AssetList.Assets[1].XAssetPtr!.Result);
@@ -304,6 +304,66 @@ public class Iw4ZoneReaderTests
             Assert.Equal(reversed ? null : $"@{(char)('A' + i)}", items[i].Result!.InferredText);
             Assert.Null(items[i].Result!.Text!.Result);
         }
+    }
+
+    [Theory]
+    [InlineData(36, 0, true)]
+    [InlineData(40, 0, false)]
+    [InlineData(36, 4, false)]
+    public void LayerHintsRequireStatementAndMaterialAgreement(int stride, int shift, bool match)
+    {
+        static void Put(byte[] buffer, int field, int value) =>
+            BinaryPrimitives.WriteInt32BigEndian(buffer.AsSpan(field), value);
+        byte[] root = new byte[752];
+        Put(root, 184, 5);
+        Put(root, 296, -1);
+        byte[] list = [255,255,255,255, 0,0,0,1, 255,255,255,255, .. "layers\0"u8,
+            255,255,255,255, .. root, .. Enumerable.Repeat((byte)255, 20)];
+        var body = new List<byte>(list);
+        const int anchor = 0x40001001;
+        const int handle = anchor + 72 + 172;
+        const int next = handle + 460 + 4 + 32;
+        for (int i = 0; i < 5; i++)
+        {
+            var item = new byte[460];
+            Put(item, 172, i switch { 0 => 0, 1 or 2 => -1, 3 => handle, _ => next + shift });
+            if (i < 3)
+            {
+                Put(item, 396, 4);
+                Put(item, 400, -1);
+            }
+            body.AddRange(item);
+            if (i >= 3) continue;
+            if (i != 0)
+            {
+                var material = new byte[168];
+                Put(material, 0, -1);
+                body.AddRange(material);
+                body.AddRange(new byte[] { (byte)',', (byte)('a' + i), 0 });
+            }
+            byte[] expressions = new byte[32];
+            for (int j = 0; j < 4; j++)
+            {
+                Put(expressions, j * 8, j);
+                Put(expressions, j * 8 + 4, i == 0 && j % 2 == 0 ? -1 : anchor + (j / 2) * stride);
+            }
+            body.AddRange(expressions);
+            if (i != 0) continue;
+            var statement = new byte[36];
+            Put(statement, 0, 1);
+            Put(statement, 4, -1);
+            body.AddRange(statement);
+            body.AddRange(statement);
+        }
+        var zone = PairZone(XAssetType.MenuFile, body.ToArray(), XAssetType.Localize, new byte[8], 8192);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var menus = Assert.IsType<MenuList>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        var items = menus.Menus!.Result![0].Result!.Items!.Result!;
+        Assert.Equal(match ? ",b" : null, items[3].Result!.InferredBackground?.GetDisplayName);
+        Assert.Equal(match ? ",c" : null, items[4].Result!.InferredBackground?.GetDisplayName);
+        Assert.Null(items[3].Result!.Window!.Background!.Result);
+        Assert.Equal(handle, items[3].Result!.Window!.Background!.Raw);
     }
 
     [Fact]

@@ -39,6 +39,10 @@ foreach ($inputFile in Get-Item -Path $Path) {
         $grid = Get-EditorField _menuPropsGrid
         $selector = Get-EditorField _menuItemSelector
         $guides = Get-EditorField _menuLayoutGuides
+        $layers = Get-EditorField _menuLayers
+        $boxes = $preview.GetType().GetField('_hitBoxes',$flags)
+        $mouseDown = $preview.GetType().GetMethod('OnMouseDown',$flags)
+        $displayText = $preview.GetType().GetMethod('DisplayText',$flags)
         [void]$tree.Handle
         $task = Invoke-EditorMethod SearchMenuDependencies @($inputFile.DirectoryName)
         $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -48,6 +52,7 @@ foreach ($inputFile in Get-Item -Path $Path) {
             Start-Sleep -Milliseconds 10
         }
         $task.GetAwaiter().GetResult() | Out-Null
+        $dependencies = Get-EditorField _menuDependencies
         $preview.Dock = 'None'
         $preview.Size = $bitmap.Size
         $menus = $items = $missing = $runtime = $references = 0
@@ -63,41 +68,24 @@ foreach ($inputFile in Get-Item -Path $Path) {
                 $guides.Checked = $mode
                 $preview.DrawToBitmap($bitmap,$preview.ClientRectangle)
             }
-            if ($menu.Name -in 'weaponbar_hd','weaponbar_sd') {
-                $status = Get-EditorField _menuDependencyStatus
-                if (!$status.Text.Contains('Sample weapon HUD')) { throw 'Unlabelled weapon preview' }
-                # At 960x540 both variants anchor the clip and D-pad in the lower right.
-                foreach ($left in 570,730) {
-                    $bright = 0
-                    for ($y = 450; $y -lt 490; $y += 2) {
-                        for ($x = $left; $x -lt $left + 55; $x += 2) {
-                            if ($bitmap.GetPixel($x,$y).GetBrightness() -gt 0.65) { $bright++ }
-                        }
+            # Runtime-only layers should be individually selectable without synthetic graphics.
+            if ($menu.Name -in 'weaponbar_hd','weaponbar_sd','minimap_fullscreen') {
+                $hitBoxes = $boxes.GetValue($preview)
+                if ($menu.Name -eq 'minimap_fullscreen') {
+                    if ($hitBoxes.Count -ne 15 -or @($hitBoxes | ForEach-Object { $_.Item2.Top } | Sort-Object -Unique).Count -ne 15) {
+                        throw "Overlapping or missing minimap rows in $($node.FullPath)"
                     }
-                    if ($bright -lt 12) { throw "Missing weapon HUD detail near $left in $($menu.Name)" }
-                }
-                $warning = $menu.Items | Where-Object { $_.Window.OwnerDraw -eq 120 }
-                $selector.SelectedIndex = $menu.Items.IndexOf($warning) + 1
-                $preview.DrawToBitmap($bitmap,$preview.ClientRectangle)
-                $orange = 0
-                for ($y = 270; $y -lt 330; $y += 2) {
-                    for ($x = 430; $x -lt 530; $x += 2) {
-                        $pixel = $bitmap.GetPixel($x,$y)
-                        if ($pixel.R -gt 150 -and $pixel.G -gt 75 -and $pixel.B -lt 65) { $orange++ }
+                    if ($menu.Items.Count -ne 15 -or $menu.Items[2].Window.OwnerDraw -ne 159 -or
+                        $menu.Items[2].Window.BackgroundMaterial -ne ',compass_map_default' -or
+                        $menu.Items[9].Window.BackgroundMaterial -ne ',compassping_player') {
+                        throw 'Missing minimap layers or material hints'
                     }
                 }
-                if ($orange -lt 5) { throw "Missing low-ammo preview in $($menu.Name)" }
-                $selector.SelectedIndex = 0
+                if ($hitBoxes.Count -eq 0) { throw "No selectable layers in $($menu.Name)" }
             }
             if ($menu.Name -like 'prestige_reset*') {
                 # At 960x540 the 300x204 centered popup spans roughly x330..630, y168..372.
-                # Its fog band spans the game width, while the text stays in the center.
-                foreach ($x in 160,800) {
-                    if ($bitmap.GetPixel($x,130) -ne $bitmap.GetPixel($x,410) -or
-                        $bitmap.GetPixel($x,240) -eq $bitmap.GetPixel($x,130)) {
-                        throw "Popup fog outside its band in $($menu.Name)"
-                    }
-                }
+                # Text must stay inside the dialog even when its background is unresolved.
                 for ($y = 194; $y -lt 330; $y += 2) {
                     for ($x = 640; $x -lt 880; $x += 2) {
                         if ($bitmap.GetPixel($x,$y).GetBrightness() -gt 0.7) {
@@ -105,8 +93,6 @@ foreach ($inputFile in Get-Item -Path $Path) {
                         }
                     }
                 }
-                $bar = $bitmap.GetPixel(580,342)
-                if ($bar.G -le $bar.B + 10) { throw "First action is not highlighted in $($menu.Name)" }
             }
             if ($menu.Name -eq 'kickwarning') {
                 # A narrow preview previously hid Yes beneath the PS3 select glyph.
@@ -129,20 +115,25 @@ foreach ($inputFile in Get-Item -Path $Path) {
                     $small.Dispose()
                 }
             }
-            if ($menu.Name -in 'ac130_hud_hd','ac130_hud_sd') {
-                # Check rendered pixels, not just the keys. Both prompts should be on the right.
-                $square = $triangle = $false
-                for ($y = 300; $y -lt 490; $y += 1) {
-                    for ($x = 560; $x -lt 820; $x += 2) {
-                        $pixel = $bitmap.GetPixel($x,$y)
-                        if ($pixel.R -gt $pixel.G + 30 -and $pixel.B -gt $pixel.G + 15) { $square = $true }
-                        if ($pixel.G -gt $pixel.R + 40 -and $pixel.B -gt $pixel.R + 15) { $triangle = $true }
-                    }
-                    if ($square -and $triangle) { break }
+            if ($menu.Items.Count) {
+                $layers.Checked = $true
+                $preview.DrawToBitmap($bitmap,$preview.ClientRectangle)
+                $rows = $boxes.GetValue($preview)
+                if (!$rows.Count) { throw "No layer rows in $($node.FullPath)" }
+                $last = $rows[$rows.Count - 1]
+                $click = [Windows.Forms.MouseEventArgs]::new('Left',1,$last.Item2.Left+3,$last.Item2.Top+3,0)
+                $mouseDown.Invoke($preview,@($click))
+                if ($preview.SelectedItem -ne $last.Item1 -or $selector.SelectedIndex -ne $menu.Items.IndexOf($last.Item1)+1) {
+                    throw "Layer selection failed in $($node.FullPath)"
                 }
-                if (!$square -or !$triangle) { throw "PS3 prompts missing from $($menu.Name)" }
+                $selector.SelectedIndex = 0
+                $layers.Checked = $false
             }
             foreach ($item in $menu.Items) {
+                if ($item.Text -match '^@\w+$' -and $null -eq $dependencies.FindText($item.Text.Substring(1)) -and
+                    $displayText.Invoke($preview,@($item.Text)) -cne $item.Text) {
+                    throw "Missing localization key replaced in $($node.FullPath)"
+                }
                 $items++
                 $selector.SelectedIndex = $menu.Items.IndexOf($item) + 1
                 if ($preview.SelectedItem -ne $item -or !$grid.Rows.Count) { throw "Item selection failed in $($node.FullPath)" }

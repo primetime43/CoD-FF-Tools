@@ -15,25 +15,33 @@ internal static class MenufileReader
     // alias pointers untouched until the loader's LARGE allocations are verified.
     internal static void MatchHudLists(MenuList[] lists, int largeSize)
     {
-        if (lists.Where(l => l.GetDisplayName == "ui_mp/hud_480.menu").ToArray() is not [var sd] ||
-            lists.Where(l => l.GetDisplayName == "ui_mp/hud_720.menu").ToArray() is not [var hd] ||
-            sd.Offset >= hd.Offset || sd.Menus?.Result is not { } source ||
-            hd.Menus?.Result is not { } slots || slots.Length != source.Length)
-            return;
+        foreach (var hd in lists)
+        {
+            if (hd.Menus?.Result is not { } slots || !slots.Any(s => s.Kind == PointerKind.Offset))
+                continue;
+            var candidates = lists.Where(sd => sd.Offset < hd.Offset &&
+                sd.Menus?.Result is { } source && source.Length == slots.Length &&
+                MatchesHudSlots(source, slots, largeSize)).Take(2).ToArray();
+            if (candidates is [var match])
+                MatchHudItems(match, hd, largeSize);
+        }
+    }
 
+    private static bool MatchesHudSlots(ZonePointer<MenuDef>[] source, ZonePointer<MenuDef>[] slots, int largeSize)
+    {
         int? arrayBase = null;
         int aliases = 0, pairs = 0;
         for (int i = 0; i < slots.Length; i++)
         {
             if (source[i].Kind != PointerKind.Inline || source[i].Result?.GetDisplayName is not { Length: > 0 } name)
-                return;
+                return false;
             var slot = slots[i];
             if (slot.Kind == PointerKind.Inline)
             {
                 if (slot.Result?.GetDisplayName is not { Length: > 0 } hdName ||
                     !hdName.EndsWith("_hd", StringComparison.Ordinal) ||
                     name != hdName[..^3] && name != hdName[..^3] + "_sd")
-                    return;
+                    return false;
                 pairs++;
                 continue;
             }
@@ -42,12 +50,17 @@ internal static class MenufileReader
             if (slot.Kind != PointerKind.Offset || slot.StreamBlockIndex != (int)ZoneStreamBlock.Large ||
                 start < 0 || start % sizeof(int) != 0 || start + slots.Length * sizeof(int) > largeSize ||
                 name.EndsWith("_sd", StringComparison.Ordinal) || arrayBase != null && arrayBase != start)
-                return;
+                return false;
             arrayBase = start;
             aliases++;
         }
-        if (aliases < 2 || pairs == 0)
-            return;
+        return aliases >= 2 && pairs > 0;
+    }
+
+    private static void MatchHudItems(MenuList sd, MenuList hd, int largeSize)
+    {
+        var source = sd.Menus!.Result!;
+        var slots = hd.Menus!.Result!;
 
         hd.InferredHudSource = sd;
         for (int i = 0; i < slots.Length; i++)

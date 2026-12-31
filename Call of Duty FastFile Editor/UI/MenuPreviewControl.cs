@@ -81,44 +81,20 @@ namespace Call_of_Duty_FastFile_Editor.UI
             }
         }
 
+        [DefaultValue(false)]
+        internal bool ShowLayers { get; set; }
+
         internal string DisplayText(string text) => EscapeControls(ResolveText(text));
 
         private string ResolveText(string text)
         {
             if (text.Length <= 1 || text[0] != '@') return text;
-            if (Localize?.Invoke(text[1..]) is { } translated)
-            {
-                if (_menu?.Window?.IsIw4 != true || ShowLayoutGuides) return translated;
-                if (translated.Length != 0)
-                    return translated.Replace('\x01', '×').Replace('\x02', '○')
-                        .Replace('\x03', '□').Replace('\x04', '△');
-            }
-            if (_menu?.Window?.IsIw4 != true || ShowLayoutGuides) return text;
-            // Default PS3 controls from buttons_default.cfg and the AC-130 script.
-            // Keep the actual localization key on the item for dependency lookup.
-            string label = text[1..];
-            switch (label)
-            {
-                case "PLATFORM_UI_AC130_TOGGLE_THERMAL": return "□  Toggle thermal";
-                case "PLATFORM_UI_AC130_CHANGE_WEAPON": return "△  Change weapon";
-                case "PLATFORM_UI_SELECTBUTTON": return "×";
-                case "PLATFORM_BACK_CAPS": return "○  BACK";
-                case "AC130_RELOADING": return "RELOADING";
-                case "AC130_HUD_WEAPON_105MM": return "105 mm";
-                case "AC130_HUD_WEAPON_40MM": return "40 mm";
-                case "AC130_HUD_WEAPON_25MM": return "25 mm";
-            }
-            if (label.StartsWith("MENU_") || label.StartsWith("PLATFORM_") ||
-                label.StartsWith("MPUI_") || label.StartsWith("XBOXLIVE_") || label.StartsWith("MP_"))
-                label = label[(label.IndexOf('_') + 1)..];
-            if (label.EndsWith("_CAPS")) label = label[..^5];
-            else if (label.EndsWith("_CAP") || label.EndsWith("_PRE")) label = label[..^4];
-            return label.Replace('_', ' ');
+            return Localize?.Invoke(text[1..]) ?? text;
         }
 
         private static bool IsGlyphCode(char c) => char.IsControl(c) && c is not ('\t' or '\r' or '\n');
 
-        private static bool HasGlyph(char c) => IsGlyphCode(c) || c is '□' or '△' or '×' or '○';
+
 
         private static string EscapeControls(string value) => value.Any(IsGlyphCode)
             ? string.Concat(value.Select(c => IsGlyphCode(c) ? $"\\x{(int)c:X2}" : c.ToString()))
@@ -326,7 +302,11 @@ namespace Call_of_Duty_FastFile_Editor.UI
 
             var items = _menu.Items ?? new List<ItemDef>();
             bool iw4 = _menu.Window?.IsIw4 == true && !guides;
-            bool multiplayerMain = iw4 && items.Any(i => i.Window?.BackgroundMaterial?.TrimStart(',') == "mw2_main_mp_image");
+            if (iw4 && ShowLayers && items.Count > 0)
+            {
+                DrawStoredLayers(g, ClientRectangle, items);
+                return;
+            }
             float gamma = float.TryParse(PreviewSetting("r_gamma"), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out float previewGamma) && previewGamma > 0
                 ? 1 / previewGamma : 1;
@@ -395,6 +375,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
             using (var pen = new Pen(Color.FromArgb(120, 120, 132)))
                 g.DrawRectangle(pen, window.X, window.Y, window.Width, window.Height);
             var screen = Map(new RectangleF(0, 0, VirtualW, VirtualH));
+            if (iw4 && !paintedContent && items.Count > 0 && !items.Any(i =>
+                !string.IsNullOrEmpty(i.Text) && (!i.Text.StartsWith('@') || Localize?.Invoke(i.Text[1..]) != null) ||
+                i.Window is { WaWBackground.Pointer: not 0 } w && ResolveTexture?.Invoke(w.WaWBackground) != null))
+            {
+                DrawStoredLayers(g, window, items);
+                return;
+            }
 
             using var labelFont = iw4
                 ? new Font(Font.FontFamily, Math.Max(8, 13 * scale), FontStyle.Regular, GraphicsUnit.Pixel)
@@ -421,25 +408,18 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 var band = RectangleF.Intersect(Map(strip), window);
                 if (band.Width > 0 && band.Height > 0)
                 {
-                    using var shade = new LinearGradientBrush(band, Color.FromArgb(53, 54, 52), Color.FromArgb(27, 28, 28), 90f);
-                    g.FillRectangle(shade, band);
-                    if (ResolveNamedTexture?.Invoke("mw2_popup_bg_fogstencil") is { } fog && band.Height >= 1)
+                    // Clip only the textures referenced by this dialog to its mask.
+                    var saved = g.Save();
+                    g.SetClip(band, CombineMode.Intersect);
+                    foreach (var layer in resolved.Where(r => r.Bg && r.Item.Window?.Style == 3))
                     {
-                        using var attributes = new ImageAttributes();
-                        attributes.SetColorMatrix(new ColorMatrix { Matrix33 = 0.32f });
-                        g.DrawImage(fog, Rectangle.Round(band), 0, 0, fog.Width, fog.Height, GraphicsUnit.Pixel, attributes);
+                        var definition = layer.Item.Window!;
+                        if (ResolveTexture?.Invoke(definition.WaWBackground) is not { } texture) continue;
+                        DrawTexture(texture, Map(layer.VR), definition);
+                        paintedContent = true;
                     }
-                    using var rule = new Pen(Color.FromArgb(110, 165, 165, 160));
-                    g.DrawLine(rule, band.Left, band.Top, band.Right, band.Top);
-                    g.DrawLine(rule, band.Left, band.Bottom, band.Right, band.Bottom);
-                    paintedContent = true;
+                    g.Restore(saved);
                 }
-            }
-
-            if (iw4 && IsWeaponHud(_menu))
-            {
-                DrawWeaponHud(g, resolved, Map, window, scale, DrawTexture);
-                return;
             }
 
             var previewFont = ResolvePreviewFont?.Invoke();
@@ -447,11 +427,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
             foreach (var (item, vr, isBackground) in resolved)
             {
                 bool selected = ReferenceEquals(item, SelectedItem);
-                var materialName = item.Window?.BackgroundMaterial?.TrimStart(',');
-                // Static multiplayer view. The runtime switches these layers by game mode
-                // and opens the sample text panel separately.
-                if (multiplayerMain && !selected && (materialName is "mw2_main_sp_image" or "mw2_main_co_image" or "white" ||
-                    item.Type == 21)) continue;
                 bool shownOnFocus = item.WaWCanShowOnFocus && PreviewFocus?.WaWFocusTargets is { } targets &&
                     (targets.Contains(item.WaWGroup ?? "", StringComparer.OrdinalIgnoreCase) ||
                      targets.Contains(item.Window?.Name ?? "", StringComparer.OrdinalIgnoreCase));
@@ -463,18 +438,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (hasStrip && string.IsNullOrEmpty(item.Text) && (isBackground || vr == strip))
                     continue;
                 var box = Map(vr);
-                bool followFocus = !dialog.IsEmpty && item.Text == "@PLATFORM_UI_SELECTBUTTON" &&
-                    item.Window?.RectClient?.Y == 0;
-                if (followFocus && PreviewFocus is { } focus)
-                {
-                    // The game positions this prompt with a runtime Y expression.
-                    var row = resolved.FirstOrDefault(r => ReferenceEquals(r.Item, focus)).VR;
-                    if (!row.IsEmpty)
-                    {
-                        var action = Map(row);
-                        box = new RectangleF(action.Right - action.Height, action.Y, action.Height, action.Height);
-                    }
-                }
                 if (box.Width < 5) box.Width = 5;
                 if (box.Height < 4) box.Height = 4;
 
@@ -489,21 +452,13 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 if (button && item.Window?.Style == 1)
                 {
                     if (!focused) bitmap = null;
-                    else if (bitmap == null && multiplayerMain)
-                        bitmap = ResolveNamedTexture?.Invoke("menu_button_selection_bar");
                 }
                 if (box.IntersectsWith(window) && (bitmap != null || focused || item.WaWSlider != null))
                     paintedContent = true;
                 if (bitmap != null)
                     DrawTexture(bitmap, box, item.Window!);
-                else if (iw4 && !hidden && materialName == "mw2_main_background")
-                    DrawMissingBackdrop();
                 else if (focused)
-                {
-                    using var highlight = new LinearGradientBrush(box, Color.FromArgb(15, 150, 176, 80),
-                        Color.FromArgb(195, 135, 166, 76), 0f);
-                    g.FillRectangle(highlight, box);
-                }
+                    g.DrawRectangle(SystemPens.Highlight, box.X, box.Y, box.Width, box.Height);
                 if (!hidden && item.WaWSlider != null)
                     DrawSlider(item, box);
 
@@ -538,7 +493,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                         ? item.Window?.IsIw4 == true || !string.IsNullOrEmpty(item.Window?.Name) ||
                             !item.StartOffset.HasValue || selected ? item.PreviewLabel : null
                         : null;
-                if (label == null)
+                if (label == null || iw4 && label.All(c => IsGlyphCode(c) && ResolveButtonGlyph?.Invoke(c) == null))
                     continue;
                 if (!dialog.IsEmpty && hasText && !hidden && (item.Window!.StaticFlags & Iw4WrappedText) != 0)
                 {
@@ -559,7 +514,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     float lineHeight = iw4 ? labelFont.GetHeight(g) + 2 : 12f;
                     if (!dialog.IsEmpty)
                         lineHeight = Math.Min(lineHeight, Math.Max(1, box.Height - 0.5f));
-                    float width = label.Any(HasGlyph)
+                    float width = label.Any(IsGlyphCode)
                         ? MeasureGlyphLabel(label, lineHeight, previewFont)
                         : previewFont?.Covers(label) == true ? previewFont.Measure(label, lineHeight).Width
                             : g.MeasureString(label, labelFont).Width;
@@ -583,14 +538,12 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     };
                     if (!dialog.IsEmpty && button && (item.TextAlignMode & 3) == 2)
                         x = Math.Min(x, box.Right - box.Height - width - 6);
-                    if (followFocus && PreviewFocus != null)
-                        x = box.X + (box.Width - width) / 2;
                     var textRect = new RectangleF(x, y, width + (iw4 ? 4 : 0), height);
                     labels.Add((label, textRect, selected, previewFont));
                     if (navigable)
                         _navigationHitBoxes.Add((item, RectangleF.Intersect(textRect, window)));
                 }
-                else if (box.Height > 10 && (box.Width > 26 || label.Any(HasGlyph)))
+                else if (box.Height > 10 && (box.Width > 26 || label.Any(IsGlyphCode)))
                 {
                     var textRect = new RectangleF(box.X + 2, box.Y + (box.Height - 11) / 2, box.Width - 4, 11);
                     labels.Add((label, textRect, selected, null));
@@ -603,7 +556,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 g.DrawRectangle(pen, screen.X, screen.Y, screen.Width, screen.Height);
                 TextRenderer.DrawText(g, "640 × 480 safe area", Font,
                     new Point((int)screen.X + 4, (int)screen.Y + 2), Color.FromArgb(150, 160, 180));
-                TextRenderer.DrawText(g, ShowLayoutGuides ? "Static layout · 16:9" : "Layout preview · Artwork unavailable", Font,
+                TextRenderer.DrawText(g, "Static layout · 16:9", Font,
                     new Point((int)window.X + 4, (int)(window.Bottom - 18)), Color.FromArgb(150, 160, 180));
             }
 
@@ -621,10 +574,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
             g.Restore(labelState);
 
             // Runtime HUD elements can have geometry without any static artwork or text.
-            if (iw4 && !multiplayerMain && resolved.Count > 0 && !paintedContent &&
+            if (iw4 && resolved.Count > 0 && !paintedContent &&
                 !paintedLabels.Any(bounds => bounds.IntersectsWith(window)))
             {
-                PaintPreview(g, guides: true);
+                DrawStoredLayers(g, window, items);
                 return;
             }
 
@@ -632,23 +585,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
             {
                 TextRenderer.DrawText(g, _menu.ItemCount == 0 ? "No items" : "No item layout available", Font, Rectangle.Round(screen),
                     Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            }
-
-            void DrawMissingBackdrop()
-            {
-                // A preview only. Never treat a substitute as a resolved dependency.
-                using var shade = new LinearGradientBrush(window, Color.FromArgb(22, 27, 24),
-                    Color.FromArgb(74, 84, 72), 24f);
-                g.FillRectangle(shade, window);
-                if (ResolveNamedTexture?.Invoke("mw2_popup_bg_fogstencil") is { } fog)
-                {
-                    using var attributes = new ImageAttributes();
-                    attributes.SetColorMatrix(new ColorMatrix { Matrix33 = 0.32f });
-                    g.DrawImage(fog, Rectangle.Round(window), 0, 0, fog.Width, fog.Height, GraphicsUnit.Pixel, attributes);
-                }
-                using var fade = new LinearGradientBrush(window, Color.FromArgb(25, 0, 0, 0),
-                    Color.FromArgb(205, 4, 7, 6), 90f);
-                g.FillRectangle(fade, window);
             }
 
             void DrawTexture(Bitmap bitmap, RectangleF destination, WindowDef definition)
@@ -722,7 +658,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 int start = 0;
                 for (int i = 0; i < text.Length; i++)
                 {
-                    if (!HasGlyph(text[i]) || ResolveButtonGlyph?.Invoke(text[i]) is not { } icon)
+                    if (!IsGlyphCode(text[i]) || ResolveButtonGlyph?.Invoke(text[i]) is not { } icon)
                         continue;
                     MeasureRun(text[start..i]);
                     width += lineHeight * icon.Width / icon.Height;
@@ -742,7 +678,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             void DrawLabel(string text, RectangleF bounds, WaWFontAtlas? gameFont)
             {
                 const float gameLineHeight = 12f;
-                if (ResolveButtonGlyph == null || !text.Any(HasGlyph))
+                if (ResolveButtonGlyph == null || !text.Any(IsGlyphCode))
                 {
                     if (gameFont?.Covers(text) == true)
                         gameFont.Draw(g, text, bounds.Location, gameLineHeight);
@@ -757,7 +693,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 int start = 0;
                 for (int i = 0; i < text.Length && x < bounds.Right; i++)
                 {
-                    if (!HasGlyph(text[i]) || ResolveButtonGlyph(text[i]) is not { } icon)
+                    if (!IsGlyphCode(text[i]) || ResolveButtonGlyph(text[i]) is not { } icon)
                         continue;
                     DrawTextRun(text[start..i]);
                     float width = bounds.Height * icon.Width / icon.Height;

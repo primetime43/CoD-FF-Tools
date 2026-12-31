@@ -35,6 +35,7 @@ internal static class MenuPreviewReferences
             else if (item.Text is { Kind: PointerKind.Null } && Literal(item) is { } literal)
                 item.InferredText = literal.Result?.StringPtr?.Result ?? strings.GetValueOrDefault(literal.Raw);
         }
+        MenuLayerReferences.Match(menus, items, largeSize);
     }
 
     // The samples suggest that the compiler interns strings in first-use order. A repeated pointer may
