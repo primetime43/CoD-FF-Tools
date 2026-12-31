@@ -743,7 +743,8 @@ class Program
         bool isPC = info.IsPC;
         bool isWii = info.IsWii;
         var gv = info.GameVersion;
-        int hdrSize = FastFileConstants.GetZoneHeaderSize(gv, isXbox360, isPC, isWii);
+        var format = ZoneAssetLayout.Detect(zone, gv, isXbox360, isPC, isWii);
+        int hdrSize = format.HeaderSize;
 
         if (zone.Length < hdrSize)
         {
@@ -758,10 +759,11 @@ class Program
             uint blockTemp    = readU32(zone, 0x08);
             uint blockLarge   = readU32(zone, 0x18);
             uint blockVertex  = hdrSize >= 0x34 ? readU32(zone, 0x20) : 0;
-            int  slOffset     = FastFileConstants.GetScriptStringCountOffset(gv, isXbox360, isPC, isWii);
+            int  slOffset     = format.ScriptCountOffset;
             uint scriptCount  = readU32(zone, slOffset);
-            uint assetCount   = readU32(zone, slOffset + 8);
+            uint assetCount   = readU32(zone, format.AssetCountOffset);
 
+            if (format.Is64Bit) Console.WriteLine("  Zone layout:        64-bit (16-byte pool records)");
             Console.WriteLine($"  Header size:        {hdrSize} (0x{hdrSize:X})");
             Console.WriteLine($"  Endianness:         {(isPC ? "little-endian (PC)" : "big-endian (console)")}");
             Console.WriteLine($"  ZoneSize:           0x{zoneSize:X8} ({zoneSize:N0})");
@@ -792,7 +794,7 @@ class Program
                 issues.Add(wawConsole ? "Could not locate the WaW asset table from the inline script-string list." :
                     "Could not locate the asset table after the script strings.");
             else if (located && assetCount > 0 && assetCount <= 100_000 &&
-                assetCount <= (zone.Length - poolStart) / ZoneAssetPool.RecordSize)
+                assetCount <= (zone.Length - poolStart) / format.RecordSize)
             {
                 WaWStringReferences? references = null;
                 var catalog = wawConsole
@@ -801,7 +803,7 @@ class Program
                         : WaWPs3Validator.VerifyStructure(zone, out references).Catalog
                     : ZoneAssetCatalog.FromTable(zone, poolStart, (int)assetCount, gv, isXbox360, isPC, isWii);
 
-                int poolEnd = poolStart + (int)assetCount * ZoneAssetPool.RecordSize;
+                int poolEnd = poolStart + (int)assetCount * format.RecordSize;
                 Console.WriteLine();
                 Console.WriteLine("== Asset Pool ==");
                 Console.WriteLine($"  Range:    0x{poolStart:X} .. 0x{poolEnd:X}");

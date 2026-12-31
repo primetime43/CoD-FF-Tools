@@ -571,6 +571,8 @@ public static class FastFileConverter
             return;
         }
 
+        if (ZoneAssetLayout.Detect(zoneData, gameVersion, sourceIsXbox360, sourceIsPC, sourceIsWii).IsMw2Pc64)
+            throw new NotSupportedException("64-bit MW2 PC zone conversion is not supported.");
         if (!ZoneAssetPool.TryLocate(zoneData, gameVersion, sourceIsXbox360, sourceIsPC, sourceIsWii, out _, out int pool))
             throw new InvalidDataException("Could not validate the inline script strings and asset table for conversion.");
         int countOffset = FastFileConstants.GetAssetCountOffset(gameVersion, sourceIsXbox360, sourceIsPC, sourceIsWii);

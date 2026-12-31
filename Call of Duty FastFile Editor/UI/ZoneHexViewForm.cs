@@ -155,7 +155,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
         {
             public string Name => Entry.Body?.Name ?? Entry.DisplayName;
             public int StartOffset => Entry.Body?.StartOffset ?? Entry.PoolOffset;
-            public int EndOffset => Entry.Body?.EndOffset ?? Entry.PoolOffset + ZoneAssetPool.RecordSize;
+            public int EndOffset => Entry.Body?.EndOffset ?? Entry.PoolOffset + Entry.RecordSize;
         }
 
         private AssetDisplayInfo? SelectedAsset => assetListView.SelectedItems.Count > 0
@@ -203,7 +203,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _poolButton.Click += (_, _) =>
             {
                 if (SelectedAsset is { } info)
-                    _view.SelectRange(info.Entry.PoolOffset, ZoneAssetPool.RecordSize);
+                    _view.SelectRange(info.Entry.PoolOffset, info.Entry.RecordSize);
             };
             assetSearchTextBox.TextChanged += (_, _) => FilterAssets();
             FilterAssets();
@@ -273,7 +273,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             _sectionLabel.Text = section?.Name ?? "Empty zone";
 
             var asset = _assets.FirstOrDefault(a =>
-                (pos >= a.Entry.PoolOffset && pos + len <= a.Entry.PoolOffset + ZoneAssetPool.RecordSize) ||
+                (pos >= a.Entry.PoolOffset && pos + len <= a.Entry.PoolOffset + a.Entry.RecordSize) ||
                 (pos >= a.StartOffset && pos + len <= a.EndOffset));
             FollowAsset(asset);
             assetStatusLabel.Text = asset == null ? "" : $"Asset: {asset.Entry.TypeName} - {asset.Name}";
@@ -295,7 +295,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             else
             {
                 if (field != null) lines.Add($"{field.DisplayName}  ·  {field.Offset}  ·  {field.Value}");
-                bool record = asset != null && pos >= asset.Entry.PoolOffset && pos < asset.Entry.PoolOffset + ZoneAssetPool.RecordSize;
+                bool record = asset != null && pos >= asset.Entry.PoolOffset && pos < asset.Entry.PoolOffset + asset.Entry.RecordSize;
                 if (asset != null)
                     lines.Add($"{assetStatusLabel.Text}  ·  {(record ? "Table record" : "Asset data")}  ·  #{asset.Entry.Index + 1}");
                 lines.Add($"Range: 0x{pos:X} – 0x{pos + len - 1:X} inclusive    End (exclusive): 0x{pos + len:X}    Size: {len:N0} bytes");

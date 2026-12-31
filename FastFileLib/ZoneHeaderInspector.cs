@@ -79,7 +79,9 @@ public static class ZoneHeaderInspector
             return report;
         }
 
-        int headerSize = FastFileConstants.GetZoneHeaderSize(gv, isXbox360, isPC, isWii);
+        var format = ZoneAssetLayout.Detect(zoneData, gv, isXbox360, isPC, isWii);
+        int headerSize = format.HeaderSize;
+        if (format.Is64Bit) report.Headline += "   ·   64-bit";
         report.Headline += $"   ·   {headerSize}-byte header";
         if (zoneData == null || zoneData.Length < headerSize)
         {
@@ -89,8 +91,8 @@ public static class ZoneHeaderInspector
         }
 
         report.HeaderBytes = zoneData[..headerSize];
-        int list = FastFileConstants.GetScriptStringCountOffset(gv, isXbox360, isPC, isWii);
-        int assetCountOffset = FastFileConstants.GetAssetCountOffset(gv, isXbox360, isPC, isWii);
+        int list = format.ScriptCountOffset;
+        int assetCountOffset = format.AssetCountOffset;
         uint Read(int offset) => FastFileConstants.ReadUInt32(zoneData, offset, littleEndian: isPC);
         uint assets = Read(assetCountOffset);
         uint scripts = Read(list);
@@ -122,13 +124,13 @@ public static class ZoneHeaderInspector
         }
 
         void Add(string key, string label, int offset, string value, string meaning, string status,
-            ZoneFieldSeverity severity = ZoneFieldSeverity.Normal)
+            ZoneFieldSeverity severity = ZoneFieldSeverity.Normal, bool pointer = false)
         {
-            uint word = Read(offset);
+            ulong word = pointer ? format.ReadPointer(zoneData, offset, isPC) : Read(offset);
             report.Fields.Add(new()
             {
                 Name = key, DisplayName = label, ByteOffset = offset, Offset = $"0x{offset:X2}", Value = value,
-                Decimal = word.ToString("N0"), Hex = $"0x{word:X8}", Meaning = meaning,
+                Decimal = word.ToString("N0"), Hex = pointer && format.Is64Bit ? $"0x{word:X16}" : $"0x{word:X8}", Meaning = meaning,
                 Status = status, Severity = severity
             });
         }
@@ -173,7 +175,7 @@ public static class ZoneHeaderInspector
             external == 0 ? "None declared" : "Declared only");
 
         bool located = ZoneAssetPool.TryLocate(zoneData, gv, isXbox360, isPC, isWii, out int strings, out int table);
-        bool standardIw4 = mw2 && located && assets > 0 && end >= table + (long)assets * ZoneAssetPool.RecordSize &&
+        bool standardIw4 = mw2 && located && assets > 0 && end >= table + (long)assets * format.RecordSize &&
             end <= zoneData.Length && zoneFileLength == zoneData.Length &&
             !ZoneAssetCatalog.HasExtendedMw2Header(zoneData, table, (int)assets, false);
         ZoneAssetCatalog.Iw4Coverage? iw4 = null;
@@ -213,7 +215,7 @@ public static class ZoneHeaderInspector
         {
             RangeTo("Script string pointers", strings);
             RangeTo("Script strings", table);
-            int dataStart = table + (int)assets * ZoneAssetPool.RecordSize;
+            int dataStart = table + (int)assets * format.RecordSize;
             RangeTo("Asset table", dataStart);
             if (standardIw4)
             {
@@ -241,18 +243,18 @@ public static class ZoneHeaderInspector
             }
         }
         RangeTo("Zone data", zoneData.Length);
-        bool impossible = (ulong)scripts * 4 + (ulong)assets * ZoneAssetPool.RecordSize > (ulong)(zoneData.Length - headerSize);
+        bool impossible = (ulong)scripts * (ulong)format.PointerSize + (ulong)assets * (ulong)format.RecordSize > (ulong)(zoneData.Length - headerSize);
         Add("ScriptStringCount", "Script string slots", list, scripts.ToString("N0"),
             "Entries in the script and tag string table, including empty slots.",
             located ? "Table read" : "Declared only", located ? ZoneFieldSeverity.Good : ZoneFieldSeverity.Normal);
-        AddPointer("ScriptStringsPtr", "Script strings", list + 4, scripts, "script string table");
+        AddPointer("ScriptStringsPtr", "Script strings", list + format.PointerSize, scripts, "script string table");
 
         var countStatus = (Text: "Declared only", Severity: ZoneFieldSeverity.Normal);
         if (impossible)
             countStatus = ("Tables exceed the zone length", ZoneFieldSeverity.Critical);
-        else if (mw2 && located && table + (long)assets * ZoneAssetPool.RecordSize > end)
+        else if (mw2 && located && table + (long)assets * format.RecordSize > end)
             countStatus = ("Asset table exceeds the declared payload", ZoneFieldSeverity.Critical);
-        else if ((wawConsole || mw2) && !located)
+        else if ((wawConsole || mw2 || format.IsMw2Pc64) && !located)
             countStatus = ("Could not read the tables", ZoneFieldSeverity.Warning);
         else if (check != null)
             countStatus = ($"{check.VerifiedAssets:N0} of {assets:N0} records read",
@@ -273,9 +275,9 @@ public static class ZoneHeaderInspector
         else if (located)
             countStatus = ("Table read", ZoneFieldSeverity.Good);
         Add("AssetCount", "Asset count", assetCountOffset, assets.ToString("N0"),
-            located ? $"Table at 0x{table:X}. Asset data starts at 0x{table + (long)assets * ZoneAssetPool.RecordSize:X}." :
+            located ? $"Table at 0x{table:X}. Asset data starts at 0x{table + (long)assets * format.RecordSize:X}." :
                 "Number of records in the asset table.", countStatus.Text, countStatus.Severity);
-        AddPointer("AssetsPtr", "Asset table", assetCountOffset + 4, assets, "asset table");
+        AddPointer("AssetsPtr", "Asset table", assetCountOffset + format.PointerSize, assets, "asset table");
 
         Summarize(report, check);
         if (iw4 != null && report.OverallSeverity == ZoneFieldSeverity.Normal)
@@ -311,13 +313,13 @@ public static class ZoneHeaderInspector
 
         void AddPointer(string key, string label, int offset, uint count, string tableName)
         {
-            uint word = Read(offset);
-            bool inline = word == uint.MaxValue;
+            ulong word = format.ReadPointer(zoneData, offset, isPC);
+            bool inline = word == format.Inline;
             bool empty = word == 0 && count == 0;
             Add(key, label, offset, inline ? "Inline" : word == 0 ? "Null" : $"0x{word:X8}",
                 inline ? $"The {tableName} is stored in this zone." : $"Pointer to the {tableName}.",
                 inline ? "Inline marker" : empty ? "Empty table" : "Unexpected pointer",
-                inline || empty ? ZoneFieldSeverity.Good : wawConsole ? ZoneFieldSeverity.Critical : ZoneFieldSeverity.Warning);
+                inline || empty ? ZoneFieldSeverity.Good : wawConsole ? ZoneFieldSeverity.Critical : ZoneFieldSeverity.Warning, pointer: true);
         }
     }
 

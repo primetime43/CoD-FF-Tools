@@ -26,6 +26,7 @@ public sealed record ZoneAssetEntry(int Index, int PoolOffset, uint? TypeId, str
 {
     public AssetParseLevel Level => Body == null ? AssetParseLevel.Unsupported :
         !IsReference && Body is { Verified: true, Full: true } ? AssetParseLevel.Full : AssetParseLevel.Partial;
+    public int RecordSize { get; init; } = ZoneAssetPool.RecordSize;
     public bool IsZoneFooter { get; init; }
     public bool Editable => Verified && !IsReference && Body?.Editable == true;
     public bool Verified => Body?.Verified == true;
@@ -137,20 +138,21 @@ public sealed class ZoneAssetCatalog
         bool isXbox360, bool isPC, bool isWii, IEnumerable<ZoneAssetBody>? bodies, List<WaWAssetRange>? previews, bool collectDependencies = false,
         InlineAssetReader? previewReader = null, WaWNativeBlock? previewTrace = null)
     {
-        if (start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / ZoneAssetPool.RecordSize)
+        var format = ZoneAssetLayout.Detect(zone, game, isXbox360, isPC, isWii);
+        if (start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / format.RecordSize)
             return Empty;
 
-        int end = start + count * ZoneAssetPool.RecordSize;
+        int end = start + count * format.RecordSize;
         var evidence = (bodies ?? []).ToLookup(b => b.PoolOffset);
         bool stopped = false;
         var entries = new ZoneAssetEntry[count];
         var names = new Dictionary<uint, string>();
         for (int i = 0; i < count; i++)
         {
-            int offset = start + i * ZoneAssetPool.RecordSize;
+            int offset = start + i * format.RecordSize;
             if (!ZoneAssetPool.TryReadSlot(zone, offset, game, isXbox360, isPC, out uint type, out var order))
             {
-                entries[i] = new(i, offset, null, "Invalid record", null, null, "Unrecognized pool record");
+                entries[i] = new(i, offset, null, "Invalid record", null, null, "Unrecognized pool record") { RecordSize = format.RecordSize };
                 continue;
             }
             if (!names.TryGetValue(type, out string? label))
@@ -158,7 +160,7 @@ public sealed class ZoneAssetCatalog
             var matches = evidence[offset];
             var body = matches.FirstOrDefault();
             bool storedPointer = label == "snddriverglobals" && game == GameVersion.MW2 &&
-                FastFileConstants.ReadUInt32(zone, offset + 4, isPC) != uint.MaxValue;
+                FastFileConstants.ReadUInt32(zone, offset + format.PointerSize, isPC) != uint.MaxValue;
             string detail = storedPointer ? "Stored pointer (pool record only)" : "Pool record only";
             if (body != null)
             {
@@ -175,7 +177,7 @@ public sealed class ZoneAssetCatalog
                 stopped = true;
                 detail = "First unverified body (pool record only)";
             }
-            entries[i] = new(i, offset, type, label, order, body, detail);
+            entries[i] = new(i, offset, type, label, order, body, detail) { RecordSize = format.RecordSize };
         }
 
         // Suppress both sides of every overlap, including ranges contained in a larger one.
@@ -276,7 +278,7 @@ public sealed class ZoneAssetCatalog
                 game, xbox, pc, wii);
         if (!ZoneAssetPool.TryLocate(zone, game, xbox, pc, wii, out _, out int table))
             return Empty;
-        int offset = FastFileConstants.GetAssetCountOffset(game, xbox, pc, wii);
+        int offset = ZoneAssetLayout.Detect(zone, game, xbox, pc, wii).AssetCountOffset;
         int count = (int)FastFileConstants.ReadUInt32(zone, offset, pc);
         return FromTable(zone, table, count, game, xbox, pc, wii);
     }
@@ -314,6 +316,9 @@ public sealed class ZoneAssetCatalog
     {
         if (start < 0 || count <= 0 || start > zone.Length || count > (zone.Length - start) / ZoneAssetPool.RecordSize)
             return Empty;
+        // No verified 64-bit body readers yet. Never send this stream through the 32-bit walkers.
+        if (ZoneAssetLayout.Detect(zone, game, xbox, pc, wii).IsMw2Pc64)
+            return Read(zone, start, count, game, xbox, pc, wii);
         if (game == GameVersion.WaW && !xbox && !pc && !wii)
             return WaWPs3Validator.VerifyStructure(zone, out _).Catalog;
         if (game == GameVersion.WaW && xbox)

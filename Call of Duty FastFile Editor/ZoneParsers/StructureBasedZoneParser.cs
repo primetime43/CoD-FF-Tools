@@ -40,8 +40,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
             _isWii = zone.ParentFastFile?.IsWii ?? false;
             // Header size dispatched via library (Wii WaW and MW2 PC = 56 bytes, MW2 Xbox 360 = 48,
             // everything else = 52). Same source as the FastFileConverter and the CLI parser.
-            var gameVersion = zone.ParentFastFile?.GameVersionEnum ?? GameVersion.Unknown;
-            _headerSize = FastFileConstants.GetZoneHeaderSize(gameVersion, _isXbox360, _isPC, _isWii);
+            _headerSize = zone.AssetLayout.HeaderSize;
 
             string platformName = _isWii ? "Wii" : (_isXbox360 ? "Xbox 360" : (_isPC ? "PC" : "PS3"));
             Debug.WriteLine($"[StructureParser] Game: {(_isCod4 ? "CoD4" : (_isCod5 ? "WaW" : "MW2"))}, Platform: {platformName}, Header size: 0x{_headerSize:X}");
@@ -79,6 +78,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
         {
             var records = new List<ZoneAssetRecord>();
             int offset = startOffset;
+            int stride = _zone.AssetLayout.RecordSize;
             var game = _zone.ParentFastFile.GameVersionEnum;
             for (int i = 0; i < count && ZoneAssetPool.TryReadSlot(_data, offset, game, _isXbox360, _isPC, out uint type, out _); i++)
             {
@@ -119,7 +119,7 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                 }
 
                 records.Add(record);
-                offset += ZoneAssetPool.RecordSize;
+                offset += stride;
             }
 
             return (records, offset);

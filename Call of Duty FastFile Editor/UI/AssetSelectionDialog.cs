@@ -12,6 +12,8 @@ public partial class AssetSelectionDialog : Form
         InitializeComponent();
         var definition = GameDefinitionFactory.GetDefinition(fastFile);
         ConfigureLayout(fastFile, fastFile.IsCod5File ? "World at War" : definition.ShortName);
+        if (fastFile.OpenedFastFileZone.AssetLayout.IsMw2Pc64)
+            infoLabel.Text += "    ·    64-bit, read-only";
         var total = records.Catalog.Total;
         if (total.Total > 0)
             infoLabel.Text += $"    ·    {total.Total:N0} pool records    ·    {total.Editable:N0} editable";

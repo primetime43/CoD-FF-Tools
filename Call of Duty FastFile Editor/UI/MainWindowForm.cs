@@ -760,7 +760,9 @@ namespace Call_of_Duty_FastFile_Editor
             PopulateAssetTabs();
             PopulateDependencyGraph();
             PopulateDiscoveries();
-            if (mainTabControl.SelectedIndex < 0 && mainTabControl.TabCount > 0)
+            if (_openedFastFile.OpenedFastFileZone.AssetLayout.IsMw2Pc64)
+                mainTabControl.SelectedTab = assetPoolTabPage;
+            else if (mainTabControl.SelectedIndex < 0 && mainTabControl.TabCount > 0)
                 mainTabControl.SelectedIndex = 0;
         }
 
@@ -774,9 +776,11 @@ namespace Call_of_Duty_FastFile_Editor
             QueueWorkspace();
 
             // Enable relevant menu items
-            renameRawFileToolStripMenuItem.Enabled = true;
-            saveFastFileToolStripMenuItem.Enabled = true;
-            saveFastFileAsToolStripMenuItem.Enabled = true;
+            bool poolOnly = _openedFastFile?.OpenedFastFileZone.AssetLayout.IsMw2Pc64 == true;
+            rawFileToolsMenuItem.Enabled = !poolOnly;
+            renameRawFileToolStripMenuItem.Enabled = !poolOnly;
+            saveFastFileToolStripMenuItem.Enabled = !poolOnly;
+            saveFastFileAsToolStripMenuItem.Enabled = !poolOnly;
             localizeToolsMenuItem.Enabled = _localizedEntries != null && _localizedEntries.Count > 0;
             fileInfoToolStripMenuItem.Enabled = true;
             fileReportToolStripMenuItem.Enabled = true;

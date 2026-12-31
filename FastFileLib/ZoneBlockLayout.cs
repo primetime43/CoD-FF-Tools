@@ -107,11 +107,10 @@ public sealed class ZoneBlockLayout
     {
         if (zoneData == null) return null;
 
-        int headerSize = FastFileConstants.GetZoneHeaderSize(gv, isXbox360, isPC, isWii);
-        if (zoneData.Length < headerSize) return null;
+        var layout = ZoneAssetLayout.Detect(zoneData, gv, isXbox360, isPC, isWii);
+        if (zoneData.Length < layout.HeaderSize) return null;
 
-        // header layout: [Size:4][ExternalSize:4][blockSize[]:N*4][XAssetList:16]
-        int blockCount = (headerSize - 8 - 16) / 4;
+        int blockCount = (layout.ScriptCountOffset - 8) / 4;
         if (blockCount <= (int)ZoneStreamBlock.Large) return null;
 
         int size = (int)FastFileConstants.ReadUInt32(zoneData, FastFileConstants.ZoneSizeOffset, littleEndian: isPC);

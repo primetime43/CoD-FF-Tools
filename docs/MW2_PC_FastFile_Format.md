@@ -137,7 +137,23 @@ All signed samples have the **first data chunk start at exactly `0x4015`** — t
 `0x2055` (after auth header) + `0x2000` (the chunk-0 hash table). Subsequent groups
 land at `0x4015 + N * 0x202000`.
 
-## Zone (decompressed) layout — 56 bytes header
+## Steam 64-bit zone layout
+
+Start with [Mw2Pc64ZoneLayout.cs](../FastFileLib/Mw2Pc64ZoneLayout.cs) for the Steam-specific functions. `MatchesHeader` identifies the padded list, `TryGetPayloadEnd` bounds the serialized data and `TryReadPoolRecord` validates one 16-byte record. [ZoneAssetLayout.Detect](../FastFileLib/ZoneAssetLayout.cs) selects the layout. Both PC versions share the script string walk in [ZoneAssetPool.cs](../FastFileLib/ZoneAssetPool.cs). Search for `IsMw2Pc64` to find the editor and converter restrictions. See [Mw2Pc64ZoneTests.cs](../FastFileCLI.Tests/Mw2Pc64ZoneTests.cs) for examples.
+
+The [issue #67](https://github.com/primetime43/CoD-FF-Tools/issues/67) sample `iw4_credits.ff` uses the same unsigned container and version as classic PC files. Its allocation header still ends at `0x28`. The following offsets are based on this sample.
+
+| Offset | Field |
+|---|---|
+| 0x28 | 32-bit script string count and four zero bytes |
+| 0x30 | 64-bit script table pointer |
+| 0x38 | 32-bit asset count and four zero bytes |
+| 0x40 | 64-bit asset table pointer |
+| 0x48 | Start of 8-byte script string slots |
+
+The reader consumes the slots before the inline NUL-terminated strings. Null slots consume no string bytes. The 67 slots in this sample lead to a table at `0x60D` with 1,731 records ending at `0x723D` exclusive. Each record contains a little-endian type ID, four zero bytes and an eight-byte inline marker. The reader validates the full marker and the table bounds. The editor opens this layout on Asset Pool in read-only mode. The body descriptions below apply to classic PC zones only.
+
+## Classic PC zone layout — 56-byte header
 
 ```
 struct XFile {            // 40 bytes total (8 blockSize slots)

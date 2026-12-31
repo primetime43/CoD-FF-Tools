@@ -10,17 +10,17 @@ public enum AssetRecordOrder
 }
 
 /// <summary>
-/// Shared knowledge of the zone asset-pool's 8-byte record layout. Used by the editor's
+/// Shared knowledge of the zone asset pool. Used by the editor's
 /// pool mapper, the converter's type-id remapper and the CLI's report.
 ///
-/// A record is a 4-byte asset type word plus a 4-byte pointer placeholder (0xFFFFFFFF), in
+/// The 64-bit MW2 PC layout uses a padded type and an 8-byte pointer. A standard record is a 4-byte asset type word plus a 4-byte pointer placeholder (0xFFFFFFFF), in
 /// either order. The type word holds a small asset-type id with its high 3 bytes zero; it is
 /// read in the platform's byte order (PC = little-endian, console/Wii = big-endian). Callers
 /// validate the id themselves (against per-game enums, a range, etc.).
 /// </summary>
 public static class ZoneAssetPool
 {
-    /// <summary>Size of one asset-pool record, in bytes.</summary>
+    /// <summary>Standard record size. Use ZoneAssetLayout for version-dependent reads.</summary>
     public const int RecordSize = 8;
 
     /// <summary>Finds the table after the script strings. The WaW PS3 layout must be inline.</summary>
@@ -36,10 +36,11 @@ public static class ZoneAssetPool
         out int stringsStart, out int table, out WaWScriptString[] slots)
     {
         slots = [];
-        int header = FastFileConstants.GetZoneHeaderSize(game, xbox, pc, wii);
+        var layout = ZoneAssetLayout.Detect(zone, game, xbox, pc, wii);
+        int header = layout.HeaderSize;
         stringsStart = table = header;
         if (game is GameVersion.Ghosts or GameVersion.Unknown || zone.Length < header) return false;
-        int scriptOffset = FastFileConstants.GetScriptStringCountOffset(game, xbox, pc, wii);
+        int scriptOffset = layout.ScriptCountOffset;
         uint scripts = FastFileConstants.ReadUInt32(zone, scriptOffset, pc);
         if (game == GameVersion.WaW && !pc && !wii && (!xbox || scripts > 0))
             return collect
@@ -48,22 +49,24 @@ public static class ZoneAssetPool
 
         // The initial null string slot followed by an inline string looks exactly
         // like a type-0 pool record. Consume the pointer array before reading any types.
-        uint count = FastFileConstants.ReadUInt32(zone, scriptOffset + 8, pc);
-        if ((scripts != 0 && FastFileConstants.ReadUInt32(zone, scriptOffset + 4, pc) != uint.MaxValue) ||
-            (count != 0 && FastFileConstants.ReadUInt32(zone, scriptOffset + 12, pc) != uint.MaxValue))
+        uint count = FastFileConstants.ReadUInt32(zone, layout.AssetCountOffset, pc);
+        if ((scripts != 0 && layout.ReadPointer(zone, scriptOffset + layout.PointerSize, pc) != layout.Inline) ||
+            (count != 0 && layout.ReadPointer(zone, layout.AssetCountOffset + layout.PointerSize, pc) != layout.Inline))
             return false;
-        if (scripts > (zone.Length - header) / sizeof(uint) || count > (zone.Length - header) / RecordSize)
+        if (scripts > (zone.Length - header) / layout.PointerSize || count > (zone.Length - header) / layout.RecordSize)
             return false;
-        int cursor = header + (int)scripts * sizeof(uint);
-        int limit = zone.Length - (int)count * RecordSize;
+        int cursor = header + (int)scripts * layout.PointerSize;
+        int end = zone.Length;
+        if (layout.IsMw2Pc64 && !Mw2Pc64ZoneLayout.TryGetPayloadEnd(zone, out end)) return false;
+        int limit = end - (int)count * layout.RecordSize;
         stringsStart = cursor;
         if (cursor > limit) return false;
         var strings = collect ? new WaWScriptString[scripts] : [];
         for (int i = 0; i < scripts; i++)
         {
-            uint pointer = FastFileConstants.ReadUInt32(zone, header + i * sizeof(uint), pc);
+            ulong pointer = layout.ReadPointer(zone, header + i * layout.PointerSize, pc);
             if (pointer == 0) continue;
-            if (pointer != uint.MaxValue || cursor >= limit) return false;
+            if (pointer != layout.Inline || cursor >= limit) return false;
             int terminator = Array.IndexOf(zone, (byte)0, cursor, limit - cursor);
             if (terminator < 0) return false;
             if (collect) strings[i] = new WaWScriptString(cursor, terminator - cursor);
@@ -71,7 +74,7 @@ public static class ZoneAssetPool
         }
         table = cursor;
         for (int i = 0; i < count; i++)
-            if (!TryReadSlot(zone, table + i * RecordSize, game, xbox, pc, out _, out _))
+            if (!TryReadSlot(zone, table + i * layout.RecordSize, game, xbox, pc, out _, out _))
                 return false;
         slots = strings;
         return true;
@@ -81,6 +84,11 @@ public static class ZoneAssetPool
     public static bool TryReadSlot(byte[] data, int offset, GameVersion game, bool xbox, bool pc,
         out uint typeId, out AssetRecordOrder order)
     {
+        if (game == GameVersion.MW2 && pc && ZoneAssetLayout.Detect(data, game, xbox, pc, false).IsMw2Pc64)
+        {
+            order = AssetRecordOrder.TypeFirst;
+            return Mw2Pc64ZoneLayout.TryReadPoolRecord(data, offset, out typeId);
+        }
         if (game == GameVersion.Ghosts && GhostsZoneLayout.IsPoolEntry(data, offset))
         {
             typeId = data[offset + 7];

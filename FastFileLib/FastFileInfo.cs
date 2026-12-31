@@ -486,7 +486,7 @@ public class FastFileInfo
     {
         using var file = File.OpenRead(zonePath);
         if (file.Length < 12) throw new InvalidDataException("The zone is too short to read its allocation header.");
-        byte[] header = new byte[Math.Min(file.Length, 64)];
+        byte[] header = new byte[Math.Min(file.Length, Mw2Pc64ZoneLayout.Layout.HeaderSize)];
         file.ReadExactly(header);
         var game = DetectGameInternal(header, file.Length);
         var platform = IsZonePCInternal(header, file.Length) ? FastFileLib.Platform.PC :
@@ -527,6 +527,7 @@ public class FastFileInfo
         // Fallback: combine endianness (from ZoneSize plausibility) with header shape
         // (from 0xFFFFFFFF marker positions) to identify the game/layout.
         bool? isLE = DetectEndianness(header, fileSize);
+        if (isLE == true && Mw2Pc64ZoneLayout.MatchesHeader(header)) return GameVersion.MW2;
         return DetectGameByHeaderShape(header, isLE);
     }
 

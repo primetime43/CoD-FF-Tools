@@ -445,13 +445,14 @@ namespace Call_of_Duty_FastFile_Editor.UI
             int len = end - start;
             var records = _catalog.Entries.Where(row => row.TypeId.HasValue).ToArray();
             var layouts = records.Select(row => row.Order).Distinct();
-            int invalid = len / ZoneAssetPool.RecordSize - records.Length;
+            int stride = zone.AssetLayout.RecordSize;
+            int invalid = len / stride - records.Length;
             var fields = new StringBuilder();
             fields.AppendLine($"Asset pool range (inclusive): 0x{start:X} – 0x{end - 1:X}");
             if (!report.HeaderBytes.IsEmpty) fields.AppendLine($"Declared assets: {zone.AssetCount:N0}");
-            fields.AppendLine($"Records read: {records.Length:N0} of {len / ZoneAssetPool.RecordSize:N0}");
-            if (invalid != 0 || len % ZoneAssetPool.RecordSize != 0)
-                fields.AppendLine($"Unrecognized records: {invalid:N0}. Extra bytes: {len % ZoneAssetPool.RecordSize}.");
+            fields.AppendLine($"Records read: {records.Length:N0} of {len / stride:N0}");
+            if (invalid != 0 || len % stride != 0)
+                fields.AppendLine($"Unrecognized records: {invalid:N0}. Extra bytes: {len % stride}.");
             fields.AppendLine($"Record order: {string.Join(", ", layouts)}  ·  {(_isPC ? "little" : "big")}-endian");
             string summary = fields.ToString();
             fields.AppendLine();
@@ -464,7 +465,7 @@ namespace Call_of_Duty_FastFile_Editor.UI
             return new Section
             {
                 Title = "Asset Pool", Data = _zoneBytes, StartOffset = start, Length = len,
-                DumpStart = start, DumpLength = Math.Min(len, 16 * ZoneAssetPool.RecordSize),
+                DumpStart = start, DumpLength = Math.Min(len, 16 * stride),
                 Fields = fields.ToString(), Summary = summary
             };
         }

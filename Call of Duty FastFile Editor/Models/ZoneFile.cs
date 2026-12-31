@@ -1,4 +1,4 @@
-﻿using Call_of_Duty_FastFile_Editor.Services;
+using Call_of_Duty_FastFile_Editor.Services;
 using Call_of_Duty_FastFile_Editor.ZoneParsers;
 using FastFileLib;
 using System.Diagnostics;
@@ -73,9 +73,9 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
         // XAssetList structure properties
         public uint ScriptStringCount { get; private set; }
-        public uint ScriptStringsPtr { get; private set; }
+        public ulong ScriptStringsPtr { get; private set; }
         public uint AssetCount { get; private set; }
-        public uint AssetsPtr { get; private set; }
+        public ulong AssetsPtr { get; private set; }
 
         // For display or debugging purposes.
         public Dictionary<string, uint>? HeaderFieldValues { get; private set; }
@@ -89,20 +89,14 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public int TagSectionStartOffset { get; set; }
         public int TagSectionEndOffset { get; set; }
 
-        /// <summary>
-        /// Gets header field offsets based on platform and game. XFile field offsets are common
-        /// to all platforms; XAssetList offsets shift depending on the layout (48/52/56 bytes).
-        /// Dispatch lives in FastFileLib.FastFileConstants so editor and CLI use the same table.
-        /// </summary>
+        public ZoneAssetLayout AssetLayout => ZoneAssetLayout.Detect(Data, ParentFastFile?.GameVersionEnum ?? GameVersion.Unknown,
+            ParentFastFile?.IsXbox360 ?? false, ParentFastFile?.IsPC ?? false, ParentFastFile?.IsWii ?? false);
+
         private Dictionary<string, int> GetHeaderFieldOffsets()
         {
-            bool isXbox360 = ParentFastFile?.IsXbox360 ?? false;
-            bool isPC = ParentFastFile?.IsPC ?? false;
-            bool isWii = ParentFastFile?.IsWii ?? false;
-            var gameVersion = ParentFastFile?.GameVersionEnum ?? GameVersion.Unknown;
-
-            int list = FastFileConstants.GetScriptStringCountOffset(gameVersion, isXbox360, isPC, isWii);
-            int assets = FastFileConstants.GetAssetCountOffset(gameVersion, isXbox360, isPC, isWii);
+            var layout = AssetLayout;
+            int list = layout.ScriptCountOffset;
+            int assets = layout.AssetCountOffset;
             var offsets = new Dictionary<string, int>
             {
                 [nameof(ZoneSize)] = FastFileConstants.ZoneSizeOffset,
@@ -111,9 +105,9 @@ namespace Call_of_Duty_FastFile_Editor.Models
             for (int offset = 8, index = 0; offset < list; offset += 4, index++)
                 offsets.Add("BlockSize" + (ZoneStreamBlock)index, offset);
             offsets.Add(nameof(ScriptStringCount), list);
-            offsets.Add(nameof(ScriptStringsPtr), list + 4);
+            offsets.Add(nameof(ScriptStringsPtr), list + layout.PointerSize);
             offsets.Add(nameof(AssetCount), assets);
-            offsets.Add(nameof(AssetsPtr), assets + 4);
+            offsets.Add(nameof(AssetsPtr), assets + layout.PointerSize);
             return offsets;
         }
 
@@ -189,9 +183,9 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
             // Populate XAssetList structure properties
             ScriptStringCount = HeaderFieldValues[nameof(ScriptStringCount)];
-            ScriptStringsPtr = HeaderFieldValues[nameof(ScriptStringsPtr)];
+            ScriptStringsPtr = AssetLayout.ReadPointer(Data, offsets[nameof(ScriptStringsPtr)], ParentFastFile?.IsPC == true);
             AssetCount = HeaderFieldValues[nameof(AssetCount)];
-            AssetsPtr = HeaderFieldValues[nameof(AssetsPtr)];
+            AssetsPtr = AssetLayout.ReadPointer(Data, offsets[nameof(AssetsPtr)], ParentFastFile?.IsPC == true);
 
             Debug.WriteLine($"[ZoneFile] Platform: {(ParentFastFile?.IsXbox360 == true ? "Xbox 360" : (ParentFastFile?.IsPC == true ? "PC" : "PS3"))}");
             Debug.WriteLine($"[ZoneFile] ScriptStringCount: {ScriptStringCount}, AssetCount: {AssetCount}");
