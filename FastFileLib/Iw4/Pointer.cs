@@ -22,7 +22,7 @@ public enum PointerKind
 /// <c>+1</c> bias, so <c>raw = stored - 1</c>, then <c>block = raw &gt;&gt; 28</c> (top nibble) and
 /// <c>offset = raw &amp; 0x0FFFFFFF</c> (low 28 bits). The earlier "&lt;&lt; 29 / 29-bit offset" and
 /// "no +1 bias" notes were superseded by the EBOOT trace (EBOOT helpers OffsetDirect @0x0011DC00 and
-/// OffsetAlias @0x0011DBD0 both decode this way). Only typed aliases to known pool cells are bound.
+/// OffsetAlias @0x0011DBD0 both decode this way). Only typed references with known allocation targets are bound.
 /// Other offsets still need a verified mapping of their block allocations. See docs/MW2_PS3_EBOOT_Zone_Load_Model.md.
 /// </summary>
 public class Pointer

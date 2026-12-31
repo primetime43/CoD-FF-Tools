@@ -25,6 +25,14 @@ internal interface IQueuedZonePointerResolver
     void Resolve(ref ZoneReadContext context);
 }
 
+// Observe when an alias would be dereferenced, after preceding inline
+// children have been read. This marker consumes no bytes in either stream.
+internal sealed class AliasUse(Pointer pointer, LargeAllocationWalk walk) : IQueuedZonePointerResolver
+{
+    public string Name => "Alias";
+    public void Resolve(ref ZoneReadContext context) => walk.RecordUse(pointer, context.Position);
+}
+
 internal sealed class QueuedZonePointerResolver<T>(
     ZonePointer<T> pointer,
     ZonePointerResolver<T> resolver,
@@ -56,6 +64,7 @@ internal sealed class QueuedZonePointerResolver<T>(
             context.AlignStreamAndPosition(alignment);
 
         var start = context.Position;
+        context.Blocks?.LargeWalk?.Begin(pointer);
         Memory.ResolvePointer(pointer, context.Position);
 
         try
@@ -250,6 +259,7 @@ internal ref struct ZoneReadContext
     {
         var pointer = ReadPointer<T>();
         _streamBlocks?.Allocations.BindAlias(pointer);
+        Blocks?.LargeWalk?.Alias(Position - 4, pointer);
         return pointer;
     }
 
@@ -258,6 +268,7 @@ internal ref struct ZoneReadContext
         EnsureAvailable(4, $"Pointer<{typeof(T).Name}>");
         if (IsPC) return new ZonePointer<T>(ReadInt32());
         var value = Memory.ReadPointer<T>(_span, ref Position);
+        Blocks?.LargeWalk?.Direct(Position - 4, value);
         AdvanceStream(4);
         return value;
     }
@@ -321,7 +332,12 @@ internal ref struct ZoneReadContext
             switch (pointer.Kind)
             {
                 case PointerKind.Null:
+                    pointer.SetResult(default);
+                    break;
                 case PointerKind.Offset:
+                    if (pointer is ZonePointer<Material> or ZonePointer<MenuDef> or ZonePointer<FxEffectDef> or ZonePointer<XModel> &&
+                        Blocks?.LargeWalk is { } walk)
+                        (_deferInlinePointers ? _deferredResolvers : _inlineResolvers).Add(new AliasUse(pointer, walk));
                     pointer.SetResult(default);
                     break;
                 case PointerKind.Inline:
@@ -403,6 +419,7 @@ internal ref struct ZoneReadContext
         }
 
         var start = Position;
+        Blocks?.LargeWalk?.Begin(pointer);
         Memory.ResolvePointer(pointer, Position);
 
         try

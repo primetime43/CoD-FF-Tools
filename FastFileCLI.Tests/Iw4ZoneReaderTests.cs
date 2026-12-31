@@ -387,6 +387,36 @@ public class Iw4ZoneReaderTests
         Assert.Contains("Unterminated", ReadFirstBody(XAssetType.MapEnts, [.. root, .. "map\0{}!"u8]).Error);
     }
 
+    [Theory]
+    [InlineData(-1, 24 + 0x1EC)] // pointer cell inside the definition
+    [InlineData(-2, 24 + 0x684)] // reserved insert cell
+    public void LargeWeaponAliasUsesChildOrderWithoutGrantingSharedEdits(int marker, int address)
+    {
+        const int definition = 24;
+        int capacity = definition + 0x684 + (marker == -2 ? 4 : 0);
+        var variant = new byte[0x74];
+        var def = new byte[0x684];
+        var shared = new byte[0x74];
+        BinaryPrimitives.WriteInt32BigEndian(variant.AsSpan(4), -1);
+        BinaryPrimitives.WriteInt32BigEndian(def.AsSpan(0x1EC), marker);
+        BinaryPrimitives.WriteInt32BigEndian(variant.AsSpan(0x48), 0x40000001 + address);
+        BinaryPrimitives.WriteInt32BigEndian(shared.AsSpan(4), 0x40000001 + definition);
+        // A material alias must not dereference the direct definition address.
+        BinaryPrimitives.WriteInt32BigEndian(shared.AsSpan(0x48), 0x40000001 + definition);
+        byte[] zone = PairZone(XAssetType.Weapon, [.. variant, .. def, .. new byte[168]],
+            XAssetType.Weapon, shared, capacity);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Equal(capacity, walk.Allocations.ReplayedLargeBytes);
+        var first = Assert.IsType<WeaponVariantDef>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        var second = Assert.IsType<WeaponVariantDef>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        var original = Assert.IsType<WeaponDef>(first.WeaponDefPtr!.Result);
+        Assert.Same(original, second.WeaponDefPtr!.Result);
+        Assert.Same(Assert.IsType<Material>(original.AmmoCounterIcon!.Result), first.killIcon!.Result);
+        Assert.Null(second.killIcon!.Result);
+        Assert.False(Iw4WeaponEdit.Open(zone, second.Offset).HasDefinition);
+    }
+
     private static byte[] WeaponZone(bool definition = true)
     {
         var template = BuildSyntheticZone((int)XAssetType.Weapon);
@@ -2352,6 +2382,84 @@ public class Iw4ZoneReaderTests
 
     private static Iw4ZoneReadResult ReadPair(XAssetType first, byte[] body, XAssetType second, byte[] next, int capacity) =>
         new Iw4ZoneReader(PairZone(first, body, second, next, capacity)).Read();
+
+    [Theory]
+    [InlineData(40, 0x4000001D, true)]  // exact menu cell at LARGE +28
+    [InlineData(40, 0x40000019, false)] // direct string, not an alias cell
+    [InlineData(40, 0x4000001E, false)] // inside the pointer
+    [InlineData(40, 0x3000001D, false)] // wrong block
+    [InlineData(39, 0x4000001D, false)]
+    [InlineData(41, 0x4000001D, false)]
+    public void LargeReplaySeparatesDirectStringsFromMenuCells(int capacity, int raw, bool found)
+    {
+        // One script slot and "hi" put the two-slot pool at +8. TEMP roots do
+        // not advance LARGE. "m" consumes two bytes, then align the slot to +28.
+        byte[] first = [255,255,255,255, 0,0,0,1, 255,255,255,255, .. "m\0"u8,
+            255,255,255,255, 255,255,255,255, .. new byte[748], .. "a\0"u8];
+        byte[] second = [0x40,0,0,25, 0,0,0,1, 255,255,255,255, 0,0,0,0];
+        BinaryPrimitives.WriteInt32BigEndian(second.AsSpan(12), raw);
+        byte[] zone = PairZone(XAssetType.MenuFile, first, XAssetType.MenuFile, second, capacity);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var source = Assert.IsType<MenuList>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        var list = Assert.IsType<MenuList>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        var slot = Assert.Single(list.Menus!.Result!);
+        Assert.Equal(found ? 1 : 0, walk.Allocations.ResolvedLargeAliases);
+        Assert.Equal(raw, slot.Raw);
+        Assert.False(slot.HasSourceSpan);
+        Assert.Null(slot.PoolIndex);
+        Assert.Equal(capacity == 40 ? "m" : null, list.NamePtr!.Result);
+        if (found)
+            Assert.Same(Assert.IsType<MenuDef>(source.Menus!.Result![0].Result), slot.Result);
+        else
+            Assert.Null(slot.Result);
+    }
+
+    [Fact]
+    public void LargeReplayAllowsEarlierStringCellsOnlyAndRequiresCompleteWalk()
+    {
+        byte[] table = [0,0,0,0, 0,0,0,3, 0,0,0,1, 255,255,255,255,
+            0x40,0,0,49, 0,0,0,0, 255,255,255,255, 0,0,0,0,
+            0x40,0,0,49, 0,0,0,0, .. "key\0"u8];
+        byte[] zone = PairZone(XAssetType.StringTable, table, XAssetType.Localize,
+            [0x40,0,0,50, 0x40,0,0,49], 52);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var cells = Assert.IsType<StringTable>(walk.AssetList.Assets[0].XAssetPtr!.Result).Strings;
+        Assert.Null(cells[0].StringPtr!.Result);
+        Assert.Equal("key", cells[2].String);
+        var entry = Assert.IsType<LocalizeEntry>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        Assert.Null(entry.ValuePtr!.Result);
+        Assert.Equal("key", entry.Name);
+        Assert.Equal(2, walk.Allocations.ResolvedLargeDirect);
+
+        var partial = new Iw4ZoneReader(zone[..^1]).Read();
+        Assert.False(partial.ReachedPayloadEnd);
+        Assert.Null(partial.Allocations.ReplayedLargeBytes);
+        Assert.Null(Assert.IsType<StringTable>(partial.AssetList.Assets[0].XAssetPtr!.Result).Strings[2].StringPtr!.Result);
+    }
+
+    [Theory]
+    [InlineData(53, 60, true)]
+    [InlineData(54, 60, false)]
+    [InlineData(53, 55, false)]
+    public void LeadingTableRequiresEveryStringStartAndFitsBeforeOtherAssets(int target, int capacity, bool match)
+    {
+        // Pool ends at 24, then a two-byte name, two bytes of memory-only
+        // alignment, three eight-byte cells and one four-byte string.
+        byte[] table = [255,255,255,255, 0,0,0,3, 0,0,0,1, 255,255,255,255, .. "t\0"u8,
+            255,255,255,255, 0,0,0,0, 0x40,0,0,53, 0,0,0,0,
+            0x40,0,0,(byte)target, 0,0,0,0, .. "key\0"u8];
+        var zone = PairZone(XAssetType.StringTable, table, XAssetType.LightDef, new byte[16], capacity);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        Assert.Null(walk.Allocations.ReplayedLargeBytes);
+        Assert.Equal(match ? 56 : (int?)null, walk.Allocations.LargeTablePrefixEnd);
+        var cells = Assert.IsType<StringTable>(walk.AssetList.Assets[0].XAssetPtr!.Result).Strings;
+        Assert.Equal(match ? "key" : null, cells[1].StringPtr!.Result);
+        Assert.Equal(match ? "key" : null, cells[2].StringPtr!.Result);
+        Assert.False(cells[1].StringPtr!.HasSourceSpan);
+    }
 
     private static byte[] PairZone(XAssetType first, byte[] body, XAssetType second, byte[] next, int capacity)
     {

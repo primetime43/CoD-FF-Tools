@@ -120,22 +120,22 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 return new List<FastFileLib.Iw4.MenuDef>();
 
             return ml.Menus.Result
-                .Where(p => p is { IsResolved: true, Result: not null })
+                .Where(p => p is { Kind: FastFileLib.Iw4.PointerKind.Inline, IsResolved: true, Result: not null })
                 .Select(p => p!.Result!)
                 .OrderBy(m => m.Offset)
                 .ToList();
         }
 
-        private static MenuDef ToMenu(FastFileLib.Iw4.MenuDef d, int end, string? inferredSource = null)
+        private static MenuDef ToMenu(FastFileLib.Iw4.MenuDef d, int end, string? inferredSource = null, int? sharedPointer = null)
         {
             var menu = new MenuDef
             {
                 Window = ToWindow(d.Window), Fullscreen = d.Fullscreen, ItemCount = d.ItemCount,
-                StartOffset = d.Offset, EndOffset = end, InferredSource = inferredSource,
+                StartOffset = d.Offset, EndOffset = end, InferredSource = inferredSource, SharedMenuPointer = sharedPointer,
                 HasInferredName = d.InferredName != null,
             };
             if (d.InferredName != null) menu.Window.Name = d.InferredName;
-            if (inferredSource == null && d.WindowSize == 0xB0)
+            if (sharedPointer == null && inferredSource == null && d.WindowSize == 0xB0)
                 AddEditableValues(menu, d);
             AddItems(menu, d);
             return menu;
@@ -175,8 +175,14 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 for (int i = 0; i < slots.Length; i++)
                 {
                     var slot = slots[i];
-                    if (slot.Kind != FastFileLib.Iw4.PointerKind.Offset || slot.Result != null)
+                    if (slot.Kind != FastFileLib.Iw4.PointerKind.Offset)
                         continue;
+                    if (slot.Result is { } shared)
+                    {
+                        menus.Insert(Math.Min(i, menus.Count), ToMenu(shared,
+                            NextBoundary(boundaries, shared.Offset, zoneEnd), sharedPointer: slot.Raw));
+                        continue;
+                    }
                     if (ml.InferredHudSource?.Menus?.Result?[i].Result is not { } source)
                     {
                         list.UnresolvedReferences.Add($"Slot {i + 1} (0x{slot.Raw:X8})");
@@ -297,7 +303,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                     TextScale = it.TextScale,
                     Type = it.Type,
                     DataType = it.DataType,
-                    Text = it.Text?.Result ?? it.InferredText ?? string.Empty,
+                    Text = it.Text?.Result ?? it.ExpressionText ?? it.InferredText ?? string.Empty,
                     Dvar = S(it.Dvar),
                     DvarTest = S(it.DvarTest),
                     EnableDvar = S(it.EnableDvar),
@@ -341,7 +347,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
         {
             // Map the resolved 8-byte cells (string pointer + hash) to the editor's (offset, text)
             // list. Inline cell strings carry their zone position in the pointer's SourceOffset;
-            // shared (offset-pointer) strings don't resolve in the reader, so they fall back to 0.
+            // shared strings have no inline storage here, even when the text is resolved.
             var cells = st.Strings
                 .Select(c => (Offset: c.StringPtr is { SourceOffset: >= 0 } p ? p.SourceOffset : 0,
                               Text: c.String ?? string.Empty))

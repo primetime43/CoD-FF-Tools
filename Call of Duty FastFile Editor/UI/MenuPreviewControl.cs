@@ -344,8 +344,16 @@ namespace Call_of_Duty_FastFile_Editor.UI
                 resolved.Add((item, vr, oversized));
             }
 
-            // Fit the view to the union of the game window and all NON-background item rects, so
-            // nothing is clipped away and nothing bleeds into the panel.
+            // Compare authored rectangles before border insets shift individual passes.
+            if (iw4 && items.Count > 1 && items[0].Window?.RectClient is { } first &&
+                items.Count(i => i.Window?.OwnerDraw is > 0) > 1 &&
+                items.All(i => string.IsNullOrEmpty(i.Text) && i.Window?.RectClient is { } r &&
+                    (r.X, r.Y, r.W, r.H, r.HorzAlign, r.VertAlign) ==
+                    (first.X, first.Y, first.W, first.H, first.HorzAlign, first.VertAlign)))
+            {
+                DrawStoredLayers(g, ClientRectangle, items);
+                return;
+            }
             var bounds = gameWindow;
             if (guides)
                 foreach (var (_, vr, bg) in resolved)

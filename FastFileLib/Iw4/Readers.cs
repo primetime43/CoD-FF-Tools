@@ -16,11 +16,8 @@ internal static class GenericReader
 {
     public static ZonePointer<string> ReadStringPointer(ref ZoneReadContext context, bool resolve = true)
     {
-        // Offset (deduplicated/shared) strings are left unresolved — like the reference reader.
-        // Resolving them correctly requires demultiplexing the zone into the 7 block streams and
-        // indexing block[offset]; the file position is NOT a simple base+offset formula (a pointer
-        // refers to runtime block memory, and an asset is split across VIRTUAL/LARGE blocks).
-        // See docs/MW2_PS3_Pointer_Fixup_Comparison.md.
+        // Shared strings are resolved after a complete LARGE replay. Their
+        // block addresses are never used as offsets into the serialized zone.
         return resolve
             ? context.ReadPointer<string>(ReadStringPointerValue)
             : context.ReadPointer<string>();
@@ -33,7 +30,7 @@ internal static class GenericReader
 
     public static string ReadCString(ref ZoneReadContext context) => context.ReadCString();
 
-    public static ZonePointer<ZonePointer<string>[]> ReadStringPointerArrayPointer(ref ZoneReadContext context, int count)
+    public static ZonePointer<ZonePointer<string>[]> ReadStringPointerArrayPointer(ref ZoneReadContext context, int count, bool sound = false)
     {
         var pointer = context.ReadPointer<ZonePointer<string>[]>();
         context.ResolveInlinePointer(pointer,
@@ -41,7 +38,10 @@ internal static class GenericReader
             {
                 var values = new ZonePointer<string>[Math.Max(0, count)];
                 for (var i = 0; i < values.Length; i++)
+                {
                     values[i] = pc.ReadPointer<string>();
+                    if (sound) pc.Blocks?.LargeWalk?.Sound(values[i]);
+                }
                 p.SetResult(values);
                 foreach (var v in values)
                     ResolveStringPointerNow(ref pc, v);

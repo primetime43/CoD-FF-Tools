@@ -302,6 +302,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public string? ReferenceTarget { get; set; }
         public bool HasInferredName { get; set; }
         public string? InferredSource { get; set; }
+        public int? SharedMenuPointer { get; set; }
         public WindowDef Window { get; set; }
         public string Font { get; set; }            // 0xA4 - pointer
         public int Fullscreen { get; set; }         // 0xA8

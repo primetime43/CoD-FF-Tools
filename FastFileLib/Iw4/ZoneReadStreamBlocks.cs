@@ -65,8 +65,16 @@ internal sealed class ZoneReadStreamBlocks
         _activeBlockIndex = (int)ZoneStreamBlock.Temp;
     }
 
-    public void RegisterPool(XAsset[] slots, int offset) =>
-        Allocations.RegisterPool(slots, offset, BlockSize(ZoneStreamBlock.Large));
+    internal LargeAllocationWalk? LargeWalk { get; private set; }
+
+    public void RegisterPool(XAsset[] slots, int offset)
+    {
+        Allocations.RegisterPool(slots, offset, LargeSize);
+        if (Allocations.PoolBlockOffset.HasValue && slots.All(s => s.Type is
+            XAssetType.Techset or XAssetType.MenuFile or XAssetType.Menu or XAssetType.Weapon or
+            XAssetType.StringTable or XAssetType.StructuredDataDef or XAssetType.Localize or XAssetType.RawFile))
+            LargeWalk = new();
+    }
 
     public int LargeSize => BlockSize(ZoneStreamBlock.Large);
     public int ActiveBlockIndex => _activeBlockIndex;

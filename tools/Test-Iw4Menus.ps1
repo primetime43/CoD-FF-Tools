@@ -77,7 +77,10 @@ foreach ($inputFile in Get-Item -Path $Path) {
                     }
                     if ($menu.Items.Count -ne 15 -or $menu.Items[2].Window.OwnerDraw -ne 159 -or
                         $menu.Items[2].Window.BackgroundMaterial -ne ',compass_map_default' -or
-                        $menu.Items[9].Window.BackgroundMaterial -ne ',compassping_player') {
+                        $menu.Items[9].Window.BackgroundMaterial -ne ',compassping_player' -or
+                        $menu.Items[10].Window.BackgroundMaterial -ne ',white' -or
+                        $menu.Items[11].Window.BackgroundMaterial -ne ',ac130_overlay_grain' -or
+                        $menu.Items[2].HasInferredContent) {
                         throw 'Missing minimap layers or material hints'
                     }
                 }
@@ -142,6 +145,7 @@ foreach ($inputFile in Get-Item -Path $Path) {
                 if ($item.HasInferredContent) { $references++ }
             }
             if ($menu.Items.Count) { $selector.SelectedIndex = 0 }
+            if ($menu.SharedMenuPointer -and $menu.EditableValues.Count) { throw 'Shared preview is editable' }
             if ($menu.InferredSource -and $menu.EditableValues.Count) { throw 'Inferred preview is editable' }
             foreach ($value in $menu.EditableValues) {
                 if ($value.Type -notin 'Rect','Color') { continue }
@@ -162,6 +166,10 @@ foreach ($inputFile in Get-Item -Path $Path) {
         }
         if (!$menus -or $menus -ne $records.MenuLists.Menus.Count) { throw 'Menu tree coverage mismatch' }
         if ($records.MenuLists.Name -contains 'ui_mp/main.menu') {
+            $shared = @($records.MenuLists.Menus | Where-Object SharedMenuPointer)
+            if ($references -ne 0 -or $shared.Count -ne 7 -or 'settings_map' -notin $shared.Name -or 'settings_bonus_map' -notin $shared.Name) {
+                throw 'Missing shared menu definitions'
+            }
             if ('menu_xboxlive_lobby' -notin $records.MenuLists.Menus.Name) { throw 'Lobby name was not recovered' }
             if ($missing -ne 0) { throw "$missing unresolved text references" }
             if (!$mainNode) { throw 'Missing multiplayer main menu' }

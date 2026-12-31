@@ -132,7 +132,7 @@ internal static class FxReader
 
     public static ZonePointer<FxEffectDef> ReadFxPointer(ref ZoneReadContext context)
     {
-        var pointer = context.ReadPointer<FxEffectDef>();
+        var pointer = context.ReadAssetAlias<FxEffectDef>();
         context.ResolveInlinePointer(pointer, ReadFxPointerValue);
         return pointer;
     }

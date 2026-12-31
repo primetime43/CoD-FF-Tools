@@ -45,7 +45,9 @@ internal sealed class Iw4WeaponEditorForm : Form
         var note = new Label { AutoSize = true, Padding = new Padding(2, 4, 2, 8),
             Text = _edit.HasDefinition
                 ? "Definition and table edits can affect other variants sharing them. Gray fields are read-only. Use File > Save to write changes."
-                : "Only variant fields are available. The weapon definition is shared or absent." };
+                : _edit.Variant.WeaponDefPtr is { Result: { } source } pointer
+                    ? $"Shared definition 0x{pointer.Raw:X8} resolves to zone 0x{source.Offset:X}. Only this variant's fields are editable here."
+                    : "Only variant fields are available. The weapon definition is unresolved or absent." };
         panel.Controls.Add(note, 0, 0);
         panel.SetColumnSpan(note, 2);
         panel.Controls.Add(_groups, 0, 1);

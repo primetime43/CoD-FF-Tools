@@ -124,7 +124,7 @@ internal static class MenufileReader
             {
                 var pointers = new ZonePointer<MenuDef>[asset.MenuCount];
                 for (var i = 0; i < asset.MenuCount; i++)
-                    pointers[i] = pointerContext.ReadPointer<MenuDef>();
+                    pointers[i] = pointerContext.ReadAssetAlias<MenuDef>();
 
                 pointer.SetResult(pointers);
 
@@ -511,10 +511,12 @@ internal static class MenuReader
         switch (operand.DataType)
         {
             case ExpDataType.VAL_STRING:
+                context.Blocks?.LargeWalk?.Direct(context.Position - 4, operand.Internals.StringVal!);
                 if (operand.Internals.StringVal!.Kind == PointerKind.Inline)
                     context.ResolveInlinePointer(operand.Internals.StringVal, ReadExpressionStringPointerValue);
                 break;
             case ExpDataType.VAL_FUNCTION:
+                context.Blocks?.LargeWalk?.Direct(context.Position - 4, operand.Internals.Function!);
                 if (operand.Internals.Function!.Kind == PointerKind.Inline)
                     context.ResolveInlinePointer(operand.Internals.Function, ReadStatementPointerValue);
                 break;

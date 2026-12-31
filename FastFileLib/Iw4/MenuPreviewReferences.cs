@@ -139,6 +139,8 @@ internal static class MenuPreviewReferences
 
     // Only the observed two-entry literal form. Do not execute UI scripts or
     // substitute arbitrary string operands from conditional expressions.
+    internal static string? LiteralText(ItemDef item) => Literal(item)?.Result?.StringPtr?.Result;
+
     private static ZonePointer<ExpressionString>? Literal(ItemDef item) =>
         item.TextExp?.Result?.Entries?.Result is
             [{ Type: 0, Data.Op: (OperationEnum)16 },

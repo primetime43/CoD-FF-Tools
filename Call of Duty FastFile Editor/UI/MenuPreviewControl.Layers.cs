@@ -25,7 +25,8 @@ public sealed partial class MenuPreviewControl
         var row = new Rectangle(panel.Left, panel.Top, panel.Width, height);
         string range = count >= items.Count ? $"{items.Count} layers" : $"Layers {first + 1}–{end} of {items.Count}";
         string status = ShowLayers ? "" : "   ·   Static preview unavailable";
-        Cell(range + status + "   ·   ~ inferred reference", 0, 100, Color.LightSteelBlue);
+        if (items.Any(i => i.HasInferredContent)) status += "   ·   ~ inferred reference";
+        Cell(range + status, 0, 100, Color.LightSteelBlue);
         row.Y += height;
         if (count == 0) return;
         Columns("#", "Layer", "Owner draw", "Material", "Client rect", Color.SkyBlue);

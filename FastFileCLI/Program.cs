@@ -402,8 +402,12 @@ class Program
         var allocations = r.Allocations;
         if (allocations.PoolBlockOffset is int pool)
             Console.WriteLine($"  LARGE pool: 0x{pool:X} to 0x{pool + allocations.PoolBytes:X} (exclusive).");
+        if (allocations.ReplayedLargeBytes is int large)
+            Console.WriteLine($"  LARGE replay: {large:N0} bytes, {allocations.ResolvedLargeDirect:N0} direct references, {allocations.ResolvedLargeAliases:N0} non-pool aliases");
+        if (allocations.LargeTablePrefixEnd is int prefixEnd)
+            Console.WriteLine($"  LARGE string tables through 0x{prefixEnd:X} (exclusive): {allocations.ResolvedLargeDirect:N0} shared strings");
         if (allocations.AliasCount > 0)
-            Console.WriteLine($"  Typed aliases bound to pool slots: {allocations.ResolvedAliases:N0} / {allocations.AliasCount:N0}");
+            Console.WriteLine($"  Typed aliases bound to pool slots: {allocations.ResolvedAliases:N0} / {allocations.AliasCount:N0} tracked ({allocations.ResolvedLargeAliases:N0} bound outside the pool)");
         Console.WriteLine($"  PHYSICAL: {allocations.PhysicalBytes:N0} / {r.Header.BlockSize[1]:N0} bytes. Shared attributes: {allocations.ResolvedAttributes:N0} / {allocations.SharedAttributeCount:N0}.");
         if (r.Images.Count > 0)
         {

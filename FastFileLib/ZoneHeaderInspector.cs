@@ -282,7 +282,12 @@ public static class ZoneHeaderInspector
         {
             if (iw4.PoolBlockOffset is int pool)
             {
-                report.Health = $"Walked {assets:N0} pool slots to 0x{end:X}. LARGE pool at 0x{pool:X}, {iw4.ResolvedAliases:N0} aliases bound. PHYSICAL size matches. Other block sizes remain unverified.";
+                report.Health = $"Walked {assets:N0} pool slots to 0x{end:X}. LARGE pool at 0x{pool:X}, {iw4.ResolvedAliases:N0} aliases bound. PHYSICAL size matches.";
+                if (iw4.ReplayedLargeBytes is int bytes)
+                    report.Health += $" LARGE replay matched {bytes:N0} bytes with {iw4.LargeDirect:N0} direct references.";
+                else if (iw4.TablePrefixEnd is int prefixEnd)
+                    report.Health += $" LARGE string tables end at 0x{prefixEnd:X} with {iw4.LargeDirect:N0} shared strings.";
+                report.Health += " Other block sizes remain unverified.";
                 report.OverallSeverity = ZoneFieldSeverity.Good;
             }
             else

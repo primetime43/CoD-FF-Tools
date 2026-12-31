@@ -43,6 +43,10 @@ internal static class TracerReader
     }
 
     public static ZonePointer<TracerDef> ReadTracerPointer(ref ZoneReadContext context)
-        => context.ReadPointer<TracerDef>(
+    {
+        var pointer = context.ReadAssetAlias<TracerDef>();
+        context.ResolveInlinePointer(pointer,
             (ref ZoneReadContext pc, ZonePointer<TracerDef> p) => p.SetResult(pc.ReadPointerValue(p, Read)));
+        return pointer;
+    }
 }

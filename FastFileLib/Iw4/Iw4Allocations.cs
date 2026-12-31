@@ -14,6 +14,10 @@ public sealed class Iw4Allocations
     public int SharedAttributeCount { get; internal set; }
     public int ResolvedAttributes { get; internal set; }
     public int ImageCount { get; internal set; }
+    public int? LargeTablePrefixEnd { get; internal set; }
+    public int? ReplayedLargeBytes { get; internal set; }
+    public int ResolvedLargeDirect { get; internal set; }
+    public int ResolvedLargeAliases { get; internal set; }
     public int AliasCount { get; private set; }
     public int ResolvedAliases { get; private set; }
 

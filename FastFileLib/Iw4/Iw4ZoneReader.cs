@@ -60,11 +60,18 @@ public sealed class Iw4ZoneReader
         bool complete = error == null && stoppedType == null && _position == XFileSize + (long)header.Size;
         if (complete)
         {
+            if (_streamBlocks.LargeWalk is { } replay)
+                replay.Finish(assetList, _buffer, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations);
+            else
+                LargeAllocationWalk.ResolveLeadingTables(assetList, _buffer, _streamBlocks.LargeSize, _streamBlocks.Allocations);
             CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
             var assets = assetList.Assets.Select(a => a.XAssetPtr?.Result).ToArray();
             var lists = assets.OfType<MenuList>().ToArray();
-            MenufileReader.MatchHudLists(lists, _streamBlocks.LargeSize);
-            MenuPreviewReferences.Match(lists, _streamBlocks.LargeSize);
+            if (_streamBlocks.Allocations.ReplayedLargeBytes == null)
+            {
+                MenufileReader.MatchHudLists(lists, _streamBlocks.LargeSize);
+                MenuPreviewReferences.Match(lists, _streamBlocks.LargeSize);
+            }
             if (assets.OfType<FxWorld>().ToArray() is [var fx] && assets.OfType<GfxWorld>().ToArray() is [var map] &&
                 fx.NamePtr.Kind == PointerKind.Offset && fx.NamePtr.Raw == map.Header.Name.Raw)
                 map.Header.GlassWorld = fx;

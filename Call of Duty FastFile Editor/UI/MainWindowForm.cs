@@ -2216,7 +2216,9 @@ namespace Call_of_Duty_FastFile_Editor
                         string label = MenuHasParserPlaceholderName(menu) ? $"menu #{i}" : menu.Name;
                         if (menu.ItemCount > 0)
                             label += $" [{menu.ItemCount} items]";
-                        if (menu.InferredSource != null)
+                        if (menu.SharedMenuPointer.HasValue)
+                            label += " (shared reference)";
+                        else if (menu.InferredSource != null)
                             label += " (inferred reference)";
                         else if (menu.HasInferredName)
                             label += " (inferred name)";
@@ -2469,6 +2471,8 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
             AddPropRow("Name", MenuHasParserPlaceholderName(menu) ? "Unnamed menu" : menu.Name);
+            if (menu.SharedMenuPointer is int shared)
+                AddPropRow("Shared source (read-only)", $"0x{shared:X8} → zone 0x{menu.StartOffset:X}");
             if (menu.InferredSource != null)
                 AddPropRow("Inferred source (read-only)", menu.InferredSource);
             if (menu.HasInferredName) AddPropRow("Name source", "Inferred from shared UI strings");
@@ -2645,7 +2649,8 @@ namespace Call_of_Duty_FastFile_Editor
                 {
                     if (pointer == null || pointer.Raw == 0) return;
                     AddPropRow(field + " expression", pointer.Result is { } statement
-                        ? $"Zone 0x{pointer.SourceOffset:X} · {statement.NumEntries} entries"
+                        ? pointer.HasSourceSpan ? $"Zone 0x{pointer.SourceOffset:X} · {statement.NumEntries} entries"
+                            : $"Shared 0x{pointer.Raw:X8} · {statement.NumEntries} entries"
                         : $"Reference 0x{pointer.Raw:X8}");
                 }
             }

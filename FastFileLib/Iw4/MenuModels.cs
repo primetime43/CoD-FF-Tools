@@ -174,6 +174,7 @@ public class ItemDefRawData { public int[] Words { get; set; } = new int[8]; }
 
 public class ItemDef
 {
+    public string? ExpressionText => Text?.Kind == PointerKind.Null ? MenuPreviewReferences.LiteralText(this) : null;
     // Display hints only. The original HD pointers and their source spans stay intact.
     public string? InferredText { get; internal set; }
     public Material? InferredBackground { get; internal set; }

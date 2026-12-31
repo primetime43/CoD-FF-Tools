@@ -298,6 +298,13 @@ internal static class WeaponReader
         => context.ReadPointer<WeaponDef>(
             (ref ZoneReadContext pc, ZonePointer<WeaponDef> p) => p.SetResult(pc.ReadPointerValue(p, ReadWeaponDef)));
 
+    private static ZonePointer<string> ReadSound(ref ZoneReadContext context)
+    {
+        var pointer = GenericReader.ReadStringPointer(ref context);
+        context.Blocks?.LargeWalk?.Sound(pointer);
+        return pointer;
+    }
+
     private static WeaponDef ReadWeaponDef(ref ZoneReadContext context)
     {
         var start = context.Position;
@@ -320,8 +327,8 @@ internal static class WeaponReader
             weaponDef.FlashEffects[i] = FxReader.ReadFxPointer(ref context);
 
         for (var i = 0; i < WeaponSoundAliasCount; i++)
-            weaponDef.SoundAliases[i] = GenericReader.ReadStringPointer(ref context);
-        weaponDef.BounceSound = GenericReader.ReadStringPointerArrayPointer(ref context, SurfaceCount);
+            weaponDef.SoundAliases[i] = ReadSound(ref context);
+        weaponDef.BounceSound = GenericReader.ReadStringPointerArrayPointer(ref context, SurfaceCount, sound: true);
 
         for (var i = 0; i < weaponDef.EffectPointersA.Length; i++)
             weaponDef.EffectPointersA[i] = FxReader.ReadFxPointer(ref context);
@@ -364,7 +371,7 @@ internal static class WeaponReader
         for (var i = 0; i < weaponDef.ProjectileEffects.Length; i++)
             weaponDef.ProjectileEffects[i] = FxReader.ReadFxPointer(ref context);
         for (var i = 0; i < weaponDef.ProjectileSoundAliases.Length; i++)
-            weaponDef.ProjectileSoundAliases[i] = GenericReader.ReadStringPointer(ref context);
+            weaponDef.ProjectileSoundAliases[i] = ReadSound(ref context);
         weaponDef.ProjectileFieldsA = ReadInt32Array(ref context, weaponDef.ProjectileFieldsA.Length);
         weaponDef.ParallelBounce = ReadFloatArrayPointer(ref context, SurfaceCount);
         weaponDef.PerpendicularBounce = ReadFloatArrayPointer(ref context, SurfaceCount);
@@ -417,17 +424,17 @@ internal static class WeaponReader
         weaponDef.Tracer = TracerReader.ReadTracerPointer(ref context);
 
         weaponDef.TracerFields = ReadInt32Array(ref context, weaponDef.TracerFields.Length);
-        weaponDef.TurretOverheatSound = GenericReader.ReadStringPointer(ref context);
+        weaponDef.TurretOverheatSound = ReadSound(ref context);
         weaponDef.TurretOverheatEffect = FxReader.ReadFxPointer(ref context);
         weaponDef.TurretBarrelSpinRumble = GenericReader.ReadStringPointer(ref context);
         weaponDef.TurretFields = ReadInt32Array(ref context, weaponDef.TurretFields.Length);
-        weaponDef.TurretBarrelSpinMaxSnd = GenericReader.ReadStringPointer(ref context);
+        weaponDef.TurretBarrelSpinMaxSnd = ReadSound(ref context);
         for (var i = 0; i < 4; i++)
-            weaponDef.TurretBarrelSpinUpSnd[i] = GenericReader.ReadStringPointer(ref context);
+            weaponDef.TurretBarrelSpinUpSnd[i] = ReadSound(ref context);
         for (var i = 0; i < 4; i++)
-            weaponDef.TurretBarrelSpinDownSnd[i] = GenericReader.ReadStringPointer(ref context);
-        weaponDef.MissileConeSoundAlias = GenericReader.ReadStringPointer(ref context);
-        weaponDef.MissileConeSoundAliasAtBase = GenericReader.ReadStringPointer(ref context);
+            weaponDef.TurretBarrelSpinDownSnd[i] = ReadSound(ref context);
+        weaponDef.MissileConeSoundAlias = ReadSound(ref context);
+        weaponDef.MissileConeSoundAliasAtBase = ReadSound(ref context);
         weaponDef.MissileConeSoundRadiusAtTop = context.ReadFloat();
         weaponDef.MissileConeSoundRadiusAtBase = context.ReadFloat();
         weaponDef.MissileConeSoundHeight = context.ReadFloat();
@@ -476,6 +483,7 @@ internal static class WeaponReader
     private static ZonePointer<ushort[]> ReadUShortArrayPointer(ref ZoneReadContext context, int count)
     {
         var pointer = context.ReadPointer<ushort[]>();
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, pointer, count);
         context.ResolveInlinePointer(pointer, (ref ZoneReadContext pc, ZonePointer<ushort[]> p) =>
         {
             var values = new ushort[Math.Max(0, count)];
@@ -489,6 +497,7 @@ internal static class WeaponReader
     private static ZonePointer<float[]> ReadFloatArrayPointer(ref ZoneReadContext context, int count)
     {
         var pointer = context.ReadPointer<float[]>();
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, pointer, count);
         context.ResolveInlinePointer(pointer, (ref ZoneReadContext pc, ZonePointer<float[]> p) =>
         {
             var values = new float[Math.Max(0, count)];
