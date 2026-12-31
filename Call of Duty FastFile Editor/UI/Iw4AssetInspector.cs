@@ -12,8 +12,14 @@ internal sealed class Iw4AssetInspector : Form
     private sealed record Page(IList Items, int First, int End);
 
     public Iw4AssetInspector(BaseAsset asset)
+        : this(asset, $"{asset.Type} · {asset.GetDisplayName ?? $"0x{asset.Offset:X}"}") { }
+
+    public Iw4AssetInspector(MaterialPass pass)
+        : this(pass, $"Rendering pass · 0x{pass.Offset:X}") { }
+
+    private Iw4AssetInspector(object asset, string title)
     {
-        Text = $"{asset.Type} · {asset.GetDisplayName ?? $"0x{asset.Offset:X}"}";
+        Text = title;
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(780, 610);
         var tree = new TreeView { Dock = DockStyle.Fill, HideSelection = false, AccessibleName = "Decoded fields" };

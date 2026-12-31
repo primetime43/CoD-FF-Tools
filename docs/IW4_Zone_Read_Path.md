@@ -447,6 +447,12 @@ Full coverage applies to the serialized record in this zone. A comma-prefixed re
 
 The sampled 431-record patch has 413 decoded records and 18 external techset references. These counts are observations, not conditions used by the parser.
 
+### External techset previews
+
+Opening Asset Pool or TechSets starts a background search of adjacent FastFiles for referenced MW2 PS3 techsets. **Search folder** in TechSets adds a recursive search of the selected folder. Only matching game and platform files with a complete zone walk supply previews. The search checks top-level techsets and definitions reached through materials. It ignores comma references and sets without any decoded passes. Names match case-insensitively. When several definitions match, the viewer uses the one with the most decoded slots, keeping the first on a tie. This selects a preview candidate without establishing the game's load order.
+
+The Asset Pool retains the original patch byte ranges and partial coverage. Double-click a match to see the source file's 37 slots, packed links, decoded passes and shader fields. Pass and technique offsets refer to the source zone. Shared slots without a decoded target remain unresolved. Previews are read-only.
+
 ## Additional decoded records
 
 - Impact tables retain 15 rows of 35 effect pointers each. Boneyard and Rust each resolve 151 slots to definitions. The shared viewer uses numbered slots and opens resolved effects. A missing target stays unresolved.

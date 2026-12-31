@@ -132,6 +132,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
     {
         public string? WiiResource { get; init; }
         public string? ArgumentLayout { get; init; }
+        public FastFileLib.Iw4.MaterialPass? Iw4Pass { get; init; }
         public FastFileLib.WaWTechSetPass? WaWPass { get; init; }
         public FastFileLib.WaWShaderProgram? VertexProgram { get; init; }
         public FastFileLib.WaWShaderProgram? PixelProgram { get; init; }

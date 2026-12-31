@@ -663,6 +663,7 @@ namespace Call_of_Duty_FastFile_Editor
             ResetScriptWorkspace();
             _menuLists = _processResult.MenuLists;
             _localizedEntries = _processResult.LocalizedEntries;
+            ResetTechSetSearch();
             _techSets = _processResult.TechSets;
             _weapons = _processResult.Weapons;
             _images = _processResult.Images;
@@ -2826,7 +2827,19 @@ namespace Call_of_Duty_FastFile_Editor
                 AutoSize = true,
                 Padding = new Padding(2)
             };
-            actions.Controls.Add(_viewTechSetButton);
+            actions.Controls.AddRange([_viewTechSetButton, _techSetBrowse, _techSetStatus]);
+            mainTabControl.Selected += async (_, e) =>
+            {
+                if (e.TabPage == techSetsTabPage || e.TabPage == assetPoolTabPage)
+                    await SearchTechSets();
+            };
+            _techSetBrowse.Click += async (_, _) =>
+            {
+                using var dialog = new FolderBrowserDialog { Description = "Search for MW2 PS3 FastFiles" };
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                    await SearchTechSets(dialog.SelectedPath);
+            };
+            Disposed += (_, _) => ResetTechSetSearch();
             techSetsTabPage.Controls.Add(actions);
             _viewTechSetButton.Click += (_, _) => ViewSelectedTechSet();
             techSetsListView.DoubleClick += (_, _) => ViewSelectedTechSet();
@@ -2840,12 +2853,33 @@ namespace Call_of_Duty_FastFile_Editor
             if (techSetsListView.SelectedItems.Count != 1 ||
                 techSetsListView.SelectedItems[0].Tag is not TechSetAsset { HasSlotDetails: true } asset)
                 return;
+            OpenTechSet(asset);
+        }
+
+        private async void OpenTechSet(TechSetAsset asset)
+        {
+            var document = _processResult;
+            if (asset.ReferencedName != null && IsMw2Ps3Open)
+                await SearchTechSets();
+            if (IsDisposed || document == null || document != _processResult) return;
             var localDefinition = asset.ReferencedName is { } target
                 ? _techSets.FirstOrDefault(set => set.HasSlotDetails && set.ReferencedName == null &&
                     string.Equals(set.Name, target, StringComparison.OrdinalIgnoreCase))
                 : null;
+            string? source = null;
+            if (IsMw2Ps3Open && localDefinition == null && asset.ReferencedName is { } name)
+            {
+                if (_techSetResults?.Matches.TryGetValue(name, out var match) == true)
+                {
+                    localDefinition = Iw4AssetBridge.ToTechSet(match.Definition);
+                    source = $"Reference to {name}  ·  Preview from {Path.GetFileName(match.Path)}  ·  " +
+                        $"{match.DecodedSlots}/{localDefinition.ActiveTechniqueCount} populated slots decoded  ·  Offsets in source zone";
+                }
+                else
+                    source = $"External reference to {name}. No matching definition found. Use Search folder in TechSets.";
+            }
             using var viewer = new TechSetViewerForm(asset, localDefinition, _openedFastFile.OpenedFastFileZone.Data,
-                applied: IsWaWPs3Open ? RecordWaWEdit : null);
+                applied: IsWaWPs3Open ? RecordWaWEdit : null, source: source);
             viewer.ShowDialog(this);
         }
 
@@ -2857,6 +2891,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
+            _techSetStatus.Visible = _techSetBrowse.Visible = IsMw2Ps3Open && _techSets.Any(t => t.ReferencedName != null);
             bool showSlotDetails = _techSets.Any(t => t.HasSlotDetails);
             bool referencesOnly = _techSets.All(t => t is { NativePlatform: Platform.Xbox360, ReferencedName: not null });
 
@@ -2925,6 +2960,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Auto-resize columns to fit header size.
             techSetsListView.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
+            UpdateTechSetMatches();
         }
 
         private readonly Button _editXAnimTiming = new() { Text = "Edit frame rate…", AutoSize = true, Enabled = false };
@@ -5573,6 +5609,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             _allAssetPoolItems.Clear();
             var byOffset = verifiedRanges.ToDictionary(range => range.PoolOffset);
+            var iw4TechSets = IsMw2Ps3Open ? _techSets?.ToDictionary(t => t.StartOffset) : null;
             foreach (var asset in _assetCatalog.Entries)
             {
                 var body = asset.Body;
@@ -5590,6 +5627,11 @@ namespace Call_of_Duty_FastFile_Editor
                 };
                 if (body == null)
                     lvi.ForeColor = SystemColors.GrayText;
+                else if (asset.TypeName == "techset" && iw4TechSets?.TryGetValue(body.StartOffset, out var techSet) == true)
+                {
+                    lvi.Tag = techSet;
+                    lvi.ToolTipText += "\nDouble-click or press Enter to inspect slots.";
+                }
                 else if (_processResult != null && _processResult.Iw4Previews.TryGetValue(asset.PoolOffset, out var media))
                 {
                     lvi.Tag = media;
@@ -5646,6 +5688,7 @@ namespace Call_of_Duty_FastFile_Editor
             assetPoolListView.Items.AddRange(rows.ToArray());
 
             ResetAssetPoolFilters();
+            UpdateTechSetMatches();
         }
 
         private bool ViewSelectedAsset()
@@ -5656,6 +5699,11 @@ namespace Call_of_Duty_FastFile_Editor
         private bool OpenAssetInspector(ListViewItem row)
         {
             if (_openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone) return false;
+            if (row.Tag is TechSetAsset techSet)
+            {
+                OpenTechSet(techSet);
+                return true;
+            }
             if (row.Tag is FastFileLib.Iw4.BaseAsset definition)
             {
                 using var inspector = new Iw4AssetInspector(definition);
@@ -5950,6 +5998,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Clear data collections
             RawFileNode.CurrentZone = null!;
+            ResetTechSetSearch();
             _processResult = null!;
             _zoneAssetRecords = null!;
             _materialsListView?.Items.Clear();

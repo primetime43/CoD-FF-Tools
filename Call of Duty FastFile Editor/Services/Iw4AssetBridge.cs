@@ -83,7 +83,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                         result.Weapons.Add(ToWeaponAsset(wp, zone.Data));
                         break;
                     case FastFileLib.Iw4.MaterialTechniqueSet ts:
-                        result.TechSets.Add(ToTechSet(ts));
+                        result.TechSets.Add(ToTechSet(ts, range.EndOffset));
                         break;
                     case FastFileLib.Iw4.Material mat:
                         var editorMat = ToMaterial(mat);
@@ -577,34 +577,42 @@ namespace Call_of_Duty_FastFile_Editor.Services
         private static string TechniqueSlotName(int index)
             => index >= 0 && index < Iw4TechniqueTypeNames.Length ? Iw4TechniqueTypeNames[index] : $"technique[{index}]";
 
-        private static TechSetAsset ToTechSet(FastFileLib.Iw4.MaterialTechniqueSet ts)
+        internal static TechSetAsset ToTechSet(FastFileLib.Iw4.MaterialTechniqueSet ts, int endOffset = 0)
         {
-            // The reader reads the technique pointers but not the (shared) technique bodies, so the
-            // per-slot name comes from the slot index (= technique type), not the body. Active slots
-            // are non-null pointers.
-            var slots = ts.Techniques ?? Array.Empty<FastFileLib.Iw4.ZonePointer<FastFileLib.Iw4.MaterialTechnique>>();
-            var techniques = new TechniqueInfo[slots.Length];
-            int active = 0;
-            for (int i = 0; i < slots.Length; i++)
-            {
-                bool present = slots[i] is { Kind: not FastFileLib.Iw4.PointerKind.Null };
-                techniques[i] = new TechniqueInfo
-                {
-                    IsPresent = present,
-                    Name = present ? TechniqueSlotName(i) : string.Empty,
-                };
-                if (present) active++;
-            }
+            static string Link(FastFileLib.Iw4.Pointer? p, string? name) =>
+                p == null || p.Raw == 0 ? "—" : !string.IsNullOrEmpty(name) ? name :
+                p.Kind == FastFileLib.Iw4.PointerKind.Offset ? $"Shared 0x{p.Raw:X8}" : "Inline";
 
+            var slots = ts.Techniques.Select(pointer =>
+            {
+                var technique = pointer.Result;
+                return new TechniqueInfo
+                {
+                    IsPresent = pointer.Raw != 0,
+                    PackedPointer = pointer.Kind == FastFileLib.Iw4.PointerKind.Offset ? (uint)pointer.Raw : null,
+                    StartOffset = technique?.Offset ?? -1,
+                    Name = technique?.Name ?? "",
+                    Flags = technique?.Flags ?? 0,
+                    PassCount = technique?.PassCount ?? 0,
+                    Passes = technique?.Passes.Select(pass => new TechniquePassInfo(pass.Offset,
+                        Link(pass.VertexDecl, pass.VertexDecl?.Result is { } decl ? $"0x{decl.Offset:X}" : null),
+                        Link(pass.VertexShader, pass.VertexShader?.Result?.Name),
+                        Link(pass.PixelShader, pass.PixelShader?.Result?.Name), pass.ArgCount)
+                        { Iw4Pass = pass }).ToArray() ?? []
+                };
+            }).ToArray();
             return new TechSetAsset
             {
                 Name = ts.Name,
+                ReferencedName = ts.Name.Length > 1 && ts.Name[0] == ',' ? ts.Name[1..] : null,
+                NativePlatform = Platform.PS3,
+                HasSlotDetails = true,
                 WorldVertFormat = (byte)ts.WorldVertexFormat,
                 HasBeenUploaded = ts.HasBeenUploaded,
-                ActiveTechniqueCount = active,
-                Techniques = techniques,
+                ActiveTechniqueCount = slots.Count(s => s.IsPresent),
+                Techniques = slots,
                 StartOffset = ts.Offset,
-                EndOffset = 0,
+                EndOffset = endOffset,
                 AdditionalData = "IW4 pointer-walk",
             };
         }

@@ -5,7 +5,7 @@ namespace Call_of_Duty_FastFile_Editor.UI;
 internal sealed class TechSetViewerForm : Form
 {
     public TechSetViewerForm(TechSetAsset asset, TechSetAsset? localDefinition, byte[] zone,
-        FastFileLib.WaWMaterialDetails? material = null, Action<FastFileLib.WaWValueEdit>? applied = null)
+        FastFileLib.WaWMaterialDetails? material = null, Action<FastFileLib.WaWValueEdit>? applied = null, string? source = null)
     {
         Text = $"TechSet – {asset.Name}";
         StartPosition = FormStartPosition.CenterParent;
@@ -17,11 +17,11 @@ internal sealed class TechSetViewerForm : Form
         {
             AutoSize = true,
             Padding = new Padding(6),
-            Text = asset.ReferencedName is { } target
+            Text = source ?? (asset.ReferencedName is { } target
                 ? localDefinition == null
                     ? $"Reference to {target}. This zone has no parsed definition for that name."
                     : $"Reference to {target}. Showing the definition in this zone."
-                : $"{definition.ActiveTechniqueCount} of {definition.Techniques.Length} slots populated"
+                : $"{definition.ActiveTechniqueCount} of {definition.Techniques.Length} slots populated")
         };
 
         if (material != null)
@@ -88,8 +88,9 @@ internal sealed class TechSetViewerForm : Form
         var inspect = new Button { Text = "Inspect Pass…", AutoSize = true, Enabled = false };
         inspect.Visible = !wii && !pc;
         passTools.Controls.AddRange([inspect, passTitle]);
-        passes.CurrentCellChanged += (_, _) =>
-            inspect.Enabled = passes.CurrentRow?.Tag is TechniquePassInfo { WaWPass: not null };
+        void UpdateInspectButton() => inspect.Enabled =
+            passes.CurrentRow?.Tag is TechniquePassInfo { WaWPass: not null } or TechniquePassInfo { Iw4Pass: not null };
+        passes.CurrentCellChanged += (_, _) => UpdateInspectButton();
         inspect.Click += (_, _) => InspectPass(passes.CurrentCell?.ColumnIndex ?? 0);
         passes.CellDoubleClick += (_, e) =>
         {
@@ -135,11 +136,17 @@ internal sealed class TechSetViewerForm : Form
                 if (pc) passes.Rows[passRow].Cells[6].Value = pass.ArgumentLayout;
                 passes.Rows[passRow].Tag = pass;
             }
-            inspect.Enabled = passes.CurrentRow?.Tag is TechniquePassInfo { WaWPass: not null };
+            UpdateInspectButton();
         }
 
         void InspectPass(int column)
         {
+            if (passes.CurrentRow?.Tag is TechniquePassInfo { Iw4Pass: { } iw4 })
+            {
+                using var inspector = new Iw4AssetInspector(iw4);
+                inspector.ShowDialog(this);
+                return;
+            }
             if (passes.CurrentRow is not { Tag: TechniquePassInfo { WaWPass: { } pass } info } row ||
                 slots.CurrentRow?.Tag is not TechniqueInfo technique)
                 return;

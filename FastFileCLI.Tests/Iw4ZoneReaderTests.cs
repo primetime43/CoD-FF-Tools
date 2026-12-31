@@ -2038,6 +2038,48 @@ public class Iw4ZoneReaderTests
     }
 
     [Theory]
+    [InlineData(",metal", 1)]
+    [InlineData("metal", 0)]
+    [InlineData("metal_alt", 1)]
+    public void TechSetSearchRejectsReferencesEmptySlotsAndDifferentNames(string name, int slots)
+    {
+        var search = new Iw4TechSetSearch(["metal"]);
+        search.Add("other.ff", TechSetZone(name, slots));
+        Assert.Empty(search.Matches);
+    }
+
+    [Fact]
+    public void TechSetSearchPrefersMoreDecodedSlotsAndIgnoresIncompleteFiles()
+    {
+        var search = new Iw4TechSetSearch(["metal"]);
+        search.Add("partial.ff", TechSetZone("metal", 3, truncate: true));
+        Assert.Equal(1, search.Skipped);
+        search.Add("first.ff", TechSetZone("Metal", 1));
+        search.Add("second.ff", TechSetZone("metal", 2));
+        search.Add("third.ff", TechSetZone("metal", 2));
+        var match = search.Matches["METAL"];
+        Assert.Equal("second.ff", match.Path);
+        Assert.Equal(2, match.DecodedSlots);
+        Assert.Equal(37, match.Definition.Techniques.Length);
+        Assert.Equal(1, match.Definition.Techniques[1].Result!.PassCount);
+        Assert.Equal(3, search.FilesRead);
+    }
+
+    private static Iw4ZoneReadResult TechSetZone(string name, int slots, bool truncate = false)
+    {
+        var root = new byte[156];
+        root.AsSpan(0, 4).Fill(255);
+        root.AsSpan(8, slots * 4).Fill(255);
+        var techniques = new byte[slots * 32];
+        for (int i = 0; i < slots; i++) techniques[32 * i + 7] = 1;
+        var zone = PairZone(XAssetType.Techset, [.. root, .. Encoding.ASCII.GetBytes(name), 0, .. techniques],
+            XAssetType.Localize, new byte[8], 4096);
+        var read = new Iw4ZoneReader(truncate ? zone[..^1] : zone).Read();
+        if (!truncate) Assert.True(read.ReachedPayloadEnd, read.Error);
+        return read;
+    }
+
+    [Theory]
     [InlineData(0x4000000D, 24, true)] // 4 pointer bytes + "hi\0" aligned to 8, then the header cell at +4
     [InlineData(0x4000000D, 23, false)] // pool exceeds LARGE
     [InlineData(0x40000009, 24, false)] // type word
