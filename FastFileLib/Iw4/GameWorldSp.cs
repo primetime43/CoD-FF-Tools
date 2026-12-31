@@ -7,6 +7,7 @@ public sealed class GameWorldSp : BaseAsset
     public override string? GetDisplayName => Name.Result;
     public int NodeCount { get; init; }
     public int VisibilityBytes { get; init; }
+    public GameWorldGlass? Glass { get; init; }
     public int SegmentCount { get; init; }
 }
 
@@ -67,9 +68,9 @@ internal static partial class CollisionMapReader
                         throw new InvalidDataException("Unsupported inline vehicle track branch.");
             }
         }
-        ReadGlass(ref c, Word(root, 52), start);
+        var glass = ReadGlass(ref c, Word(root, 52), start);
         return new GameWorldSp { Offset = start, Name = name, NodeCount = nodes,
-            VisibilityBytes = Word(root, 28), SegmentCount = segments };
+            VisibilityBytes = Word(root, 28), SegmentCount = segments, Glass = glass };
     }
 
     private static void ReadPathTree(ref ZoneReadContext c, int offset, int depth)

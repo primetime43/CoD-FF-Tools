@@ -39,7 +39,7 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 bodyOffsets.Add(range.EndOffset);
                 // Shared read-only viewer data. Never insert IW4 ranges into the WaW save catalog.
                 if (body is FastFileLib.Iw4.SoundList or FastFileLib.Iw4.LoadedAudio or FastFileLib.Iw4.XAnimParts
-                    or FastFileLib.Iw4.CommonWorld or FastFileLib.Iw4.LightDefinition)
+                    or FastFileLib.Iw4.CommonWorld or FastFileLib.Iw4.LightDefinition or FastFileLib.Iw4.ImpactTable)
                 {
                     result.Iw4Previews.Add(asset.PoolOffset, new WaWAssetRange(asset.PoolOffset, range.TypeId,
                         range.StartOffset, range.EndOffset)
@@ -50,10 +50,18 @@ namespace Call_of_Duty_FastFile_Editor.Services
                         PrimaryLights = (body as FastFileLib.Iw4.CommonWorld)?.Lights,
                         LightDefinition = (body as FastFileLib.Iw4.LightDefinition)?.Preview,
                         Animation = (body as FastFileLib.Iw4.XAnimParts)?.Preview(walk.AssetList.ScriptStrings),
+                        ImpactEffects = (body as FastFileLib.Iw4.ImpactTable)?.Preview(),
                         Sound = (body as FastFileLib.Iw4.SoundList)?.Aliases,
                         LoadedSound = (body as FastFileLib.Iw4.LoadedAudio)?.Sound
                     });
                 }
+                if (body is FastFileLib.Iw4.ImpactTable or FastFileLib.Iw4.XModelSurfs
+                    or FastFileLib.Iw4.Leaderboard or FastFileLib.Iw4.SoundCurve or FastFileLib.Iw4.PhysPreset
+                    or FastFileLib.Iw4.PhysCollmap or FastFileLib.Iw4.GameWorldMp or FastFileLib.Iw4.GameWorldSp
+                    or FastFileLib.Iw4.MapEntities or FastFileLib.Iw4.FxEffectDef or FastFileLib.Iw4.FxWorld
+                    or FastFileLib.Iw4.TracerDef or FastFileLib.Iw4.VehicleDef or FastFileLib.Iw4.SoundDriverGlobals
+                    or FastFileLib.Iw4.FontAsset or FastFileLib.Iw4.MaterialPixelShader or FastFileLib.Iw4.MaterialVertexShader)
+                    result.Iw4Details.Add(asset.PoolOffset, body);
                 switch (body)
                 {
                     case FastFileLib.Iw4.MapEntities entities:

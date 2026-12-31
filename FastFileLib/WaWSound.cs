@@ -109,6 +109,7 @@ public sealed record WaWSoundAlias(int Offset, string? Name, float VolumeMin, fl
     public uint MoveTime { get; init; }
     public uint StartDelay { get; init; }
     public uint SpeakerMap { get; init; }
+    public Iw4.SoundAliasDetails? Iw4Details { get; init; }
     public uint VolumeFalloffCurve { get; init; }
     public uint ReverbFalloffCurve { get; init; }
     public uint VolumeMinFalloffCurve { get; init; }

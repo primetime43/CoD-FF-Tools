@@ -8,7 +8,7 @@ public readonly record struct TriggerHull(Vector3 Center, Vector3 HalfSize, uint
 public readonly record struct TriggerSlab(Vector3 Direction, float Midpoint, float HalfSize);
 public readonly record struct MapStage(string? Name, int NamePointer, Vector3 Origin, int TriggerIndex, byte SunIndex);
 
-public sealed class MapEntities(ZonePointer<string> name) : BaseAsset(XAssetType.MapEnts)
+public sealed class MapEntities(ZonePointer<string> name, XAssetType type = XAssetType.MapEnts) : BaseAsset(type)
 {
     public override string? GetDisplayName => name.Result;
     public int EntityHeaderOffset => Offset;
@@ -128,32 +128,6 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
 
 internal static partial class CollisionMapReader
 {
-    public static BaseAsset ReadGameMap(ref ZoneReadContext c)
-    {
-        int start = c.Position;
-        var name = c.ReadPointer<string>();
-        int glass = c.ReadInt32();
-        GenericReader.ResolveStringPointerNow(ref c, name);
-        ReadGlass(ref c, glass, start);
-        return new NamedAsset(XAssetType.GameMapMp, name.Result) { Offset = start };
-    }
-
-    private static void ReadGlass(ref ZoneReadContext c, int glass, int start)
-    {
-        if (glass is -1 or -2)
-        {
-            int data = c.Position;
-            c.Skip(128);
-            var root = c.Span.Slice(data, 128);
-            int count = Word(root, 4);
-            if (count < 0 || Word(root, 0) != (count == 0 ? 0 : -1) || Word(root, 12) != 0)
-                throw new InvalidDataException($"Unsupported glass data at 0x{data:X}.");
-            c.Skip(checked(count * 12));
-        }
-        else if (glass != 0)
-            throw new InvalidDataException($"Unsupported GameWorld glass pointer at 0x{start:X}.");
-    }
-
     public static CollisionMap Read(ref ZoneReadContext c) => Read(ref c, XAssetType.ColMapMp);
     public static CollisionMap ReadSp(ref ZoneReadContext c) => Read(ref c, XAssetType.ColMapSp);
 
@@ -270,15 +244,26 @@ internal static partial class CollisionMapReader
         return map;
     }
 
-    public static MapEntities ReadMapEntities(ref ZoneReadContext c)
+    public static MapEntities ReadMapEntities(ref ZoneReadContext c) => ReadEntities(ref c, false);
+    public static MapEntities ReadAddonEntities(ref ZoneReadContext c) => ReadEntities(ref c, true);
+
+    private static MapEntities ReadEntities(ref ZoneReadContext c, bool addon)
     {
         int start = c.Position;
         var name = c.ReadPointer<string>();
-        c.Skip(40);
-        var root = c.Span.Slice(start, 44);
+        int size = addon ? 36 : 44;
+        c.Skip(size - 4);
+        var root = c.Span.Slice(start, size);
         GenericReader.ResolveStringPointerNow(ref c, name);
         int length = Word(root, 8);
-        var map = new MapEntities(name) { Offset = start, EntityTextOffset = c.Position };
+        if (addon && (name.Raw != -1 || string.IsNullOrEmpty(name.Result)))
+            throw new InvalidDataException($"Invalid addon name at 0x{start:X}.");
+        if (addon)
+            for (int field = 12; field <= 28; field += 8)
+                if (Word(root, field + 4) != (Word(root, field) == 0 ? 0 : -1))
+                    throw new InvalidDataException("Invalid addon trigger array.");
+        var map = new MapEntities(name, addon ? XAssetType.AddonMapEnts : XAssetType.MapEnts)
+            { Offset = start, EntityTextOffset = c.Position };
         if (Word(root, 4) != -1 || length < 1)
             throw new InvalidDataException($"Invalid MapEnts at 0x{start:X}.");
         c.Skip(length);
@@ -315,6 +300,7 @@ internal static partial class CollisionMapReader
                 BinaryPrimitives.ReadSingleBigEndian(row[16..]));
         }
         map.Slabs = slabs;
+        if (addon) return map;
         int stages = root[40];
         if (Word(root, 36) != (stages == 0 ? 0 : -1))
             throw new InvalidDataException($"Invalid MapEnts stages at 0x{start:X}.");

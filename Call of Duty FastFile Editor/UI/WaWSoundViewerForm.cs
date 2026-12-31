@@ -43,6 +43,10 @@ internal sealed class WaWSoundViewerForm : Form
         foreach (var (column, width) in columns)
             aliases.Columns.Add(column, width);
 
+        if (preview.IsIw4 && sound != null)
+            foreach (var column in new[] { "Mixer group", "Min velocity", "Start delay", "Volume curve", "Speaker map", "Envelope", "LFE", "Center" })
+                aliases.Columns.Add(column, 130);
+
         ListViewItem? selected = null;
         if (asset.LoadedSound is { } loaded)
         {
@@ -77,6 +81,18 @@ internal sealed class WaWSoundViewerForm : Form
                     FormatRange(alias.PitchMin, alias.PitchMax), source, path, bytes, $"0x{alias.Flags:X8}", offset,
                     distance, alias.Probability.ToString("R"), preview.IsIw4 ? FormatIw4(file) : alias.ReverbSend.ToString("R")];
             var item = new ListViewItem(cells) { ToolTipText = audioPath ?? "", Tag = (file, audioPath) };
+            if (preview.IsIw4 && alias.Iw4Details is { } details)
+            {
+                static string Reference(string? name, int raw) => name ?? (raw == 0 ? "—" : $"0x{raw:X8}");
+                item.SubItems.Add(Reference(details.MixerGroup.Result, details.MixerGroup.Raw));
+                item.SubItems.Add(details.VelocityMin.ToString("R"));
+                item.SubItems.Add(alias.StartDelay.ToString());
+                item.SubItems.Add(Reference(details.Curve.Result?.GetDisplayName, details.Curve.Raw));
+                item.SubItems.Add(Reference(details.Speakers.Result?.Name.Result, details.Speakers.Raw));
+                item.SubItems.Add(FormatRange(alias.EnvelopeMin, alias.EnvelopeMax));
+                item.SubItems.Add(alias.LfePercentage.ToString("R"));
+                item.SubItems.Add(alias.CenterPercentage.ToString("R"));
+            }
             aliases.Items.Add(item);
             if (selected == null && selectedAlias != null && string.Equals(alias.Name, selectedAlias, StringComparison.OrdinalIgnoreCase))
                 selected = item;

@@ -417,6 +417,7 @@ public partial class MainWindowForm
         {
             "col_map_mp" when _processResult?.Iw4Collisions.Count > 0 => ["Triangles", "Vertices", "Brushes", "Static models"],
             "gfx_map" => ["Surfaces", "Vertices", "Props", "Lightmaps", "Probes"],
+            "game_map_mp" when rows.Any(r => r.Tag is FastFileLib.Iw4.GameWorldMp) => ["Glass pieces", "Glass groups"],
             "game_map_mp" or "game_map_sp" => ["Path nodes", "Active links", "Removed links"],
             "com_map" when _processResult?.Iw4Previews.Count > 0 => ["Active lights", "Light slots"],
             "com_map" => ["Active lights", "Light slots", "Water cells", "Burnable cells"],
@@ -474,6 +475,8 @@ public partial class MainWindowForm
                     { CommonWorld: { } common } => [asset.PrimaryLights?.Count(l => l.Type != 0) ?? 0,
                         common.LightCount, common.WaterCount, common.BurnableCount],
                     { PrimaryLights: { } lights } => [lights.Count(l => l.Type != 0), lights.Count],
+                    _ when source.Tag is FastFileLib.Iw4.GameWorldMp { Glass: { } glass } =>
+                        [glass.Pieces.Count, glass.Groups.Count],
                     _ when source.Tag is FastFileLib.Iw4.CollisionMap collision =>
                         [collision.TriangleCount, collision.VertexCount, collision.BrushCount, collision.StaticModelCount],
                     _ when source.Tag is FastFileLib.Iw4.Iw4WorldGeometry map =>
@@ -500,7 +503,8 @@ public partial class MainWindowForm
                     item.ToolTipText += "\nDouble-click to inspect the attenuation image.";
             }
             else if (type == "fx")
-                item.SubItems.Add(source.Tag is WaWAssetRange { Effect: { } effect } range && range.Name?.StartsWith(',') != true
+                item.SubItems.Add(source.Tag is FastFileLib.Iw4.FxEffectDef fx ? fx.ElemDefs?.Result?.Length.ToString("N0") ?? "—" :
+                    source.Tag is WaWAssetRange { Effect: { } effect } range && range.Name?.StartsWith(',') != true
                     ? effect.Elements.Count.ToString("N0") : "—");
             else if (type == "impactfx")
                 item.SubItems.Add(source.Tag is WaWAssetRange { ImpactEffects: { } table }
@@ -508,8 +512,9 @@ public partial class MainWindowForm
             else if (type == "font")
             {
                 var font = source.Tag is WaWAssetRange range ? range.Font : null;
-                item.SubItems.Add(font?.PixelHeight.ToString() ?? "—");
-                item.SubItems.Add(font?.GlyphCount.ToString("N0") ?? "—");
+                var iw4Font = source.Tag as FastFileLib.Iw4.FontAsset;
+                item.SubItems.Add(iw4Font?.PixelHeight.ToString() ?? font?.PixelHeight.ToString() ?? "—");
+                item.SubItems.Add(iw4Font?.GlyphCount.ToString("N0") ?? font?.GlyphCount.ToString("N0") ?? "—");
             }
             else if (type == "sound")
             {

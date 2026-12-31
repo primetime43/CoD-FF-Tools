@@ -27,6 +27,20 @@ public readonly record struct AudioStreamRange(uint Archive, uint Offset, uint L
         return bytes;
     }
 }
+
+public sealed class SoundCurve(ZonePointer<string> name, IReadOnlyList<System.Numerics.Vector2> knots)
+    : BaseAsset(XAssetType.SndCurve)
+{
+    public ZonePointer<string> Name => name;
+    public override string? GetDisplayName => Name.Result;
+    public IReadOnlyList<System.Numerics.Vector2> Knots => knots;
+}
+
+public sealed record SoundAliasDetails(float VelocityMin, ZonePointer<string> MixerGroup,
+    ZonePointer<SoundCurve> Curve, ZonePointer<SpeakerMap> Speakers);
+public sealed record SpeakerMap(bool IsDefault, ZonePointer<string> Name, SpeakerLevel[][] Channels);
+public readonly record struct SpeakerLevel(int Speaker, int LevelCount, float First, float Second);
+
 internal static class SoundReader
 {
     private const uint Inline = uint.MaxValue;
@@ -38,7 +52,7 @@ internal static class SoundReader
         uint namePointer = (uint)context.ReadInt32();
         int aliases = context.ReadInt32();
         int count = context.ReadInt32();
-        if (aliases != (count == 0 ? 0 : -1) || count < 0 || count > context.Span.Length / 100)
+        if (aliases != (count == 0 ? 0 : -1) || count < 0 || count > (context.Span.Length - context.Position) / 100)
             throw new InvalidDataException($"Invalid sound list at 0x{start:X}.");
         string? name = namePointer == Inline ? context.ReadCString() : null;
         int list = context.Position;
@@ -47,25 +61,33 @@ internal static class SoundReader
         for (int i = 0; i < count; i++)
         {
             var alias = context.Span.Slice(list + i * 100, 100);
-            var strings = new string?[5];
+            var strings = new ZonePointer<string>[5];
             for (int p = 0; p < strings.Length; p++)
-                if (Word(alias, p * 4) == Inline) strings[p] = context.ReadCString();
+            {
+                strings[p] = new((int)Word(alias, p * 4));
+                GenericReader.ResolveStringPointerNow(ref context, strings[p]);
+            }
             var file = Word(alias, 20) == Inline ? File(ref context) : null;
-            rows[i] = new WaWSoundAlias(list + i * 100, strings[0] ?? name,
+            var curve = new ZonePointer<SoundCurve>((int)Word(alias, 80));
+            context.Blocks?.Allocations.BindAlias(curve);
+            context.ResolveInlinePointerNow(curve, (ref ZoneReadContext pc, ZonePointer<SoundCurve> p) =>
+                p.SetResult(Curve(ref pc)));
+            var speakers = new ZonePointer<SpeakerMap>((int)Word(alias, 96));
+            context.ResolveInlinePointerNow(speakers, ReadSpeakers);
+            rows[i] = new WaWSoundAlias(list + i * 100, strings[0].Result ?? name,
                 Single(alias, 28), Single(alias, 32), Single(alias, 36), Single(alias, 40),
                 Word(alias, 56), Word(alias, 20), file)
             {
                 Sequence = Word(alias, 24), DistanceMin = Single(alias, 44), DistanceMax = Single(alias, 48),
-                Probability = Single(alias, 64), Subtitle = strings[1], SecondaryAlias = strings[2],
-                ChainAlias = strings[3], NamePointer = Word(alias, 0)
+                SlavePercentage = Single(alias, 60), Probability = Single(alias, 64),
+                LfePercentage = Single(alias, 68), CenterPercentage = Single(alias, 72),
+                StartDelay = Word(alias, 76), VolumeFalloffCurve = Word(alias, 80),
+                EnvelopeMin = Single(alias, 84), EnvelopeMax = Single(alias, 88), EnvelopePercentage = Single(alias, 92),
+                SpeakerMap = Word(alias, 96), NamePointer = Word(alias, 0),
+                Subtitle = strings[1].Result, SecondaryAlias = strings[2].Result, ChainAlias = strings[3].Result,
+                SubtitleSource = Source(strings[1]), SecondarySource = Source(strings[2]), ChainSource = Source(strings[3]),
+                Iw4Details = new(Single(alias, 52), strings[4], curve, speakers)
             };
-            if (Word(alias, 80) >= Insert) Curve(ref context);
-            if (Word(alias, 96) == Inline)
-            {
-                int speaker = context.Position;
-                context.Skip(408);
-                if (Word(context.Span, speaker + 4) == Inline) context.ReadCString();
-            }
         }
         return new SoundList(name, new((uint)count, (uint)aliases, rows)) { Offset = start };
     }
@@ -129,11 +151,44 @@ internal static class SoundReader
         }) { Offset = start };
     }
 
-    public static BaseAsset Curve(ref ZoneReadContext context)
+    private static WaWMenuText Source(ZonePointer<string> p) =>
+        new((uint)p.Raw, p.SourceOffset, p.HasSourceSpan ? p.SourceLength - 1 : 0);
+
+    public static SoundCurve Curve(ref ZoneReadContext context)
     {
         int start = context.Position;
-        context.Skip(136);
-        string? name = Word(context.Span, start) == Inline ? context.ReadCString() : null;
-        return new NamedAsset(XAssetType.SndCurve, name) { Offset = start };
+        var name = context.ReadPointer<string>();
+        int count = context.ReadUInt16();
+        context.Skip(2);
+        if (count > 16) throw new InvalidDataException($"Invalid sound curve count at 0x{start:X}.");
+        var knots = new System.Numerics.Vector2[count];
+        for (int i = 0; i < count; i++) knots[i] = new(context.ReadFloat(), context.ReadFloat());
+        context.Skip((16 - count) * 8);
+        GenericReader.ResolveStringPointerNow(ref context, name);
+        return new SoundCurve(name, knots) { Offset = start };
+    }
+
+    private static void ReadSpeakers(ref ZoneReadContext c, ZonePointer<SpeakerMap> pointer)
+    {
+        bool isDefault = c.ReadBool();
+        c.Skip(3);
+        var name = c.ReadPointer<string>();
+        var channels = new SpeakerLevel[4][];
+        for (int i = 0; i < channels.Length; i++)
+        {
+            int count = c.ReadInt32();
+            if ((uint)count > 6) throw new InvalidDataException($"Invalid speaker count at 0x{c.Position - 4:X}.");
+            var levels = new SpeakerLevel[count];
+            for (int j = 0; j < count; j++)
+            {
+                int speaker = c.ReadInt32(), levelCount = c.ReadInt32();
+                if ((uint)levelCount > 2) throw new InvalidDataException($"Invalid speaker levels at 0x{c.Position - 4:X}.");
+                levels[j] = new(speaker, levelCount, c.ReadFloat(), c.ReadFloat());
+            }
+            channels[i] = levels;
+            c.Skip((6 - count) * 16);
+        }
+        GenericReader.ResolveStringPointerNow(ref c, name);
+        pointer.SetResult(new(isDefault, name, channels));
     }
 }

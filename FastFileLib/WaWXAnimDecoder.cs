@@ -115,14 +115,14 @@ internal static class WaWXAnimDecoder
                     var frames = ReadFrames(clip.FrameCount, count, ref bytes, ref shorts, ref indices);
                     var keys = new Quaternion[count];
                     for (int i = 0; i < count; i++)
-                        keys[i] = pc ? ReadPcRotation(ref randomShorts, width) :
+                        keys[i] = pc ? ReadShortRotation(ref randomShorts, width) :
                             group == 2 ? ReadBoneRotation(ref randomInts, width) :
                             ReadBoneRotation(ref randomShorts, width);
                     rotations[bone++] = new(frames, keys);
                 }
                 else
                 {
-                    Quaternion rotation = pc ? ReadPcRotation(ref shorts, width) :
+                    Quaternion rotation = pc ? ReadShortRotation(ref shorts, width) :
                         group == 5 ? ReadBoneRotation(ref ints, width) : ReadBoneRotation(ref shorts, width);
                     rotations[bone++] = new([], [rotation]);
                 }
@@ -195,8 +195,8 @@ internal static class WaWXAnimDecoder
         return frames;
     }
 
-    // PC stores signed short components directly, with X and Y omitted for planar keys.
-    private static Quaternion ReadPcRotation(ref Cursor cursor, int width) =>
+    // Signed short components, with X and Y omitted for planar keys.
+    private static Quaternion ReadShortRotation(ref Cursor cursor, int width) =>
         Normalize(new Quaternion(width == 4 ? (short)cursor.Half() : 0, width == 4 ? (short)cursor.Half() : 0,
             (short)cursor.Half(), (short)cursor.Half()));
 
@@ -277,7 +277,7 @@ internal static class WaWXAnimDecoder
         var cursor = new Cursor(zone[stream.Values..], pc);
         var keys = new Quaternion[stream.Count];
         for (int i = 0; i < keys.Length; i++)
-            keys[i] = Normalize(new Quaternion(0, 0, (short)cursor.Half(), (short)cursor.Half()));
+            keys[i] = ReadShortRotation(ref cursor, stream.Width == 8 ? 4 : 2);
         return new(stream.Indices == 0 ? [] : ReadRootIndices(frames, zone, stream, pc), keys);
     }
 

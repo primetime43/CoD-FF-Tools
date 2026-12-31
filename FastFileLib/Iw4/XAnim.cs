@@ -2,12 +2,26 @@ namespace FastFileLib.Iw4;
 
 public readonly record struct XAnimNotify(ushort NameId, float Time);
 
+// The delta union has one translation and two possible rotation representations.
+// Offsets refer to the serialized samples, never to packed block addresses.
+public sealed record XAnimDeltaTrack(int Header, int IndexOffset, int ValuesOffset, int Count, int BytesPerKey)
+{
+    internal WaWXAnimRootStream Stream => new(Header, IndexOffset, ValuesOffset, Count,
+        BytesPerKey is 3 or 6 or 12 ? BytesPerKey / 3 : BytesPerKey);
+}
+
 public sealed class XAnimParts : BaseAsset
 {
     public XAnimParts() : base(XAssetType.XAnim) { }
     public required ZonePointer<string> NamePtr { get; init; }
     public ushort FrameCount { get; init; }
     public byte Flags { get; init; }
+    public byte[] TrackGroups { get; init; } = [];
+    public byte AssetType { get; init; }
+    public byte DefaultFlag { get; init; }
+    public XAnimDeltaTrack? RootTranslation { get; init; }
+    public XAnimDeltaTrack? RootRotation2 { get; init; }
+    public XAnimDeltaTrack? RootRotation4 { get; init; }
     public float FrameRate { get; init; }
     public float Frequency { get; init; }
     public required ushort[] BoneNameIds { get; init; }
@@ -23,7 +37,7 @@ public sealed class XAnimParts : BaseAsset
             BoneNameIds.Select(id => new WaWXAnimBone(id, Resolve(id))).ToArray(),
             Notifications.Select(n => new WaWXAnimNotify(n.NameId, n.Time, Resolve(n.NameId))).ToArray())
         {
-            Frequency = Frequency, Streams = Streams, EmptyMotionStreams = TrackDataLength == 0
+            Frequency = Frequency, Streams = Streams, EmptyMotionStreams = TrackDataLength == 0 && RootTranslation == null && RootRotation2 == null && RootRotation4 == null
         };
     }
     public override string? GetDisplayName => NamePtr.Result;
@@ -46,10 +60,10 @@ internal static class XAnimReader
         int randomBytes = context.ReadUInt16(), randomInts = context.ReadUInt16();
         ushort frames = context.ReadUInt16();
         byte flags = context.ReadByte();
-        context.Skip(11);
+        byte[] groups = context.ReadBytes(11);
         byte bones = context.ReadByte();
         byte count = context.ReadByte();
-        context.Skip(2);
+        byte assetType = context.ReadByte(), defaultFlag = context.ReadByte();
         int randomShorts = context.ReadInt32(), indices = context.ReadInt32();
         float rate = context.ReadFloat();
         float frequency = context.ReadFloat();
@@ -77,12 +91,13 @@ internal static class XAnimReader
             context.Skip(2);
             notifications[i] = new XAnimNotify(id, context.ReadFloat());
         }
+        XAnimDeltaTrack? move = null, turn2 = null, turn4 = null;
         if (delta == -1)
         {
-            int offset = context.Position;
-            context.Skip(12);
-            if (context.Span.Slice(offset, 12).ContainsAnyExcept((byte)0))
-                throw new InvalidDataException($"Unsupported XAnim delta tracks at 0x{offset:X}.");
+            int translation = context.ReadInt32(), planar = context.ReadInt32(), rotation = context.ReadInt32();
+            move = ReadDelta(ref context, translation, frames, 0);
+            turn2 = ReadDelta(ref context, planar, frames, 2);
+            turn4 = ReadDelta(ref context, rotation, frames, 4);
         }
         int tracks = context.Position;
         context.Skip(checked(bytes + shorts * 2 + ints * 4 + randomShorts * 2 + randomBytes +
@@ -93,10 +108,47 @@ internal static class XAnimReader
         return new XAnimParts
         {
             Streams = new(start, tracks, shortStart, intStart, sampleShorts, sampleBytes,
-                sampleInts, sampleInts + randomInts * 4, default, default, Iw4: true),
+                sampleInts, sampleInts + randomInts * 4, move?.Stream ?? default,
+                (turn4 ?? turn2)?.Stream ?? default, Iw4: true),
+            TrackGroups = groups, AssetType = assetType, DefaultFlag = defaultFlag,
+            RootTranslation = move, RootRotation2 = turn2, RootRotation4 = turn4,
             BoneNameIds = boneIds, TrackDataOffset = tracks, TrackDataLength = context.Position - tracks,
             Offset = start, NamePtr = name, FrameCount = frames, Flags = flags,
             FrameRate = rate, Frequency = frequency, Notifications = notifications
         };
+    }
+
+    // Inferred from the IW4 delta union. No non-empty PS3 sample yet.
+    private static XAnimDeltaTrack? ReadDelta(ref ZoneReadContext c, int pointer, ushort frames, int components)
+    {
+        if (pointer == 0) return null;
+        if (pointer != -1)
+            throw new InvalidDataException($"Unsupported XAnim delta pointer 0x{pointer:X8}.");
+        int size = c.ReadUInt16();
+        byte small = c.ReadByte();
+        c.Skip(1);
+        int header = c.Position;
+        int stride = components == 0 ? (size == 0 ? 12 : small == 0 ? 6 : 3) : components * 2;
+        if (size == 0)
+        {
+            c.Skip(stride);
+            return new(header, 0, header, 1, stride);
+        }
+        if (size > frames || components == 0 && small > 1)
+            throw new InvalidDataException($"Invalid XAnim delta header at 0x{header - 4:X}.");
+        if (components == 0) c.Skip(24);
+        if (c.ReadInt32() != -1)
+            throw new InvalidDataException($"Unsupported XAnim delta samples at 0x{c.Position - 4:X}.");
+        int indices = c.Position, previous = -1;
+        for (int i = 0; i <= size; i++)
+        {
+            int frame = frames < 256 ? c.ReadByte() : c.ReadUInt16();
+            if (frame <= previous || frame > frames)
+                throw new InvalidDataException($"Invalid XAnim delta frame {frame} at key {i}.");
+            previous = frame;
+        }
+        int values = c.Position;
+        c.Skip((size + 1) * stride);
+        return new(header, indices, values, size + 1, stride);
     }
 }

@@ -968,6 +968,9 @@ public class Iw4ZoneReaderTests
         Assert.Equal("heli", vehicle.GetDisplayName);
         Assert.Equal("fly", vehicle.UseHint.Result);
         Assert.Equal(123, vehicle.Health);
+        Assert.Equal("prefix", vehicle.Audio.SurfacePrefix.Result);
+        Assert.Equal("last", vehicle.Audio.Surfaces[30].Result);
+        Assert.Equal("turret", vehicle.TurretSettings.Name.Result);
         Assert.Same(walk.AssetList.Assets[0].XAssetPtr!.Result, vehicle.FriendlyIcon.Result);
         Assert.True(ReadFirstBody(XAssetType.Vehicle, body).ReachedPayloadEnd);
         body[7] = 7;
@@ -1737,7 +1740,143 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
-    public void XAnimAllowsOnlyEmptyInlineDelta()
+    public void AddonEntitiesUseShortHeaderAndValidateTriggerRanges()
+    {
+        var header = new byte[36];
+        header.AsSpan(0, 8).Fill(255);
+        header[11] = 3;
+        header[15] = 1;
+        header.AsSpan(16, 4).Fill(255);
+        byte[] body = [.. header, .. "a\0{}\0"u8, 0, 0, 0, 9, 0, 0, 0, 0];
+        var walk = ReadFirstBody(XAssetType.AddonMapEnts, body);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var map = Assert.IsType<MapEntities>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal(XAssetType.AddonMapEnts, map.Type);
+        Assert.Equal(2, map.EntityTextLength);
+        Assert.Equal(9u, Assert.Single(map.Triggers).Contents);
+        body[^3] = 1;
+        Assert.Contains("Invalid trigger hull range", ReadFirstBody(XAssetType.AddonMapEnts, body).Error);
+    }
+
+    [Fact]
+    public void PhysicsBrushRetainsSidePlaneAndAdjacency()
+    {
+        const int brush = 72 + 68, side = brush + 68;
+        var body = new byte[side + 8 + 20 + 1];
+        body[7] = 1;
+        body.AsSpan(8, 4).Fill(255);
+        body.AsSpan(72, 4).Fill(255);
+        body[brush + 25] = 1;
+        body.AsSpan(brush + 28, 8).Fill(255);
+        body[brush + 63] = 1;
+        body.AsSpan(side, 4).Fill(255);
+        body[side + 5] = 11;
+        body[side + 7] = 1;
+        BinaryPrimitives.WriteSingleBigEndian(body.AsSpan(side + 20), 17);
+        body[^1] = 3;
+        var walk = ReadFirstBody(XAssetType.PhysCollmap, body);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var map = Assert.IsType<PhysCollmap>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        var parsed = Assert.Single(map.Geometry).Brush.Result!;
+        Assert.Equal(3, Assert.Single(parsed.AdjacentSides.Result!));
+        var face = Assert.Single(parsed.Sides.Result!);
+        Assert.Equal(11, face.Material);
+        Assert.Equal(17f, face.Plane.Result!.Distance);
+        body[brush + 63] = 0;
+        Assert.Contains("Invalid brush counts", ReadFirstBody(XAssetType.PhysCollmap, body).Error);
+    }
+
+    [Fact]
+    public void GlassGroupsValidatePieceIndices()
+    {
+        var body = new byte[162];
+        body.AsSpan(4, 8).Fill(255);
+        body[15] = body[23] = 1;
+        body.AsSpan(24, 4).Fill(255);
+        body[137] = 8;
+        body[155] = 1;
+        body.AsSpan(156, 4).Fill(255);
+        var walk = ReadFirstBody(XAssetType.GameMapMp, body);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var glass = Assert.IsType<GameWorldMp>(walk.AssetList.Assets[0].XAssetPtr!.Result).Glass!;
+        Assert.Equal(8, Assert.Single(glass.Pieces).DamageTaken);
+        Assert.Equal(0, Assert.Single(Assert.Single(glass.Groups).PieceIndices));
+        body[161] = 1;
+        Assert.Contains("Invalid glass piece", ReadFirstBody(XAssetType.GameMapMp, body).Error);
+    }
+
+    [Fact]
+    public void LeaderboardResolvesStringsAfterAllColumns()
+    {
+        var root = new byte[24 + 64];
+        root[11] = 2;
+        root.AsSpan(20, 8).Fill(255);
+        root.AsSpan(72, 4).Fill(255);
+        root[87] = 7;
+        var walk = ReadFirstBody(XAssetType.LeaderboardDef, [.. root, .. "label\0stat\0"u8]);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var board = Assert.IsType<Leaderboard>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal("label", board.Columns[0].Name.Result);
+        Assert.Equal("stat", board.Columns[1].StatName.Result);
+        Assert.Equal(7, board.Columns[1].Aggregation);
+        root[8] = 1;
+        Assert.Contains("Truncated leaderboard", ReadFirstBody(XAssetType.LeaderboardDef, root).Error);
+    }
+
+    [Fact]
+    public void AliasPreservesBoundedCurveAndSpeakerLevels()
+    {
+        const int curve = 112, map = curve + 136;
+        var body = new byte[map + 408];
+        body.AsSpan(4, 4).Fill(255);
+        body[11] = 1;
+        body.AsSpan(12 + 80, 4).Fill(255);
+        body.AsSpan(12 + 96, 4).Fill(255);
+        body[curve + 5] = 1;
+        BinaryPrimitives.WriteSingleBigEndian(body.AsSpan(curve + 12), 0.75f);
+        body[map + 11] = 1;
+        body[map + 19] = 2;
+        BinaryPrimitives.WriteSingleBigEndian(body.AsSpan(map + 24), 0.5f);
+        var walk = ReadFirstBody(XAssetType.Sound, body);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var list = Assert.IsType<SoundList>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        var details = Assert.Single(list.Aliases.Aliases).Iw4Details!;
+        Assert.Equal(0.75f, Assert.Single(details.Curve.Result!.Knots).Y);
+        Assert.Equal(0.5f, Assert.Single(details.Speakers.Result!.Channels[0]).Second);
+        body[map + 19] = 3;
+        Assert.Contains("speaker levels", ReadFirstBody(XAssetType.Sound, body).Error);
+        body[curve + 5] = 17;
+        Assert.Contains("sound curve count", ReadFirstBody(XAssetType.Sound, body).Error);
+    }
+
+    [Fact]
+    public void DeltaTranslationAndFullQuaternionUseSeparateStreams()
+    {
+        var root = new byte[0x58 + 12 + 32];
+        root[15] = 1;
+        root[16] = 2;
+        BinaryPrimitives.WriteSingleBigEndian(root.AsSpan(0x28), 30);
+        BinaryPrimitives.WriteSingleBigEndian(root.AsSpan(0x2C), 1);
+        root.AsSpan(0x54, 8).Fill(255);
+        root.AsSpan(0x60, 4).Fill(255);
+        root[0x65] = root[0x66] = 1;
+        BinaryPrimitives.WriteSingleBigEndian(root.AsSpan(0x74), 1);
+        root.AsSpan(0x80, 4).Fill(255);
+        byte[] body = [.. root, 0, 1, 2, 0, 0, 5, 0, 0, 0, 0, 0, 0, 127, 255, 0, 0, 0, 0, 0, 0];
+        var walk = ReadFirstBody(XAssetType.XAnim, body);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var parts = Assert.IsType<XAnimParts>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        byte[] zone = [.. new byte[parts.Offset], .. body];
+        var pose = parts.Preview([]).DecodePose(zone, out var error);
+        Assert.Null(error);
+        Assert.Equal(5f, pose!.SampleRoot(1).Translation!.Value.X);
+        Assert.Equal(1f, pose.SampleRoot(1).Rotation!.Value.X);
+        body[0x85] = 0;
+        Assert.Contains("Invalid XAnim delta frame", ReadFirstBody(XAssetType.XAnim, body).Error);
+    }
+
+    [Fact]
+    public void XAnimRejectsInvalidDeltaMarkers()
     {
         var body = new byte[0x58 + 12];
         body.AsSpan(0x54, 4).Fill(255);
@@ -1866,7 +2005,14 @@ public class Iw4ZoneReaderTests
     {
         var body = new byte[8 + 15 * 35 * 4];
         body.AsSpan(4, 4).Fill(255);
-        Assert.True(ReadFirstBody(XAssetType.ImpactFx, body).ReachedPayloadEnd);
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(body.Length - 4), 0x40002221);
+        var walk = ReadFirstBody(XAssetType.ImpactFx, body);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var table = Assert.IsType<ImpactTable>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal(525, table.Slots.Count);
+        Assert.Equal(0x40002221, table.Slots[^1].Raw);
+        Assert.Null(table.Slots[^1].Result);
+        Assert.Equal(15, table.Preview().Rows.Count);
         body[4] = 0;
         Assert.Contains("impact table", ReadFirstBody(XAssetType.ImpactFx, body).Error);
     }
@@ -1877,9 +2023,13 @@ public class Iw4ZoneReaderTests
         var preset = new byte[44];
         preset.AsSpan(0, 4).Fill(255);
         preset.AsSpan(28, 4).Fill(255);
+        BinaryPrimitives.WriteSingleBigEndian(preset.AsSpan(8), 2.5f);
         var result = ReadFirstBody(XAssetType.PhysPreset, [.. preset, .. "metal\0snd\0"u8]);
         Assert.True(result.ReachedPayloadEnd);
-        Assert.Equal("metal", result.AssetList.Assets[0].XAssetPtr!.Result!.GetDisplayName);
+        var physics = Assert.IsType<PhysPreset>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal("metal", physics.GetDisplayName);
+        Assert.Equal(2.5f, physics.Mass);
+        Assert.Equal("snd", physics.SoundAliasPrefix!.Result);
         var world = new byte[16 + 68];
         world[11] = 1;
         world.AsSpan(12, 4).Fill(255);

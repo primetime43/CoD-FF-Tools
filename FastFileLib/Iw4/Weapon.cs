@@ -9,19 +9,6 @@
 
 namespace FastFileLib.Iw4;
 
-public sealed class PhysCollmap() : BaseAsset(XAssetType.PhysCollmap)
-{
-    public override string? GetDisplayName => NamePtr?.Result;
-    public ZonePointer<string>? NamePtr { get; init; }
-    public int GeometryCount { get; init; }
-}
-public sealed class PhysPreset : BaseAsset
-{
-    public PhysPreset() : base(XAssetType.PhysPreset) { }
-    public string? Name { get; init; }
-    public override string? GetDisplayName => Name;
-}
-
 public struct Vec2 { public float a; public float b; }
 
 public enum ImpactType { Default = 0 }
@@ -169,71 +156,6 @@ public sealed class WeaponVariantDef : BaseAsset
 
     public string InternalName => InternalNamePtr is { IsResolved: true } ? InternalNamePtr.Result ?? string.Empty : string.Empty;
     public override string? GetDisplayName => string.IsNullOrWhiteSpace(InternalName) ? $"Weapon 0x{Offset:X8}" : InternalName;
-}
-
-// ---- stub sub-asset pointer readers (external references only; inline => clean stop) ----
-internal static class PhysicsReader
-{
-    public static ZonePointer<PhysCollmap> ReadPhysCollmapPointer(ref ZoneReadContext context)
-    {
-        return context.ReadPointer<PhysCollmap>(ReadCollmap);
-    }
-
-    public static void ReadCollmap(ref ZoneReadContext c, ZonePointer<PhysCollmap> p) =>
-        p.SetResult(ReadCollmap(ref c));
-
-    public static PhysCollmap ReadCollmap(ref ZoneReadContext c)
-    {
-        int start = c.Position;
-        var name = c.ReadPointer<string>();
-        int count = c.ReadInt32();
-        int ptr = c.ReadInt32();
-        c.Skip(60);
-        GenericReader.ResolveStringPointerNow(ref c, name);
-        if (count < 0 || ptr != (count == 0 ? 0 : -1)) throw new InvalidDataException($"Unsupported PhysCollmap at 0x{c.Position:X}.");
-        int geoms = c.Position;
-        c.Skip(checked(count * 68));
-        for (int i = 0; i < count; i++)
-        {
-            int brush = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(c.Span[(geoms + i * 68)..]);
-            if (brush == 0) continue;
-            if (brush != -1) throw new InvalidDataException($"Unknown brush pointer at 0x{c.Position:X}.");
-            c.Skip(24);
-            int sides = c.ReadUInt16();
-            c.Skip(2);
-            var sidePtr = c.ReadPointer<byte[]>();
-            var edgePtr = c.ReadPointer<byte[]>();
-            c.Skip(24);
-            int edges = c.ReadInt32();
-            var planes = c.ReadPointer<byte[]>();
-            if (edges < 0 || (sides == 0) != (sidePtr.Kind == PointerKind.Null) ||
-                (edges == 0) != (edgePtr.Kind == PointerKind.Null))
-                throw new InvalidDataException($"Invalid brush counts at 0x{c.Position - 68:X}.");
-            if (sidePtr.Kind == PointerKind.Inline)
-            {
-                int records = c.Position;
-                c.Skip(sides * 8);
-                for (int j = 0; j < sides; j++)
-                    if (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(c.Span[(records + j * 8)..]) == -1)
-                        c.Skip(20);
-            }
-            if (edgePtr.Kind == PointerKind.Inline) c.Skip(edges);
-            if (planes.Kind == PointerKind.Inline) c.Skip(sides * 20);
-        }
-        return new PhysCollmap { Offset = start, NamePtr = name, GeometryCount = count };
-    }
-
-    public static PhysPreset ReadPreset(ref ZoneReadContext c)
-    {
-        int start = c.Position;
-        var name = c.ReadPointer<string>();
-        c.Skip(24);
-        var sound = c.ReadPointer<string>();
-        c.Skip(12);
-        GenericReader.ResolveStringPointerNow(ref c, name);
-        GenericReader.ResolveStringPointerNow(ref c, sound);
-        return new PhysPreset { Offset = start, Name = name.Result };
-    }
 }
 
 internal static class WeaponReader

@@ -5621,6 +5621,11 @@ namespace Call_of_Duty_FastFile_Editor
                     lvi.Tag = iw4Model;
                     lvi.ToolTipText += "\nDouble-click or press Enter to inspect.";
                 }
+                else if (_processResult?.Iw4Details.TryGetValue(asset.PoolOffset, out var definition) == true)
+                {
+                    lvi.Tag = definition;
+                    lvi.ToolTipText += "\nDouble-click or press Enter to inspect decoded fields.";
+                }
                 else if (byOffset.TryGetValue(asset.PoolOffset, out var range) && range.TypeId == asset.TypeId)
                 {
                     lvi.Tag = range;
@@ -5651,6 +5656,12 @@ namespace Call_of_Duty_FastFile_Editor
         private bool OpenAssetInspector(ListViewItem row)
         {
             if (_openedFastFile?.OpenedFastFileZone?.Data is not byte[] zone) return false;
+            if (row.Tag is FastFileLib.Iw4.BaseAsset definition)
+            {
+                using var inspector = new Iw4AssetInspector(definition);
+                inspector.ShowDialog(this);
+                return true;
+            }
             if (row.Tag is FastFileLib.Iw4.CollisionMap collision)
             {
                 using var viewerForm = new CollisionMapViewerForm(collision, zone,
@@ -5706,7 +5717,8 @@ namespace Call_of_Duty_FastFile_Editor
                     GetSoundPreviewSource(zone), CanEditWaWEffects ? ApplyWaWEffectEdit : null, IsWaWPs3Open ? RecordWaWEdit : null,
                     CanEditWaWEffects && WaWFeatures.FixedLayout ? ApplyFixedCurves : null, OpenWaWMaterialInspector) :
                 range.ImpactEffects is { } impactEffects ? new WaWImpactEffectsViewerForm(range, impactEffects,
-                    _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone), OpenWaWMaterialInspector) :
+                    _processResult!.WaWAssetRanges, GetSoundPreviewSource(zone), OpenWaWMaterialInspector,
+                    _processResult.Iw4Details.GetValueOrDefault(range.PoolOffset) as FastFileLib.Iw4.ImpactTable) :
                 range.Font is { } font ? new WaWFontViewerForm(range, font, zone) :
                 range.Sound != null || range.LoadedSound != null ? new WaWSoundViewerForm(range, GetSoundPreviewSource(zone),
                     apply: WaWFeatures.Target != null && CanEditWaWSound(range) ? ApplyWaWSoundEdit : null) :

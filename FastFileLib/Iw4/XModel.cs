@@ -22,8 +22,15 @@ public readonly struct XModelQuat
 
 public sealed class DObjAnimMat { public Vec4 Quat; public Vec3 Trans; public float TransWeight; }
 
+public readonly record struct SurfaceNode(ushort MinX, ushort MinY, ushort MinZ, ushort MaxX,
+    ushort MaxY, ushort MaxZ, ushort FirstChild, ushort ChildCount);
+public sealed record SurfaceTree(int Offset, Vec3 Translation, Vec3 Scale, SurfaceNode[] Nodes, ushort[] FirstTriangles);
+public readonly record struct RigidVertices(ushort BoneOffset, ushort VertexCount, ushort FirstTriangle,
+    ushort TriangleCount, SurfaceTree? Tree);
+
 public sealed class XSurface
 {
+    public RigidVertices[] RigidLists { get; init; } = [];
     internal WaWModelSkin Skin { get; init; }
     public bool TryReadSkin(ReadOnlySpan<byte> zone, int bones, out WaWVertexSkin[] weights) =>
         Skin.TryRead(zone, VertexCount, bones, out weights);
@@ -66,6 +73,7 @@ public sealed class XBoneInfo { public Bounds? Bounds { get; set; } public float
 public sealed class XModelSurfs : BaseAsset
 {
     public XModelSurfs() : base(XAssetType.XModelSurfs) { }
+    public uint[] PartMasks { get; init; } = [];
     public ZonePointer<XSurface[]>? Surfaces { get; init; }
     public ushort Count { get; init; }
     public ZonePointer<string>? NamePtr { get; set; }
@@ -380,9 +388,9 @@ internal static class XModelReader
         return a;
     }
 
-    private static Bounds ReadBounds(ref ZoneReadContext context)
+    internal static Bounds ReadBounds(ref ZoneReadContext context)
         => new() { MidPoint = ReadVec3(ref context), HalfSize = ReadVec3(ref context) };
 
-    private static Vec3 ReadVec3(ref ZoneReadContext context)
+    internal static Vec3 ReadVec3(ref ZoneReadContext context)
         => new() { X = context.ReadFloat(), Y = context.ReadFloat(), Z = context.ReadFloat() };
 }

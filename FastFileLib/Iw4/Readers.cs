@@ -179,32 +179,39 @@ internal static class StringTableReader
     }
 }
 
-internal sealed class NamedAsset(XAssetType type, string? name) : BaseAsset(type)
-{
-    public override string? GetDisplayName => name;
-}
-
 internal static class LeaderboardReader
 {
     public static BaseAsset Read(ref ZoneReadContext context)
     {
         int start = context.Position;
-        int namePointer = context.ReadInt32();
-        context.Skip(4);
+        var name = context.ReadPointer<string>();
+        int id = context.ReadInt32();
         int count = context.ReadInt32();
-        context.Skip(8);
-        if (context.ReadInt32() != (count == 0 ? 0 : -1) || count < 0 || count > context.Span.Length / 32)
+        int xp = context.ReadInt32();
+        int prestige = context.ReadInt32();
+        if (context.ReadInt32() != (count == 0 ? 0 : -1) || count < 0)
             throw new InvalidDataException($"Invalid leaderboard columns at 0x{start:X}.");
-        string? name = namePointer == -1 ? context.ReadCString() : null;
-        int columns = context.Position;
-        context.Skip(count * 32);
+        GenericReader.ResolveStringPointerNow(ref context, name);
+        if (count > (context.Span.Length - context.Position) / 32)
+            throw new InvalidDataException($"Truncated leaderboard columns at 0x{start:X}.");
+        var columns = new LeaderboardColumn[count];
         for (int i = 0; i < count; i++)
         {
-            var column = context.Span.Slice(columns + i * 32, 32);
-            if (BinaryPrimitives.ReadInt32BigEndian(column) == -1) context.ReadCString();
-            if (BinaryPrimitives.ReadInt32BigEndian(column[16..]) == -1) context.ReadCString();
+            int offset = context.Position;
+            var label = context.ReadPointer<string>();
+            int columnId = context.ReadInt32();
+            int property = context.ReadInt32();
+            byte hidden = context.ReadByte();
+            context.Skip(3);
+            columns[i] = new(offset, label, columnId, property, hidden, context.ReadPointer<string>(),
+                context.ReadInt32(), context.ReadInt32(), context.ReadInt32());
         }
-        return new NamedAsset(XAssetType.LeaderboardDef, name) { Offset = start };
+        foreach (var column in columns)
+        {
+            GenericReader.ResolveStringPointerNow(ref context, column.Name);
+            GenericReader.ResolveStringPointerNow(ref context, column.StatName);
+        }
+        return new Leaderboard(name, id, xp, prestige, columns) { Offset = start };
     }
 }
 
@@ -242,7 +249,7 @@ internal static class XAssetReaderRegistry
             [XAssetType.SndCurve] = SoundReader.Curve,
             [XAssetType.LoadedSound] = SoundReader.Loaded,
             [XAssetType.LeaderboardDef] = LeaderboardReader.Read,
-            [XAssetType.AddonMapEnts] = AddonMapEntsReader.Read,
+            [XAssetType.AddonMapEnts] = CollisionMapReader.ReadAddonEntities,
             [XAssetType.RawFile] = RawFileReader.Read,
             [XAssetType.Localize] = LocalizeReader.Read,
             [XAssetType.Techset] = TechsetReader.Read,
@@ -260,15 +267,13 @@ internal static class XAssetReaderRegistry
         var name = context.ReadPointer<string>();
         int table = context.ReadInt32();
         GenericReader.ResolveStringPointerNow(ref context, name);
-        if (table == -1)
-        {
-            // PS3 code_post_gfx_mp has 15 rows of 35 effect slots.
-            for (int i = 0; i < 15 * 35; i++)
-                FxReader.ReadFxPointer(ref context);
-        }
-        else if (table != 0)
+        if (table is not (0 or -1))
             throw new InvalidDataException($"Unsupported impact table at 0x{start:X}.");
-        return new NamedAsset(XAssetType.ImpactFx, name.Result) { Offset = start };
+        int offset = table == 0 ? -1 : context.Position;
+        var slots = new ZonePointer<FxEffectDef>[table == 0 ? 0 : ImpactTable.RowCount * ImpactTable.SlotsPerRow];
+        for (int i = 0; i < slots.Length; i++)
+            slots[i] = FxReader.ReadFxPointer(ref context);
+        return new ImpactTable(name, offset, slots) { Offset = start };
     }
 
     private static BaseAsset ReadLight(ref ZoneReadContext context)
@@ -287,10 +292,11 @@ internal static class XAssetReaderRegistry
     private static BaseAsset ReadSoundGlobals(ref ZoneReadContext c)
     {
         int start = c.Position;
-        string? name = c.ReadInt32() == -1 ? c.ReadCString() : null;
-        if (string.IsNullOrWhiteSpace(name))
+        var name = c.ReadPointer<string>();
+        GenericReader.ResolveStringPointerNow(ref c, name);
+        if (name.Raw != -1 || string.IsNullOrWhiteSpace(name.Result))
             throw new InvalidDataException($"Invalid sound globals name at 0x{start:X}.");
-        return new NamedAsset(XAssetType.SndDriverGlobals, name) { Offset = start };
+        return new SoundDriverGlobals(name) { Offset = start };
     }
 
     private static BaseAsset ReadCommonWorld(ref ZoneReadContext context)

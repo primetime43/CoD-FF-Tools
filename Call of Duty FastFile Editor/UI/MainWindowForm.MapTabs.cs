@@ -115,8 +115,9 @@ public partial class MainWindowForm
 
         var iw4 = _processResult?.Iw4Collisions.Values.Where(m => m.EntityTextLength > 0 &&
             (ShowAssetType("map_ents") || ShowAssetType("col_map_mp"))).ToArray() ?? [];
-        var iw4Entities = iw4.Select(m => m.Entities!).Concat(ShowAssetType("map_ents")
-            ? _processResult?.Iw4Entities ?? [] : []).DistinctBy(m => m.Offset).ToArray();
+        var iw4Entities = iw4.Select(m => m.Entities!).Concat((_processResult?.Iw4Entities ?? [])
+            .Where(m => ShowAssetType(m.Type == FastFileLib.Iw4.XAssetType.AddonMapEnts ? "addon_map_ents" : "map_ents")))
+            .DistinctBy(m => m.Offset).ToArray();
         showEntities |= iw4Entities.Length > 0;
 
         // Insert ahead of the asset inspectors, keeping Raw Files first when present.

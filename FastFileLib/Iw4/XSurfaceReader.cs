@@ -27,7 +27,9 @@ internal static class XSurfaceReader
         var name = c.ReadPointer<string>();
         var surfaces = c.ReadPointer<XSurface[]>();
         ushort count = c.ReadUInt16();
-        c.Skip(26); // padding and six part masks
+        c.Skip(2);
+        var masks = new uint[6];
+        for (int i = 0; i < masks.Length; i++) masks[i] = c.ReadUInt32();
         GenericReader.ResolveStringPointerNow(ref c, name);
         bool external = count == 0 && surfaces.Kind == PointerKind.Null && name.Result?.StartsWith(',') == true;
         if (!external && (expected.HasValue && count != expected.Value || surfaces.Kind != PointerKind.Inline))
@@ -41,7 +43,7 @@ internal static class XSurfaceReader
                 values[i] = ReadSurface(ref s, roots + i * SurfaceSize);
             array.SetResult(values);
         });
-        return new XModelSurfs { Offset = start, NamePtr = name, Count = count, Surfaces = surfaces };
+        return new XModelSurfs { Offset = start, NamePtr = name, Count = count, Surfaces = surfaces, PartMasks = masks };
     }
 
     private static XSurface ReadSurface(ref ZoneReadContext c, int offset)
@@ -77,18 +79,15 @@ internal static class XSurfaceReader
         if (!Inline(root, 52, rigid)) rigid = 0;
         int lists = c.Position;
         c.Skip(rigid * 12);
+        var rigidLists = new RigidVertices[rigid];
         for (int i = 0; i < rigid; i++)
         {
-            int tree = I32(c.Span, lists + i * 12 + 8);
-            if (tree == 0) continue;
-            if (tree != -1) throw new InvalidDataException($"Unsupported collision tree at 0x{c.Position:X}.");
-            c.Skip(24);
-            int nodes = c.ReadInt32(), nodePtr = c.ReadInt32();
-            int leaves = c.ReadInt32(), leafPtr = c.ReadInt32();
-            if (nodePtr != -1 || leafPtr != -1 || nodes < 0 || leaves < 0)
-                throw new InvalidDataException($"Invalid XSurface tree at 0x{c.Position - 40:X}.");
-            c.Skip(checked(nodes * 16));
-            c.Skip(checked(leaves * 2));
+            var row = c.Span[(lists + i * 12)..];
+            int tree = I32(row, 8);
+            if (tree is not (0 or -1))
+                throw new InvalidDataException($"Unsupported collision tree at 0x{c.Position:X}.");
+            rigidLists[i] = new(U16(row, 0), U16(row, 2), U16(row, 4), U16(row, 6),
+                tree == 0 ? null : ReadTree(ref c));
         }
         int indices = Inline(root, 8, triangles) ? c.Position : -1;
         if (indices >= 0)
@@ -100,12 +99,32 @@ internal static class XSurfaceReader
                     throw new InvalidDataException($"Invalid XSurface index at 0x{i:X} (root 0x{offset:X}).");
         }
         var surface = new XSurface {
+            RigidLists = rigidLists,
             Skin = new(blendOffset, (ushort)one, (ushort)two, (ushort)three, (ushort)four, lists, rigid),
             TileMode = root[0], Offset = offset, VertexCount = (ushort)vertices,
             TriangleCount = (ushort)triangles, VertexOffset = vertexOffset, AttributeOffset = attributes, IndexOffset = indices, EndOffset = c.Position };
         if (root[1] == 0 && vertices > 0)
             c.Blocks?.RecordAttributes(surface, physical, new Pointer(I32(root, 36)));
         return surface;
+    }
+
+    private static SurfaceTree ReadTree(ref ZoneReadContext c)
+    {
+        int start = c.Position;
+        var translation = XModelReader.ReadVec3(ref c);
+        var scale = XModelReader.ReadVec3(ref c);
+        int nodes = c.ReadInt32(), nodePtr = c.ReadInt32();
+        int leaves = c.ReadInt32(), leafPtr = c.ReadInt32();
+        if (nodePtr != -1 || leafPtr != -1 || nodes < 0 || leaves < 0 ||
+            nodes * 16L + leaves * 2L > c.Span.Length - c.Position)
+            throw new InvalidDataException($"Invalid XSurface tree at 0x{start:X}.");
+        var bounds = new SurfaceNode[nodes];
+        for (int i = 0; i < nodes; i++)
+            bounds[i] = new(c.ReadUInt16(), c.ReadUInt16(), c.ReadUInt16(), c.ReadUInt16(),
+                c.ReadUInt16(), c.ReadUInt16(), c.ReadUInt16(), c.ReadUInt16());
+        var triangles = new ushort[leaves];
+        for (int i = 0; i < leaves; i++) triangles[i] = c.ReadUInt16();
+        return new(start, translation, scale, bounds, triangles);
     }
 
     private static bool Inline(ReadOnlySpan<byte> root, int field, int count)

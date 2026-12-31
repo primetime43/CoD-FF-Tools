@@ -7,7 +7,7 @@ internal sealed class WaWImpactEffectsViewerForm : Form
 {
     public WaWImpactEffectsViewerForm(WaWAssetRange asset, WaWImpactEffects table,
         IReadOnlyList<WaWAssetRange> assets, WaWSoundPreviewSource soundPreview,
-        Action<WaWMaterialDetails, IWin32Window> openMaterial)
+        Action<WaWMaterialDetails, IWin32Window> openMaterial, FastFileLib.Iw4.ImpactTable? iw4 = null)
     {
         string name = asset.Name switch
         {
@@ -62,7 +62,7 @@ internal sealed class WaWImpactEffectsViewerForm : Form
         rows.Items.AddRange(table.Rows.Select(row => $"Impact row {row.Index}").ToArray());
         rows.SelectedIndexChanged += (_, _) => PopulateSlots();
         showEmpty.CheckedChanged += (_, _) => PopulateSlots();
-        slots.SelectedIndexChanged += (_, _) => open.Enabled = TryGetDefinition(out _);
+        slots.SelectedIndexChanged += (_, _) => open.Enabled = SelectedIw4Effect() != null || TryGetDefinition(out _);
         slots.ItemActivate += (_, _) => OpenDefinition();
         open.Click += (_, _) => OpenDefinition();
         if (rows.Items.Count > 0)
@@ -104,7 +104,7 @@ internal sealed class WaWImpactEffectsViewerForm : Form
                         _ when slot.EffectOffset.HasValue => "Packed reference",
                         _ => "Unresolved pointer"
                     };
-                    var item = new ListViewItem([WaWImpactEffects.SlotLabel(index),
+                    var item = new ListViewItem([soundPreview.IsIw4 ? $"Slot {index}" : WaWImpactEffects.SlotLabel(index),
                         slot.EffectName?.TrimStart(',') ?? "—", storage,
                         slot.Pointer == 0 ? "—" : $"0x{slot.Pointer:X8}", $"0x{slot.Offset:X}",
                         slot.EffectOffset is int offset ? $"0x{offset:X}" : "—"])
@@ -129,9 +129,22 @@ internal sealed class WaWImpactEffectsViewerForm : Form
                 definitions.TryGetValue(offset, out definition);
         }
 
+        FastFileLib.Iw4.FxEffectDef? SelectedIw4Effect()
+        {
+            if (iw4 == null || slots.SelectedItems.Count != 1 ||
+                slots.SelectedItems[0].Tag is not WaWImpactEffectSlot slot) return null;
+            int index = (slot.Offset - iw4.TableOffset) / 4;
+            return (uint)index < iw4.Slots.Count ? iw4.Slots[index].Result : null;
+        }
+
         void OpenDefinition()
         {
-            if (TryGetDefinition(out var definition))
+            if (SelectedIw4Effect() is { } effect)
+            {
+                using var viewer = new Iw4AssetInspector(effect);
+                viewer.ShowDialog(this);
+            }
+            else if (TryGetDefinition(out var definition))
             {
                 using var viewer = new WaWEffectViewerForm(definition, assets, soundPreview, openMaterial: openMaterial);
                 viewer.ShowDialog(this);
