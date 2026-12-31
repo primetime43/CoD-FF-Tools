@@ -1663,7 +1663,19 @@ namespace Call_of_Duty_FastFile_Editor
         {
             try
             {
-                textEditorControlEx1.Text = CodeFormatter.FormatCode(textEditorControlEx1.Text);
+                if (!formatCodeToolStripMenuItem.Enabled || textEditorControlEx1.IsReadOnly) return;
+                string source = textEditorControlEx1.Text;
+                var raw = filesTreeView.SelectedNode?.Tag as RawFileNode;
+                string formatted = WaWScriptDocument.IsScript(raw?.FileName)
+                    ? GscFormatter.Format(source)
+                    : CodeFormatter.FormatCode(source);
+                if (source == formatted) return;
+
+                var area = ScriptArea;
+                area.SelectionManager.ClearSelection();
+                area.Caret.Position = area.Document.OffsetToPosition(0);
+                area.Document.Replace(0, area.Document.TextLength, formatted);
+                textEditorControlEx1.Refresh();
             }
             catch (Exception ex)
             {

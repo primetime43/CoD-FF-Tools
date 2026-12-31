@@ -853,7 +853,19 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
         }
     }
 
-    private void ReadToken()
+    // Formatting needs the original comment text, including punctuation inside it.
+    internal static IEnumerable<(string Text, int Start)> SourceTokens(string source)
+    {
+        var reader = new WaWScriptReader("", source, 0, "");
+        while (true)
+        {
+            reader.ReadToken(includeComments: true);
+            if (reader._token.Kind == Kind.End) yield break;
+            yield return (reader._token.Text, reader._token.Start);
+        }
+    }
+
+    private void ReadToken(bool includeComments = false)
     {
         while (_cursor < source.Length)
         {
@@ -864,7 +876,9 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
             {
                 while (_cursor < source.Length && Peek is not ('\r' or '\n')) _cursor++;
                 editor?.Ignore(start, _cursor + 1);
-                continue;
+                if (!includeComments) continue;
+                _token = new(Kind.Symbol, source[start.._cursor], start);
+                return;
             }
             if (ch == '/' && Peek == '*')
             {
@@ -872,7 +886,9 @@ internal sealed class WaWScriptReader(string name, string source, int offset, st
                 editor?.Ignore(start, end < 0 ? source.Length + 1 : end + 2);
                 if (end < 0) throw new ScriptError(start, "Missing '*/'.");
                 _cursor = end + 2;
-                continue;
+                if (!includeComments) continue;
+                _token = new(Kind.Symbol, source[start.._cursor], start);
+                return;
             }
             Kind kind;
             if (ch == '"')
