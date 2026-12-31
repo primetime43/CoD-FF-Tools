@@ -297,14 +297,20 @@ Counts include repeated uses of shared LODs. The two maps together contain 2,992
 
 **Player clips** uses the shared clip inspector. **Player only** checks for contents bit `0x10000` alone after excluding `0x08000000`. **All player clips** includes combined contents. These are brush counts, including ladders and other surfaces with the flag. They do not count distinct invisible walls. Search by brush number or material and double-click a row to focus. **Brush bounds** includes all brushes. **Collision mesh** blends the material-colored collision triangles over the scene.
 
-The reader uses the six big-endian axial material indices at +12 of each 36-byte brush and resolves shared material names through LARGE. It reads contents from the separate four-byte array following the bounds. The outlines are axis-aligned bounds, so bevelled brushes may occupy less space. MW2 inspection is read-only. WaW brush patches cannot be applied to these records.
+The reader uses the six big-endian axial material indices at +12 of each 36-byte brush and resolves shared material names through LARGE. It reads contents from the separate four-byte array following the bounds. The outlines are axis-aligned bounds, so bevelled brushes may occupy less space. **Let players pass** toggles only the player bit. All six axial face materials must confirm the authored mask, including when restoring a disabled clip. Resize handles are available for player-only boxes with no additional sides. The new bounds must remain inside the loaded box. The first-person walk preview uses staged flags and bounds for axial brushes.
 
-| Map | Spawns | Player only | All player clips |
-| --- | ---: | ---: | ---: |
-| Boneyard | 316 | 77 | 2,079 |
-| Rust | 213 | 4 | 339 |
+**Edit props** uses the shared selection, drag, rotation and scale tools. The picker preserves each static draw index across LOD changes. The writer updates the 44-byte placement, paired 36-byte instance bounds and reference point, and a uniquely matched 76-byte collision instance when present. Ambiguous collision matches are blocked. Moving keeps the original packed axes. Rotation conservatively encloses the transformed old box and can increase its size. Keep edits local because this does not rebuild spatial trees, lighting, visibility or script references. Initial dynamic models are display-only.
 
-Run `./tools/Test-Iw4MapEditor.ps1 -Path ./mp_boneyard.ff,./mp_rust.ff` after a Release build to check the editor controls using temporary copies.
+**Move entity** and marker dragging change stored origins using the shared fixed-size entity text editor. **Entity links** draws directed connections from `target` to matching `targetname` values with known positions. **Follow target** is available for one positioned destination. These links describe scripted entities. The sampled multiplayer Game World contains glass data and provides no verified AI path nodes or editable AI route table.
+
+**Review changes** lists staged MW2 map edits and supports individual reverts. **Save** and **Save As** apply them to a copy, reparse the zone and verify asset ranges, clip states and static collision pairing. This path requires one matching multiplayer collision and graphics world and complete LARGE replay. The staged FastFile must decompress to the prepared bytes.
+
+| Map | Spawns | Player only | All player clips | Resizable boxes | Entity links |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Boneyard | 316 | 77 | 2,079 | 44 | 83 |
+| Rust | 213 | 4 | 339 | 3 | 66 |
+
+Run `./tools/Test-Iw4MapEditor.ps1 -Path ./mp_boneyard.ff,./mp_rust.ff` after a Release build to check editor controls, reversible flag changes and a combined spawn, clip and prop save on temporary copies. The checks are offline.
 
 ### PS3 graphics world preview
 
@@ -334,7 +340,7 @@ The display mesh uses the full collision transform only when the model reference
 
 #### Complete scene
 
-The WaW **Map Editor → Scene** workspace opens a single MW2 graphics world read-only. Double-clicking its Graphics World row opens the same scene. **Complete map** draws the world, static placements and initial dynamic models in one pass. UVs, material ranges and grid lighting follow the appended vertices and triangles. The collision LOD remains a separate diagnostic layer. Filtering by reflection probe omits dynamic objects because the reader has no probe assignment for them. Focus map uses multiplayer spawn extents when available and falls back to placement density. It changes the camera framing only.
+The shared **Map Editor → Scene** workspace opens a single MW2 graphics world. Double-clicking its Graphics World row opens the same scene. **Complete map** draws the world, static placements and initial dynamic models in one pass. UVs, material ranges and grid lighting follow the appended vertices and triangles. The collision LOD remains a separate diagnostic layer. Filtering by reflection probe omits dynamic objects because the reader has no probe assignment for them. Focus map uses multiplayer spawn extents when available and falls back to placement density. It changes the camera framing only.
 
 | Map | Static placements | Initial dynamic models | Automatic triangles | High detail triangles |
 | --- | ---: | ---: | ---: | ---: |

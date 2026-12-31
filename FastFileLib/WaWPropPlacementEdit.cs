@@ -136,7 +136,7 @@ internal sealed record WaWPropPlacementEdit(int Pool, int Index, string? ModelNa
             throw new InvalidDataException($"Invalid bounds for XModel instance {index}.");
     }
 
-    private static uint Pack(Vector3 axis)
+    internal static uint Pack(Vector3 axis)
     {
         static uint Signed(float coordinate, int max) =>
             (uint)(int)MathF.Round(Math.Clamp(coordinate, -1, 1) * max) & (uint)(max * 2 + 1);

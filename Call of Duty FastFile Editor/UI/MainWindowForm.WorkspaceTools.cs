@@ -132,10 +132,12 @@ public partial class MainWindowForm
         int count = staged ? state.Raw.Count + state.Sizes.Count + state.Localized.Count + state.Cells.Count + state.Menus.Count +
             state.Values.Count + state.Clips.Count + state.Entities.Count + state.DoorCosts.Count + state.Links.Count + state.Lights.Count +
             state.Removed.Count + state.Poses.Count : 0;
+        if (loaded && HasIw4MapChanges)
+            count = _iw4Placements.Count + _pendingClips.Count + _pendingEntityMoves.Values.Sum(e => e.Positions.Count);
         string badge = count == 0 ? "" : $"  ({count:N0})";
         _changesTool.Text = "Changes" + badge;
         _quickReview.Text = "Review changes" + badge;
-        _quickReview.Enabled = staged && (count > 0 || _menuPropsGrid?.IsCurrentCellDirty == true);
+        _quickReview.Enabled = loaded && HasIw4MapChanges || staged && (count > 0 || _menuPropsGrid?.IsCurrentCellDirty == true);
         if (_validation.Visible)
         {
             _validation.Text = !loaded || _zoneHeader == null ? "Open a file to see zone header checks." :
@@ -155,7 +157,7 @@ public partial class MainWindowForm
             return;
         }
         var rows = count == 0 ? [] : PendingChanges().Select(c => (c.Type, c.Name, c.Offset)).ToArray();
-        _changeHint.Text = loaded && !staged ? "Change review requires a supported World at War zone with verified asset ranges." : "No staged changes";
+        _changeHint.Text = loaded && CanEditIw4Map ? "No staged map changes" : loaded && !staged ? "Change review requires a supported World at War zone with verified asset ranges." : "No staged changes";
         _changeRows.Visible = rows.Length > 0;
         _changeHint.Visible = rows.Length == 0;
         if (_displayedChanges.SequenceEqual(rows)) return;
@@ -206,7 +208,7 @@ public partial class MainWindowForm
             fields.Add(("Selection", tree.SelectedNode.FullPath));
         else if (active == _renderedMapPage)
             fields.Add(("Scene", preview is Iw4WorldViewer
-                ? "Select Spawns or Entities to locate a marker. Player clips shows barrier bounds for inspection."
+                ? "Use Spawns to move a marker, Player clips to inspect barriers, or Edit props to place a model. Entity links shows target connections."
                 : "Enable Edit props or Player clips to inspect and edit a placement or barrier."));
         else if (active == rawFilesPage)
             fields.Add(("Raw files", "Select a file to inspect its size and storage."));

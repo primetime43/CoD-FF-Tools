@@ -161,7 +161,7 @@ public partial class MainWindowForm
                 .Where(s => s.Data != null).Select(s => (s.Name, Data: s.Data!)).ToArray();
             foreach (var (_, data) in parsed)
             {
-                if (data.IsReadOnly) continue;
+                if (data.IsReadOnly && !CanMoveEntities(data)) continue;
                 RestoreDoorCosts(data);
                 if (_pendingEntityMoves.TryGetValue(data.DataStartOffset, out var pending))
                     foreach (var entity in data.Entities)
@@ -213,7 +213,7 @@ public partial class MainWindowForm
             if (sources.IsValueCreated)
                 foreach (var (_, source) in sources.Value)
                 {
-                    if (source.IsReadOnly) continue;
+                    if (source.IsReadOnly && !CanMoveEntities(source)) continue;
                     RestoreDoorCosts(source);
                     _pendingEntityMoves.TryGetValue(source.DataStartOffset, out var pending);
                     foreach (var entity in source.Entities)
@@ -221,6 +221,7 @@ public partial class MainWindowForm
                             entity.Properties["origin"] = pending.Positions?.GetValueOrDefault(entity.SourceOffset - source.DataStartOffset)
                                 ?? entity.OriginalOrigin;
                 }
+            scene?.RefreshMarkers();
             if (_collisionSearchTextBox != null) PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
             if (preview != null && !preview.IsDisposed)
                 preview.RefreshEdits(CurrentNavigation(maps[selected].Game), CurrentLights(maps[selected].Common));
@@ -249,7 +250,11 @@ public partial class MainWindowForm
                     int source = Array.FindIndex(sources.Value, s => s.Data.DataStartOffset == paired?.EntityTextOffset);
                     scene = new Iw4WorldViewer(iw4World, zone.Data, _processResult!.Iw4Models, paired,
                         source >= 0 ? sources.Value[source].Data.Entities : [],
-                        LightDefinitions(_processResult.Iw4Previews.Values)) { Dock = DockStyle.Fill };
+                        LightDefinitions(_processResult.Iw4Previews.Values),
+                        CanEditIw4Map && paired != null && source >= 0 ? new Iw4MapTools(
+                            (entity, position) => StageCollisionEntityMove(sources.Value[source].Data, entity, position),
+                            entity => EditEntityOrigin(sources.Value[source].Data, entity), ClipState, StagePlayerClip,
+                            _iw4Placements, MapEditChanged) : null) { Dock = DockStyle.Fill };
                     if (source >= 0) scene.EntityActivated += entity => SelectMapEntity(source, entity);
                     AttachInspectors(scene);
                     _renderedMapPage.Controls.Add(scene);
@@ -329,7 +334,8 @@ public partial class MainWindowForm
                         if (collision == paired && preferRendered)
                             return () => { OpenMapPage(_renderedMapPage); scene?.ShowEntity(entity); };
                         if (collision == paired && showIw4Collision)
-                            return () => { OpenMapPage(collision_Map_AssetTabPage); iw4Geometry?.ShowEntity(entity, null); };
+                            return () => { OpenMapPage(collision_Map_AssetTabPage); iw4Geometry?.ShowEntity(entity, CanMoveEntities(source) ?
+                                position => { StageCollisionEntityMove(source, entity, position); scene?.RefreshMarkers(); } : null); };
                         return () =>
                         {
                             using var viewer = new CollisionMapViewerForm(collision, zone.Data, entity.DisplayName, entity);

@@ -56,6 +56,7 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
     public IReadOnlyList<CollisionInstance> StaticInstances { get; internal set; } = [];
     public int MatchedStaticCount { get; internal set; }
     public uint StaticModelCount { get; internal set; }
+    public bool CompleteReplay { get; internal set; }
     public int BoundsOffset { get; internal set; } = -1;
     internal ZonePointer<string>[] MaterialNames { get; set; } = [];
     internal void ResolveMaterialNames()
@@ -85,10 +86,22 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
         for (int i = 0; i < BrushCount; i++)
         {
             uint contents = BrushContents(zone, i);
-            if ((contents & WaWPlayerClip.Player) == 0) continue;
             int offset = BrushRecord(i);
-            clips.Add(WaWPlayerClip.Preview(i, offset, BrushMaterial(zone, offset), contents,
-                boxes[i].Minimum, boxes[i].Maximum));
+            bool verified = true;
+            for (int face = 0; face < 6; face++)
+            {
+                int id = BinaryPrimitives.ReadUInt16BigEndian(zone[(offset + 12 + face * 2)..]);
+                if (id >= Materials.Length || Materials[id].ContentFlags != (contents | WaWPlayerClip.Player))
+                {
+                    verified = false;
+                    break;
+                }
+            }
+            // A saved passable clip can be restored only when all six faces confirm its original mask.
+            if (!verified && (contents & WaWPlayerClip.Player) == 0) continue;
+            clips.Add(WaWPlayerClip.FromIw4(i, offset, BrushMaterial(zone, offset), contents,
+                boxes[i].Minimum, boxes[i].Maximum, verified,
+                BinaryPrimitives.ReadUInt16BigEndian(zone[offset..]) == 0));
         }
         return clips;
     }
@@ -110,11 +123,12 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
         BinaryPrimitives.ReadUInt32BigEndian(zone[(BoundsOffset + 24 * BrushCount + 4 * i)..]);
 
     // Preview only. Additional planes on bevelled brushes need block-4 side resolution.
-    public WaWWalkWorld ReadWalkWorld(byte[] zone)
+    public WaWWalkWorld ReadWalkWorld(byte[] zone, Func<WaWPlayerClip, WaWClipState>? current = null)
     {
         if (!TryReadGeometry(zone, out var points, out var indices, out var bounds) ||
             BrushCount > 0 && (BoundsOffset < 36L * BrushCount || BoundsOffset + 28L * BrushCount > zone.Length))
             throw new InvalidDataException("Invalid MW2 collision geometry.");
+        var edits = current == null ? null : ReadPlayerClips(zone).ToDictionary(c => c.Index, current);
         var walk = new WaWWalkWorld();
         walk.AddTerrain(zone, this, IndexOffset, points, indices);
         for (int i = 0; i < bounds.Length; i++)
@@ -122,6 +136,12 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
             int record = BrushRecord(i);
             if (BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(record)) != 0) continue;
             uint contents = BrushContents(zone, i);
+            if (edits != null && edits.TryGetValue(i, out var state))
+            {
+                if (!state.BlocksPlayers) continue;
+                bounds[i] = (state.Minimum, state.Maximum);
+                contents |= WaWPlayerClip.Player;
+            }
             if ((contents & WaWCollisionTriangle.PlayerMask) == 0) continue;
             bool clip = (contents & WaWPlayerClip.Player) != 0;
             walk.AddBrush(new(true, bounds[i].Minimum, bounds[i].Maximum), [],

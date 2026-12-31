@@ -59,6 +59,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     public int? InferredPlacementBlockOffset { get; internal set; }
     internal int MaterialOffset { get; private set; } = -1;
     public int SurfaceOffset { get; private set; } = -1;
+    internal int InstanceOffset { get; private set; } = -1;
     public int StaticModelOffset { get; private set; } = -1;
     internal const int RootSize = 0x288;
 
@@ -390,7 +391,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         int instances = -1;
         if (Inline(root, 0x220, StaticModelCount))
         {
-            instances = c.Position;
+            InstanceOffset = instances = c.Position;
             c.SkipLarge(checked(StaticModelCount * 36));
         }
         if (Inline(root, 0x224, SurfaceCount))

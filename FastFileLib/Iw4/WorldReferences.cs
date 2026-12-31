@@ -16,6 +16,8 @@ public sealed record WorldPlacement(Vector3 Origin, float Scale, ZonePointer<XMo
 {
     public byte ReflectionProbeIndex { get; init; }
     public Matrix4x4? Transform { get; init; }
+    public WaWPropPose? Pose => (Collider?.Transform ?? Transform) is { } basis
+        ? new(Origin, WaWPropPose.ReadAngles(basis), Scale) : null;
     public CollisionInstance? Collider { get; internal set; }
     public WorldInstance? Instance { get; init; }
     public int? InferredModelIndex { get; internal set; }

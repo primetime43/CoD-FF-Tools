@@ -12,14 +12,14 @@ public partial class MainWindowForm
         var review = new ToolStripMenuItem("Review changes…") { Enabled = false };
         fileToolStripMenuItem.DropDownItems.Insert(fileToolStripMenuItem.DropDownItems.IndexOf(saveFastFileToolStripMenuItem), review);
         fileToolStripMenuItem.DropDownOpening += (_, _) =>
-            review.Enabled = UsesWaWPendingEdits && mainTabControl.Visible && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true);
+            review.Enabled = mainTabControl.Visible && (HasIw4MapChanges || UsesWaWPendingEdits && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true));
         review.Click += (_, _) => ReviewChanges();
         InitializeEditHistory();
     }
 
     private void ReviewChanges()
     {
-        if (!UsesWaWPendingEdits || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave) return;
+        if (!HasIw4MapChanges && (!UsesWaWPendingEdits || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave)) return;
         try
         {
             var changes = PendingChanges().OrderBy(c => c.Type).ThenBy(c => c.Name).ThenBy(c => c.Offset).ToArray();
@@ -37,6 +37,11 @@ public partial class MainWindowForm
 
     private IEnumerable<PendingChange> PendingChanges()
     {
+        if (IsMw2Ps3Open)
+        {
+            foreach (var change in PendingMapChanges()) yield return change;
+            yield break;
+        }
         foreach (var file in _rawFileNodes)
         {
             string Original() => Encoding.UTF8.GetString(file.RawFileBytes);
@@ -127,6 +132,13 @@ public partial class MainWindowForm
 
         var parsed = values.Length == 0 ? null : RestoreValues(values.ToDictionary(c => c.Offset, _ => (ValueChange?)null));
         foreach (var change in changes) change.Revert();
+        if (IsMw2Ps3Open)
+        {
+            RefreshMapEdits();
+            _renderedMapPage.Controls.OfType<Iw4WorldViewer>().FirstOrDefault()?.ReloadEdits();
+            MapEditChanged();
+            return;
+        }
         RefreshEditedAssets(parsed, changes.Select(c => c.Area).ToHashSet());
     }
 

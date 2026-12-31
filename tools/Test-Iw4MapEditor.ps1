@@ -52,9 +52,17 @@ foreach ($inputFile in Get-Item -Path $Path) {
         if (!$points.Items.Count -or $points.Items.Count -ge $total) { throw "Spawn filter failed for $inputFile" }
         $points.SelectedIndex = 0
         if ($points.SelectedItem.Entity.ClassName -ne 'mp_dm_spawn') { throw 'Incorrect marker' }
-        $clip.Checked = $true
         $view = $scene.GetType().GetField('preview',$flags)
         $preview = $view.GetValue($scene)
+        $spawnOffset = $points.SelectedItem.Entity.SourceOffset
+        $newPosition = $points.SelectedItem.Position + [Numerics.Vector3]::UnitX
+        $preview.GetType().GetField('_moveEntity',$flags).GetValue($preview).Invoke($newPosition)
+        if ($points.SelectedItem.Position -ne $newPosition) { throw 'Moved marker did not refresh' }
+        $links = $items | Where-Object Text -eq 'Entity links'
+        $links.Checked = $true
+        $edgeCount = $list.Edges.Count
+        if (!$edgeCount -or !$points.Items.Count) { throw 'Missing entity links' }
+        $clip.Checked = $true
         $rows = $preview.Clips.GetType().GetField('_list',$flags).GetValue($preview.Clips)
         $only = $rows.Items.Count
         if ($spawn.Checked -or !$only -or !$scene.HasInspector) { throw 'Player clips did not open' }
@@ -62,7 +70,12 @@ foreach ($inputFile in Get-Item -Path $Path) {
         $filter = $preview.Clips.GetType().GetField('_filter',$flags).GetValue($preview.Clips)
         $filter.SelectedIndex = 1
         $all = $rows.Items.Count
-        if ($all -le $only -or $filter.Items.Count -ne 2) { throw 'Incorrect read-only clip filters' }
+        if ($all -le $only -or $filter.Items.Count -ne 5) { throw 'Incorrect clip filters' }
+        $item = $rows.Items | Where-Object { $_.Brush.CanResize } | Select-Object -First 1
+        $rows.SelectedItem = $item
+        $original = $item.State
+        $newBounds = [FastFileLib.WaWClipState]::new($false, $original.Minimum, ($original.Minimum + $original.Maximum) * 0.5)
+        $preview.Clips.GetType().GetField('_change',$flags).GetValue($preview.Clips).Invoke($item, $newBounds)
         $mesh.SelectedIndex = 2
         $brush.Checked = $true
         $geometry.SelectedIndex = 0
@@ -71,6 +84,19 @@ foreach ($inputFile in Get-Item -Path $Path) {
         if (!$preview.Clips -or !$preview.HasBrushes -or [Math]::Abs($preview.CollisionLayer.Opacity - 0.35) -gt 0.001) {
             throw 'Overlay lost after changing geometry'
         }
+        $geometry.SelectedItem = 'Complete map'
+        $props = $items | Where-Object Text -eq 'Edit props'
+        $props.Checked = $true
+        $preview = $view.GetValue($scene)
+        $pick = $preview.PropScene.Invoke()
+        $world = $records.Iw4Worlds.Values | Select-Object -First 1
+        $prop = $pick.Props | Where-Object { $world.Header.Placements[$_.ModelIndex].Collider } | Select-Object -First 1
+        $preview.SelectProp($pick, $prop)
+        $pose = $preview.Gizmo.Pose
+        $newPose = [FastFileLib.WaWPropPose]::new($pose.Position + [Numerics.Vector3]::UnitY,
+            $pose.Angles + [Numerics.Vector3]::UnitY, $pose.Scale * 1.01)
+        $preview.Gizmo.GetType().GetField('Changed',$flags).GetValue($preview.Gizmo).Invoke($newPose)
+        $preview.Gizmo.GetType().GetField('Committed',$flags).GetValue($preview.Gizmo).Invoke()
         $spawn.Checked = $true
         $points.SelectedIndex = 0
         $selected = $points.SelectedItem.Entity
@@ -79,7 +105,39 @@ foreach ($inputFile in Get-Item -Path $Path) {
         if (![object]::ReferenceEquals((Get-EditorField _collisionEntityTreeView).SelectedNode.Tag, $selected)) {
             throw 'Entity browser selection did not match the spawn'
         }
-        [pscustomobject]@{ File=$inputFile.Name; Spawns=$total; PlayerOnly=$only; AllClips=$all }
+        $changes = @(Invoke-EditorMethod PendingChanges)
+        if ($changes.Count -ne 3) { throw "Unexpected change count $($changes.Count)" }
+        # Exercise a reversible single-bit edit independently of the combined save.
+        $emptyMoves = [Collections.Generic.Dictionary[int,string]]::new()
+        $emptyPoses = [Collections.Generic.Dictionary[int,FastFileLib.WaWPropPose]]::new()
+        $toggle = [Collections.Generic.Dictionary[int,FastFileLib.WaWClipState]]::new()
+        $toggle[$item.Brush.Offset] = [FastFileLib.WaWClipState]::new(!$original.BlocksPlayers, $original.Minimum, $original.Maximum)
+        $disabled = [FastFileLib.Iw4.Iw4MapEditor]::Prepare($zone.Data, $emptyMoves, $toggle, $emptyPoses)
+        $toggle[$item.Brush.Offset] = $original
+        $restored = [FastFileLib.Iw4.Iw4MapEditor]::Prepare($disabled, $emptyMoves, $toggle, $emptyPoses)
+        if (![Linq.Enumerable]::SequenceEqual[byte]($zone.Data, $restored)) { throw 'Clip restore changed unrelated bytes' }
+        $disabled = $restored = $null
+        $result = Invoke-EditorMethod ApplyAllChangesToZone
+        $output = Join-Path $work.FullName 'edited.ff'
+        Invoke-EditorMethod SaveAppliedChanges @($result, $true, $output.ToString())
+        $reopened = Read-Map $output
+        $bytes = $reopened.OpenedFastFileZone.Data
+        $check = [FastFileLib.Iw4.Iw4ZoneReader]::new($bytes).Read()
+        $map = ($check.AssetList.Assets | Where-Object Type -eq ColMapMp).XAssetPtr.Result
+        $updated = ($check.AssetList.Assets | Where-Object Type -eq GfxMap).XAssetPtr.Result.Header
+        $saved = $map.ReadPlayerClips($bytes) | Where-Object Index -eq $item.Brush.Index
+        $source = [Call_of_Duty_FastFile_Editor.Models.ClipMapParser]::ParseVerifiedMapEnts($bytes,$map.Entities)
+        $moved = $source.Entities | Where-Object SourceOffset -eq $spawnOffset
+        $position = [Numerics.Vector3]::Zero
+        $placement = $updated.Placements[$prop.ModelIndex]
+        if (!$saved -or $saved.Original.BlocksPlayers -or !$saved.CanResize -or
+            [Numerics.Vector3]::Distance($saved.Original.Maximum,$newBounds.Maximum) -gt 0.01 -or
+            !$moved.TryGetOrigin([ref]$position) -or $position -ne $newPosition -or
+            $placement.Origin -ne $newPose.Position -or $placement.Collider.Origin -ne $newPose.Position -or
+            $placement.Scale -ne $newPose.Scale -or [Math]::Abs($placement.Pose.Angles.Y - $newPose.Angles.Y) -gt 0.1) {
+            throw "Edited map verification failed for $inputFile"
+        }
+        [pscustomobject]@{ File=$inputFile.Name; Spawns=$total; PlayerOnly=$only; AllClips=$all; EntityLinks=$edgeCount; Reopened=$true }
     } finally {
         $form.Dispose()
         $work.Delete($true)

@@ -1615,6 +1615,45 @@ public class Iw4ZoneReaderTests
         Assert.Throws<System.IO.InvalidDataException>(() => map.ReadPlayerClips(zone[..^1]));
     }
 
+    [Theory]
+    [InlineData(0x08010000, 0, true, true)]
+    [InlineData(0x08000000, 0, false, true)]
+    [InlineData(0x08010000, 3, true, false)]
+    [InlineData(0x08031640, 0, true, false)]
+    public void Iw4ClipEditsRequireMatchingAxialMaterials(int contents, byte sides, bool blocking, bool resize)
+    {
+        var root = new byte[256];
+        root[0x1B] = 1;
+        root.AsSpan(0x1C, 4).Fill(255);
+        root[0x8D] = 1;
+        root.AsSpan(0x90, 12).Fill(255);
+        var body = new byte[12 + 36 + 24 + 4];
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(8), contents | 0x10000);
+        body[13] = sides;
+        foreach (int offset in new[] { 60, 64, 68 })
+            BinaryPrimitives.WriteSingleBigEndian(body.AsSpan(offset), 20);
+        BinaryPrimitives.WriteInt32BigEndian(body.AsSpan(^4), contents);
+        var result = ReadFirstBody(XAssetType.ColMapMp, [.. root, .. body]);
+        var map = Assert.IsType<CollisionMap>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        byte[] zone = [.. new byte[map.Offset], .. root, .. body];
+        var brush = Assert.Single(map.ReadPlayerClips(zone));
+        Assert.Equal(blocking, brush.Original.BlocksPlayers);
+        Assert.False(brush.IsReadOnly);
+        Assert.Equal(resize, brush.CanResize);
+        var smaller = brush.Original with { Minimum = new(-10, -10, -10) };
+        if (resize) brush.Validate(smaller);
+        else Assert.Throws<System.IO.InvalidDataException>(() => brush.Validate(smaller));
+        Assert.Throws<System.IO.InvalidDataException>(() =>
+            brush.Validate(brush.Original with { Maximum = new(21, 20, 20) }));
+        Assert.Throws<System.IO.InvalidDataException>(() => brush.Patches(zone, brush.Original).ToArray());
+        zone[map.BoundsOffset - 13] = 1; // Last axial face references a nonexistent material.
+        if (blocking) Assert.True(Assert.Single(map.ReadPlayerClips(zone)).IsReadOnly);
+        else Assert.Empty(map.ReadPlayerClips(zone));
+        Assert.Throws<System.IO.InvalidDataException>(() => Iw4MapEditor.Prepare(zone,
+            new Dictionary<int, string>(), new Dictionary<int, FastFileLib.WaWClipState>(),
+            new Dictionary<int, FastFileLib.WaWPropPose>()));
+    }
+
     [Fact]
     public void WalkCameraLandsOnlyOnSolidAxisAlignedBrushes()
     {

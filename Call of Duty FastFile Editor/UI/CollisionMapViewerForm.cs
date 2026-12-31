@@ -475,7 +475,13 @@ internal sealed class CollisionMapPreviewControl : UserControl
             _modelLighting = modelLighting;
             Invalidate();
         }
-        public void SetEntityLocations(Vector3[] locations) { _entityLocations = locations; Invalidate(); }
+        private (Vector3 From, Vector3 To)[] _entityLinks = [];
+        public void SetEntityLocations(Vector3[] locations, (Vector3, Vector3)[]? links = null)
+        {
+            _entityLocations = locations;
+            _entityLinks = links ?? [];
+            Invalidate();
+        }
         public void SetNavigationOverlay(WaWNavigationOverlay? navigation) { _navigation = navigation; Invalidate(); }
         public void SetLightOverlay(WaWLightOverlay? lights) { _lights = lights; Invalidate(); }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -1053,6 +1059,16 @@ internal sealed class CollisionMapPreviewControl : UserControl
             }
             if (_entityLocations.Length > 0)
             {
+                if (_entityLinks.Length > 0)
+                {
+                    using var link = new Pen(Color.Gold, 1.5f) { EndCap = LineCap.ArrowAnchor };
+                    foreach (var edge in _entityLinks)
+                    {
+                        var a = Screen(Plane(Project(edge.From)));
+                        var b = Screen(Plane(Project(edge.To)));
+                        if (IsFinite(a) && IsFinite(b) && a != b) e.Graphics.DrawLine(link, a.X, a.Y, b.X, b.Y);
+                    }
+                }
                 const int radius = 3;
                 using var dots = new GraphicsPath();
                 foreach (Vector3 location in _entityLocations)

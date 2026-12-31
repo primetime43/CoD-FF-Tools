@@ -19,13 +19,21 @@ public sealed class WaWPlayerClip
     public string Material { get; }
     public WaWClipState Original { get; }
     public bool PlayerOnly => (_contents & ~0x08000000u) == Player;
-    public bool CanResize { get; }
+    public bool CanResize { get; private init; }
+    private bool Iw4 { get; init; }
     public bool IsReadOnly { get; private init; }
 
-    internal static WaWPlayerClip Preview(int index, int offset, string material, uint contents,
-        Vector3 minimum, Vector3 maximum) =>
-        new(index, offset, material, contents, new(true, minimum, maximum), [], -1, false, false)
-        { IsReadOnly = true };
+    internal static WaWPlayerClip FromIw4(int index, int offset, string material, uint contents,
+        Vector3 minimum, Vector3 maximum, bool verified, bool axial)
+    {
+        uint authored = contents | Player;
+        bool editable = verified && (contents & 1) == 0 && ValidBox(minimum, maximum);
+        return new(index, offset, material, authored, new((contents & Player) != 0, minimum, maximum), [], -1, false, false)
+        {
+            Iw4 = true, IsReadOnly = !editable,
+            CanResize = editable && axial && (authored & ~0x08000000u) == Player
+        };
+    }
     public bool BoundsOnly => _points.Length == 0;
 
     private WaWPlayerClip(int index, int offset, string material, uint contents, WaWClipState state,
@@ -206,6 +214,7 @@ public sealed class WaWPlayerClip
 
     public void Validate(WaWClipState state)
     {
+        if (IsReadOnly && state != Original) throw new InvalidDataException("The brush materials do not confirm this clip.");
         if (state.Minimum == Original.Minimum && state.Maximum == Original.Maximum) return;
         if (!CanResize) throw new InvalidDataException("This brush only supports changing player collision.");
         if (!ValidBox(state.Minimum, state.Maximum))
@@ -252,7 +261,7 @@ public sealed class WaWPlayerClip
 
     public IEnumerable<(int Offset, byte[] Bytes)> Patches(byte[] zone, WaWClipState state)
     {
-        if (IsReadOnly) throw new InvalidDataException("This player clip is preview only.");
+        if (Iw4) throw new InvalidDataException("MW2 brushes require the IW4 map writer.");
         Validate(state);
         uint saved = Original.BlocksPlayers ? _contents : _contents & ~Player;
         Vector3 ReadVector(ReadOnlySpan<byte> bytes) => WaWCollisionMap.ReadVector(bytes, _pc);
@@ -267,6 +276,7 @@ public sealed class WaWPlayerClip
             else WriteUInt32BigEndian(bytes, saved ^ Player);
             changes.Add((Offset + 12, bytes));
         }
+        if (IsReadOnly && state != Original) throw new InvalidDataException("The brush materials do not confirm this clip.");
         if (state.Minimum == Original.Minimum && state.Maximum == Original.Maximum) return changes;
 
         // Keep vertex order and all adjacency indices intact. The old BSP is a

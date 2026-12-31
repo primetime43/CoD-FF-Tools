@@ -1251,6 +1251,7 @@ namespace Call_of_Duty_FastFile_Editor
                         if (result.RawFileChangeCount > 0) changes.Add($"{result.RawFileChangeCount} raw file(s)");
                         if (result.MenuChangeCount > 0) changes.Add($"{result.MenuChangeCount} menu(s)");
                         if (result.LocalizeChangeCount > 0) changes.Add("localize entries");
+                        if (result.OtherChangeCount > 0) changes.Add($"{result.OtherChangeCount} value edit(s)");
                         if (result.EntityTextPatches.Count > 0) changes.Add("entity positions");
                         if (result.MapBinaryPatches.Count > 0) changes.Add("map lighting and routes");
                         string saveMessage = changes.Count > 0
@@ -1317,6 +1318,21 @@ namespace Call_of_Duty_FastFile_Editor
             destination ??= file.FfFilePath;
             if (writeFastFile && SamePath(file.ZoneFilePath, destination))
                 throw new InvalidOperationException("Choose a FastFile destination other than the open zone.");
+            if (IsMw2Ps3Open && HasPendingMapEdits)
+            {
+                if (!CanEditIw4Map || _pendingEntityMoves.Count > 1 ||
+                    _pendingEntityMoves.Any(p => !CanMoveEntities(p.Value.Source)))
+                    throw new InvalidDataException("The loaded map no longer matches the pending edits.");
+                var prepared = FastFileLib.Iw4.Iw4MapEditor.Prepare(zone.Data,
+                    _pendingEntityMoves.Values.SingleOrDefault().Positions ?? new(),
+                    _pendingClips.ToDictionary(p => p.Key, p => p.Value.State), _iw4Placements);
+                if (result.Mw2RawFiles.Count > 0)
+                    prepared = Mw2Ps3RawFileEditor.Replace(prepared, result.Mw2RawFiles);
+                FastFileLib.Iw4.Iw4VerifiedSave.Save(prepared, file.ZoneFilePath, writeFastFile ? destination : null);
+                ClearPendingMapEdits();
+                RefreshZoneData();
+                return;
+            }
             if (result.Mw2RawFiles.Count > 0)
             {
                 var data = Mw2Ps3RawFileEditor.Replace(zone.Data, result.Mw2RawFiles);
@@ -1370,6 +1386,7 @@ namespace Call_of_Duty_FastFile_Editor
         private ApplyChangesResult ApplyAllChangesToZone()
         {
             var result = new ApplyChangesResult();
+            if (IsMw2Ps3Open) result.OtherChangeCount = _pendingClips.Count + _iw4Placements.Count;
             foreach (var (offset, patch) in _pendingLightEdits)
                 result.MapBinaryPatches.Add(offset, patch);
             foreach (var (offset, pending) in _pendingNavigationEdits)
@@ -1548,8 +1565,8 @@ namespace Call_of_Duty_FastFile_Editor
                 }
                 else
                 {
-                    if (result.Mw2RawFiles.Count != 0)
-                        throw new InvalidOperationException("The localized text requires rebuilding. Save raw file edits separately.");
+                    if (result.Mw2RawFiles.Count != 0 || IsMw2Ps3Open && HasPendingMapEdits)
+                        throw new InvalidOperationException("The localized text requires rebuilding. Save raw file or map edits separately.");
                     // Can't patch in place - need to rebuild zone
                     if (_hasUnsupportedAssets)
                     {
@@ -1590,7 +1607,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             // Direct IW4 weapon/menu value edits are already in zone.Data — report them so the save
             // doesn't short-circuit on "no changes".
-            result.OtherChangeCount = _directZoneValueEdits;
+            result.OtherChangeCount += _directZoneValueEdits;
 
             return result;
         }
@@ -3976,7 +3993,17 @@ namespace Call_of_Duty_FastFile_Editor
 
         private void StageCollisionEntityMove(MapEntsData source, MapEntity entity, Vector3 movedPosition)
         {
-            if (WaWFeatures.FixedLayout)
+            if (IsMw2Ps3Open)
+            {
+                if (!CanMoveEntities(source) || !source.Entities.Contains(entity))
+                    throw new InvalidDataException("This entity does not belong to the loaded map.");
+                var moves = new Dictionary<int, string>(_pendingEntityMoves.GetValueOrDefault(source.DataStartOffset).Positions ?? []);
+                int index = entity.SourceOffset - source.DataStartOffset;
+                if (PendingOrigin(entity, movedPosition) is { } next) moves[index] = next;
+                else moves.Remove(index);
+                WaWMapEntityOriginEditor.Replace(_openedFastFile.OpenedFastFileZone.Data.AsSpan(source.DataStartOffset, source.DataSize), moves);
+            }
+            else if (WaWFeatures.FixedLayout)
             {
                 var owner = FixedEntityOwner(source);
                 if (owner == null || !source.Entities.Contains(entity))
@@ -3988,7 +4015,7 @@ namespace Call_of_Duty_FastFile_Editor
                 FixedEntityEdit(source, positions).Prepare(_openedFastFile.OpenedFastFileZone.Data, WaWFeatures.Target!.Value, owner);
             }
             SetPendingOrigin(source, entity, movedPosition);
-            UpdateWaWSaveState();
+            MapEditChanged();
             if (_collisionSearchTextBox != null)
                 PopulateCollisionEntityTree(_collisionSearchTextBox.Text);
         }
@@ -4199,11 +4226,11 @@ namespace Call_of_Duty_FastFile_Editor
             _collisionEntityOffset = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
             _collisionEditEntityButton = new Button { Anchor = AnchorStyles.Right, AutoSize = true,
                 Visible = _mapEntsData?.IsReadOnly != true, Enabled = false,
-                Text = WaWFeatures.FixedLayout ? "Move entity" : "Edit entity" };
+                Text = WaWFeatures.FixedLayout || IsMw2Ps3Open ? "Move entity" : "Edit entity" };
             _collisionEditEntityButton.Click += (_, _) =>
             {
-                if (_mapEntsData?.IsReadOnly == true || _collisionEntityTreeView.SelectedNode?.Tag is not MapEntity entity) return;
-                if (!WaWFeatures.FixedLayout) ShowMapEntityEditor(entity);
+                if (_mapEntsData == null || _collisionEntityTreeView.SelectedNode?.Tag is not MapEntity entity) return;
+                if (!WaWFeatures.FixedLayout && !_mapEntsData.IsReadOnly) ShowMapEntityEditor(entity);
                 else if (_mapEntsData != null) EditEntityOrigin(_mapEntsData, entity);
             };
             var detailsHeader = new TableLayoutPanel
@@ -4530,8 +4557,9 @@ namespace Call_of_Duty_FastFile_Editor
         {
             _collisionPropertyGrid.Rows.Clear();
             var entity = node?.Tag as MapEntity;
-            _collisionEditEntityButton.Enabled = _mapEntsData?.IsReadOnly != true && entity != null && (!WaWFeatures.FixedLayout ||
-                _mapEntsData != null && entity.TryGetOrigin(out _) && CanMoveEntities(_mapEntsData));
+            _collisionEditEntityButton.Visible = _mapEntsData != null && (!_mapEntsData.IsReadOnly || CanMoveEntities(_mapEntsData));
+            _collisionEditEntityButton.Enabled = entity != null && _mapEntsData != null &&
+                (!WaWFeatures.FixedLayout && !_mapEntsData.IsReadOnly || entity.TryGetOrigin(out _) && CanMoveEntities(_mapEntsData));
             if (_collisionShowOnMapButton != null)
             {
                 _collisionShowOnMapButton.Enabled = entity != null && _getCollisionEntityMapAction?.Invoke(entity, true) != null;

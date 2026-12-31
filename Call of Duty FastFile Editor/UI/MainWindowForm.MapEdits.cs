@@ -6,6 +6,36 @@ namespace Call_of_Duty_FastFile_Editor;
 
 public partial class MainWindowForm
 {
+    private readonly Dictionary<int, WaWPropPose> _iw4Placements = [];
+    private bool CanEditIw4Map => IsMw2Ps3Open && _processResult?.Iw4Worlds.Count == 1 &&
+        _processResult.Iw4Collisions.Count == 1 && _processResult.Iw4Collisions.Values.Single() is
+            { CompleteReplay: true, Type: FastFileLib.Iw4.XAssetType.ColMapMp, NamePtr.Kind: FastFileLib.Iw4.PointerKind.Offset } map &&
+        map.NamePtr.Raw == _processResult.Iw4Worlds.Values.Single().NamePointer;
+
+    private bool HasIw4MapChanges => IsMw2Ps3Open && HasPendingMapEdits;
+    private bool _iw4MapMarkedDirty;
+
+    private void MapEditChanged()
+    {
+        if (!IsMw2Ps3Open) { UpdateWaWSaveState(); return; }
+        if (HasPendingMapEdits && !_hasUnsavedChanges)
+        {
+            _iw4MapMarkedDirty = _hasUnsavedChanges = true;
+            if (!Text.EndsWith('*')) Text += "*";
+        }
+        else if (!HasPendingMapEdits && _iw4MapMarkedDirty)
+        {
+            if (_directZoneValueEdits == 0 && !_mw2LocalizedTextChanged && !_localizeNeedsRebuild &&
+                _rawFileNodes?.Any(node => node.HasUnsavedChanges) != true)
+            {
+                _hasUnsavedChanges = false;
+                Text = Text.TrimEnd('*');
+            }
+            _iw4MapMarkedDirty = false;
+        }
+        QueueWorkspace();
+    }
+
     private readonly Dictionary<int, byte[]> _pendingLightEdits = new();
     private readonly Dictionary<int, Dictionary<int, WaWPropPose>> _pendingPlacements = [];
     private readonly Dictionary<int, HashSet<int>> _removedPlacements = [];
@@ -15,7 +45,7 @@ public partial class MainWindowForm
     private sealed record DoorEdit(MapEntsData Source, WaWZombieDoor Door, int Cost);
     private readonly Dictionary<(int Offset, string Target), DoorEdit> _pendingDoorCosts = [];
 
-    private bool HasPendingMapEdits => _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 || _pendingClips.Count > 0 ||
+    private bool HasPendingMapEdits => _iw4Placements.Count > 0 || _pendingEntityMoves.Count > 0 || _pendingLightEdits.Count > 0 || _pendingClips.Count > 0 ||
         _pendingNavigationEdits.Count > 0 || _pendingPlacements.Values.Any(edits => edits.Count != 0) || HasOtherMapEdits;
     private bool HasOtherMapEdits => _pendingDoorCosts.Count > 0 ||
         _removedPlacements.Values.Any(indices => indices.Count != 0);
@@ -35,6 +65,8 @@ public partial class MainWindowForm
 
     private void ClearPendingMapEdits()
     {
+        _iw4MapMarkedDirty = false;
+        _iw4Placements.Clear();
         _pendingEntityMoves.Clear();
         _pendingDoorCosts.Clear();
         _pendingLightEdits.Clear();
@@ -51,7 +83,8 @@ public partial class MainWindowForm
                 body.TextLength == source.DataSize)
             : null;
 
-    private bool CanMoveEntities(MapEntsData source) => IsWaWPs3Open || FixedEntityOwner(source) != null;
+    private bool CanMoveEntities(MapEntsData source) => IsWaWPs3Open || FixedEntityOwner(source) != null ||
+        CanEditIw4Map && _processResult.Iw4Collisions.Values.Single().EntityTextOffset == source.DataStartOffset;
 
     private WaWFixedEntityEdit FixedEntityEdit(MapEntsData source, IReadOnlyDictionary<int, string> positions)
     {
@@ -122,6 +155,16 @@ public partial class MainWindowForm
     {
         var ranges = _processResult.WaWAssetRanges;
         var zone = _openedFastFile.OpenedFastFileZone.Data;
+        foreach (var (index, pose) in _iw4Placements)
+        {
+            var graphics = _processResult.Iw4Worlds.Values.Single().Header;
+            var model = graphics.Placements[index];
+            var original = model.Pose!.Value;
+            yield return new(ChangeArea.Map, "Placement", $"#{index}  {model.Model.Result?.GetDisplayName}",
+                graphics.StaticModelOffset + index * 44, () => ChangeComparison.Different(
+                    ("Position", original.Position, pose.Position), ("Pitch, yaw, roll", original.Angles, pose.Angles),
+                    ("Scale", original.Scale, pose.Scale)), () => _iw4Placements.Remove(index));
+        }
         foreach (var (key, edit) in _pendingDoorCosts)
         {
             var triggers = edit.Door.Triggers;
@@ -197,7 +240,7 @@ public partial class MainWindowForm
         brush.Validate(state);
         if (state == brush.Original) _pendingClips.Remove(brush.Offset);
         else _pendingClips[brush.Offset] = (brush, state);
-        UpdateWaWSaveState();
+        MapEditChanged();
     }
 
     private bool CanEditLights(int pool) => IsWaWPs3Open ||

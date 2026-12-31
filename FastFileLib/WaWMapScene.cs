@@ -81,7 +81,7 @@ public sealed record WaWMapScene(Vector3[] Positions, int[] WorldIndices, int[] 
 
             int triangle = i / 3;
             if (textured && Layers != null && Array.BinarySearch(Layers.BlendTriangles, triangle) >= 0) continue;
-            if (textured && Textures[triangle] is { } image)
+            if (textured && triangle < Textures.Length && Textures[triangle] is { } image)
             {
                 Vector2 uv = Coordinates[a] * (1 - u - v) + Coordinates[b] * u + Coordinates[c] * v;
                 if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y)) continue;

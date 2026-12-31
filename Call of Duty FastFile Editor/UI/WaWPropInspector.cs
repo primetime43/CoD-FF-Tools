@@ -249,16 +249,18 @@ internal sealed class WaWPropInspector : Panel
         return value;
     }
 
-    public void Inspect(WaWPropPlacement? selection, WaWGraphicsWorld world, WaWPropPose? pose)
+    public void Inspect(WaWPropPlacement? selection, WaWGraphicsWorld world, WaWPropPose? pose) =>
+        Inspect(selection, selection is { } prop ? world.Models[prop.ModelIndex].InstanceOffset : -1, pose);
+
+    public void Inspect(WaWPropPlacement? selection, int instanceOffset, WaWPropPose? pose)
     {
         _nextCopy.Visible = _copyHint.Visible = false;
         _fields.Visible = selection.HasValue;
         _hint.Visible = !selection.HasValue;
         if (selection is not { } prop) return;
-        var instance = world.Models[prop.ModelIndex];
         _name.Text = prop.Name ?? "(unnamed XModel)";
         _index.Text = prop.ModelIndex.ToString();
-        _offset.Text = $"0x{instance.InstanceOffset:X}";
+        _offset.Text = $"0x{instanceOffset:X}";
         foreach (var box in _numbers) box.Enabled = pose.HasValue;
         _apply.Enabled = _reset.Enabled = pose.HasValue;
         if (pose.HasValue) ShowPose(pose.Value);

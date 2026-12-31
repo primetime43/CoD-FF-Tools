@@ -19,9 +19,14 @@ internal sealed class WaWPropEdits(Vector3[] source, Dictionary<int, WaWPropPose
         Current = null;
         if (selection is not { } prop || !world.Models[prop.ModelIndex].TryReadPose(zone, out var angles, out float scale))
             return;
-        _index = prop.ModelIndex;
+        Select(prop.ModelIndex, range, new(prop.Origin, angles, scale));
+    }
+
+    public void Select(int index, PreviewHighlight range, WaWPropPose original)
+    {
+        _index = index;
         _range = range;
-        Original = new(prop.Origin, angles, scale);
+        Original = original;
         Current = changes.GetValueOrDefault(_index, Original);
     }
 

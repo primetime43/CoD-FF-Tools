@@ -8,7 +8,7 @@ public sealed class Iw4WorldGeometry
 {
     private readonly record struct Batch(int Base, int First, int Count, int Index, int Triangles, string Material,
         bool Sky, uint LayerOffset, byte LightmapIndex, byte Probe, Iw4SurfaceMaterial? Color, bool Caster);
-    private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred, byte Probe, bool Caster = false, bool Refined = false);
+    private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred, byte Probe, bool Caster = false, bool Refined = false, int Index = -1);
     public IReadOnlyList<WorldGlassPane> Glass { get; }
     public WaWPrimaryLight? Sun { get; }
     public IReadOnlyList<WaWPrimaryLight> Lights { get; }
@@ -19,6 +19,7 @@ public sealed class Iw4WorldGeometry
     private readonly WaWWorldLightGrid? _grid;
     private readonly Batch[] _batches;
     private readonly Prop[] _props, _dynamic, _collision;
+    public GfxWorldHeader Header { get; }
     public int NamePointer { get; }
     public string? Name { get; }
     public Iw4StreamTexture? Sky { get; }
@@ -39,6 +40,7 @@ public sealed class Iw4WorldGeometry
 
     public Iw4WorldGeometry(GfxWorldHeader world)
     {
+        Header = world;
         NamePointer = world.Name.Raw;
         Name = world.BaseName.Result ?? world.Name.Result;
         if (world.Skies is [var skyRecord] && skyRecord.Image.Result?.StreamTexture is { IsCube: true } cube)
@@ -93,7 +95,7 @@ public sealed class Iw4WorldGeometry
             // MatchStatic accepts only unique poses with matching model pointers and scale.
             var precise = p.Collider?.Transform;
             return new Prop(model?.Offset, precise ?? p.Transform, p.InferredModelIndex.HasValue, p.ReflectionProbeIndex,
-                shadowModels?.Contains(index) == true, precise.HasValue);
+                shadowModels?.Contains(index) == true, precise.HasValue, index);
         }).ToArray();
         _collision = world.Placements.Select((p, index) => (p, index))
             .Where(pair => pair.p.Collider.HasValue)
@@ -132,6 +134,7 @@ public sealed class Iw4WorldGeometry
         if (probe < -1 || probe >= Probes || dynamicEntities && probe >= 0) throw new ArgumentOutOfRangeException(nameof(probe));
         var positions = new List<Vector3>();
         var indices = new List<int>();
+        var props = new List<WaWPropPlacement>();
         var ranges = new List<Iw4WorldLayerRange>();
         var colors = new List<Iw4UvRange>();
         Vector2[] uv = [], lightUv = [];
@@ -297,6 +300,9 @@ public sealed class Iw4WorldGeometry
                         lighting.Add(sampled ? light.Shade(Vector3.Cross(b - a, c - a)) : 0);
                     }
                 }
+                if (!dynamicProp)
+                    props.Add(new(model.Name, transform.Translation, start / 3 - firstPropTriangle, mesh.Indices.Length / 3)
+                        { ModelIndex = prop.Index });
                 if (dynamicProp) dynamicDrawn++;
                 drawn++;
                 if (prop.Inferred || mesh.InferredSurfaces > 0) inferred++;
@@ -336,7 +342,7 @@ public sealed class Iw4WorldGeometry
         {
             GlassPanes = panes, DynamicProps = dynamicDrawn, RefinedTransforms = refined, MissingModels = missingModels,
             MissingGeometry = missingGeometry, InvalidTransforms = invalidTransforms, Overlays = overlays.ToArray(),
-            FirstPropTriangle = firstPropTriangle,
+            Placements = props, FirstPropTriangle = firstPropTriangle,
             GridLitProps = litProps,
             PropLighting = litProps > 0 ? lighting.ToArray() : [],
             ColorRanges = colors.ToArray(), TextureCoordinates = uv,
@@ -385,6 +391,7 @@ public sealed record Iw4WorldMesh(Vector3[] Positions, int[] Indices, int Surfac
     public int InvalidTransforms { get; init; }
     public int RefinedTransforms { get; init; }
     public int DynamicProps { get; init; }
+    public IReadOnlyList<WaWPropPlacement> Placements { get; init; } = [];
     public int FirstPropTriangle { get; init; }
     public int GridLitProps { get; init; }
     public int[] PropLighting { get; init; } = [];

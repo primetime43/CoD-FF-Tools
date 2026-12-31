@@ -362,7 +362,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
         public static MapEntsData? ParseVerifiedMapEnts(byte[] data, FastFileLib.Iw4.MapEntities map)
         {
-            var result = ParseMapEntsText(data, map.EntityHeaderOffset + 8, map.EntityTextOffset, map.EntityTextLength);
+            var result = ParseMapEntsText(data, map.EntityHeaderOffset + 8, map.EntityTextOffset, map.EntityTextLength + 1);
             if (result != null) result.IsReadOnly = true;
             return result;
         }

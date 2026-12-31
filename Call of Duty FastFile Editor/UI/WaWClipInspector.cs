@@ -204,19 +204,20 @@ internal sealed class WaWClipInspector : Panel
         FinishDrag(cancel: true);
         _faces.Clear();
         var item = Selected;
-        _focus.Enabled = _toggle.Enabled = item != null;
+        _focus.Enabled = item != null;
+        _toggle.Enabled = !_readOnly && item is { Brush.IsReadOnly: false };
         _reset.Enabled = item != null && item.State != item.Brush.Original;
-        _apply.Visible = item?.Brush.CanResize == true;
+        _apply.Visible = !_readOnly && item?.Brush.CanResize == true;
         _toggle.Text = item is { State.BlocksPlayers: false } ? "Restore player collision" : "Let players pass";
         _info.Text = _items.Count == 0 ? "No matching player clips. Try another filter."
             : item == null ? "Click a highlighted wall or select a brush. Click again to cycle through overlapping walls."
             : $"Brush #{item.Brush.Index}   ·   0x{item.Brush.Offset:X}   ·   {(item.State.BlocksPlayers ? "Blocking" : "Passable")}";
-        _message.Text = _readOnly ? "Orange outlines show player clip bounds. Sloped brushes may occupy only part of the box. Double-click to focus." :
+        _message.Text = _readOnly || item?.Brush.IsReadOnly == true ? "Orange outlines show player clip bounds. Sloped brushes may occupy only part of the box. Double-click to focus." :
             item == null ? "Orange blocks players. Blue is passable. Double-click a row to focus."
             : (item.Brush.CanResize ? "Drag a colored face handle within the loaded bounds. Esc cancels." :
                 item.Brush.BoundsOnly ? "Only the bounding box is available." : "Bounds are read-only for this brush.")
                 + " Other collision flags stay unchanged. Use File → Save As to keep a copy.";
-        foreach (var field in _fields) field.ReadOnly = item?.Brush.CanResize != true;
+        foreach (var field in _fields) field.ReadOnly = _readOnly || item?.Brush.CanResize != true;
         ShowBounds(item);
     }
 
@@ -246,7 +247,7 @@ internal sealed class WaWClipInspector : Panel
 
     public bool BeginDrag(Point point)
     {
-        if (Selected is not { Brush.CanResize: true } start || Hit(point) is not { } face) return false;
+        if (_readOnly || Selected is not { Brush.CanResize: true } start || Hit(point) is not { } face) return false;
         _drag = (face, new(point.X, point.Y), start);
         _previewItem = start;
         return true;
@@ -299,7 +300,7 @@ internal sealed class WaWClipInspector : Panel
             Outline(selected);
             graphics.FillPath(fill, path);
             graphics.DrawPath(highlight, path);
-            if (selected.Brush.CanResize) DrawFaces(graphics, camera, selected.State, dpi);
+            if (!_readOnly && selected.Brush.CanResize) DrawFaces(graphics, camera, selected.State, dpi);
         }
 
         void Outline(Item item)
