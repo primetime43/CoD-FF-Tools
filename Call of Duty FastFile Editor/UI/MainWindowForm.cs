@@ -202,7 +202,7 @@ namespace Call_of_Duty_FastFile_Editor
             _rawFileService = rawFileService;
             textEditorControlEx1.SyntaxHighlighting = "C#";
             InitializeScriptTools();
-            InitializeAssistant();
+            ConfigureAssistant(AssistantSettings.Load());
             this.SetProgramTitle();
             localizeListView.DoubleClick += localizeListView_DoubleClick;
 
@@ -238,9 +238,6 @@ namespace Call_of_Duty_FastFile_Editor
                     e.SuppressKeyPress = true;
             };
 
-            // Reflect the persisted theme in the View > Dark Mode toggle.
-            darkModeToolStripMenuItem.Checked = ThemeManager.Current == AppTheme.Dark;
-
             // Re-color the raw-files tree (extension-based colors) when the theme changes
             // live, so its node colors switch to the readable light/dark variants.
             ThemeManager.ThemeChanged += RefreshEditorColors;
@@ -248,7 +245,6 @@ namespace Call_of_Duty_FastFile_Editor
             void RefreshEditorColors()
             {
                 if (_activeScript != null) RunScriptCommand(ScriptCommand.Refresh);
-                darkModeToolStripMenuItem.Checked = ThemeManager.Current == AppTheme.Dark;
                 RefreshSelectionStatus();
                 if (_zoneHeader != null) _zoneHealth.ForeColor = CheckColor(_zoneHeader.OverallSeverity);
                 if (filesTreeView.Nodes.Count > 0)
@@ -262,10 +258,12 @@ namespace Call_of_Duty_FastFile_Editor
             ThemeManager.ApplyTheme(this);
         }
 
-        private void darkModeToolStripMenuItem_Click(object sender, EventArgs e)
+        private void settingsToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            // CheckOnClick has already flipped Checked by the time we get here.
-            ThemeManager.SetTheme(darkModeToolStripMenuItem.Checked ? AppTheme.Dark : AppTheme.Light);
+            using var dialog = new EditorSettingsForm(_assistantSettings);
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            ThemeManager.SetTheme(dialog.DarkMode ? AppTheme.Dark : AppTheme.Light);
+            if (dialog.Settings != _assistantSettings) ConfigureAssistant(dialog.Settings);
         }
 
         /// <summary>
@@ -689,8 +687,9 @@ namespace Call_of_Duty_FastFile_Editor
         private void LoadZoneDataToUI()
         {
             RefreshTableEdits(reloading: true);
-            increaseFileSizeToolStripMenuItem.Text = CanResizeWaWRawFiles ? "Resize File" : "Increase File Size";
-            increaseRawFileSizeToolStripMenuItem.Text = CanResizeWaWRawFiles ? "Resize Raw File" : "Increase Raw File Size";
+            bool canResize = CanResizeWaWRawFiles || IsMw2Ps3Open;
+            increaseFileSizeToolStripMenuItem.Text = canResize ? "Resize File" : "Increase File Size";
+            increaseRawFileSizeToolStripMenuItem.Text = canResize ? "Resize Raw File" : "Increase Raw File Size";
 
             LoadAssetPoolIntoListView();
 
@@ -1609,7 +1608,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            SaveCloseFastFileAndCleanUp(!keepZoneFileToolStripMenuItem.Checked);
+            SaveCloseFastFileAndCleanUp(deleteZoneFile: true);
             if (_openedFastFile == null)
                 Close();
         }
@@ -1961,7 +1960,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// <param name="e"></param>
         private void closeFastFileToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            SaveCloseFastFileAndCleanUp(!keepZoneFileToolStripMenuItem.Checked);
+            SaveCloseFastFileAndCleanUp(deleteZoneFile: true);
         }
 
         private void SaveMw2RawChange(Func<byte[], byte[]?> prepare)
@@ -4847,11 +4846,7 @@ namespace Call_of_Duty_FastFile_Editor
                     if (!_hasUnsavedChanges)
                     {
                         System.Diagnostics.Debug.WriteLine("[DEBUG] No unsaved changes, closing without saving");
-                        if (deleteZoneFile && !_openedFastFile.IsFromZoneFile)
-                        {
-                            try { File.Delete(_openedFastFile.ZoneFilePath); }
-                            catch { }
-                        }
+                        if (deleteZoneFile) DeleteWorkingZone(_openedFastFile);
                         ResetAllViews();
                         _openedFastFile = null;
                         return;
@@ -4918,11 +4913,7 @@ namespace Call_of_Duty_FastFile_Editor
                     _hasUnsavedChanges = false;
                     ResetAllViews();
 
-                    if (deleteZoneFile && !_openedFastFile.IsFromZoneFile)
-                    {
-                        try { File.Delete(_openedFastFile.ZoneFilePath); }
-                        catch { }
-                    }
+                    if (deleteZoneFile) DeleteWorkingZone(_openedFastFile);
 
                     _openedFastFile = null;
                     string patchNote = useInPlacePatching ? " (in-place patch)" : "";
@@ -6086,21 +6077,7 @@ namespace Call_of_Duty_FastFile_Editor
                     // if No, proceed and discard unsaved changes
                 }
 
-                // Clean up the temp zone file (unless user wants to keep it, or it was
-                // loaded directly as a .zone rather than extracted from an .ff)
-                if (!keepZoneFileToolStripMenuItem.Checked &&
-                    _openedFastFile != null && !_openedFastFile.IsFromZoneFile &&
-                    File.Exists(_openedFastFile.ZoneFilePath))
-                {
-                    try
-                    {
-                        File.Delete(_openedFastFile.ZoneFilePath);
-                    }
-                    catch
-                    {
-                        // ignore any deletion errors
-                    }
-                }
+                if (_openedFastFile != null) DeleteWorkingZone(_openedFastFile);
             }
         }
 
@@ -6270,12 +6247,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                         RefreshZoneData();
 
-                        // Clean up zone file if keep option is not checked (skip when the
-                        // zone was loaded directly rather than extracted from an .ff)
-                        if (!keepZoneFileToolStripMenuItem.Checked && !_openedFastFile.IsFromZoneFile && File.Exists(_openedFastFile.ZoneFilePath))
-                        {
-                            try { File.Delete(_openedFastFile.ZoneFilePath); } catch { }
-                        }
+                        DeleteWorkingZone(_openedFastFile);
                     }
                     catch (Exception ex)
                     {
@@ -6424,12 +6396,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                         RefreshZoneData();
 
-                        // Clean up zone file if keep option is not checked (skip when the
-                        // zone was loaded directly rather than extracted from an .ff)
-                        if (!keepZoneFileToolStripMenuItem.Checked && !_openedFastFile.IsFromZoneFile && File.Exists(_openedFastFile.ZoneFilePath))
-                        {
-                            try { File.Delete(_openedFastFile.ZoneFilePath); } catch { }
-                        }
+                        DeleteWorkingZone(_openedFastFile);
                     }
                     catch (Exception ex)
                     {
@@ -6776,12 +6743,7 @@ namespace Call_of_Duty_FastFile_Editor
                 // Reload to ensure everything is in sync
                 RefreshZoneData();
 
-                // Clean up zone file if keep option is not checked (skip when the
-                // zone was loaded directly rather than extracted from an .ff)
-                if (!keepZoneFileToolStripMenuItem.Checked && !_openedFastFile.IsFromZoneFile && File.Exists(_openedFastFile.ZoneFilePath))
-                {
-                    try { File.Delete(_openedFastFile.ZoneFilePath); } catch { }
-                }
+                DeleteWorkingZone(_openedFastFile);
             }
             catch (Exception ex)
             {

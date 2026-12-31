@@ -12,9 +12,12 @@ public partial class MainWindowForm
         AutoSize = false, Width = 240, DropDownWidth = 380, AccessibleName = "Active project FastFile" };
     private readonly ToolStripLabel _fileCount = new();
 
+    private readonly ToolStripMenuItem _projectMenu = new("Project");
+    private readonly ToolStripMenuItem _saveProjectAs = new("Save project as…");
+
     private void InitializeModProjects()
     {
-        var menu = new ToolStripMenuItem("Project");
+        var menu = _projectMenu;
         menuStripTopToolbar.Items.Insert(1, menu);
         var start = menu.DropDownItems.Add("New mod project…", null, async (_, _) =>
         {
@@ -26,21 +29,20 @@ public partial class MainWindowForm
             using var picker = new OpenFileDialog { Filter = "FastFile mod project|*.ffmod", Title = "Open mod project" };
             if (picker.ShowDialog(this) == DialogResult.OK) await OpenProject(picker.FileName);
         });
-        menu.DropDownItems.Add("Add FastFiles…", null, async (_, _) => await ChooseMembers());
-        menu.DropDownItems.Add(new ToolStripSeparator());
+        var add = menu.DropDownItems.Add("Add FastFiles…", null, async (_, _) => await ChooseMembers());
         int firstAction = menu.DropDownItems.Count;
-        menu.DropDownItems.Add("Save project", null, (_, _) => SaveProject());
-        menu.DropDownItems.Add("Save project as…", null, (_, _) => SaveProject(true));
-        menu.DropDownItems.Add("Build active FastFile…", null, (_, _) => saveFastFileAsToolStripMenuItem.PerformClick());
+        menu.DropDownItems.Add(new ToolStripSeparator());
+        _saveProjectAs.Click += (_, _) => SaveProject(true);
+        menu.DropDownItems.Add(_saveProjectAs);
         menu.DropDownItems.Add("Build changed FastFiles…", null, async (_, _) => await BuildProject());
         menu.DropDownItems.Add(new ToolStripSeparator());
         var remove = menu.DropDownItems.Add("Remove active FastFile…", null, (_, _) => RemoveMember());
-        menu.DropDownItems.Add("Close project", null, (_, _) => SaveCloseFastFileAndCleanUp());
         menu.DropDownOpening += (_, _) =>
         {
-            start.Enabled = _member == null;
+            start.Available = _member == null;
+            add.Available = _openedFastFile != null;
             start.Text = _member == null && _openedFastFile != null ? "Start project with current FastFile" : "New mod project…";
-            for (int i = firstAction; i < menu.DropDownItems.Count; i++) menu.DropDownItems[i].Enabled = _member != null;
+            for (int i = firstAction; i < menu.DropDownItems.Count; i++) menu.DropDownItems[i].Available = _member != null;
             remove.Enabled = _members.Count > 1;
         };
 
@@ -57,9 +59,30 @@ public partial class MainWindowForm
         Disposed += (_, _) => ReleaseProject();
     }
 
+    // Move the original commands so their shortcuts and enabled state follow the active document.
+    private void UpdateProjectCommands(bool active)
+    {
+        var project = _projectMenu.DropDownItems;
+        if (project.Contains(saveFastFileToolStripMenuItem) == active) return;
+        if (active)
+        {
+            project.Insert(project.IndexOf(_saveProjectAs), saveFastFileToolStripMenuItem);
+            project.Insert(project.IndexOf(_saveProjectAs) + 1, saveFastFileAsToolStripMenuItem);
+            project.Add(toolStripMenuItem1);
+        }
+        else
+        {
+            var file = fileToolStripMenuItem.DropDownItems;
+            file.Insert(file.IndexOf(toolStripSeparator4), saveFastFileToolStripMenuItem);
+            file.Insert(file.IndexOf(toolStripSeparator4), saveFastFileAsToolStripMenuItem);
+            file.Insert(file.IndexOf(exitToolStripMenuItem), toolStripMenuItem1);
+        }
+    }
+
     private void UpdateProjectBar()
     {
         bool active = _member != null;
+        UpdateProjectCommands(active);
         _projectBar.Visible = active;
         _quickSave.Text = active ? "Save project" : "Save";
         _quickSave.ToolTipText = active ? "Save all project edits (Ctrl+S). Original FastFiles stay unchanged." : "Save (Ctrl+S)";
@@ -67,6 +90,7 @@ public partial class MainWindowForm
         saveFastFileToolStripMenuItem.ToolTipText = _quickSave.ToolTipText;
         saveFastFileAsToolStripMenuItem.Text = active ? "Build active FastFile…" : "Save FastFile As...";
         toolStripMenuItem1.Text = active ? "Close project" : "Close FastFile";
+        toolStripMenuItem1.ToolTipText = active ? "Close the current project" : "Close the currently opened FastFile";
         if (!_filePicker.Items.Cast<ProjectMember>().SequenceEqual(_members))
         {
             _filePicker.Items.Clear();

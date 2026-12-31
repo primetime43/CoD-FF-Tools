@@ -38,17 +38,6 @@ public partial class MainWindowForm
         if (_assistantMenu != null) _assistantMenu.Available = _assistantScript != null;
     }
 
-    private void InitializeAssistant()
-    {
-        optionsToolStripMenuItem.DropDownItems.Add("Settings…", null, (_, _) =>
-        {
-            CloseAssistant();
-            using var dialog = new AssistantSettingsForm(_assistantSettings);
-            if (dialog.ShowDialog(this) == DialogResult.OK) ConfigureAssistant(dialog.Settings);
-        });
-        ConfigureAssistant(AssistantSettings.Load());
-    }
-
     private void ConfigureAssistant(AssistantSettings settings)
     {
         CloseAssistant();

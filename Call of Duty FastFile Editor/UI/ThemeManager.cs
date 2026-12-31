@@ -22,8 +22,8 @@ namespace Call_of_Duty_FastFile_Editor.UI
     /// Forms are themed automatically: <see cref="Initialize"/> hooks
     /// <see cref="Application.Idle"/> and themes any newly-opened form (including
     /// modal dialogs) the moment it appears, so individual forms don't need to opt
-    /// in. Call <see cref="SetTheme"/> from the View &gt; Dark Mode toggle to switch
-    /// at runtime; the choice is persisted under %APPDATA%.
+    /// in. Settings calls <see cref="SetTheme"/> to switch at runtime.
+    /// The choice is persisted under %APPDATA%.
     /// </summary>
     public static class ThemeManager
     {
@@ -111,7 +111,6 @@ namespace Call_of_Duty_FastFile_Editor.UI
             ThemeChanged?.Invoke();
         }
 
-        public static void Toggle() => SetTheme(Current == AppTheme.Dark ? AppTheme.Light : AppTheme.Dark);
 
         private static void OnApplicationIdle(object? sender, EventArgs e)
         {

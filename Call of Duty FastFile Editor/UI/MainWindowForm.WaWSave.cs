@@ -766,7 +766,7 @@ public partial class MainWindowForm
 
     private void DeleteWorkingZone(FastFile file)
     {
-        if (file.IsFromZoneFile || keepZoneFileToolStripMenuItem.Checked)
+        if (file.IsFromZoneFile || Properties.Settings.Default.KeepZoneFile)
             return;
         try { File.Delete(file.ZoneFilePath); }
         catch (IOException) { }

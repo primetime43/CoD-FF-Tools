@@ -57,7 +57,6 @@ namespace Call_of_Duty_FastFile_Editor
             fileInfoToolStripMenuItem = new ToolStripMenuItem();
             zoneHexViewToolStripMenuItem = new ToolStripMenuItem();
             fileReportToolStripMenuItem = new ToolStripMenuItem();
-            darkModeToolStripMenuItem = new ToolStripMenuItem();
             rawFileToolsMenuItem = new ToolStripMenuItem();
             increaseRawFileSizeToolStripMenuItem = new ToolStripMenuItem();
             transferSpaceToolStripMenuItem = new ToolStripMenuItem();
@@ -69,7 +68,7 @@ namespace Call_of_Duty_FastFile_Editor
             importLocalizeFromTxtMenuItem = new ToolStripMenuItem();
             toolStripSeparator2 = new ToolStripSeparator();
             compressZoneToFFToolStripMenuItem = new ToolStripMenuItem();
-            keepZoneFileToolStripMenuItem = new ToolStripMenuItem();
+            settingsToolStripMenuItem = new ToolStripMenuItem();
             helpToolStripMenuItem = new ToolStripMenuItem();
             supportedFormatsToolStripMenuItem = new ToolStripMenuItem();
             aboutToolStripMenuItem = new ToolStripMenuItem();
@@ -351,19 +350,10 @@ namespace Call_of_Duty_FastFile_Editor
             //
             // viewToolStripMenuItem
             //
-            viewToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { fileInfoToolStripMenuItem, zoneHexViewToolStripMenuItem, fileReportToolStripMenuItem, darkModeToolStripMenuItem });
+            viewToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { fileInfoToolStripMenuItem, zoneHexViewToolStripMenuItem, fileReportToolStripMenuItem });
             viewToolStripMenuItem.Name = "viewToolStripMenuItem";
             viewToolStripMenuItem.Size = new Size(53, 24);
             viewToolStripMenuItem.Text = "View";
-            //
-            // darkModeToolStripMenuItem
-            //
-            darkModeToolStripMenuItem.CheckOnClick = true;
-            darkModeToolStripMenuItem.Name = "darkModeToolStripMenuItem";
-            darkModeToolStripMenuItem.Size = new Size(195, 24);
-            darkModeToolStripMenuItem.Text = "Dark Mode";
-            darkModeToolStripMenuItem.ToolTipText = "Toggle the application's dark color theme";
-            darkModeToolStripMenuItem.Click += darkModeToolStripMenuItem_Click;
             //
             // fileInfoToolStripMenuItem
             //
@@ -390,7 +380,7 @@ namespace Call_of_Duty_FastFile_Editor
             //
             // optionsToolStripMenuItem
             //
-            optionsToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { keepZoneFileToolStripMenuItem });
+            optionsToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { settingsToolStripMenuItem });
             optionsToolStripMenuItem.Name = "optionsToolStripMenuItem";
             optionsToolStripMenuItem.Size = new Size(73, 24);
             optionsToolStripMenuItem.Text = "Options";
@@ -481,13 +471,12 @@ namespace Call_of_Duty_FastFile_Editor
             compressZoneToFFToolStripMenuItem.ToolTipText = "Compress an uncompressed .zone file to a .ff FastFile";
             compressZoneToFFToolStripMenuItem.Click += compressZoneToFFToolStripMenuItem_Click;
             //
-            // keepZoneFileToolStripMenuItem
+            // settingsToolStripMenuItem
             //
-            keepZoneFileToolStripMenuItem.CheckOnClick = true;
-            keepZoneFileToolStripMenuItem.Name = "keepZoneFileToolStripMenuItem";
-            keepZoneFileToolStripMenuItem.Size = new Size(210, 24);
-            keepZoneFileToolStripMenuItem.Text = "Keep Uncompressed Zone File";
-            keepZoneFileToolStripMenuItem.ToolTipText = "When checked, keeps a copy of the uncompressed .zone file when closing";
+            settingsToolStripMenuItem.Name = "settingsToolStripMenuItem";
+            settingsToolStripMenuItem.Size = new Size(210, 24);
+            settingsToolStripMenuItem.Text = "Settings…";
+            settingsToolStripMenuItem.Click += settingsToolStripMenuItem_Click;
             //
             // helpToolStripMenuItem
             //
@@ -1168,7 +1157,6 @@ namespace Call_of_Duty_FastFile_Editor
         private ToolStripMenuItem editToolStripMenuItem;
         private ToolStripMenuItem toolsToolStripMenuItem;
         private ToolStripMenuItem viewToolStripMenuItem;
-        private ToolStripMenuItem darkModeToolStripMenuItem;
         private ToolStripMenuItem optionsToolStripMenuItem;
         private ToolStripMenuItem fileInfoToolStripMenuItem;
         private ToolStripMenuItem zoneHexViewToolStripMenuItem;
@@ -1251,6 +1239,6 @@ namespace Call_of_Duty_FastFile_Editor
         private ToolStripMenuItem compressZoneToFFToolStripMenuItem;
         private ToolStripMenuItem openZoneFileToolStripMenuItem;
         private ToolStripMenuItem openFromFolderToolStripMenuItem;
-        private ToolStripMenuItem keepZoneFileToolStripMenuItem;
+        private ToolStripMenuItem settingsToolStripMenuItem;
     }
 }

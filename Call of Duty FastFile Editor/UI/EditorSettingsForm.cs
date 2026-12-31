@@ -2,8 +2,10 @@ using FastFileLib.AI;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed class AssistantSettingsForm : Form
+internal sealed class EditorSettingsForm : Form
 {
+    private readonly CheckBox _darkMode = new() { AutoSize = true, Text = "Dark Mode" };
+    private readonly CheckBox _keepZone = new() { AutoSize = true, Text = "Keep Uncompressed Zone File" };
     private readonly CheckBox _enabled = new() { AutoSize = true, Text = "Enable AI assistant" };
     private readonly ComboBox _provider = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly TextBox _key = new() { UseSystemPasswordChar = true, Dock = DockStyle.Fill, MaxLength = 2048 };
@@ -14,7 +16,9 @@ internal sealed class AssistantSettingsForm : Form
     private CancellationTokenSource? _testing;
     public AssistantSettings Settings { get; private set; }
 
-    public AssistantSettingsForm(AssistantSettings settings)
+    public bool DarkMode => _darkMode.Checked;
+
+    public EditorSettingsForm(AssistantSettings settings)
     {
         Settings = settings;
         Text = "Settings";
@@ -49,8 +53,14 @@ internal sealed class AssistantSettingsForm : Form
         var save = new Button { Text = "Save", AutoSize = true };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         var footer = EditorStyle.Actions(save, cancel);
-        _enabled.Dock = DockStyle.Top;
-        Controls.AddRange([fields, _enabled, footer]);
+        _darkMode.Checked = ThemeManager.Current == AppTheme.Dark;
+        _keepZone.Checked = Properties.Settings.Default.KeepZoneFile;
+        var options = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false
+        };
+        options.Controls.AddRange([_darkMode, _keepZone, _enabled]);
+        Controls.AddRange([fields, options, footer]);
         AcceptButton = save;
         CancelButton = cancel;
         _provider.Items.AddRange(["OpenAI", "Anthropic (Claude)", "Ollama", "LM Studio"]);
@@ -122,10 +132,21 @@ internal sealed class AssistantSettingsForm : Form
         {
             try
             {
-                var next = !_enabled.Checked ? new AssistantSettings() : Provider.IsLocal()
-                    ? AssistantSettings.CreateLocal(Provider, _model.Text, (int)_port.Value)
-                    : AssistantSettings.Create(Provider, _model.Text.Trim(), GetKey());
-                next.Save();
+                bool assistantChanged = _enabled.Checked != settings.Enabled || _enabled.Checked &&
+                    (Provider != settings.Provider || _model.Text.Trim() != settings.Model ||
+                     (Provider.IsLocal() ? (int)_port.Value != settings.LocalPort : _key.TextLength != 0));
+                var next = !assistantChanged ? settings : !_enabled.Checked ? new AssistantSettings() :
+                    Provider.IsLocal() ? AssistantSettings.CreateLocal(Provider, _model.Text, (int)_port.Value) :
+                    AssistantSettings.Create(Provider, _model.Text.Trim(), GetKey());
+                var preferences = Properties.Settings.Default;
+                if (preferences.KeepZoneFile != _keepZone.Checked)
+                {
+                    bool original = preferences.KeepZoneFile;
+                    preferences.KeepZoneFile = _keepZone.Checked;
+                    try { preferences.Save(); }
+                    catch { preferences.KeepZoneFile = original; throw; }
+                }
+                if (assistantChanged) next.Save();
                 Settings = next;
                 DialogResult = DialogResult.OK;
             }
@@ -145,7 +166,7 @@ internal sealed class AssistantSettingsForm : Form
         {
             if (!_enabled.Checked) _testing?.Cancel();
             fields.Visible = _enabled.Checked;
-            ClientSize = LogicalToDeviceUnits(new Size(540, _enabled.Checked ? 428 : 116));
+            ClientSize = LogicalToDeviceUnits(new Size(540, _enabled.Checked ? 484 : 172));
         }
     }
 
