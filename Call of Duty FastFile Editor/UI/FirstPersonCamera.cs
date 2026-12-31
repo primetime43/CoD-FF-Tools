@@ -141,6 +141,11 @@ internal sealed class FirstPersonCamera : IDisposable
     public FirstPersonCamera(MapEntity? selected, IReadOnlyList<MapEntity> entities,
         WaWMapScene scene, (Vector3 Min, Vector3 Max) bounds, Action redraw, FirstPersonSettings settings,
         Func<WaWWalkWorld>? walkWorld = null)
+        : this(selected, entities, scene.Positions, scene.WorldIndices, bounds, redraw, settings, walkWorld) { }
+
+    public FirstPersonCamera(MapEntity? selected, IReadOnlyList<MapEntity> entities, Vector3[] positions,
+        ReadOnlySpan<int> worldIndices, (Vector3 Min, Vector3 Max) bounds, Action redraw,
+        FirstPersonSettings settings, Func<WaWWalkWorld>? walkWorld)
     {
         _walkWorld = walkWorld;
         Settings = settings;
@@ -154,7 +159,7 @@ internal sealed class FirstPersonCamera : IDisposable
                 e.ClassName.Contains("_spawn", StringComparison.OrdinalIgnoreCase) && e.TryGetOrigin(out _));
         if (spawn != null && spawn.TryGetOrigin(out var position))
         {
-            _start = EyeAboveFloor(scene, position);
+            _start = EyeAboveFloor(positions, worldIndices, position);
             string? angle = spawn.Properties.GetValueOrDefault("angles")?
                 .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1)
                 ?? spawn.Properties.GetValueOrDefault("angle");
@@ -174,16 +179,15 @@ internal sealed class FirstPersonCamera : IDisposable
 
     // Spawn origins can float above floors. Find the closest world surface below
     // the start once, then let the user fly freely without collision constraints.
-    private static Vector3 EyeAboveFloor(WaWMapScene scene, Vector3 origin)
+    private static Vector3 EyeAboveFloor(Vector3[] positions, ReadOnlySpan<int> indices, Vector3 origin)
     {
         const float eyeHeight = WaWWalkWorld.EyeHeight;
         float? floor = null;
-        var indices = scene.WorldIndices;
         for (int i = 0; i < indices.Length; i += 3)
         {
-            var a = scene.Positions[indices[i]];
-            var ab = scene.Positions[indices[i + 1]] - a;
-            var ac = scene.Positions[indices[i + 2]] - a;
+            var a = positions[indices[i]];
+            var ab = positions[indices[i + 1]] - a;
+            var ac = positions[indices[i + 2]] - a;
             float area = ab.X * ac.Y - ab.Y * ac.X;
             if (MathF.Abs(area) < 0.0001f) continue;
             var offset = origin - a;

@@ -11,20 +11,41 @@ public sealed class Iw4StreamTexture
 {
     private readonly int format;
     private readonly uint remap;
+    public bool IsCube { get; }
     public IReadOnlyList<ImageStreamLevel> Levels { get; }
 
     internal Iw4StreamTexture(GfxImage image)
     {
         format = image.EbootRootPrefix[0] & 0x9F;
         remap = BinaryPrimitives.ReadUInt32BigEndian(image.EbootRootPrefix.AsSpan(4)) & 0x00FF_FFFF;
+        IsCube = image.EbootRootPrefix[3] == 1;
         Levels = image.StreamLevels;
+    }
+
+    // A single complete six-face contribution has an unambiguous stride. Split chains are unsupported.
+    public WaWMapCube? DecodeExpandedCube(Stream archive, uint archiveId)
+    {
+        if (!IsCube || !archive.CanRead || !archive.CanSeek || Levels is not [var level] ||
+            level.Width != level.Height || level.Width > 2048 || level.Range is not { } range ||
+            range.ArchiveId != archiveId || range.AddedBytes != level.ByteCount ||
+            range.LogicalStart + (long)range.AddedBytes > archive.Length) return null;
+        var mips = new WaWImageMip[level.MipCount];
+        int stride = (int)Ps3TextureLayout.FaceStride(format, format == 0x86 ? 8 : 16,
+            level.Width, level.Height, 1, level.MipCount, mips);
+        if (stride * 6L != level.ByteCount) return null;
+        var descriptor = new WaWModelImage(null, 0, 0, level.ByteCount, format, 0, true, false, mips, stride)
+            { FileOffset = 0, ChannelRemap = remap, PreviewOnly = true };
+        byte[] bytes = new byte[level.ByteCount];
+        archive.Position = range.LogicalStart;
+        archive.ReadExactly(bytes);
+        return WaWMapEnvironment.DecodeCube(descriptor, bytes, default);
     }
 
     // Input is an already expanded logical archive, never a compressed stored range.
     // For BC textures each larger resolution prepends its base mip to the previous chain.
     public WaWModelTexture? DecodeExpanded(Stream archive, uint archiveId, ImageStreamLevel level)
     {
-        if (!archive.CanSeek || !archive.CanRead || !Levels.Any(l => ReferenceEquals(l, level)) ||
+        if (IsCube || !archive.CanSeek || !archive.CanRead || !Levels.Any(l => ReferenceEquals(l, level)) ||
             level.Range is not { } range || range.ArchiveId != archiveId ||
             format is not (0x86 or 0x87 or 0x88) || level.Width > 4096 || level.Height > 4096 ||
             range.LogicalStart + (long)range.AddedBytes > archive.Length)

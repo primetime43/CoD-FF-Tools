@@ -66,6 +66,26 @@ public sealed class CollisionMap : BaseAsset, ICollisionMapPreview
         WaWCollisionMap.ReadAssignments(zone, IndexOffset, TriangleCount, TreeOffset, TreeCount,
             PartitionOffset, PartitionCount, 12, Materials.Length, littleEndian: false);
 
+    // Preview only. Additional planes on bevelled brushes need block-4 side resolution.
+    public WaWWalkWorld ReadWalkWorld(byte[] zone)
+    {
+        if (!TryReadGeometry(zone, out var points, out var indices, out var bounds) ||
+            BrushCount > 0 && (BoundsOffset < 36L * BrushCount || BoundsOffset + 28L * BrushCount > zone.Length))
+            throw new InvalidDataException("Invalid MW2 collision geometry.");
+        var walk = new WaWWalkWorld();
+        walk.AddTerrain(zone, this, IndexOffset, points, indices);
+        for (int i = 0; i < bounds.Length; i++)
+        {
+            int record = BoundsOffset - (BrushCount - i) * 36;
+            if (BinaryPrimitives.ReadUInt16BigEndian(zone.AsSpan(record)) != 0) continue;
+            uint contents = BinaryPrimitives.ReadUInt32BigEndian(zone.AsSpan(BoundsOffset + 24 * BrushCount + 4 * i));
+            if ((contents & WaWCollisionTriangle.PlayerMask) == 0) continue;
+            walk.AddBrush(new(true, bounds[i].Minimum, bounds[i].Maximum), [],
+                source: new(WaWWalkKind.Brush, i, record, null));
+        }
+        return walk;
+    }
+
     public bool TryReadGeometry(ReadOnlySpan<byte> zone, out Vector3[] vertices, out ushort[] indices,
         out (Vector3 Minimum, Vector3 Maximum)[] brushes)
     {

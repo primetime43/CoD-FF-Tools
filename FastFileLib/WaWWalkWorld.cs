@@ -28,17 +28,7 @@ public sealed class WaWWalkWorld
     {
         var result = new WaWWalkWorld();
         if (!map.TryReadGeometry(zone, out var points, out var indices, out var bounds)) return result;
-        var materials = map.ReadMaterials(zone);
-        var assignments = map.ReadTriangleMaterialIndices(zone);
-        for (int i = 0; i < assignments.Length; i++)
-        {
-            int id = assignments[i];
-            if ((uint)id >= materials.Length) continue;
-            int a = indices[i * 3], b = indices[i * 3 + 1], c = indices[i * 3 + 2];
-            if (a < points.Length && b < points.Length && c < points.Length)
-                result.AddTriangle(new(points[a], points[b], points[c], materials[id].ContentFlags),
-                    new(WaWWalkKind.Terrain, i, map.TriangleOffset + i * 6, materials[id].Name));
-        }
+        result.AddTerrain(zone, map, map.TriangleOffset, points, indices);
 
         var clips = WaWPlayerClip.Read(zone, map).ToDictionary(c => c.Index);
         var world = map.InlineWalk?.World ?? WaWPlayerClip.WorldBrushes(zone, map, WaWCollisionTriangle.PlayerMask);
@@ -90,6 +80,21 @@ public sealed class WaWWalkWorld
         return result;
 
         uint Word(int field) => map.Word(zone.AsSpan(field));
+    }
+
+    internal void AddTerrain(byte[] zone, ICollisionMapPreview map, int triangleOffset, Vector3[] points, ushort[] indices)
+    {
+        var materials = map.ReadMaterials(zone);
+        var assignments = map.ReadTriangleMaterialIndices(zone);
+        for (int i = 0; i < assignments.Length && i < indices.Length / 3; i++)
+        {
+            int id = assignments[i];
+            if ((uint)id >= materials.Length) continue;
+            int a = indices[i * 3], b = indices[i * 3 + 1], c = indices[i * 3 + 2];
+            if (a < points.Length && b < points.Length && c < points.Length)
+                AddTriangle(new(points[a], points[b], points[c], materials[id].ContentFlags),
+                    new(WaWWalkKind.Terrain, i, triangleOffset + i * 6, materials[id].Name));
+        }
     }
 
     public void AddTriangle(WaWCollisionTriangle triangle, WaWWalkSource? source = null)

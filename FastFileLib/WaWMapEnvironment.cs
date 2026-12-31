@@ -132,18 +132,26 @@ public sealed record WaWMapEnvironment
         {
             if (image is not { IsCubemap: true, FileOffset: >= 0 } || image.Width != image.Height) return null;
             if (cubes.TryGetValue(image, out var cached)) return cached;
-            var faces = new WaWModelTexture[6 * image.Mips.Count];
-            for (int face = 0; face < 6; face++)
-            for (int level = 0; level < image.Mips.Count; level++)
-            {
-                token.ThrowIfCancellationRequested();
-                int size = Math.Max(1, image.Width >> level);
-                if (image.DecodeMip(zone, level, face) is not { } texture || texture.Width != size || texture.Height != size)
-                    return cubes[image] = null;
-                faces[face * image.Mips.Count + level] = texture;
-            }
-            return cubes[image] = new(image.Width, image.Mips.Count, faces);
+            return cubes[image] = DecodeCube(image, zone, token);
         }
+    }
+
+    public static WaWMapEnvironment FromSky(WaWMapCube sky, int triangles) =>
+        new() { SkyCube = sky, Triangles = new WaWMapDetail?[triangles] };
+
+    internal static WaWMapCube? DecodeCube(WaWModelImage image, byte[] zone, CancellationToken token)
+    {
+        var faces = new WaWModelTexture[6 * image.Mips.Count];
+        for (int face = 0; face < 6; face++)
+        for (int level = 0; level < image.Mips.Count; level++)
+        {
+            token.ThrowIfCancellationRequested();
+            int size = Math.Max(1, image.Width >> level);
+            if (image.DecodeMip(zone, level, face) is not { } texture || texture.Width != size || texture.Height != size)
+                return null;
+            faces[face * image.Mips.Count + level] = texture;
+        }
+        return new(image.Width, image.Mips.Count, faces);
     }
 
     private static WaWSkyMesh? ReadSky(WaWMenuText? reference, byte[] zone, IReadOnlyList<WaWAssetRange> ranges,

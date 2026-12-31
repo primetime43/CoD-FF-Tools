@@ -255,14 +255,27 @@ The following fields are inferred from Rust and Boneyard. Offsets in the first c
 
 All 747,321 stored 16-bit indices fall in their respective group-relative surface ranges. Add the group base exactly once. Each position occupies the first three big-endian floats in a 16-byte record. Both surface order tables contain each surface exactly once. The sky slots 2,830 and 2,743 select surfaces 5,704 and 5,229 in Boneyard and Rust respectively.
 
-The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All 8,863 bases passed the unit-length and handedness checks. The viewer applies scale, rotation and translation to the last drawable LOD. It skips missing models and invalid transforms. Some transformed model centers differ from the instance bounds, so the third instance point and exact placement fidelity remain unverified. Prop counts include partial LODs. An inferred prop uses an inferred placement link or inferred geometry.
+The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All 8,863 bases passed the unit-length and handedness checks. The default viewer applies scale, rotation and translation to the last drawable LOD. High detail prefers the first complete drawable LOD and falls back to the first partial one. It skips missing models and invalid transforms. Some transformed model centers differ from the instance bounds, so the third instance point and exact placement fidelity remain unverified. Prop counts include partial LODs. An inferred prop uses an inferred placement link or inferred geometry.
 
 | Map | Non-sky triangles | Props drawn | Inferred props | Total triangles with props |
 | --- | ---: | ---: | ---: | ---: |
 | Boneyard | 120,550 | 5,502 / 5,507 | 5,312 | 658,366 |
 | Rust | 128,535 | 3,344 / 3,356 | 3,281 | 302,027 |
 
-The existing **Graphics World** tab and renderer are shared with WaW. MW2 opens a read-only viewer with Shaded, Wireframe, Baked lighting and UV checker modes. Color maps and Lit color maps use per-triangle material ranges for world surfaces and static props. Prop UVs follow the appended vertices and triangle ranges start after preceding geometry. The preview omits in-game visibility. Expansion limits protect the software renderer from excessive repeated instances.
+#### Complete scene
+
+The WaW **Map Editor → Scene** workspace opens a single MW2 graphics world read-only. Double-clicking its Graphics World row opens the same scene. **Complete map** draws the world, static placements and initial dynamic models in one pass. UVs, material ranges and grid lighting follow the appended vertices and triangles. The collision LOD remains a separate diagnostic layer. Filtering by reflection probe omits dynamic objects because the reader has no probe assignment for them. Focus map uses multiplayer spawn extents when available and falls back to placement density. It changes the camera framing only.
+
+| Map | Static placements | Initial dynamic models | Default triangles | High detail triangles |
+| --- | ---: | ---: | ---: | ---: |
+| Boneyard | 5,502 / 5,507 | 272 / 273 | 674,956 | 2,779,848 |
+| Rust | 3,344 / 3,356 | 0 / 0 | 302,027 | 855,817 |
+
+The viewer skips missing geometry. It caps expansion at four million positions and four million triangles. It does not simulate runtime visibility, animation or destruction.
+
+**Lit color maps** uses baked lightmaps and prop lighting with local or expanded texture sources. **Preview colors** supplies flat colors based on material names where pixels are missing. The texture counter excludes these estimates. The sampled skies are single-level 1024-square BC1 cubemaps. The decoder accepts one complete six-face contribution, including per-face 128-byte alignment. Both retail skies require external data. When no sky pixels are available, Preview colors can draw a first-person gradient based on a repeated upward texel in at least three local reflection probes. Turn off Preview colors to suppress both estimates.
+
+**First person** requires Direct3D 11. Select a marker or start at a player spawn. The camera uses the WaW Z-up controls. Click to capture the mouse, move with WASD, use Q/E for altitude in Fly and Shift for speed. Escape releases capture and then exits. A single collision map with the same shared name pointer enables Walk and navigation between the entity browser and scene. Walk includes player-blocking triangles and axis-aligned brushes. The latter have zero additional sides at +0 of the 36-byte brush record. The contents words follow the 24-byte bounds array. This is an editor approximation. It omits bevelled brushes and model collision and does not separate movable brush entities. Offline landing probes succeeded at 316/316 multiplayer spawn positions in Boneyard and 212/213 in Rust.
 
 #### PS3 world layers and baked lighting
 

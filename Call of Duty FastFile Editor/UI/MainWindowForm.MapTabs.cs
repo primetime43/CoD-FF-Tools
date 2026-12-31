@@ -118,7 +118,12 @@ public partial class MainWindowForm
 
         // Insert ahead of the asset inspectors, keeping Raw Files first when present.
         int slot = mainTabControl.TabPages.Contains(rawFilesPage) ? 1 : 0;
-        bool workspace = worlds.Length > 0;
+        var iw4World = _processResult?.Iw4Worlds.Count == 1 && ShowAssetType("gfx_map")
+            ? _processResult.Iw4Worlds.Values.Single() : null;
+        var paired = iw4World is { NamePointer: > 0 } && _processResult?.Iw4Collisions.Count == 1
+            ? _processResult.Iw4Collisions.Values.SingleOrDefault(m => m.NamePtr.Raw == iw4World.NamePointer) : null;
+        bool showIw4Collision = paired != null && ShowAssetType("col_map_mp");
+        bool workspace = worlds.Length > 0 || iw4World != null;
         collision_Map_AssetTabPage.Text = "Collision Data";
         _entitiesPage.Text = workspace ? "Entity browser" : "Entities";
         Place(_mapEditorPage, workspace);
@@ -128,10 +133,10 @@ public partial class MainWindowForm
         {
             _mapSections.TabPages.Add(_renderedMapPage);
             if (showEntities) _mapSections.TabPages.Add(_entitiesPage);
-            if (geometry.Length > 0) _mapSections.TabPages.Add(collision_Map_AssetTabPage);
+            if (geometry.Length > 0 || showIw4Collision) _mapSections.TabPages.Add(collision_Map_AssetTabPage);
             ThemeManager.ApplyTheme(_mapEditorPage);
         }
-        if (worlds.Length == 0 && geometry.Length == 0 && !showEntities) return;
+        if (!workspace && geometry.Length == 0 && !showEntities) return;
 
         void Place(TabPage page, bool visible)
         {
@@ -180,6 +185,8 @@ public partial class MainWindowForm
         }).ToArray();
 
         Func<int, CollisionMapPreviewControl>? selectGeometry = null;
+        Iw4WorldViewer? scene = null;
+        CollisionMapPreviewControl? iw4Geometry = null;
         WaWGraphicsWorldPreview? preview = null;
         ComboBox? picker = null;
         int selected = 0, revision = _textureRevision;
@@ -220,7 +227,17 @@ public partial class MainWindowForm
         {
             try
             {
-                if (page == _renderedMapPage) ShowWorld(selected).RefreshEntities();
+                if (page == _renderedMapPage && iw4World != null)
+                {
+                    if (scene != null) return;
+                    int source = Array.FindIndex(sources.Value, s => s.Data.DataStartOffset == paired?.EntityTextOffset);
+                    scene = new Iw4WorldViewer(iw4World, zone.Data, _processResult!.Iw4Models, paired,
+                        source >= 0 ? sources.Value[source].Data.Entities : []) { Dock = DockStyle.Fill };
+                    if (source >= 0) scene.EntityActivated += entity => SelectMapEntity(source, entity);
+                    _renderedMapPage.Controls.Add(scene);
+                    ThemeManager.ApplyTheme(scene);
+                }
+                else if (page == _renderedMapPage) ShowWorld(selected).RefreshEntities();
                 else if (page.Controls.Count == 0)
                 {
                     if (page == collision_Map_AssetTabPage) LoadCollision();
@@ -249,6 +266,13 @@ public partial class MainWindowForm
 
         void LoadCollision()
         {
+            if (showIw4Collision && paired != null)
+            {
+                iw4Geometry = new CollisionMapPreviewControl(paired, zone.Data) { Dock = DockStyle.Fill };
+                collision_Map_AssetTabPage.Controls.Add(iw4Geometry);
+                ThemeManager.ApplyTheme(iw4Geometry);
+                return;
+            }
             var materials = geometry.SelectMany(r => r.CollisionMap!.Value.ReadMaterials(zone.Data)).ToArray();
             var first = sources.Value.FirstOrDefault().Data;
             _clipMapAsset = ClipMapParser.ParseClipMap(zone, _openedFastFile.IsPC, materials, _mapEntsData ?? first);
@@ -284,6 +308,10 @@ public partial class MainWindowForm
                     {
                         var collision = iw4.FirstOrDefault(m => m.EntityTextOffset == source.DataStartOffset);
                         if (collision == null) return null;
+                        if (collision == paired && preferRendered)
+                            return () => { OpenMapPage(_renderedMapPage); scene?.ShowEntity(entity); };
+                        if (collision == paired && showIw4Collision)
+                            return () => { OpenMapPage(collision_Map_AssetTabPage); iw4Geometry?.ShowEntity(entity, null); };
                         return () =>
                         {
                             using var viewer = new CollisionMapViewerForm(collision, zone.Data, entity.DisplayName, entity);
@@ -304,7 +332,7 @@ public partial class MainWindowForm
                             CanMoveEntities(source) ? position => StageCollisionEntityMove(source, entity, position) : null);
                     };
                 };
-            BuildEntitiesTabUI(_entitiesPage, sources.Value, maps.Length > 0, geometry.Length > 0 || iw4.Length > 0);
+            BuildEntitiesTabUI(_entitiesPage, sources.Value, maps.Length > 0 || paired != null, geometry.Length > 0 || iw4.Length > 0);
             PopulateCollisionEntityTree();
             ThemeManager.ApplyTheme(_entitiesPage);
         }

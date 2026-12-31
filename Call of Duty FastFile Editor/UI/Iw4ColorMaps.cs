@@ -11,6 +11,25 @@ internal sealed class Iw4ColorMaps(byte[] zone)
     private Dictionary<string, string> paths = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Iw4StreamTexture, WaWModelTexture?> streamed = [];
     private string? folder;
+    private WaWMapCube? sky;
+    private bool checkedSky;
+
+    public WaWMapCube? Sky(Iw4StreamTexture? source)
+    {
+        if (checkedSky || folder == null || source?.Levels is not [{ Range: { } range }]) return sky;
+        checkedSky = true;
+        string path = Path.Combine(folder, $"imagefile{range.ArchiveId}.raw");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var file = File.OpenRead(path);
+            sky = source.DecodeExpandedCube(file, range.ArchiveId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        if (sky == null) Failed++;
+        return sky;
+    }
+
     private int remaining;
     public int Failed { get; private set; }
 
@@ -45,6 +64,8 @@ internal sealed class Iw4ColorMaps(byte[] zone)
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.OrdinalIgnoreCase);
         this.folder = folder;
+        sky = null;
+        checkedSky = false;
         streamed.Clear();
         local.Clear();
         remaining = 32 * 1024 * 1024;
@@ -107,18 +128,78 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         return null;
     }
 
+    // These swatches are preview aids only. Never report them as decoded textures.
+    private readonly Dictionary<int, WaWModelTexture> swatches = [];
+    private WaWModelTexture Swatch(Iw4SurfaceMaterial material)
+    {
+        string name = (material.ColorName ?? material.Name ?? "").ToLowerInvariant();
+        int rgb = name switch
+        {
+            _ when name.Contains("rust") => 0x996347,
+            _ when name.Contains("sand") || name.Contains("desert") => 0xDBC295,
+            _ when name.Contains("dirt") || name.Contains("rock") => 0x978674,
+            _ when name.Contains("wood") || name.Contains("crate") => 0xAB885F,
+            _ when name.Contains("grass") || name.Contains("tree") || name.Contains("shrub") => 0x747854,
+            _ when name.Contains("glass") || name.Contains("window") => 0x67828D,
+            _ when name.Contains("tire") || name.Contains("black") || name.Contains("asphalt") => 0x444447,
+            _ when name.Contains("yellow") => 0xDAAD48,
+            _ when name.Contains("red") => 0xA65045,
+            _ when name.Contains("green") => 0x616D58,
+            _ when name.Contains("white") => 0xD9D7CB,
+            _ when name.Contains("metal") || name.Contains("steel") => 0x858E92,
+            _ => 0xB2AEA3
+        };
+        if (!swatches.TryGetValue(rgb, out var texture))
+            swatches[rgb] = texture = WaWModelTexture.FromArgb(1, 1, [rgb | unchecked((int)0xFF000000)]);
+        return texture;
+    }
+
+    // Estimate a sky gradient only if several probes agree on the upward (+Z) texel.
+    public static WaWMapCube? EstimateSky(IReadOnlyList<WaWReflectionProbe> probes, byte[] zone)
+    {
+        var samples = new List<int>();
+        foreach (var probe in probes.Take(32))
+        {
+            if (probe.Image is not { Width: <= 256, Height: <= 256 } image ||
+                image.DecodeMip(zone, 0, 4) is not { } top) continue;
+            samples.Add(top.Sample(new(0.5f, 0.5f)) & 0xFFFFFF);
+        }
+        var common = samples.GroupBy(rgb => rgb).MaxBy(group => group.Count());
+        if (common == null || common.Count() < 3) return null;
+        int rgb = common.Key;
+        var zenith = new System.Numerics.Vector3(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+        const int size = 64;
+        var faces = new WaWModelTexture[6];
+        int[] pixels = new int[size * size];
+        for (int face = 0; face < 6; face++)
+        {
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                float x = (i % size + 0.5f) * 2 / size - 1;
+                float y = (i / size + 0.5f) * 2 / size - 1;
+                float z = face switch { 0 => -x, 1 => x, 2 => y, 3 => -y, 4 => 1, _ => -1 };
+                float height = Math.Clamp(z / MathF.Sqrt(1 + x * x + y * y), 0, 1);
+                var color = System.Numerics.Vector3.Lerp(new(218, 218, 212), zenith, MathF.Sqrt(height));
+                pixels[i] = unchecked((int)0xFF000000) | (int)color.X << 16 | (int)color.Y << 8 | (int)color.Z;
+            }
+            faces[face] = WaWModelTexture.FromArgb(size, size, pixels);
+        }
+        return new(size, 1, faces);
+    }
+
     public ModelTextureMapping? Map(System.Numerics.Vector2[] uv, int triangleCount, Iw4UvRange[] ranges,
-        WaWModelTexture? checker, out int mapped)
+        WaWModelTexture? checker, out int mapped, bool previewColors = false)
     {
         mapped = 0;
         var triangles = new WaWModelTexture?[triangleCount];
         foreach (var range in ranges)
         {
             var texture = checker ?? Resolve(range.Material);
-            if (texture == null) continue;
+            if (texture != null) mapped++;
+            else if (previewColors && range.Material?.GetPreviewMaterial() is { } material) texture = Swatch(material);
+            else continue;
             Array.Fill(triangles, texture, range.FirstTriangle, range.TriangleCount);
-            mapped++;
         }
-        return mapped > 0 ? new ModelTextureMapping(uv, triangles) : null;
+        return mapped > 0 || previewColors ? new ModelTextureMapping(uv, triangles) : null;
     }
 }

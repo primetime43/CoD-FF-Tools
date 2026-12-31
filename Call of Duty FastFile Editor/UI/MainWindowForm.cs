@@ -5506,7 +5506,15 @@ namespace Call_of_Duty_FastFile_Editor
             }
             if (row.Tag is FastFileLib.Iw4.Iw4WorldGeometry world && _processResult != null)
             {
-                using var viewerForm = new Iw4WorldViewer(world, zone, _processResult.Iw4Models);
+                if (_mapSections.TabPages.Contains(_renderedMapPage) && _processResult.Iw4Worlds.Count == 1)
+                {
+                    OpenMapPage(_renderedMapPage);
+                    return true;
+                }
+                using var viewerForm = new Form { Text = world.Name ?? "Graphics world", Size = new Size(1100, 760),
+                    StartPosition = FormStartPosition.CenterParent };
+                viewerForm.Controls.Add(new Iw4WorldViewer(world, zone, _processResult.Iw4Models, null, [])
+                    { Dock = DockStyle.Fill });
                 ThemeManager.ApplyTheme(viewerForm);
                 viewerForm.ShowDialog(this);
                 return true;

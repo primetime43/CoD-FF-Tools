@@ -1113,6 +1113,75 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
+    public void FullSceneAppendsStaticThenDynamicModelsAndRebasesTextureRanges()
+    {
+        var world = new byte[0x288];
+        var collision = new byte[256];
+        foreach (var header in new[] { world, collision })
+            BinaryPrimitives.WriteInt32BigEndian(header, 0x40000021);
+        world[0x13] = world[0x1DB] = world[0x1D7] = 1;
+        world[0x7B] = world[0x9B] = 3;
+        foreach (int field in new[] { 0x7C, 0x9C, 0x21C, 0x220, 0x224, 0x228, 0x22C })
+            world.AsSpan(field, 4).Fill(255);
+        var surface = new byte[28];
+        surface[13] = 3;
+        surface[15] = 1;
+        var placement = new byte[44];
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(12), 1023 << 11);
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(16), 1025);
+        BinaryPrimitives.WriteInt32BigEndian(placement.AsSpan(20), 511 << 22);
+        BinaryPrimitives.WriteSingleBigEndian(placement.AsSpan(24), 1);
+        placement.AsSpan(28, 4).Fill(255);
+        collision[0xAB] = 1;
+        collision.AsSpan(0xB0, 4).Fill(255);
+        var entity = new byte[92];
+        BinaryPrimitives.WriteSingleBigEndian(entity.AsSpan(16), 1);
+        entity.AsSpan(32, 4).Fill(255);
+        var model = ModelBody(0x15, -1);
+        byte[] body = [.. world, .. new byte[48], 0, 0, 0, 1, 0, 2, 0, 0, .. new byte[36],
+            .. surface, .. new byte[32], .. placement, .. model];
+        var zone = PairZone(XAssetType.GfxMap, body, XAssetType.ColMapMp, [.. collision, .. entity, .. model], 8192);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(12), 96);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var headerWorld = Assert.IsType<GfxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        var renderer = new Iw4WorldGeometry(headerWorld);
+        var models = walk.Models.ToDictionary(m => m.Offset);
+        var mesh = renderer.ReadMesh(zone, models: models, completeScene: true, highDetail: true);
+        Assert.Equal(1, mesh.FirstPropTriangle);
+        Assert.Equal(2, mesh.Props);
+        Assert.Equal(1, mesh.DynamicProps);
+        Assert.Equal(Enumerable.Range(0, 9), mesh.Indices);
+        Assert.Equal(mesh.Positions.Length, mesh.TextureCoordinates.Length);
+        Assert.Equal(new[] { 1, 2 }, mesh.ColorRanges.Where(r => r.FirstTriangle > 0).Select(r => r.FirstTriangle));
+        Assert.Equal(1, renderer.ReadMesh(zone, models: models).Props);
+        Assert.Throws<ArgumentException>(() => renderer.ReadMesh(zone, models: models, completeScene: true, collisionLod: true));
+    }
+
+    [Fact]
+    public void WalkCameraLandsOnlyOnSolidAxisAlignedBrushes()
+    {
+        var root = new byte[256];
+        root[0x8D] = 1;
+        root.AsSpan(0x90, 12).Fill(255);
+        var body = new byte[36 + 24 + 4];
+        foreach (int offset in new[] { 48, 52, 56 })
+            BinaryPrimitives.WriteSingleBigEndian(body.AsSpan(offset), 100);
+        body[^1] = 1;
+        var result = ReadFirstBody(XAssetType.ColMapMp, [.. root, .. body]);
+        var map = Assert.IsType<CollisionMap>(result.AssetList.Assets[0].XAssetPtr!.Result);
+        byte[] zone = [.. new byte[map.Offset], .. root, .. body];
+        var eye = new System.Numerics.Vector3(0, 0, 170);
+        Assert.True(map.ReadWalkWorld(zone).TryLand(eye, out var landed));
+        Assert.Equal(160f, landed.Z);
+        zone[^1] = 0;
+        Assert.False(map.ReadWalkWorld(zone).TryLand(eye, out _));
+        zone[^1] = 1;
+        zone[map.BoundsOffset - 35] = 1;
+        Assert.False(map.ReadWalkWorld(zone).TryLand(eye, out _));
+    }
+
+    [Fact]
     public void CollisionPreviewUsesCompactPartitionsAndCenterHalfSizeBounds()
     {
         var root = new byte[256];
@@ -1393,6 +1462,36 @@ public class Iw4ZoneReaderTests
         image[9] = image[11] = 4;
         image[7] = 0;
         Assert.Null(Assert.Single(ReadFirstBody(XAssetType.Image, image).Images).Preview);
+    }
+
+    [Fact]
+    public void SkyCubeRequiresCompleteExpandedFacesAndMatchingArchive()
+    {
+        var image = ImageRoot(0x86, 0x01AAE4, 1, 1, 0);
+        image[3] = image[0x27] = 1;
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(44), 0x00040004);
+        BinaryPrimitives.WriteUInt32BigEndian(image.AsSpan(48), 0x04000300);
+        var walk = ReadFirstBody(XAssetType.Image, image);
+        var header = new byte[37 + 4 * Mw2ConsoleHeader.EntrySize];
+        header[28] = 4;
+        int[] record = [1, 20, 900, 32, 32];
+        for (int i = 0; i < record.Length; i++)
+            BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(29 + i * 4), record[i]);
+        Assert.Null(Iw4ImageStreams.Attach(walk, new MemoryStream(header)));
+        var source = Assert.Single(walk.Images).StreamTexture!;
+        Assert.True(source.IsCube);
+        var bytes = new byte[32 + 6 * 128];
+        bytes[672] = bytes[673] = 255;
+        using var archive = new MemoryStream(bytes);
+        Assert.Null(source.DecodeExpanded(archive, 1, source.Levels[0]));
+        Assert.Null(source.DecodeExpandedCube(archive, 2));
+        var sky = source.DecodeExpandedCube(archive, 1);
+        Assert.NotNull(sky);
+        Assert.Equal(6, sky.Faces.Length);
+        Assert.Equal(-1, sky.Faces[5].Pixels.Span[0]);
+        Assert.NotEqual(-1, sky.Faces[0].Pixels.Span[0]);
+        archive.SetLength(bytes.Length - 1);
+        Assert.Null(source.DecodeExpandedCube(archive, 1));
     }
 
     [Theory]

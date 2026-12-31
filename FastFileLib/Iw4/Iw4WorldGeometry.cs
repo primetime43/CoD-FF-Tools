@@ -12,6 +12,9 @@ public sealed class Iw4WorldGeometry
     private readonly WaWWorldLightGrid? _grid;
     private readonly Batch[] _batches;
     private readonly Prop[] _props, _dynamic, _collision;
+    public int NamePointer { get; }
+    public string? Name { get; }
+    public Iw4StreamTexture? Sky { get; }
     public int CollisionCount => _collision.Length;
     public int DynamicCount => _dynamic.Length;
     private readonly int _vertices, _indices, _layerOffset, _layerSize;
@@ -29,6 +32,10 @@ public sealed class Iw4WorldGeometry
 
     public Iw4WorldGeometry(GfxWorldHeader world)
     {
+        NamePointer = world.Name.Raw;
+        Name = world.BaseName.Result ?? world.Name.Result;
+        if (world.Skies is [var skyRecord] && skyRecord.Image.Result?.StreamTexture is { IsCube: true } cube)
+            Sky = cube;
         _vertices = world.VertexOffset;
         _indices = world.IndexOffset;
         _layerOffset = world.LayerOffset;
@@ -77,8 +84,10 @@ public sealed class Iw4WorldGeometry
 
     public Iw4WorldMesh ReadMesh(ReadOnlySpan<byte> zone, string? material = null,
         IReadOnlyDictionary<int, Iw4ModelGeometry>? models = null, bool propsOnly = false, int probe = -1,
-        bool dynamicEntities = false, bool collisionLod = false)
+        bool dynamicEntities = false, bool collisionLod = false, bool completeScene = false, bool highDetail = false)
     {
+        if (completeScene && (collisionLod || dynamicEntities || propsOnly || models == null))
+            throw new ArgumentException("The complete scene requires the world and its model collection.");
         if (collisionLod && dynamicEntities) throw new ArgumentException("Dynamic entities have no static collision placement.");
         if (probe < -1 || probe >= Probes || dynamicEntities && probe >= 0) throw new ArgumentOutOfRangeException(nameof(probe));
         var positions = new List<Vector3>();
@@ -135,20 +144,28 @@ public sealed class Iw4WorldGeometry
         }
 
         int firstPropTriangle = indices.Count / 3, litProps = 0;
+        int dynamicDrawn = 0;
         var propUv = new List<Vector2>();
         var lighting = new List<int>();
         if (models != null)
         {
             var sampler = _grid is { } grid ? new WaWLightGridSampler(zone, grid) : default;
             var cache = new Dictionary<int, Iw4Mesh>();
-            foreach (var prop in dynamicEntities ? _dynamic : collisionLod ? _collision : _props)
+            var placements = dynamicEntities ? _dynamic : collisionLod ? _collision : _props;
+            // Dynamic entities have no probe assignment. Keep them out of probe-specific selections.
+            int appended = completeScene && probe < 0 ? _dynamic.Length : 0;
+            for (int iProp = 0; iProp < placements.Length + appended; iProp++)
             {
+                bool dynamicProp = dynamicEntities || iProp >= placements.Length;
+                var prop = iProp < placements.Length ? placements[iProp] : _dynamic[iProp - placements.Length];
                 if (probe >= 0 && prop.Probe != probe) continue;
                 if (prop.Transform is not { } transform || prop.Model is not int offset ||
                     !models.TryGetValue(offset, out var model)) continue;
                 if (!cache.TryGetValue(offset, out var mesh))
                 {
                     var lod = collisionLod ? model.Lods.ElementAtOrDefault(model.CollisionLod ?? -1)
+                        : highDetail ? model.Lods.FirstOrDefault(l => l.SurfaceCount > 0 && l.AvailableSurfaces == l.SurfaceCount)
+                            ?? model.Lods.FirstOrDefault(l => l.AvailableSurfaces > 0)
                         : model.Lods.LastOrDefault(l => l.AvailableSurfaces > 0);
                     if (lod == null || collisionLod && (lod.AvailableSurfaces != lod.SurfaceCount ||
                         lod.PreviewSurfaces.Length != lod.SurfaceCount)) continue;
@@ -183,6 +200,7 @@ public sealed class Iw4WorldGeometry
                         lighting.Add(sampled ? light.Shade(Vector3.Cross(b - a, c - a)) : 0);
                     }
                 }
+                if (dynamicProp) dynamicDrawn++;
                 drawn++;
                 if (prop.Inferred || mesh.InferredSurfaces > 0) inferred++;
             }
@@ -195,6 +213,7 @@ public sealed class Iw4WorldGeometry
         }
         return new(positions.ToArray(), indices.ToArray(), surfaces, drawn, inferred)
         {
+            DynamicProps = dynamicDrawn,
             FirstPropTriangle = firstPropTriangle,
             GridLitProps = litProps,
             PropLighting = litProps > 0 ? lighting.ToArray() : [],
@@ -209,6 +228,7 @@ public readonly record struct Iw4WorldLayerRange(int FirstTriangle, int Triangle
 
 public sealed record Iw4WorldMesh(Vector3[] Positions, int[] Indices, int Surfaces, int Props, int InferredProps)
 {
+    public int DynamicProps { get; init; }
     public int FirstPropTriangle { get; init; }
     public int GridLitProps { get; init; }
     public int[] PropLighting { get; init; } = [];

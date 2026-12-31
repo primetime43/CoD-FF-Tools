@@ -1,3 +1,4 @@
+using Call_of_Duty_FastFile_Editor.Models;
 using FastFileLib;
 using FastFileLib.Iw4;
 using System.Numerics;
@@ -5,18 +6,45 @@ using static Call_of_Duty_FastFile_Editor.UI.CollisionMapPreviewControl;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
-internal sealed class Iw4WorldViewer : Form
+internal sealed class Iw4WorldViewer : UserControl
 {
-    public Iw4WorldViewer(Iw4WorldGeometry world, byte[] zone, IReadOnlyDictionary<int, Iw4ModelGeometry> models)
+    private CollisionPreview? preview;
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData != Keys.Escape || preview?.InFirstPerson != true)
+            return base.ProcessCmdKey(ref msg, keyData);
+        preview.EscapeFirstPerson();
+        preview.Focus();
+        return true;
+    }
+
+    private readonly Action<MapEntity> _showEntity;
+    public void ShowEntity(MapEntity entity) => _showEntity(entity);
+    public event Action<MapEntity>? EntityActivated;
+
+    public Iw4WorldViewer(Iw4WorldGeometry world, byte[] zone, IReadOnlyDictionary<int, Iw4ModelGeometry> models,
+        CollisionMap? collision, IReadOnlyList<MapEntity> entities)
     {
         Text = "MW2 PS3 • Graphics world";
         Size = new Size(1100, 760);
-        StartPosition = FormStartPosition.CenterParent;
+        MapEntity? selected = null;
+        var settings = new FirstPersonSettings();
+        var walk = collision == null ? null : new Lazy<WaWWalkWorld>(() => collision.ReadWalkWorld(zone));
         var host = new Panel { Dock = DockStyle.Fill };
         var layers = Picker("Geometry", 145);
         layers.Items.AddRange(["World", "World and props", "Props only"]);
         if (world.DynamicCount > 0) layers.Items.AddRange(["World and dynamic", "Dynamic only"]);
         int collisionIndex = world.CollisionCount > 0 ? layers.Items.Add("Static collision LOD") : -1;
+        int complete = layers.Items.Add("Complete map");
+        var detail = new ToolStripCheckBox("High detail") { ToolTipText = "Use the first complete model LOD. Uses more memory." };
+        var overlay = new ToolStripCheckBox("Entities") { Enabled = entities.Count > 0 };
+        var markers = entities.Where(e => e.TryGetOrigin(out _)).ToArray();
+        var locations = markers.Select(e => { e.TryGetOrigin(out var point); return point; }).ToArray();
+        var clear = new ToolStripButton("Clear marker") { Available = false };
+        var explore = new ToolStripButton("First person") { Enabled = false };
+        var movement = new FirstPersonMode(() => preview);
+        var camera = new ToolStripDropDownButton("Camera") { Available = false };
         var materials = Picker("World material", 295);
         materials.DropDownWidth = 480;
         materials.Items.Add("All materials except sky");
@@ -29,28 +57,41 @@ internal sealed class Iw4WorldViewer : Form
         mode.Items.AddRange(["Shaded", "Wireframe", "Baked lighting", "UV checker", "Color maps", "Lit color maps"]);
         var atlases = world.Atlases.Select(pair => new Lazy<WaWModelTexture?>(() => pair.DecodePreview(zone))).ToArray();
         var checker = new Lazy<WaWModelTexture>(WaWModelTexture.CreateUvChecker);
-        mode.SelectedIndex = atlases.Length > 0 || world.HasLightGrid ? 2 : 0;
+        mode.SelectedIndex = 5;
         Iw4WorldMesh? current = null;
         var fit = new ToolStripButton("Fit");
-        var bounds = FocusBounds(world.PlacementOrigins.ToArray());
-        var focus = new ToolStripCheckBox("Focus props") { Checked = bounds.HasValue, Enabled = bounds.HasValue };
+        var spawnPoints = markers.Where(e => e.ClassName.StartsWith("mp_", StringComparison.OrdinalIgnoreCase)
+                && e.ClassName.Contains("spawn", StringComparison.OrdinalIgnoreCase))
+            .Select(e => { e.TryGetOrigin(out var point); return point; }).ToArray();
+        var bounds = spawnPoints.Length >= 8
+            ? (Min: spawnPoints.Aggregate(Vector3.Min), Max: spawnPoints.Aggregate(Vector3.Max) + Vector3.UnitZ * 300)
+            : FocusBounds(world.PlacementOrigins.ToArray());
+        var approximate = new ToolStripCheckBox("Preview colors")
+        {
+            Checked = true,
+            ToolTipText = "Estimate missing colors from material names and sky from reflection probes. Loaded textures take priority."
+        };
+        var probeSky = new Lazy<WaWMapCube?>(() => Iw4ColorMaps.EstimateSky(world.ReflectionProbes, zone));
+        var focus = new ToolStripCheckBox("Focus map") { Checked = bounds.HasValue, Enabled = bounds.HasValue };
         var probes = Picker("Reflection probe", 112);
         probes.Items.Add("All probes");
         for (int i = 0; i < world.ReflectionProbes.Count; i++) probes.Items.Add($"Probe {i}");
         probes.SelectedIndex = 0;
         probes.Enabled = world.ReflectionProbes.Count > 0;
         var inspect = new ToolStripButton("Cubemap…") { Enabled = false };
-        var toolbar = new ToolStrip(layers, materials, views, mode, focus, fit, probes, inspect)
+        var toolbar = new ToolStrip(layers, views, fit, explore, movement, camera, mode, detail, approximate, focus, overlay, clear, materials, probes, inspect)
             { GripStyle = ToolStripGripStyle.Hidden, LayoutStyle = ToolStripLayoutStyle.Flow };
         var counts = new ToolStripStatusLabel();
         var status = new StatusStrip();
         status.Items.Add(counts);
-        status.Items.Add(new ToolStripStatusLabel("Left drag to pan  •  Right drag to orbit  •  Wheel to zoom")
-            { Spring = true, TextAlign = ContentAlignment.MiddleRight });
+        var backend = new ToolStripStatusLabel();
+        status.Items.Insert(0, backend);
+        var controls = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleRight };
+        status.Items.Add(controls);
+        status.ShowItemToolTips = true;
         Controls.Add(host);
         Controls.Add(toolbar);
         Controls.Add(status);
-        CollisionPreview? preview = null;
         var colors = new Iw4ColorMaps(zone);
         toolbar.Items.Add(colors.FolderButton(() =>
         {
@@ -80,7 +121,56 @@ internal sealed class Iw4WorldViewer : Form
         };
         mode.SelectedIndexChanged += (_, _) => ApplyDisplay();
         fit.Click += (_, _) => preview?.Fit();
-        layers.SelectedIndex = 0;
+        approximate.CheckedChanged += (_, _) => ApplyDisplay();
+        detail.CheckedChanged += (_, _) => RefreshMesh();
+        overlay.CheckedChanged += (_, _) => preview?.SetEntityLocations(overlay.Checked ? locations : []);
+        clear.Click += (_, _) =>
+        {
+            selected = null;
+            clear.Available = false;
+            preview?.ClearEntityMarker();
+        };
+        _showEntity = entity =>
+        {
+            if (!entity.TryGetOrigin(out var point)) return;
+            selected = entity;
+            clear.Available = true;
+            preview?.ShowEntity(point, entity.DisplayName, null);
+        };
+        FirstPersonSettings.ConfigureCamera(camera, settings, UpdateCamera, () => preview?.Focus());
+        explore.Click += (_, _) =>
+        {
+            if (preview == null || current == null) return;
+            if (preview.InFirstPerson) preview.ExitFirstPerson();
+            else
+            {
+                var extent = bounds ?? MeshBounds(current);
+                preview.EnterFirstPerson(new FirstPersonCamera(selected, entities, current.Positions,
+                    current.Indices.AsSpan(0, current.FirstPropTriangle * 3), extent, preview.RefreshCamera,
+                    settings, walk == null ? null : () => walk.Value));
+            }
+            preview.Focus();
+        };
+        layers.SelectedIndex = complete;
+
+        void UpdateCamera()
+        {
+            bool flying = preview?.InFirstPerson == true;
+            explore.Enabled = preview?.HardwareActive == true && mode.SelectedIndex != 1;
+            explore.ToolTipText = explore.Enabled ? "Explore from the marker or player spawn" : "Requires shaded Direct3D 11 rendering";
+            explore.Text = flying ? "Exit first person" : "First person";
+            fit.Text = flying ? "Reset view" : "Fit";
+            camera.Available = flying;
+            camera.Text = $"Camera {settings.Speed}×";
+            movement.Sync();
+            foreach (ToolStripItem item in new ToolStripItem[] { views, layers, mode, detail, materials, probes, inspect, focus, overlay })
+                item.Available = !flying;
+            clear.Available = !flying && selected != null;
+            counts.Visible = !flying;
+            controls.Text = flying ? "Click to look • WASD move • Q/E down/up • Shift fast • Esc release/exit"
+                : "Left drag pan • Right drag orbit • Wheel zoom";
+            controls.ToolTipText = movement.ToolTipText = "Walk uses collision triangles and axis-aligned brushes. Sloped brushes and model collision are omitted.";
+        }
 
         void ApplyDisplay()
         {
@@ -105,22 +195,40 @@ internal sealed class Iw4WorldViewer : Form
                     mapping = new ModelTextureMapping(mesh.LightmapCoordinates, triangles);
             }
             int textured = 0;
-            preview.SetTextures(check || color ? colors.Map(mesh.TextureCoordinates, mesh.Indices.Length / 3,
-                mesh.ColorRanges, check ? checker.Value : null, out textured) : null);
+            int triangleCount = mesh.Indices.Length / 3;
+            approximate.Enabled = color;
+            bool estimate = color && approximate.Checked;
+            var diffuse = check || color ? colors.Map(mesh.TextureCoordinates, triangleCount,
+                mesh.ColorRanges, check ? checker.Value : null, out textured, estimate) : null;
+            var actualSky = color && mesh.Surfaces > 0 ? colors.Sky(world.Sky) : null;
+            if ((actualSky ?? (estimate && mesh.Surfaces > 0 ? probeSky.Value : null)) is { } sky)
+            {
+                diffuse ??= new(mesh.TextureCoordinates, new WaWModelTexture?[triangleCount]);
+                diffuse = diffuse with { Environment = WaWMapEnvironment.FromSky(sky, triangleCount) };
+            }
+            preview.SetTextures(diffuse);
             preview.SetBakedLighting(baked ? mapping : null, baked && mesh.PropLighting.Length > 0
                 ? new ModelBakedLighting(mesh.FirstPropTriangle, mesh.PropLighting) : null);
             preview.SetSurfaceMode(mode.SelectedIndex == 1 ? SurfaceMode.Wireframe : SurfaceMode.Shaded);
             counts.Text = $"{mesh.Surfaces:N0} surfaces  •  {mesh.Indices.Length / 3:N0} triangles";
             if (baked && mesh.Surfaces > 0) counts.Text += $"  •  {mapped:N0} lightmapped";
-            if (check || color) counts.Text += $"  •  {textured:N0}/{mesh.ColorRanges.Length:N0} {(check ? "UV" : "textured")} surfaces";
+            if (check || color)
+                counts.Text += $"  •  {textured:N0}/{mesh.ColorRanges.Length:N0} {(check ? "UV" : "textured")}";
             if (color && colors.Failed > 0) counts.Text += $"  •  {colors.Failed} sources skipped";
-            if (layers.SelectedIndex != 0)
+            UpdateCamera();
+            if (layers.SelectedIndex == complete)
+            {
+                counts.Text += $"  •  {mesh.Props - mesh.DynamicProps:N0} static  •  {mesh.DynamicProps:N0} dynamic";
+                counts.ToolTipText = $"{mesh.InferredProps:N0} inferred placements or meshes • {mesh.GridLitProps:N0} grid-lit";
+                if (diffuse?.Environment?.SkyCube != null) counts.Text += actualSky != null ? "  •  Sky" : "  •  Estimated sky";
+            }
+            else if (layers.SelectedIndex != 0)
             {
                 bool collision = layers.SelectedIndex == collisionIndex;
-                bool dynamicLayer = !collision && layers.SelectedIndex >= 3;
+                bool dynamicLayer = world.DynamicCount > 0 && layers.SelectedIndex is 3 or 4;
                 int available = dynamicLayer ? world.DynamicCount : collision ? world.CollisionCount : world.PlacementCount;
                 string total = dynamicLayer || probes.SelectedIndex == 0 ? $"/{available:N0}" : "";
-                string kind = dynamicLayer ? "dynamic models" : collision ? "paired collision LODs" : "low-detail props";
+                string kind = dynamicLayer ? "dynamic models" : collision ? "paired collision LODs" : "static props";
                 counts.Text += $"  •  {mesh.Props:N0}{total} {kind} ({mesh.InferredProps:N0} inferred)" +
                     (baked ? $"  •  {mesh.GridLitProps:N0} grid-lit" : "");
             }
@@ -128,41 +236,69 @@ internal sealed class Iw4WorldViewer : Form
 
         void RefreshMesh()
         {
+            preview?.ExitFirstPerson();
+            backend.Text = counts.ToolTipText = string.Empty;
+            explore.Enabled = false;
             while (host.Controls.Count > 0) host.Controls[0].Dispose();
             preview = null;
             current = null;
             counts.Text = "";
             bool collision = layers.SelectedIndex == collisionIndex;
-            bool dynamicLayer = !collision && layers.SelectedIndex >= 3;
-            materials.Enabled = !collision && layers.SelectedIndex is not (2 or 4);
+            bool dynamicLayer = world.DynamicCount > 0 && layers.SelectedIndex is 3 or 4;
+            bool full = layers.SelectedIndex == complete;
+            detail.Enabled = !collision && layers.SelectedIndex != 0;
+            materials.Enabled = !collision && !(layers.SelectedIndex == 2 || dynamicLayer && layers.SelectedIndex == 4);
             probes.Enabled = !dynamicLayer && world.ReflectionProbes.Count > 0;
             inspect.Enabled = probes.Enabled && world.ReflectionProbes.ElementAtOrDefault(probes.SelectedIndex - 1).Image != null;
             int probe = dynamicLayer ? -1 : probes.SelectedIndex - 1;
             try
             {
-                var mesh = world.ReadMesh(zone, materials.SelectedIndex > 0 ? materials.Text : null,
-                    layers.SelectedIndex == 0 ? null : models, !materials.Enabled, probe, dynamicLayer, collision);
+                var mesh = world.ReadMesh(zone, materials.Enabled && materials.SelectedIndex > 0 ? materials.Text : null,
+                    layers.SelectedIndex == 0 ? null : models, !materials.Enabled, probe, dynamicLayer, collision, full, detail.Checked && detail.Enabled);
                 if (mesh.Indices.Length == 0)
                 {
                     Message("No drawable geometry in this selection.");
                     return;
                 }
                 current = mesh;
-                focus.Enabled = bounds.HasValue && (collision || layers.SelectedIndex != 4) && probe < 0 && (!materials.Enabled || materials.SelectedIndex == 0);
+                focus.Enabled = bounds.HasValue && !(dynamicLayer && layers.SelectedIndex == 4) && probe < 0 && (!materials.Enabled || materials.SelectedIndex == 0);
                 preview = new CollisionPreview(mesh.Positions, mesh.Indices, [],
                     focusBounds: focus.Enabled && focus.Checked ? bounds : null, interactiveRendering: true)
                     { Dock = DockStyle.Fill };
+                preview.RendererChanged += name => { backend.Text = name; backend.ToolTipText = preview.RendererFailure; UpdateCamera(); };
+                preview.FirstPersonChanged += UpdateCamera;
+                preview.CameraControlsChanged += UpdateCamera;
+                preview.SelectEntityLocation = index =>
+                {
+                    if ((uint)index >= markers.Length) return false;
+                    ShowEntity(markers[index]);
+                    return true;
+                };
+                preview.ActivateEntityMarker = () => { if (selected != null) EntityActivated?.Invoke(selected); };
+                if (overlay.Checked) preview.SetEntityLocations(locations);
                 ApplyDisplay();
                 if (views.SelectedIndex == 4) views.SelectedIndex = 3;
                 preview.SetView(views.SelectedIndex);
                 preview.OrbitChanged += (_, _) => views.SelectedIndex = 4;
                 host.Controls.Add(preview);
+                if (selected != null) ShowEntity(selected);
             }
             catch (InvalidDataException ex) { Message(ex.Message); }
         }
 
         void Message(string text) => host.Controls.Add(new Label
             { Text = text, TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Fill });
+    }
+
+    private static (Vector3 Min, Vector3 Max) MeshBounds(Iw4WorldMesh mesh)
+    {
+        Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+        foreach (int i in mesh.Indices)
+        {
+            min = Vector3.Min(min, mesh.Positions[i]);
+            max = Vector3.Max(max, mesh.Positions[i]);
+        }
+        return (min, max);
     }
 
     // Distant scenery dominates the full map extent. Center the initial camera on the
