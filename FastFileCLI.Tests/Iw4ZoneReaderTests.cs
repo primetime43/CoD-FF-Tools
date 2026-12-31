@@ -512,6 +512,25 @@ public class Iw4ZoneReaderTests
         if (match) Assert.Same(result.Models[0].Lods[0], lod.InferredProvider);
     }
 
+    [Theory]
+    [InlineData(0x40000201, true)]
+    [InlineData(0x40000202, false)]
+    public void SharedLodCanBeNarrowedOnlyByAConsistentMaterialChain(int handle, bool consistent)
+    {
+        var first = ModelBody(0x15, -1);
+        var second = WithHandles(-1);
+        var target = WithHandles(handle)[..0x124];
+        BinaryPrimitives.WriteInt32BigEndian(first.AsSpan(0x48), -2);
+        BinaryPrimitives.WriteInt32BigEndian(second.AsSpan(0x48), -2);
+        BinaryPrimitives.WriteInt32BigEndian(target.AsSpan(0x48), 0x40000205);
+        var result = new Iw4ZoneReader(ModelZone(first, second, target)).Read();
+        Assert.True(result.ReachedPayloadEnd, result.Error);
+        var lod = result.Models[2].Lods[0];
+        Assert.Equal(0x40000205, lod.RawPointer);
+        Assert.Same(consistent ? result.Models[1].Lods[0] : null, lod.InferredProvider);
+        Assert.Equal(consistent ? 1 : 0, result.Allocations.InferredLodGroups);
+    }
+
     [Fact]
     public void RepeatedMaterialAliasesKeepTheirRawPointersAndShareOnePreviewProvider()
     {
@@ -1056,6 +1075,8 @@ public class Iw4ZoneReaderTests
         Assert.Equal(pairs, map.MatchedStaticCount);
         var preview = new Iw4WorldGeometry(header);
         Assert.Equal(pairs, preview.CollisionCount);
+        var display = preview.ReadMesh(zone, models: walk.Models.ToDictionary(m => m.Offset), propsOnly: true);
+        Assert.Equal(pairs, display.RefinedTransforms);
         var mesh = preview.ReadMesh(zone, models: walk.Models.ToDictionary(m => m.Offset),
             propsOnly: true, collisionLod: true);
         Assert.Equal(drawn, mesh.Props);
@@ -1110,6 +1131,120 @@ public class Iw4ZoneReaderTests
             Assert.Equal(new System.Numerics.Vector3(11, -2, 3), mesh.Positions[0]);
         else
             Assert.Empty(mesh.Indices);
+    }
+
+    [Theory]
+    [InlineData("sample", true)]
+    [InlineData("other", false)]
+    public void CommonWorldSunRequiresMatchingMapAndValidDirection(string map, bool match)
+    {
+        var common = new byte[16];
+        common.AsSpan(0, 4).Fill(255);
+        common[11] = 1;
+        common.AsSpan(12, 4).Fill(255);
+        var light = new byte[68];
+        light[0] = 1;
+        BinaryPrimitives.WriteSingleBigEndian(light.AsSpan(4), 1.25f);
+        BinaryPrimitives.WriteSingleBigEndian(light.AsSpan(24), 1);
+        var root = new byte[0x288];
+        root.AsSpan(4, 4).Fill(255);
+        root[0x23] = 1;
+        root.AsSpan(0x1CC, 8).Fill(255);
+        var walk = ReadPair(XAssetType.ComMap, [.. common, .. "maps/mp/sample.d3dbsp\0"u8, .. light],
+            XAssetType.GfxMap, [.. root, .. System.Text.Encoding.ASCII.GetBytes(map), 0, .. new byte[20]], 8192);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var world = Assert.IsType<GfxWorld>(walk.AssetList.Assets[1].XAssetPtr!.Result).Header;
+        var sun = new Iw4WorldGeometry(world).Sun;
+        Assert.Equal(match, sun.HasValue);
+        if (match)
+        {
+            Assert.Equal(1.25f, sun!.Value.Color.X);
+            Assert.Equal(System.Numerics.Vector3.UnitZ, sun.Value.Direction);
+        }
+    }
+
+    [Theory]
+    [InlineData(3, 3)]
+    [InlineData(4, 0)]
+    public void WorldVisibilityRetainsPortalTreeAndOnlyCompleteBspBranches(byte back, int nodes)
+    {
+        var root = new byte[0x288];
+        root[11] = root[0x37] = root[0x23] = 1;
+        root[15] = 4;
+        foreach (int field in new[] { 0x38, 0x3C, 0x44, 0x48, 0x4C, 0x1CC, 0x1D0 })
+            root.AsSpan(field, 4).Fill(255);
+        var plane = new byte[20];
+        BinaryPrimitives.WriteSingleBigEndian(plane.AsSpan(8), 1);
+        var tree = new byte[40];
+        tree[31] = 1;
+        tree.AsSpan(32, 4).Fill(255);
+        var cell = new byte[40];
+        cell[27] = 1;
+        cell.AsSpan(28, 4).Fill(255);
+        var portal = new byte[60];
+        portal.AsSpan(28, 4).Fill(255);
+        portal[34] = 3;
+        var polygon = new byte[36];
+        BinaryPrimitives.WriteSingleBigEndian(polygon.AsSpan(12), 7);
+        var shadow = new byte[12];
+        shadow[3] = 1;
+        shadow.AsSpan(8, 4).Fill(255);
+        var walk = ReadFirstBody(XAssetType.GfxMap, [.. root, .. plane, 0, 2, 0, back, 0, 1, 0, 0,
+            0, 0, 0, 1, 255, 255, 255, 255, .. tree, 0, 9, .. cell, .. portal, .. polygon, .. shadow, 0, 5, .. new byte[8]]);
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var w = Assert.IsType<GfxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        Assert.Equal(nodes, w.Bsp.Length);
+        Assert.Equal(4, w.BspWords.Length);
+        Assert.Equal(1, Assert.Single(w.Planes).Normal.Z);
+        var decoded = Assert.Single(w.Cells);
+        Assert.Equal(9, Assert.Single(Assert.Single(decoded.Tree).Models));
+        Assert.Equal(7, Assert.Single(decoded.Portals).Vertices[1].X);
+        Assert.Equal(5, Assert.Single(Assert.Single(w.Shadows).Models));
+    }
+
+    [Fact]
+    public void WorldMaterialsKeepOverlayCoordinatesChannelsAndRejectInvalidLayerUvs()
+    {
+        var root = new byte[0x288];
+        root[0x13] = root[0x1DB] = 1;
+        root[0x7B] = root[0x9B] = 3;
+        root[0x8B] = 108;
+        foreach (int field in new[] { 0x7C, 0x8C, 0x9C, 0x21C, 0x224, 0x228 })
+            root.AsSpan(field, 4).Fill(255);
+        var layers = new byte[108];
+        layers[37] = 123;
+        BinaryPrimitives.WriteSingleBigEndian(layers.AsSpan(36 + 28), 0.75f);
+        var surface = new byte[28];
+        surface[13] = 3;
+        surface[15] = 1;
+        surface[25] = 2;
+        surface.AsSpan(20, 4).Fill(255);
+        var material = TextureMaterial(-1, -1, -1, -1);
+        uint[] hashes = [0xA0AB1041, 0xB60D1850, 0x59D30D0F, 0x34ECCCB3];
+        for (int i = 0; i < hashes.Length; i++)
+            BinaryPrimitives.WriteUInt32BigEndian(material.AsSpan(168 + 12 * i), hashes[i]);
+        material[175 + 24] = (byte)MaterialTextureSemantic.TS_NORMAL_MAP;
+        material[175 + 36] = (byte)MaterialTextureSemantic.TS_SPECULAR_MAP;
+        var zone = PairZone(XAssetType.GfxMap, [.. root, .. new byte[48], .. layers, 0, 0, 0, 1, 0, 2, 0, 0,
+            .. surface, .. material, .. new byte[32]], XAssetType.Localize, new byte[8], 8192);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var world = Assert.IsType<GfxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result).Header;
+        var preview = new Iw4WorldGeometry(world);
+        var mesh = preview.ReadMesh(zone);
+        var range = Assert.Single(mesh.ColorRanges);
+        Assert.Equal(2, range.Probe);
+        Assert.Equal(1, range.ExtraLayers);
+        Assert.NotNull(range.Material!.Normal);
+        Assert.NotNull(range.Material.Specular);
+        Assert.NotNull(range.Material.Layers[0]);
+        var overlay = Assert.Single(mesh.Overlays);
+        Assert.Equal(123, overlay.Alpha[1]);
+        Assert.Equal(0.75f, overlay.Coordinates[1].X);
+        BinaryPrimitives.WriteSingleBigEndian(zone.AsSpan(world.LayerOffset + 28), float.NaN);
+        var invalid = preview.ReadMesh(zone);
+        Assert.Equal(0, Assert.Single(invalid.ColorRanges).ExtraLayers);
+        Assert.Equal(mesh.Indices, invalid.Indices);
     }
 
     [Fact]

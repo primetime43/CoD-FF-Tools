@@ -7,8 +7,13 @@ using FastFileLib;
 
 namespace Call_of_Duty_FastFile_Editor.UI;
 
+internal sealed record PreviewOverlay(Vector2[] Coordinates, byte[] Alpha,
+    List<(int First, int Count, WaWModelTexture Texture)> Ranges);
 internal sealed record ModelTextureMapping(Vector2[] Coordinates, WaWModelTexture?[] Triangles, WaWWorldLayers? Layers = null,
-    WaWMapEnvironment? Environment = null, bool SurfaceDetail = true);
+    WaWMapEnvironment? Environment = null, bool SurfaceDetail = true)
+{
+    public PreviewOverlay[] Overlays { get; init; } = [];
+}
 internal sealed record ModelBakedLighting(int FirstTriangle, int[] Colors);
 internal readonly record struct PreviewHighlight(int Start, int End)
 {
@@ -218,13 +223,18 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             DrawTriangle(i, null);
         }
         if (layers == null) return;
+        if (textures?.SurfaceDetail == true)
+            foreach (var overlay in textures.Overlays)
+            foreach (var (first, count, image) in overlay.Ranges)
+            for (int triangle = first; triangle < first + count; triangle++)
+                DrawTriangle(triangle * 3, overlay.Alpha, image, overlay.Coordinates);
         foreach (int triangle in layers.BlendTriangles)
             DrawTriangle(triangle * 3, layers.VertexAlpha);
         foreach (var water in layers.Water)
             Rasterize(water.A, water.B, water.C, vertices, width, start, end, pixels, depth, Color.Empty,
                 null, null, null, null, 0, interactive, layers.VertexAlpha, water.Argb);
 
-        void DrawTriangle(int i, byte[]? alpha)
+        void DrawTriangle(int i, byte[]? alpha, WaWModelTexture? image = null, Vector2[]? uv = null)
         {
             int a = indices[i], b = indices[i + 1], c = indices[i + 2];
             int triangle = i / 3;
@@ -234,7 +244,7 @@ internal sealed class CollisionSurfaceRenderer : IDisposable
             if (a < vertices.Length && b < vertices.Length && c < vertices.Length)
                 Rasterize(a, b, c, vertices, width, start, end, pixels, depth,
                     colors.Length == 0 || colors[triangle] == 0 ? Color.Empty : Color.FromArgb(colors[triangle]),
-                    textures?.Triangles[triangle], textures?.Coordinates,
+                    image ?? textures?.Triangles[triangle], uv ?? textures?.Coordinates,
                     lightmaps != null && triangle < lightmaps.Triangles.Length ? lightmaps.Triangles[triangle] : null,
                     lightmaps?.Coordinates, bakedLight, interactive, alpha, 0, highlight.Contains(a));
         }

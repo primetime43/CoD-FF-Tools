@@ -179,6 +179,12 @@ internal static class StringTableReader
     }
 }
 
+internal sealed class CommonWorld(string? name, WaWPrimaryLight[] lights) : BaseAsset(XAssetType.ComMap)
+{
+    public override string? GetDisplayName => name;
+    public WaWPrimaryLight[] Lights { get; } = lights;
+}
+
 internal sealed class NamedAsset(XAssetType type, string? name) : BaseAsset(type)
 {
     public override string? GetDisplayName => name;
@@ -302,10 +308,17 @@ internal static class XAssetReaderRegistry
         GenericReader.ResolveStringPointerNow(ref context, name);
         int lights = context.Position;
         context.Skip(checked(count * 68));
+        var entries = new WaWPrimaryLight[count];
         for (int i = 0; i < count; i++)
-            if (BinaryPrimitives.ReadInt32BigEndian(context.Span[(lights + i * 68 + 64)..]) == -1)
-                context.ReadCString();
-        return new NamedAsset(XAssetType.ComMap, name.Result) { Offset = start };
+        {
+            var row = context.Span.Slice(lights + i * 68, 68);
+            uint pointer = BinaryPrimitives.ReadUInt32BigEndian(row[64..]);
+            entries[i] = new(i, row[0], WaWGraphicsWorld.ReadVector(row[4..]), WaWGraphicsWorld.ReadVector(row[16..]),
+                WaWGraphicsWorld.ReadVector(row[28..]), BinaryPrimitives.ReadSingleBigEndian(row[40..]),
+                BinaryPrimitives.ReadSingleBigEndian(row[44..]), BinaryPrimitives.ReadSingleBigEndian(row[48..]),
+                pointer, pointer == uint.MaxValue ? context.ReadCString() : null);
+        }
+        return new CommonWorld(name.Result, entries) { Offset = start };
     }
 
     public static bool TryGetReader(XAssetType type, out XAssetReader reader)

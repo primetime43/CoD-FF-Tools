@@ -19,7 +19,7 @@ internal sealed class GpuPreviewScene : IDisposable
     private readonly record struct Face(int A, int B, int C, int Color, int Light, int Flags);
 
     private readonly record struct Material(WaWModelTexture? Diffuse, WaWModelTexture? Light, WaWMapDetail? Detail, bool Caster = false);
-    private readonly record struct Batch(int First, int Count, Material Material, bool Blend);
+    private readonly record struct Batch(int First, int Count, Material Material, bool Blend, int Attributes = 1);
 
     private readonly List<Batch> _batches = [];
     private readonly Dictionary<WaWModelTexture, ID3D11ShaderResourceView> _images = [];
@@ -44,7 +44,10 @@ internal sealed class GpuPreviewScene : IDisposable
     }
 
     private static int DetailFlags(WaWMapDetail? detail) =>
-        (detail?.Normal != null ? 32 : 0) | (detail?.Specular != null ? 64 : 0) | (detail?.Probe != null ? 128 : 0);
+        (detail?.Normal != null || detail?.NormalPixels != null ? 32 : 0) |
+        (detail?.Specular != null || detail?.SpecularPixels != null ? 64 : 0) |
+        (detail?.Probe != null ? 128 : 0) | (detail?.NormalPixels != null ? 8192 : 0) |
+        (detail?.Glass == true ? 16384 : 0) | (detail?.ReflectiveWater == true ? 32768 : 0);
 
     public void Upload(ID3D11Device device, ID3D11DeviceContext context)
     {
@@ -91,6 +94,25 @@ internal sealed class GpuPreviewScene : IDisposable
             _batches.Add(new(faces.Count, group.Count, material, false));
             faces.AddRange(group);
         }
+        if (textures?.SurfaceDetail == true)
+        {
+            foreach (var overlay in textures.Overlays)
+            {
+                if (overlay.Ranges.Count == 0) continue;
+                var extra = new Attributes[overlay.Coordinates.Length];
+                for (int i = 0; i < extra.Length; i++)
+                    extra[i] = new(overlay.Coordinates[i], attributes[i].LightUv, overlay.Alpha[i] / 255f);
+                using var stream = CreateStream(device, extra.AsSpan());
+                foreach (var (first, count, image) in overlay.Ranges)
+                for (int t = first; t < first + count; t++)
+                {
+                    int at = t * 3;
+                    var atlas = lightmaps?.Triangles[t];
+                    AppendBlend(new(image, atlas, null),
+                        new(indices[at], indices[at + 1], indices[at + 2], 0, 0, atlas == null ? 5 : 7), _streams.Count - 1);
+                }
+            }
+        }
         if (layers != null)
         {
             foreach (int triangle in layers.BlendTriangles)
@@ -121,6 +143,8 @@ internal sealed class GpuPreviewScene : IDisposable
             _faceViews.Add(device.CreateShaderResourceView(faceBuffer, view));
             UploadTexture(batch.Material.Diffuse);
             UploadTexture(batch.Material.Light);
+            UploadTexture(batch.Material.Detail?.NormalPixels);
+            UploadTexture(batch.Material.Detail?.SpecularPixels);
             _detail.Upload(device, context, batch.Material.Detail);
             if (batch.Material.Detail?.Water != null)
                 _flow ??= device.CreateBuffer(32, BindFlags.ConstantBuffer);
@@ -152,12 +176,12 @@ internal sealed class GpuPreviewScene : IDisposable
             AppendBlend(material, face);
         }
 
-        void AppendBlend(Material material, Face face)
+        void AppendBlend(Material material, Face face, int stream = 1)
         {
-            if (_batches.Count > 0 && _batches[^1] is { Blend: true } previous && previous.Material == material)
+            if (_batches.Count > 0 && _batches[^1] is { Blend: true } previous && previous.Material == material && previous.Attributes == stream)
                 _batches[^1] = previous with { Count = previous.Count + 1 };
             else
-                _batches.Add(new(faces.Count, 1, material, true));
+                _batches.Add(new(faces.Count, 1, material, true, stream));
             faces.Add(face);
         }
 
@@ -214,7 +238,8 @@ internal sealed class GpuPreviewScene : IDisposable
 
     public void Draw(ID3D11DeviceContext context, ID3D11BlendState blend, ID3D11DepthStencilState readOnlyDepth, bool shadows = false)
     {
-        for (int i = 0; i < _streams.Count; i++) context.VSSetShaderResource((uint)i, _streams[i]);
+        context.VSSetShaderResource(0, _streams[0]);
+        int attributes = -1;
         bool blending = false;
         for (int i = 0; i < _batches.Count; i++)
         {
@@ -228,7 +253,14 @@ internal sealed class GpuPreviewScene : IDisposable
             }
             if (batch.Material.Diffuse is { } diffuse) context.PSSetShaderResource(3, _images[diffuse]);
             if (batch.Material.Light is { } light) context.PSSetShaderResource(4, _images[light]);
+            if (attributes != batch.Attributes)
+            {
+                attributes = batch.Attributes;
+                context.VSSetShaderResource(1, _streams[attributes]);
+            }
             _detail.Bind(context, batch.Material.Detail);
+            if (batch.Material.Detail?.NormalPixels is { } normal) context.PSSetShaderResource(5, _images[normal]);
+            if (batch.Material.Detail?.SpecularPixels is { } specular) context.PSSetShaderResource(6, _images[specular]);
             if (batch.Material.Detail?.Water is { } water)
             {
                 var flow = (water.Scroll0, water.Scroll1, water.Scroll2, Vector2.Zero);

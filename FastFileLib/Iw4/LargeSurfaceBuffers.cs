@@ -47,13 +47,15 @@ internal static class LargeSurfaceBuffers
                 blocks.Models.AddRange(blocks.ModelDefinitions.Select(m => Iw4ModelGeometry.FromModel(m, strings)));
             }
         }
-        Infer(zone, blocks, Pass.Geometry);
+        var ambiguousLods = new Dictionary<int, HashSet<Iw4ModelLod>>();
+        Infer(zone, blocks, Pass.Geometry, ambiguousLods);
         if (blocks.Models.Any(m => m.Handles.Any(h => h.Pointer > 0 && !h.DefinitionOffset.HasValue)))
-            Infer(zone, blocks, Pass.Materials);
+            Infer(zone, blocks, Pass.Materials, ambiguousLods);
     }
 
-    // Each pass publishes only its own links. A failed image or material chain cannot block geometry.
-    private static void Infer(byte[] zone, ZoneReadStreamBlocks blocks, Pass pass)
+    // Keep geometry independent if the longer material chain fails.
+    private static void Infer(byte[] zone, ZoneReadStreamBlocks blocks, Pass pass,
+        Dictionary<int, HashSet<Iw4ModelLod>>? ambiguousLods = null)
     {
         bool materials = pass != Pass.Geometry;
         // Reuse the image-table constraints on refreshed handles only after that chain succeeded.
@@ -174,6 +176,16 @@ internal static class LargeSurfaceBuffers
         if (materials && !ConsistentTables(ordered)) return;
         foreach (var target in ordered)
         {
+            // A complete material chain can eliminate earlier LOD candidates by accounting for
+            // intervening allocations. Never replace a unique result or introduce a new candidate.
+            if (target.Shape.Kind == StreamKind.LodCell && ambiguousLods != null)
+            {
+                if (pass == Pass.Geometry && target.Candidates.Count > 1)
+                    ambiguousLods[target.Address] = new(target.Candidates.Select(c => c.Lod!), ReferenceEqualityComparer.Instance);
+                if (pass == Pass.Materials && target.Candidates is [{ Lod: { } lod } candidate] &&
+                    ambiguousLods.TryGetValue(target.Address, out var options) && options.Contains(lod))
+                    foreach (var bind in target.Users) bind(candidate);
+            }
             var owner = target.Shape.Kind switch
             {
                 StreamKind.ImageCell => Pass.Images,

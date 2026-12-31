@@ -63,6 +63,10 @@ public sealed record Iw4ModelGeometry(int Offset, string Name, int Bones, int Su
 public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? ColorName,
     ImageStreamLevel? StreamLevel, WaWModelImage? ColorImage)
 {
+    public string? Technique { get; init; }
+    public Iw4SurfaceMaterial? Normal { get; init; }
+    public Iw4SurfaceMaterial? Specular { get; init; }
+    public Iw4SurfaceMaterial?[] Layers { get; init; } = [];
     public Iw4StreamTexture? StreamTexture { get; init; }
     public bool InferredColorMap { get; init; }
     public int? DefinitionOffset { get; init; }
@@ -74,16 +78,36 @@ public sealed record Iw4SurfaceMaterial(int Pointer, string? Name, string? Color
 
     internal static Iw4SurfaceMaterial FromMaterial(int pointer, Material? material)
     {
-        var colors = material?.TextureTable?.Result?
+        var table = material?.TextureTable?.Result ?? [];
+        var colors = table
             .Where(t => t.Semantic == MaterialTextureSemantic.TS_COLOR_MAP).ToArray();
         // Layered materials may also have colorMap1, colorMap2, etc. Only colorMap uses the base UVs.
-        var primary = colors?.Where(t => t.NameHash == 0xA0AB1041).ToArray();
+        var primary = colors.Where(t => t.NameHash == 0xA0AB1041).ToArray();
         var color = primary is { Length: 1 } ? primary[0] :
             colors is { Length: 1 } && colors[0].NameEnd is not (>= 48 and <= 57) ? colors[0] : null;
+        Iw4SurfaceMaterial? Channel(uint hash, MaterialTextureSemantic role)
+        {
+            if (table.Where(t => t.NameHash == hash && t.Semantic == role).ToArray() is not [var entry]) return null;
+            var source = entry.Info?.Image?.Result ?? entry.InferredImage;
+            if (source == null) return null;
+            return new(pointer, material?.GetDisplayName, source.DisplayName,
+                source.StreamLevels.MaxBy(l => l.ByteCount), source.Preview)
+            {
+                StreamTexture = source.StreamTexture, InferredColorMap = entry.InferredImage != null
+            };
+        }
         var image = color?.Info?.Image?.Result ?? color?.InferredImage;
         return new(pointer, material?.GetDisplayName, image?.DisplayName,
             image?.StreamLevels.MaxBy(l => l.ByteCount), image?.Preview)
         {
+            Technique = material?.TechniqueSet?.Result?.GetDisplayName,
+            Normal = Channel(0x59D30D0F, MaterialTextureSemantic.TS_NORMAL_MAP),
+            Specular = Channel(0x34ECCCB3, MaterialTextureSemantic.TS_SPECULAR_MAP),
+            Layers = colors.Length > 1 ? [
+                Channel(0xB60D1850, MaterialTextureSemantic.TS_COLOR_MAP),
+                Channel(0xB60D1853, MaterialTextureSemantic.TS_COLOR_MAP),
+                Channel(0xB60D1852, MaterialTextureSemantic.TS_COLOR_MAP),
+                Channel(0xB60D1855, MaterialTextureSemantic.TS_COLOR_MAP)] : [],
             StreamTexture = image?.StreamTexture,
             DefinitionOffset = material?.Offset,
             InferredColorMap = color?.InferredImage != null
@@ -164,7 +188,12 @@ public sealed record Iw4ModelLod(string Name, int SurfaceCount, XSurface[] Surfa
     }
 }
 
-public sealed record Iw4UvRange(int FirstTriangle, int TriangleCount, Iw4SurfaceMaterial? Material, bool Inferred);
+public sealed record Iw4UvRange(int FirstTriangle, int TriangleCount, Iw4SurfaceMaterial? Material, bool Inferred)
+{
+    public int Probe { get; init; }
+    public bool CastsShadow { get; init; }
+    public int ExtraLayers { get; init; }
+}
 
 public sealed record Iw4Mesh(Vector3[] Positions, int[] Indices, int DecodedSurfaces)
 {

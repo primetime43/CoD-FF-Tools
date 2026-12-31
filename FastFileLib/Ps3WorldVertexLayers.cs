@@ -16,7 +16,8 @@ internal static class Ps3WorldVertexLayers
 
     internal static HashSet<(uint VertexBase, uint LayerOffset)> Read(ReadOnlySpan<byte> zone,
         int layerOffset, int layerSize, IEnumerable<(uint VertexBase, uint LayerOffset, ulong End)> surfaces,
-        Span<Vector2> coordinates, Span<Vector2> lightmapCoordinates, Span<byte> alpha)
+        Span<Vector2> coordinates, Span<Vector2> lightmapCoordinates, Span<byte> alpha,
+        Dictionary<(uint, uint), (int Stride, int Count)>? strides = null)
     {
         var decoded = new HashSet<(uint, uint)>();
         if (!WaWModel.Contains(zone, layerOffset, layerSize, 1))
@@ -60,7 +61,10 @@ internal static class Ps3WorldVertexLayers
                         BinaryPrimitives.ReadSingleBigEndian(data[12..]));
             }
             if (valid)
+            {
                 decoded.Add(group.Key);
+                if (strides != null) strides[group.Key] = ((int)stride, (int)count);
+            }
         }
         return decoded;
     }

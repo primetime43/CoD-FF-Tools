@@ -57,7 +57,16 @@ public sealed class Iw4ZoneReader
         var (assetList, stoppedType, stoppedIndex, error) = ParseXAssetList(header.Size);
 
         bool complete = error == null && stoppedType == null && _position == XFileSize + (long)header.Size;
-        if (complete) CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
+        if (complete)
+        {
+            CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
+            var assets = assetList.Assets.Select(a => a.XAssetPtr?.Result).ToArray();
+            if (assets.OfType<CommonWorld>().ToArray() is [var common] &&
+                assets.OfType<GfxWorld>().ToArray() is [var graphics] &&
+                common.Lights.Length == graphics.Header.PrimaryLightCount && common.GetDisplayName is { Length: > 0 } name &&
+                (name == graphics.Header.Name.Result || Path.GetFileNameWithoutExtension(name) == graphics.Header.BaseName.Result))
+                graphics.Header.Lights = common.Lights;
+        }
         _streamBlocks.FinishPhysical(complete);
         Iw4ImagePreview.Populate(_streamBlocks, _position);
         _streamBlocks.Models.AddRange(_streamBlocks.ModelDefinitions.Select(m => Iw4ModelGeometry.FromModel(m, assetList.ScriptStrings)));

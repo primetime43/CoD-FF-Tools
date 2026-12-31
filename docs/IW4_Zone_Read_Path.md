@@ -195,7 +195,7 @@ Offline checks yielded 1,951 inferred image uses in Boneyard and 1,081 in Rust. 
 
 ### XModel material previews
 
-The sampled attribute stream uses two big-endian half floats at +4 and +6 of each 16-byte record. All 3,393 drawable surface occurrences yielded finite coordinates, including 499 with inferred attribute or LOD providers. The UV checker is a generated test pattern. Missing or nonfinite UVs leave the geometry visible.
+The sampled attribute stream uses two big-endian half floats at +4 and +6 of each 16-byte record. All 3,397 drawable surface occurrences yielded finite coordinates, including 503 with inferred attribute or LOD providers. The UV checker is a generated test pattern. Missing or nonfinite UVs leave the geometry visible.
 
 For surface i, use the owning model's material handle at LOD SurfIndex + i even when another model supplies the geometry. Prefer a unique colorMap slot (name hash 0xA0AB1041). Otherwise accept a single color semantic without a numeric suffix. The preview uses the base layer only. The sample set yielded one drawable surface with a local color map (fx10). Rust and Boneyard have external textures. Unresolved material aliases stay untextured.
 
@@ -207,7 +207,7 @@ Each inline XModel material array reserves four bytes per slot before the LOD al
 
 When both world table origins can be inferred, the material and image passes reserve the eight-byte material rows and 44-byte placement rows in loader order. Their known addresses separate earlier providers from later ones. If either origin remains ambiguous, both boundaries are omitted.
 
-The material pass uses the extra texture-table constraints when the image pass succeeds. It requires a complete walk and matching PHYSICAL size. It publishes only unique candidates with consistent array bases, without changing geometry inference, raw pointers or confirmed alias counts. The editor labels inferred materials in the surface list and shows the original pointer and candidate definition offset in the tooltip. The CLI counts slots across LODs separately from distinct material definitions.
+The material pass uses the extra texture-table constraints when the image pass succeeds. It requires a complete walk and matching PHYSICAL size. It publishes only unique candidates with consistent array bases, preserving raw pointers and confirmed alias counts. If the geometry pass found multiple possible LOD providers, a successful material pass can select a unique provider from that same set. A failed or ambiguous chain leaves the group unresolved. This recovered one LOD for Rust's orange lightstick and three additional Boneyard LODs. The editor labels inferred materials in the surface list and shows the original pointer and candidate definition offset in the tooltip. The CLI counts slots across LODs separately from distinct material definitions.
 
 | Sample | Confirmed slots | Inferred slots | Unresolved slots |
 | --- | ---: | ---: | ---: |
@@ -231,14 +231,14 @@ The XModels tab lists standalone and nested models. Each preview uses three big-
 | Input | Models with drawable geometry | Drawable surfaces across LODs |
 | --- | ---: | ---: |
 | code_post_gfx_mp | 1 / 1 | 1 / 1 |
-| mp_boneyard | 443 / 450 | 2,270 / 2,283 |
-| mp_rust | 121 / 126 | 1,026 / 1,037 |
+| mp_boneyard | 446 / 450 | 2,273 / 2,283 |
+| mp_rust | 122 / 126 | 1,027 / 1,037 |
 | so_assault_oilrig | 1 / 2 | 29 / 45 |
 | so_defense_invasion | 3 / 4 | 39 / 67 |
 | so_forest_contingency | 1 / 2 | 28 / 50 |
-| Total | 570 / 585 | 3,393 / 3,483 |
+| Total | 574 / 585 | 3,397 / 3,483 |
 
-Of these 3,393 drawable surfaces, 1,062 use inferred geometry. Counts include each use of a shared LOD. The sample walks yielded 1,431 inferred buffer references and 116 inferred LOD group references.
+Of these 3,397 drawable surfaces, 1,066 use inferred geometry. Counts include each use of a shared LOD. The sample walks yielded 1,431 inferred buffer references and 120 inferred LOD group references.
 
 ### PS3 graphics world preview
 
@@ -260,7 +260,9 @@ The placement basis uses the same signed 11/11/10-bit directions as WaW PS3. All
 | Map | Non-sky triangles | Props drawn | Inferred props | Total triangles with props |
 | --- | ---: | ---: | ---: | ---: |
 | Boneyard | 120,550 | 5,502 / 5,507 | 5,312 | 658,366 |
-| Rust | 128,535 | 3,344 / 3,356 | 3,281 | 302,027 |
+| Rust | 128,535 | 3,356 / 3,356 | 3,293 | 332,659 |
+
+The display mesh uses the full collision transform only when the model reference, unique origin, orientation and scale agree with the graphics placement. This refines 3,703 Boneyard and 2,251 Rust placements. Dynamic models use their initial quaternion and origin. Five static placements and one dynamic placement remain unresolved on Boneyard.
 
 #### Complete scene
 
@@ -269,11 +271,19 @@ The WaW **Map Editor → Scene** workspace opens a single MW2 graphics world rea
 | Map | Static placements | Initial dynamic models | Automatic triangles | High detail triangles |
 | --- | ---: | ---: | ---: | ---: |
 | Boneyard | 5,502 / 5,507 | 272 / 273 | 674,956 | 2,779,848 |
-| Rust | 3,344 / 3,356 | 0 / 0 | 332,131 | 855,817 |
+| Rust | 3,356 / 3,356 | 0 / 0 | 332,659 | 856,345 |
 
 The viewer skips missing geometry. It caps expansion at four million positions and four million triangles. It does not simulate runtime visibility, animation or destruction.
 
-**Missing external textures** lists distinct missing base color images with validated stream levels for the current selection. Their pixels live in separate archives. If other named images are also missing, **Missing textures** separates external references from images with unconfirmed storage. Copy these names to match PNGs in **Texture folder…**. Anonymous images and unresolved material slots have no usable filename and are excluded. With automatic detail and matching synthetic PNGs, Rust mapped 8,732 of 8,931 ranges from 99 names and Boneyard mapped 11,787 of 12,781 from 326 names. This checks preview binding only. Retail pixel content and layered blending remain unverified.
+**Missing external textures** lists distinct missing base color images with validated stream levels for the current selection. Their pixels live in separate archives. If other named images are also missing, **Missing textures** separates external references from images with unconfirmed storage. Copy these names to match PNGs in **Texture folder…**. Anonymous images and unresolved material slots have no usable filename and are excluded. With automatic detail and matching synthetic PNGs, Rust mapped 8,744 of 8,943 ranges from 100 names and Boneyard mapped 11,787 of 12,781 from 326 names. This checks preview binding only. Retail pixel content and layered blending remain unverified.
+
+**Surface detail** enables a preview of up to four additional color maps on world surfaces. Their hashes in layer order are 0xB60D1850, 0xB60D1853, 0xB60D1852 and 0xB60D1855. The preview reads consecutive big-endian UV pairs starting at +28 within a validated vertex group. It uses vertex bytes 1, 2, 3 and 0 as approximate weights. UV pairs must be finite and fit the stride. The viewer draws overlays in order with their own UVs and the base lightmap. This is an inference from material slots and varying vertex channels. Packed tangents and the exact blend equations remain unverified.
+
+The shared Direct3D renderer uses base normal and specular slots with hashes 0x59D30D0F and 0x34ECCCB3 and matching semantics. The preview assumes red and green normal components and specular alpha for gloss. It selects the surface or placement cubemap for reflections, falling back to the sky when available. The technique fragments `_t0c0`, `_r0c0` and `_b0c0` suggest cutout, opaque and blended passes. Glass and water additionally require matching material names and use estimated opacity. Retail shader equivalence, sorting of overlapping transparent objects and water motion remain unverified.
+
+**Shadows** uses the type-1 sun from a single matching Common World with the same primary light count. Its 68-byte records have color at +4 and direction at +16. The 12-byte shadow records at world +0x1CC contain counts and lists of surface and static placement indices. Both sampled sun lists contain only models, with 3,968 entries in Boneyard and 570 in Rust. The shared depth pass supplements baked lighting.
+
+**Scene details** shows selected material channels and placement coverage alongside map-wide visibility data. The reader keeps 20-byte planes, 40-byte tree records with model lists, 40-byte cells, probe indices and 60-byte portals with vertex polygons. Boneyard has four cells and 26 directed portals. Rust has one cell and no portals. The inferred BSP layout uses a 16-bit plane selector followed by a relative back-child word offset. Zero and one-based cell IDs terminate branches. A complete traversal covers 5,116 words on Boneyard and 1,978 on Rust. Inconsistent trees retain raw words. This inspection does not enable runtime visibility culling.
 
 **Lit color maps** uses baked lightmaps and prop lighting with local or expanded texture sources. **Preview colors** supplies flat colors based on material names where pixels are missing. The texture counter excludes these estimates. The sampled skies are single-level 1024-square BC1 cubemaps. The decoder accepts one complete six-face contribution, including per-face 128-byte alignment. Both retail skies require external data. When no sky pixels are available, Preview colors can draw a first-person gradient based on a repeated upward texel in at least three local reflection probes. Turn off Preview colors to suppress both estimates.
 
@@ -289,7 +299,7 @@ Root +0x64 holds two image pointers per lightmap. The preview uses WaW's approxi
 
 #### Reflection probes and static prop lighting
 
-The probe count at +0x50 covers both the image pointer table at +0x54 and the array of 12-byte origins at +0x58. The viewer pairs these arrays by slot. It uses the stored indices at surface +25 and placement +36 to filter geometry. Probe zero is a valid slot. Select a probe and choose **Cubemap** to inspect its faces and mip levels in the shared image viewer. This filter does not simulate reflective material shaders.
+The probe count at +0x50 covers both the image pointer table at +0x54 and the array of 12-byte origins at +0x58. The viewer pairs these arrays by slot. It uses the stored indices at surface +25 and placement +36 to filter geometry. Probe zero is a valid slot. Select a probe and choose **Cubemap** to inspect its faces and mip levels in the shared image viewer. The filter selects geometry independently of the reflection preview.
 
 The light grid uses the WaW PS3 sampler. Bounds start at +0xAC and +0xB2, followed by the row and column axes at +0xB8 and +0xBC. The row table at +0xC0 holds 16-bit offsets in four-byte units. The count and pointer pairs at +0xC4, +0xCC and +0xD4 describe run bytes, four-byte entries and 168-byte palette records. Offline checks of both maps accounted for every entry from the row runs and found no out-of-range palette indices.
 
@@ -298,7 +308,7 @@ In **Baked lighting** mode the preview samples the grid at each drawable placeme
 | Map | Cubemaps | Grid entries | Palette records | Props with a sample |
 | --- | ---: | ---: | ---: | ---: |
 | Boneyard | 8 | 56,934 | 44,095 | 5,258 / 5,502 |
-| Rust | 9 | 147,253 | 65,536 | 3,246 / 3,344 |
+| Rust | 9 | 147,253 | 65,536 | 3,258 / 3,356 |
 
 ### Sample results
 

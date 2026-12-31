@@ -200,6 +200,89 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         return new(size, 1, faces);
     }
 
+    private readonly Dictionary<WaWModelImage, WaWMapCube?> cubes = [];
+
+    public WaWMapCube? Cube(WaWModelImage? image)
+    {
+        if (image is not { IsCubemap: true, Width: <= 512 }) return null;
+        if (!cubes.TryGetValue(image, out var cube))
+            cubes[image] = cube = WaWMapEnvironment.DecodeCube(image, zone, default);
+        return cube;
+    }
+
+    public ModelTextureMapping ApplyWorld(Iw4WorldGeometry world, Iw4WorldMesh mesh,
+        ModelTextureMapping? mapping, WaWMapCube? sky, bool surfaceDetail, bool shadows, bool estimates)
+    {
+        int count = mesh.Indices.Length / 3;
+        mapping ??= new(mesh.TextureCoordinates, new WaWModelTexture?[count]);
+        var details = new WaWMapDetail?[count];
+        var casters = new bool[count];
+        var blended = new List<int>();
+        byte[] opacity = [];
+        var overlays = mesh.Overlays.Select(o => new PreviewOverlay(o.Coordinates, o.Alpha, [])).ToArray();
+        var cache = new Dictionary<(Iw4SurfaceMaterial Material, int Probe), WaWMapDetail>();
+        foreach (var range in mesh.ColorRanges)
+        {
+            if (shadows && range.CastsShadow) Array.Fill(casters, true, range.FirstTriangle, range.TriangleCount);
+            if (!surfaceDetail || range.Material?.GetPreviewMaterial() is not { } material) continue;
+            if (!cache.TryGetValue((material, range.Probe), out var detail))
+            {
+                string technique = material.Technique ?? "";
+                string name = material.Name ?? "";
+                bool cutout = technique.Contains("_t0c0", StringComparison.Ordinal);
+                bool translucent = technique.Contains("_b0c0", StringComparison.Ordinal);
+                bool glass = translucent && name.Contains("glass", StringComparison.OrdinalIgnoreCase);
+                bool water = translucent && (name.Contains("/water_", StringComparison.OrdinalIgnoreCase) ||
+                    name.Contains("_river_water", StringComparison.OrdinalIgnoreCase));
+                var specular = Resolve(material.Specular);
+                var normal = Resolve(material.Normal);
+                WaWMapCube? probe = null;
+                if (specular != null || glass || water)
+                {
+                    if ((uint)range.Probe < world.ReflectionProbes.Count)
+                        probe = Cube(world.ReflectionProbes[range.Probe].Image);
+                    probe ??= sky;
+                }
+                detail = new(null, null, probe, cutout ? WaWAlphaTest.AtLeast128 :
+                    technique.Contains("_r0c0", StringComparison.Ordinal) ? WaWAlphaTest.Disabled : WaWAlphaTest.Unspecified)
+                {
+                    Glass = glass, ReflectiveWater = water, NormalPixels = normal, SpecularPixels = specular
+                };
+                cache.Add((material, range.Probe), detail);
+            }
+            Array.Fill(details, detail, range.FirstTriangle, range.TriangleCount);
+            if (detail.Glass || detail.ReflectiveWater)
+            {
+                if (opacity.Length == 0)
+                {
+                    opacity = new byte[mesh.Positions.Length];
+                    Array.Fill(opacity, byte.MaxValue);
+                }
+                for (int i = range.FirstTriangle; i < range.FirstTriangle + range.TriangleCount; i++)
+                {
+                    blended.Add(i);
+                    for (int j = i * 3; j < i * 3 + 3; j++)
+                        opacity[mesh.Indices[j]] = detail.Glass ? (byte)107 : (byte)184;
+                }
+                continue;
+            }
+            for (int layer = 0; layer < range.ExtraLayers; layer++)
+            {
+                if (material.Layers[layer] is not { } channel) continue;
+                var texture = Resolve(channel);
+                // Without a decal's alpha mask a solid swatch would cover the entire base surface.
+                if (texture == null && estimates && material.Technique?.Contains($"_b{layer + 1}c") == true)
+                    texture = Swatch(channel);
+                if (texture != null) overlays[layer].Ranges.Add((range.FirstTriangle, range.TriangleCount, texture));
+            }
+        }
+        return mapping with
+        {
+            Layers = new(opacity, blended.ToArray(), []), SurfaceDetail = surfaceDetail, Overlays = overlays,
+            Environment = WaWMapEnvironment.FromSurfaces(sky, world.Sun, details, casters)
+        };
+    }
+
     public ModelTextureMapping? Map(System.Numerics.Vector2[] uv, int triangleCount, Iw4UvRange[] ranges,
         WaWModelTexture? checker, out int mapped, bool previewColors = false)
     {

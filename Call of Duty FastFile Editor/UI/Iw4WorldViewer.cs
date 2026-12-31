@@ -133,12 +133,26 @@ internal sealed class Iw4WorldViewer : UserControl
                 label.MaximumSize = new Size(parent.ClientSize.Width, 0);
             }
         };
+        var effects = new ToolStripCheckBox("Surface detail")
+        {
+            Checked = true,
+            ToolTipText = "Preview layered terrain, normal and specular maps, foliage, glass and water with Direct3D 11"
+        };
+        var shadows = new ToolStripCheckBox("Shadows")
+        {
+            Checked = world.Sun != null, ToolTipText = "Preview shadows from the map's sun and shadow caster lists"
+        };
+        var sceneInfo = new ToolStripButton("Scene details…");
         toolbar.Items.Add(colors.FolderButton(() =>
         {
             if (mode.SelectedIndex == 5) ApplyDisplay();
             else mode.SelectedIndex = 5;
         }));
         toolbar.Items.Add(missing);
+        sceneInfo.Click += (_, _) => ShowSceneDetails(world, current);
+        toolbar.Items.AddRange(new ToolStripItem[] { effects, shadows, sceneInfo });
+        effects.CheckedChanged += (_, _) => ApplyDisplay();
+        shadows.CheckedChanged += (_, _) => ApplyDisplay();
         probes.SelectedIndexChanged += (_, _) =>
         {
             var probe = world.ReflectionProbes.ElementAtOrDefault(probes.SelectedIndex - 1);
@@ -204,7 +218,7 @@ internal sealed class Iw4WorldViewer : UserControl
             camera.Available = flying;
             camera.Text = $"Camera {settings.Speed}×";
             movement.Sync();
-            foreach (ToolStripItem item in new ToolStripItem[] { views, layers, mode, detail, materials, probes, inspect, focus, overlay })
+            foreach (ToolStripItem item in new ToolStripItem[] { views, layers, mode, detail, materials, probes, inspect, focus, overlay, effects, shadows, sceneInfo })
                 item.Available = !flying;
             clear.Available = !flying && selected != null;
             counts.Visible = !flying;
@@ -248,11 +262,13 @@ internal sealed class Iw4WorldViewer : UserControl
                 otherCount == 0 ? $"Missing external textures ({externalCount:N0})…" :
                 $"Missing textures ({externalCount:N0} external, {otherCount:N0} other)…";
             missing.ToolTipText = externalCount > 0 ? externalHelp : otherHelp;
-            var actualSky = color && mesh.Surfaces > 0 ? colors.Sky(world.Sky) : null;
-            if ((actualSky ?? (estimate && mesh.Surfaces > 0 ? probeSky.Value : null)) is { } sky)
+            effects.Enabled = color;
+            shadows.Enabled = color && world.Sun != null && mesh.ColorRanges.Any(r => r.CastsShadow);
+            var actualSky = color && mesh.Surfaces > 0 ? colors.Cube(world.EmbeddedSky) ?? colors.Sky(world.Sky) : null;
+            if (color)
             {
-                diffuse ??= new(mesh.TextureCoordinates, new WaWModelTexture?[triangleCount]);
-                diffuse = diffuse with { Environment = WaWMapEnvironment.FromSky(sky, triangleCount) };
+                var sky = actualSky ?? (estimate && mesh.Surfaces > 0 ? probeSky.Value : null);
+                diffuse = colors.ApplyWorld(world, mesh, diffuse, sky, effects.Checked, shadows.Enabled && shadows.Checked, estimate);
             }
             preview.SetTextures(diffuse);
             preview.SetBakedLighting(baked ? mapping : null, baked && mesh.PropLighting.Length > 0
@@ -337,6 +353,61 @@ internal sealed class Iw4WorldViewer : UserControl
 
         void Message(string text) => host.Controls.Add(new Label
             { Text = text, TextAlign = ContentAlignment.MiddleCenter, Dock = DockStyle.Fill });
+    }
+
+    private void ShowSceneDetails(Iw4WorldGeometry world, Iw4WorldMesh? mesh)
+    {
+        using var dialog = new Form
+        {
+            Text = "Scene details", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(940, 520), MinimizeBox = false, ShowInTaskbar = false
+        };
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        dialog.Controls.Add(tabs);
+        if (mesh != null)
+        {
+            var materials = mesh.ColorRanges.Select(r => r.Material?.GetPreviewMaterial()).OfType<Iw4SurfaceMaterial>()
+                .DistinctBy(m => m.DefinitionOffset).OrderBy(m => m.Name);
+            Add("Materials", materials.Select(m => new
+            {
+                Material = m.Name, m.Technique, Color = m.ColorName, Normal = m.Normal?.ColorName,
+                Specular = m.Specular?.ColorName, Layers = string.Join(" · ", m.Layers.Select(l => l?.ColorName ?? "—")),
+                InferredImage = m.InferredColorMap || m.Normal?.InferredColorMap == true ||
+                    m.Specular?.InferredColorMap == true || m.Layers.Any(l => l?.InferredColorMap == true)
+            }));
+            dialog.Controls.Add(new Label
+            {
+                Dock = DockStyle.Top, Height = 52, Padding = new Padding(6),
+                Text = $"Selection   •   {mesh.Props:N0} models drawn   •   {mesh.RefinedTransforms:N0} precise collision poses   •   " +
+                    $"{mesh.MissingModels:N0} unresolved models   •   {mesh.MissingGeometry:N0} missing meshes   •   {mesh.InvalidTransforms:N0} invalid poses\n" +
+                    $"{mesh.ColorRanges.Count(r => r.ExtraLayers > 0):N0} layered ranges   •   " +
+                    $"{mesh.ColorRanges.Count(r => r.CastsShadow):N0} shadow caster ranges   •   Sun direction {world.Sun?.Direction}"
+            });
+        }
+        Add("Cells", world.Cells.Select((c, i) => new { Cell = i, c.Center, c.HalfSize, Trees = c.Tree.Length,
+            Portals = c.Portals.Length, Probes = string.Join(", ", c.Probes) }));
+        Add("Portals", world.Cells.SelectMany((c, i) => c.Portals.Select(p => new
+            { From = i, To = p.Cell, Points = p.Vertices.Length, Polygon = string.Join("  ", p.Vertices) })));
+        Add("Cell trees", world.Cells.SelectMany((c, i) => c.Tree.Select((n, j) => new
+            { Cell = i, Node = j, n.Center, n.HalfSize, n.Children, n.ChildrenOffset, n.FirstSurface, n.SurfaceCount, Models = n.Models.Length })));
+        Add("BSP (inferred)", world.Bsp.Select(n => new { n.Word, n.Plane, n.Front, n.Back, n.Cell }));
+        Add("Planes", world.Planes.Select((p, i) => new { Plane = i, p.Normal, p.Distance, p.Type, p.SignBits }));
+        dialog.ShowDialog(this);
+
+        void Add<T>(string title, IEnumerable<T> source)
+        {
+            var rows = source.ToArray();
+            if (rows.Length == 0) return;
+            var page = new TabPage($"{title} ({rows.Length:N0})");
+            page.Controls.Add(new DataGridView
+            {
+                Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+                RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells,
+                ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText, DataSource = rows
+            });
+            tabs.TabPages.Add(page);
+        }
     }
 
     private static (Vector3 Min, Vector3 Max) MeshBounds(Iw4WorldMesh mesh)

@@ -3,6 +3,14 @@ using System.Numerics;
 
 namespace FastFileLib.Iw4;
 
+public readonly record struct WorldPlane(Vector3 Normal, float Distance, byte Type, byte SignBits);
+public readonly record struct WorldBspNode(int Word, int Plane, int Front, int Back, int Cell);
+public sealed record WorldTreeNode(Vector3 Center, Vector3 HalfSize, ushort Children, ushort SurfaceCount,
+    ushort FirstSurface, ushort[] Models, int ChildrenOffset);
+public sealed record WorldPortal(ushort Cell, Vector3[] Vertices);
+public sealed record WorldCell(Vector3 Center, Vector3 HalfSize, WorldTreeNode[] Tree, WorldPortal[] Portals, byte[] Probes);
+public sealed record WorldShadow(ushort[] Surfaces, ushort[] Models);
+
 public sealed record WorldSky(int[] SurfaceIndices, ZonePointer<GfxImage> Image, byte SamplerState);
 
 public sealed class GfxWorld(GfxWorldHeader header) : BaseAsset(XAssetType.GfxMap)
@@ -15,6 +23,12 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     int PlaneCount, int NodeCount, int SurfaceCount, WorldSky[] Skies, int VertexCount, int IndexCount)
 {
     public IReadOnlyList<CollisionEntity> DynamicEntities { get; internal set; } = [];
+    public WorldPlane[] Planes { get; private set; } = [];
+    public ushort[] BspWords { get; private set; } = [];
+    public WorldBspNode[] Bsp { get; private set; } = [];
+    public WorldCell[] Cells { get; private set; } = [];
+    public WorldShadow[] Shadows { get; private set; } = [];
+    public WaWPrimaryLight[] Lights { get; internal set; } = [];
     public int CellCount { get; init; }
     internal WaWWorldLightGrid? LightGrid { get; private set; }
     public int LightGridEntryCount => LightGrid?.EntryCount ?? 0;
@@ -83,25 +97,44 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
 
     private void ReadVisibility(ref ZoneReadContext c, ReadOnlySpan<byte> root)
     {
-        if (Inline(root, 0x38, PlaneCount)) c.Skip(checked(PlaneCount * 20));
-        if (Inline(root, 0x3C, NodeCount)) c.Skip(checked(NodeCount * 2));
+        if (Inline(root, 0x38, PlaneCount))
+        {
+            int start = c.Position;
+            c.Skip(checked(PlaneCount * 20));
+            Planes = new WorldPlane[PlaneCount];
+            for (int i = 0; i < PlaneCount; i++)
+            {
+                var plane = c.Span[(start + 20 * i)..];
+                Planes[i] = new(WaWGraphicsWorld.ReadVector(plane), BinaryPrimitives.ReadSingleBigEndian(plane[12..]),
+                    plane[16], plane[17]);
+            }
+        }
+        if (Inline(root, 0x3C, NodeCount)) BspWords = ReadIndices(ref c, NodeCount);
+        Bsp = DecodeBsp();
         // Scene entity bits at +0x40 are allocated at runtime.
         if (CellCount == 0) return;
         if (!Inline(root, 0x44, CellCount) || !Inline(root, 0x48, CellCount) || !Inline(root, 0x4C, CellCount))
             throw new InvalidDataException($"Unsupported GfxWorld cell tables at 0x{c.Position:X}.");
         int counts = c.Position;
         c.Skip(checked(CellCount * 8));
+        var trees = new WorldTreeNode[CellCount][];
+        Cells = new WorldCell[CellCount];
         for (int i = 0; i < CellCount; i++)
         {
             int nodes = Count(c.Span, counts + i * 4);
             if (!Inline(c.Span, counts + (CellCount + i) * 4, nodes)) continue;
             int tree = c.Position;
             c.Skip(checked(nodes * 40));
+            trees[i] = new WorldTreeNode[nodes];
             for (int j = 0; j < nodes; j++)
             {
                 int node = tree + j * 40;
                 int models = BinaryPrimitives.ReadUInt16BigEndian(c.Span[(node + 30)..]);
-                if (Inline(c.Span, node + 32, models)) c.Skip(models * 2);
+                var row = c.Span[node..];
+                trees[i][j] = new(WaWGraphicsWorld.ReadVector(row), WaWGraphicsWorld.ReadVector(row[12..]),
+                    BinaryPrimitives.ReadUInt16BigEndian(row[24..]), BinaryPrimitives.ReadUInt16BigEndian(row[26..]),
+                    BinaryPrimitives.ReadUInt16BigEndian(row[28..]),
+                    Inline(row, 32, models) ? ReadIndices(ref c, models) : [], BinaryPrimitives.ReadInt32BigEndian(row[36..]));
             }
         }
 
@@ -110,23 +143,36 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         for (int i = 0; i < CellCount; i++)
         {
             int cell = cells + i * 40;
+            WorldPortal[] links = [];
             int portals = Count(c.Span, cell + 24);
             if (Inline(c.Span, cell + 28, portals))
             {
                 int start = c.Position;
                 c.Skip(checked(portals * 60));
+                links = new WorldPortal[portals];
                 for (int j = 0; j < portals; j++)
                 {
                     int portal = start + j * 60;
                     int vertices = c.Span[portal + 34];
-                    if (Inline(c.Span, portal + 28, vertices)) c.Skip(vertices * 12);
+                    Vector3[] polygon = [];
+                    if (Inline(c.Span, portal + 28, vertices))
+                    {
+                        int first = c.Position;
+                        c.Skip(vertices * 12);
+                        polygon = new Vector3[vertices];
+                        for (int v = 0; v < vertices; v++)
+                            polygon[v] = WaWGraphicsWorld.ReadVector(c.Span[(first + 12 * v)..]);
+                    }
+                    links[j] = new(BinaryPrimitives.ReadUInt16BigEndian(c.Span[(portal + 32)..]), polygon);
                 }
             }
             int probes = c.Span[cell + 32];
-            if (Inline(c.Span, cell + 36, probes))
-                for (int j = 0; j < probes; j++)
-                    if (c.ReadByte() >= ReflectionProbeCount)
-                        throw new InvalidDataException($"Invalid reflection probe index at 0x{c.Position - 1:X}.");
+            byte[] slots = Inline(c.Span, cell + 36, probes) ? c.ReadBytes(probes) : [];
+            for (int j = 0; j < slots.Length; j++)
+                if (slots[j] >= ReflectionProbeCount)
+                    throw new InvalidDataException($"Invalid reflection probe index at 0x{c.Position - probes + j:X}.");
+            Cells[i] = new(WaWGraphicsWorld.ReadVector(c.Span[cell..]), WaWGraphicsWorld.ReadVector(c.Span[(cell + 12)..]),
+                trees[i] ?? [], links, slots);
         }
     }
 
@@ -231,19 +277,59 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         return material;
     }
 
+    // The serialized tree uses word offsets. A leaf is zero (solid) or a one-based cell.
+    // Retain the raw words if a different layout fails to form a complete tree.
+    private WorldBspNode[] DecodeBsp()
+    {
+        if (BspWords.Length == 0 || BspWords.Length > 1_000_000) return [];
+        var nodes = new List<WorldBspNode>();
+        var pending = new Stack<int>();
+        pending.Push(0);
+        int next = 0;
+        while (pending.TryPop(out int word))
+        {
+            if (word != next || word >= BspWords.Length) return [];
+            int value = BspWords[next++];
+            if (value <= CellCount)
+            {
+                nodes.Add(new(word, -1, -1, -1, value - 1));
+                continue;
+            }
+            int plane = value - CellCount - 1;
+            if (plane >= PlaneCount || next >= BspWords.Length) return [];
+            int back = word + BspWords[next++];
+            if (back <= next || back >= BspWords.Length) return [];
+            nodes.Add(new(word, plane, next, back, -1));
+            pending.Push(back);
+            pending.Push(next);
+        }
+        return next == BspWords.Length ? nodes.ToArray() : [];
+    }
+
+    private static ushort[] ReadIndices(ref ZoneReadContext c, int count)
+    {
+        int start = c.Position;
+        c.Skip(checked(count * 2));
+        var values = new ushort[count];
+        for (int i = 0; i < count; i++)
+            values[i] = BinaryPrimitives.ReadUInt16BigEndian(c.Span[(start + 2 * i)..]);
+        return values;
+    }
+
     private void ReadShadows(ref ZoneReadContext c, ReadOnlySpan<byte> root)
     {
         if (Inline(root, 0x1CC, PrimaryLightCount))
         {
             int shadows = c.Position;
             c.Skip(checked(PrimaryLightCount * 12));
+            Shadows = new WorldShadow[PrimaryLightCount];
             for (int i = 0; i < PrimaryLightCount; i++)
             {
                 int row = shadows + i * 12;
                 int surfaces = BinaryPrimitives.ReadUInt16BigEndian(c.Span[row..]);
                 int models = BinaryPrimitives.ReadUInt16BigEndian(c.Span[(row + 2)..]);
-                if (Inline(c.Span, row + 4, surfaces)) c.Skip(surfaces * 2);
-                if (Inline(c.Span, row + 8, models)) c.Skip(models * 2);
+                Shadows[i] = new(Inline(c.Span, row + 4, surfaces) ? ReadIndices(ref c, surfaces) : [],
+                    Inline(c.Span, row + 8, models) ? ReadIndices(ref c, models) : []);
             }
         }
         if (Inline(root, 0x1D0, PrimaryLightCount))

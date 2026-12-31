@@ -25,7 +25,7 @@ struct Face
     uint3 indices;
     uint color;
     uint light;
-    uint flags; // 1 diffuse, 2 lightmap, 4 blend, 8 water, 16 sky, 32 normal, 64 specular, 128 probe, bits 8..10 alpha test, 2048 foam
+    uint flags; // 1 diffuse, 2 lightmap, 4 blend, 8 water, 16 sky, 32 normal, 64 specular, 128 probe, bits 8..10 alpha test, 2048 foam, 4096 selection, 8192 RG normals, 16384 glass, 32768 water surface
 };
 
 struct Attributes
@@ -204,7 +204,11 @@ float3 surfaceDetail(Fragment input, float3 color)
             float2 wave2 = normalMap.Sample(tiled, input.uv * 3.7 + scroll2 * time).ag;
             xy = (wave0 * 0.5 + wave1 * 0.3 + wave2 * 0.2) * 2 - 1;
         }
-        else xy = normalMap.Sample(tiled, input.uv).ag * 2 - 1;
+        else
+        {
+            float4 sampleNormal = normalMap.Sample(tiled, input.uv);
+            xy = ((input.flags & 8192) ? sampleNormal.rg : sampleNormal.ag) * 2 - 1;
+        }
         if (abs(det) > 1e-14)
         {
             float3 t = normalize(dx * v.y - dy * u.y) * sign(det);
@@ -216,9 +220,10 @@ float3 surfaceDetail(Fragment input, float3 color)
     // The diffuse contribution is already baked. Only add the normal's change in lighting.
     float relief = saturate(dot(n, sunDirection.xyz)) - saturate(dot(face, sunDirection.xyz));
     color *= 1 + 0.45 * relief * sunColor.rgb;
-    bool water = (input.flags & 8) != 0;
-    if (!water && !(input.flags & 64)) return color;
-    float4 spec = water ? 1 : specularMap.Sample(tiled, input.uv);
+    bool water = (input.flags & (8 | 32768)) != 0;
+    bool glass = (input.flags & 16384) != 0;
+    if (!water && !glass && !(input.flags & 64)) return color;
+    float4 spec = water || (glass && !(input.flags & 64)) ? 1 : specularMap.Sample(tiled, input.uv);
     float3 halfVector = normalize(view + sunDirection.xyz);
     float highlight = pow(saturate(dot(n, halfVector)), exp2(3 + spec.a * 5)) * saturate(dot(n, sunDirection.xyz));
     float3 reflection = 0;

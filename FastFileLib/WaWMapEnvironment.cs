@@ -7,7 +7,13 @@ namespace FastFileLib;
 public sealed record WaWBlockTexture(int Width, int Height, ReadOnlyMemory<byte>[] Levels);
 public sealed record WaWMapCube(int Size, int Levels, WaWModelTexture[] Faces);
 public sealed record WaWMapDetail(WaWBlockTexture? Normal, WaWBlockTexture? Specular, WaWMapCube? Probe,
-    WaWAlphaTest AlphaTest = WaWAlphaTest.Unspecified, WaWWaterDetail? Water = null);
+    WaWAlphaTest AlphaTest = WaWAlphaTest.Unspecified, WaWWaterDetail? Water = null)
+{
+    public WaWModelTexture? NormalPixels { get; init; }
+    public WaWModelTexture? SpecularPixels { get; init; }
+    public bool Glass { get; init; }
+    public bool ReflectiveWater { get; init; }
+}
 public sealed record WaWWaterDetail(Vector2 Scroll0, Vector2 Scroll1, Vector2 Scroll2, WaWModelTexture? Foam);
 public sealed record WaWSkyMesh(Vector3[] Positions, Vector2[] Coordinates, byte[] Alpha,
     int[] Indices, WaWModelTexture?[] Textures);
@@ -139,8 +145,16 @@ public sealed record WaWMapEnvironment
     public static WaWMapEnvironment FromSky(WaWMapCube sky, int triangles) =>
         new() { SkyCube = sky, Triangles = new WaWMapDetail?[triangles] };
 
-    internal static WaWMapCube? DecodeCube(WaWModelImage image, byte[] zone, CancellationToken token)
+    public static WaWMapEnvironment FromSurfaces(WaWMapCube? sky, WaWPrimaryLight? sun,
+        WaWMapDetail?[] triangles, bool[] casters)
     {
+        if (triangles.Length != casters.Length) throw new ArgumentException("Shadow and material counts differ.");
+        return new() { SkyCube = sky, Sun = sun, Triangles = triangles, ShadowCasters = casters };
+    }
+
+    public static WaWMapCube? DecodeCube(WaWModelImage image, byte[] zone, CancellationToken token)
+    {
+        if (!image.IsCubemap || image.Width != image.Height || image.Mips.Count == 0) return null;
         var faces = new WaWModelTexture[6 * image.Mips.Count];
         for (int face = 0; face < 6; face++)
         for (int level = 0; level < image.Mips.Count; level++)

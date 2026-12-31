@@ -7,8 +7,13 @@ namespace FastFileLib.Iw4;
 public sealed class Iw4WorldGeometry
 {
     private readonly record struct Batch(int Base, int First, int Count, int Index, int Triangles, string Material,
-        bool Sky, uint LayerOffset, byte LightmapIndex, byte Probe, Iw4SurfaceMaterial? Color);
-    private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred, byte Probe);
+        bool Sky, uint LayerOffset, byte LightmapIndex, byte Probe, Iw4SurfaceMaterial? Color, bool Caster);
+    private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred, byte Probe, bool Caster = false, bool Refined = false);
+    public WaWPrimaryLight? Sun { get; }
+    public IReadOnlyList<WorldCell> Cells { get; }
+    public IReadOnlyList<WorldBspNode> Bsp { get; }
+    public IReadOnlyList<WorldPlane> Planes { get; }
+    public WaWModelImage? EmbeddedSky { get; }
     private readonly WaWWorldLightGrid? _grid;
     private readonly Batch[] _batches;
     private readonly Prop[] _props, _dynamic, _collision;
@@ -51,6 +56,16 @@ public sealed class Iw4WorldGeometry
             ? world.ProbeImages.Select((p, i) => new WaWReflectionProbe(world.ProbeOrigins[i], (uint)p.Raw,
                 p.Result?.Preview is { IsCubemap: true } cube ? cube : null)).ToArray()
             : [];
+        Cells = world.Cells;
+        Bsp = world.Bsp;
+        Planes = world.Planes;
+        if (world.Skies is [var localSky]) EmbeddedSky = localSky.Image.Result?.Preview;
+        var sun = world.Lights.FirstOrDefault(l => l.Type == 1);
+        if (sun.Direction.LengthSquared() is > 0.98f and < 1.02f && float.IsFinite(sun.Color.LengthSquared()))
+            Sun = sun;
+        var shadow = Sun.HasValue ? world.Shadows.ElementAtOrDefault(sun.Index) : null;
+        var shadowSurfaces = shadow?.Surfaces.Select(s => (int)s).ToHashSet();
+        var shadowModels = shadow?.Models.Select(s => (int)s).ToHashSet();
         var sky = world.Skies.SelectMany(s => s.SurfaceIndices)
             .Where(i => i < world.SurfaceOrder.Length).Select(i => (int)world.SurfaceOrder[i]).ToHashSet();
         var colors = new Dictionary<int, Iw4SurfaceMaterial>();
@@ -64,14 +79,17 @@ public sealed class Iw4WorldGeometry
             if (material != null && !colors.TryGetValue(material.Offset, out color))
                 colors[material.Offset] = color = Iw4SurfaceMaterial.FromMaterial(s.Material.Raw, material);
             return new Batch(s.BaseVertex, s.FirstVertex, s.VertexCount, s.FirstIndex, s.TriangleCount, name,
-                sky.Contains(i), s.LayerOffset, s.LightmapIndex, s.ReflectionProbeIndex, color);
+                sky.Contains(i), s.LayerOffset, s.LightmapIndex, s.ReflectionProbeIndex, color, shadowSurfaces?.Contains(i) == true);
         }).ToArray();
         _dynamic = world.DynamicEntities.Select(e => new Prop(e.ModelOffset ?? e.InferredModelOffset,
             e.Transform, e.InferredModelOffset.HasValue, 0)).ToArray();
-        _props = world.Placements.Select(p =>
+        _props = world.Placements.Select((p, index) =>
         {
             var model = p.Model.Result ?? (p.InferredModelIndex is int slot ? world.Placements[slot].Model.Result : null);
-            return new Prop(model?.Offset, p.Transform, p.InferredModelIndex.HasValue, p.ReflectionProbeIndex);
+            // MatchStatic accepts only unique poses with matching model pointers and scale.
+            var precise = p.Collider?.Transform;
+            return new Prop(model?.Offset, precise ?? p.Transform, p.InferredModelIndex.HasValue, p.ReflectionProbeIndex,
+                shadowModels?.Contains(index) == true, precise.HasValue);
         }).ToArray();
         _collision = world.Placements.Select((p, index) => (p, index))
             .Where(pair => pair.p.Collider.HasValue)
@@ -95,6 +113,10 @@ public sealed class Iw4WorldGeometry
         var ranges = new List<Iw4WorldLayerRange>();
         var colors = new List<Iw4UvRange>();
         Vector2[] uv = [], lightUv = [];
+        var overlays = new List<Iw4WorldOverlay>();
+        var strides = new Dictionary<(uint, uint), (int Stride, int Count)>();
+        var layerCounts = new Dictionary<(int, uint), int>();
+        int refined = 0, missingModels = 0, missingGeometry = 0, invalidTransforms = 0;
         int surfaces = 0, drawn = 0, inferred = 0;
         if (!propsOnly)
         {
@@ -111,7 +133,7 @@ public sealed class Iw4WorldGeometry
             if (Atlases.Count > 0) lightUv = new Vector2[VertexCount];
             var groups = Ps3WorldVertexLayers.Read(zone, _layerOffset, _layerSize,
                 _batches.Select(b => ((uint)b.Base, b.LayerOffset, (ulong)b.First + (uint)b.Count)),
-                uv, lightUv, []);
+                uv, lightUv, [], strides);
             foreach (var batch in _batches)
             {
                 if (probe >= 0 && batch.Probe != probe) continue;
@@ -137,7 +159,21 @@ public sealed class Iw4WorldGeometry
                         batch.LightmapIndex, Atlases.Count, lightUv.AsSpan(batch.Base + batch.First, batch.Count));
                     int firstTriangle = indices.Count / 3 - batch.Triangles;
                     ranges.Add(new(firstTriangle, batch.Triangles, atlas));
-                    colors.Add(new(firstTriangle, batch.Triangles, batch.Color, batch.Color?.InferredColorMap == true));
+                    int extra = 0;
+                    if (batch.Color?.Layers.Length > 0)
+                    {
+                        var key = (batch.Base, batch.LayerOffset);
+                        if (!layerCounts.TryGetValue(key, out extra))
+                        {
+                            var (stride, countInGroup) = strides[((uint)batch.Base, batch.LayerOffset)];
+                            extra = ReadOverlays(zone, _layerOffset + (int)batch.LayerOffset, stride, batch.Base,
+                                countInGroup, VertexCount, overlays);
+                            layerCounts.Add(key, extra);
+                        }
+                        while (extra > 0 && batch.Color.Layers[extra - 1] == null) extra--;
+                    }
+                    colors.Add(new(firstTriangle, batch.Triangles, batch.Color, batch.Color?.InferredColorMap == true)
+                        { Probe = batch.Probe, CastsShadow = batch.Caster, ExtraLayers = extra });
                 }
                 surfaces++;
             }
@@ -154,14 +190,19 @@ public sealed class Iw4WorldGeometry
             var placements = dynamicEntities ? _dynamic : collisionLod ? _collision : _props;
             // Dynamic entities have no probe assignment. Keep them out of probe-specific selections.
             int appended = completeScene && probe < 0 ? _dynamic.Length : 0;
-            IEnumerable<(Prop Prop, Iw4ModelGeometry Model, bool Dynamic)> VisibleProps()
+            IEnumerable<(Prop Prop, Iw4ModelGeometry Model, bool Dynamic)> VisibleProps(bool report = false)
             {
                 for (int i = 0; i < placements.Length + appended; i++)
                 {
                     var prop = i < placements.Length ? placements[i] : _dynamic[i - placements.Length];
                     if (probe >= 0 && prop.Probe != probe) continue;
-                    if (prop.Transform.HasValue && prop.Model is int offset && models.TryGetValue(offset, out var model))
-                        yield return (prop, model, dynamicEntities || i >= placements.Length);
+                    if (!prop.Transform.HasValue) { if (report) invalidTransforms++; continue; }
+                    if (prop.Model is not int offset || !models.TryGetValue(offset, out var model))
+                    {
+                        if (report) missingModels++;
+                        continue;
+                    }
+                    yield return (prop, model, dynamicEntities || i >= placements.Length);
                 }
             }
 
@@ -187,7 +228,7 @@ public sealed class Iw4WorldGeometry
                 }
                 return (triangles, vertices, canReduce);
             });
-            foreach (var (prop, model, dynamicProp) in VisibleProps())
+            foreach (var (prop, model, dynamicProp) in VisibleProps(report: true))
             {
                 var transform = prop.Transform!.Value;
                 int offset = prop.Model!.Value;
@@ -196,13 +237,18 @@ public sealed class Iw4WorldGeometry
                     int level = collisionLod ? model.CollisionLod ?? -1 : DisplayLevel(model, detail);
                     var lod = model.Lods.ElementAtOrDefault(level);
                     if (lod == null || collisionLod && (lod.AvailableSurfaces != lod.SurfaceCount ||
-                        lod.PreviewSurfaces.Length != lod.SurfaceCount)) continue;
+                        lod.PreviewSurfaces.Length != lod.SurfaceCount))
+                    {
+                        missingGeometry++;
+                        continue;
+                    }
                     cache.Add(offset, mesh = lod.ReadMesh(zone));
                 }
                 // Repeated instances can expand a small zone into an impractically large software preview.
                 if (positions.Count + (long)mesh.Positions.Length > MapPropLod.MaxVertices ||
                     indices.Count + (long)mesh.Indices.Length > MapPropLod.MaxIndices)
                     throw new InvalidDataException("Too many prop triangles for this preview. Select world geometry only.");
+                if (prop.Refined && !collisionLod) refined++;
                 int first = positions.Count;
                 foreach (var point in mesh.Positions)
                 {
@@ -214,7 +260,8 @@ public sealed class Iw4WorldGeometry
                 int start = indices.Count;
                 propUv.AddRange(mesh.TextureCoordinates);
                 foreach (var range in mesh.UvRanges)
-                    colors.Add(range with { FirstTriangle = start / 3 + range.FirstTriangle });
+                    colors.Add(range with { FirstTriangle = start / 3 + range.FirstTriangle,
+                        Probe = dynamicProp ? -1 : prop.Probe, CastsShadow = prop.Caster });
                 foreach (int index in mesh.Indices) indices.Add(first + index);
                 if (sampler.IsAvailable)
                 {
@@ -241,7 +288,8 @@ public sealed class Iw4WorldGeometry
         }
         return new(positions.ToArray(), indices.ToArray(), surfaces, drawn, inferred)
         {
-            DynamicProps = dynamicDrawn,
+            DynamicProps = dynamicDrawn, RefinedTransforms = refined, MissingModels = missingModels,
+            MissingGeometry = missingGeometry, InvalidTransforms = invalidTransforms, Overlays = overlays.ToArray(),
             FirstPropTriangle = firstPropTriangle,
             GridLitProps = litProps,
             PropLighting = litProps > 0 ? lighting.ToArray() : [],
@@ -250,12 +298,42 @@ public sealed class Iw4WorldGeometry
             LayerRanges = ranges.ToArray()
         };
     }
+
+    private static int ReadOverlays(ReadOnlySpan<byte> zone, int start, int stride, int first, int count,
+        int vertices, List<Iw4WorldOverlay> overlays)
+    {
+        // Extra UV pairs precede the optional packed tangent words. Only use full, finite pairs.
+        int levels = Math.Min(4, (stride - 28) / 8);
+        for (int layer = 0; layer < levels; layer++)
+        {
+            while (overlays.Count <= layer) overlays.Add(new(new Vector2[vertices], new byte[vertices]));
+            var overlay = overlays[layer];
+            for (int i = 0; i < count; i++)
+            {
+                var row = zone.Slice(start + i * stride, stride);
+                int offset = 28 + 8 * layer;
+                var uv = new Vector2(BinaryPrimitives.ReadSingleBigEndian(row[offset..]),
+                    BinaryPrimitives.ReadSingleBigEndian(row[(offset + 4)..]));
+                if (!float.IsFinite(uv.LengthSquared())) return layer;
+                overlay.Coordinates[first + i] = uv;
+                overlay.Alpha[first + i] = row[(layer + 1) % 4];
+            }
+        }
+        return levels;
+    }
 }
+
+public sealed record Iw4WorldOverlay(Vector2[] Coordinates, byte[] Alpha);
 
 public readonly record struct Iw4WorldLayerRange(int FirstTriangle, int TriangleCount, int LightmapIndex);
 
 public sealed record Iw4WorldMesh(Vector3[] Positions, int[] Indices, int Surfaces, int Props, int InferredProps)
 {
+    public Iw4WorldOverlay[] Overlays { get; init; } = [];
+    public int MissingModels { get; init; }
+    public int MissingGeometry { get; init; }
+    public int InvalidTransforms { get; init; }
+    public int RefinedTransforms { get; init; }
     public int DynamicProps { get; init; }
     public int FirstPropTriangle { get; init; }
     public int GridLitProps { get; init; }
