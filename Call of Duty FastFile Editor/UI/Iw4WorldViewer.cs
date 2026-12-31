@@ -24,7 +24,8 @@ internal sealed class Iw4WorldViewer : UserControl
     public event Action<MapEntity>? EntityActivated;
 
     public Iw4WorldViewer(Iw4WorldGeometry world, byte[] zone, IReadOnlyDictionary<int, Iw4ModelGeometry> models,
-        CollisionMap? collision, IReadOnlyList<MapEntity> entities)
+        CollisionMap? collision, IReadOnlyList<MapEntity> entities,
+        IReadOnlyDictionary<string, WaWLightDefinition> lightDefinitions)
     {
         Text = "MW2 PS3 • Graphics world";
         Size = new Size(1100, 760);
@@ -142,6 +143,11 @@ internal sealed class Iw4WorldViewer : UserControl
         {
             Checked = world.Sun != null, ToolTipText = "Preview shadows from the map's sun and shadow caster lists"
         };
+        var lights = new WaWLightOverlay(world.Lights, lightDefinitions);
+        var showLights = new ToolStripCheckBox("Lights") { Enabled = lights.Count > 0 };
+        var (lightPicker, lightDetails) = lights.CreateControls(Font);
+        Controls.Add(lightDetails);
+        Controls.SetChildIndex(lightDetails, 1);
         var sceneInfo = new ToolStripButton("Scene details…");
         toolbar.Items.Add(colors.FolderButton(() =>
         {
@@ -150,7 +156,22 @@ internal sealed class Iw4WorldViewer : UserControl
         }));
         toolbar.Items.Add(missing);
         sceneInfo.Click += (_, _) => ShowSceneDetails(world, current);
-        toolbar.Items.AddRange(new ToolStripItem[] { effects, shadows, sceneInfo });
+        toolbar.Items.AddRange(new ToolStripItem[] { effects, shadows, showLights, lightPicker, sceneInfo });
+        showLights.CheckedChanged += (_, _) =>
+        {
+            preview?.SetLightOverlay(showLights.Checked ? lights : null);
+            RefreshLights();
+        };
+        lightPicker.SelectedIndexChanged += (_, _) =>
+            preview?.SelectLight(lightPicker.SelectedIndex > 0 ? lightPicker.SelectedIndex - 1 : null);
+        void RefreshLights()
+        {
+            bool visible = showLights.Checked && preview is { InFirstPerson: false };
+            lightPicker.Available = visible;
+            lightPicker.SelectedIndex = lights.SelectedIndex.GetValueOrDefault(-1) + 1;
+            lightDetails.Text = visible ? lights.Details : "";
+            lightDetails.Visible = lightDetails.Text.Length > 0;
+        }
         effects.CheckedChanged += (_, _) => ApplyDisplay();
         shadows.CheckedChanged += (_, _) => ApplyDisplay();
         probes.SelectedIndexChanged += (_, _) =>
@@ -218,8 +239,9 @@ internal sealed class Iw4WorldViewer : UserControl
             camera.Available = flying;
             camera.Text = $"Camera {settings.Speed}×";
             movement.Sync();
-            foreach (ToolStripItem item in new ToolStripItem[] { views, layers, mode, detail, materials, probes, inspect, focus, overlay, effects, shadows, sceneInfo })
+            foreach (ToolStripItem item in new ToolStripItem[] { views, layers, mode, detail, materials, probes, inspect, focus, overlay, effects, shadows, showLights, sceneInfo })
                 item.Available = !flying;
+            RefreshLights();
             clear.Available = !flying && selected != null;
             counts.Visible = !flying;
             controls.Text = flying ? "Click to look • WASD move • Q/E down/up • Shift fast • Esc release/exit"
@@ -278,6 +300,7 @@ internal sealed class Iw4WorldViewer : UserControl
             if (baked && mesh.Surfaces > 0) counts.Text += $"  •  {mapped:N0} lightmapped";
             if (check || color)
                 counts.Text += $"  •  {textured:N0}/{mesh.ColorRanges.Length:N0} {(check ? "UV" : "textured")}";
+            if (mesh.GlassPanes > 0) counts.Text += $"  •  {mesh.GlassPanes:N0} glass panes";
             if (color && colors.Failed > 0) counts.Text += $"  •  {colors.Failed} sources skipped";
             UpdateCamera();
             if (layers.SelectedIndex == complete)
@@ -306,6 +329,7 @@ internal sealed class Iw4WorldViewer : UserControl
             while (host.Controls.Count > 0) host.Controls[0].Dispose();
             preview = null;
             current = null;
+            RefreshLights();
             missing.Available = false;
             counts.Text = "";
             bool collision = layers.SelectedIndex == collisionIndex;
@@ -331,6 +355,8 @@ internal sealed class Iw4WorldViewer : UserControl
                     focusBounds: focus.Enabled && focus.Checked ? bounds : null, interactiveRendering: true)
                     { Dock = DockStyle.Fill };
                 preview.RendererChanged += name => { backend.Text = name; backend.ToolTipText = preview.RendererFailure; UpdateCamera(); };
+                preview.SetLightOverlay(showLights.Checked ? lights : null);
+                preview.LightSelectionChanged += (_, _) => RefreshLights();
                 preview.FirstPersonChanged += UpdateCamera;
                 preview.CameraControlsChanged += UpdateCamera;
                 preview.SelectEntityLocation = index =>
@@ -384,6 +410,11 @@ internal sealed class Iw4WorldViewer : UserControl
                     $"{mesh.ColorRanges.Count(r => r.CastsShadow):N0} shadow caster ranges   •   Sun direction {world.Sun?.Direction}"
             });
         }
+        Add("Glass", world.Glass.Select(g => new
+        {
+            g.Piece.Index, g.Piece.Definition, Material = g.Material?.Name, g.InferredMaterial, g.Piece.Origin,
+            g.Piece.Rotation, g.HalfThickness, g.Piece.Radius, Area = g.Piece.TwiceArea / 2, Offset = $"0x{g.Piece.Offset:X}"
+        }));
         Add("Cells", world.Cells.Select((c, i) => new { Cell = i, c.Center, c.HalfSize, Trees = c.Tree.Length,
             Portals = c.Portals.Length, Probes = string.Join(", ", c.Probes) }));
         Add("Portals", world.Cells.SelectMany((c, i) => c.Portals.Select(p => new

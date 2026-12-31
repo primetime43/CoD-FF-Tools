@@ -192,6 +192,7 @@ public sealed record Iw4UvRange(int FirstTriangle, int TriangleCount, Iw4Surface
 {
     public int Probe { get; init; }
     public bool CastsShadow { get; init; }
+    public bool GlassPane { get; init; }
     public int ExtraLayers { get; init; }
 }
 

@@ -5446,7 +5446,15 @@ namespace Call_of_Duty_FastFile_Editor
                 else if (_processResult != null && _processResult.Iw4Previews.TryGetValue(asset.PoolOffset, out var media))
                 {
                     lvi.Tag = media;
-                    lvi.ToolTipText += "\nDouble-click or press Enter to inspect.";
+                    if (media.LightDefinition != null && media.UnresolvedNamePointer is uint shared)
+                    {
+                        lvi.SubItems[6].Text = $"{media.Name} (inferred)";
+                        lvi.ToolTipText += $"\nInferred definition name from 0x{shared:X8}.";
+                    }
+                    if (media.LightDefinition?.AttenuationName is { } attenuation && attenuation.StartsWith(','))
+                        lvi.ToolTipText += $"\nExternal attenuation image {attenuation[1..]}";
+                    else if (media.LightDefinition == null || media.LightDefinition?.AttenuationImage?.HasPixels == true)
+                        lvi.ToolTipText += "\nDouble-click or press Enter to inspect.";
                 }
                 else if (_processResult != null && asset.TypeName == "col_map_mp" &&
                     _processResult.Iw4Collisions.TryGetValue(body.StartOffset, out var collision))
@@ -5513,7 +5521,8 @@ namespace Call_of_Duty_FastFile_Editor
                 }
                 using var viewerForm = new Form { Text = world.Name ?? "Graphics world", Size = new Size(1100, 760),
                     StartPosition = FormStartPosition.CenterParent };
-                viewerForm.Controls.Add(new Iw4WorldViewer(world, zone, _processResult.Iw4Models, null, [])
+                viewerForm.Controls.Add(new Iw4WorldViewer(world, zone, _processResult.Iw4Models, null, [],
+                    LightDefinitions(_processResult.Iw4Previews.Values))
                     { Dock = DockStyle.Fill });
                 ThemeManager.ApplyTheme(viewerForm);
                 viewerForm.ShowDialog(this);

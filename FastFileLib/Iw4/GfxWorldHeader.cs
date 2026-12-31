@@ -23,6 +23,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     int PlaneCount, int NodeCount, int SurfaceCount, WorldSky[] Skies, int VertexCount, int IndexCount)
 {
     public IReadOnlyList<CollisionEntity> DynamicEntities { get; internal set; } = [];
+    internal FxWorld? GlassWorld { get; set; }
     public WorldPlane[] Planes { get; private set; } = [];
     public ushort[] BspWords { get; private set; } = [];
     public WorldBspNode[] Bsp { get; private set; } = [];

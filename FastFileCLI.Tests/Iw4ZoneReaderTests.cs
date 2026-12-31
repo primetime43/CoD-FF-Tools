@@ -1474,6 +1474,104 @@ public class Iw4ZoneReaderTests
         Assert.Contains("Unsupported XAnim delta", ReadFirstBody(XAssetType.XAnim, body).Error);
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(4, false)]
+    public void SharedLightNameNeedsMatchingLargeAddressAndLightDefinition(int shift, bool match)
+    {
+        var common = new byte[16];
+        common.AsSpan(0, 4).Fill(255);
+        common[7] = 1;
+        common[11] = 2;
+        common.AsSpan(12, 4).Fill(255);
+        var lights = new byte[136];
+        lights[0] = lights[68] = 2;
+        lights[1] = lights[2] = 1;
+        BinaryPrimitives.WriteSingleBigEndian(lights.AsSpan(40), 300);
+        BinaryPrimitives.WriteSingleBigEndian(lights.AsSpan(52), 0.5f);
+        lights.AsSpan(64, 4).Fill(255);
+        const int map = 0x40000101;
+        const int definition = map + 12 + 136; // "map.d3dbsp" and terminator, aligned to four
+        BinaryPrimitives.WriteInt32BigEndian(lights.AsSpan(132), definition + shift);
+        var light = new byte[16];
+        BinaryPrimitives.WriteInt32BigEndian(light, definition + shift);
+        BinaryPrimitives.WriteInt32BigEndian(light.AsSpan(4), -2);
+        light[8] = 0x62;
+        light[15] = 1;
+        var world = new byte[0x288];
+        BinaryPrimitives.WriteInt32BigEndian(world, map);
+        world.AsSpan(4, 4).Fill(255);
+        world[0x23] = 2;
+        world.AsSpan(0x1CC, 8).Fill(255);
+        var pair = PairZone(XAssetType.ComMap, [.. common, .. "map.d3dbsp\0"u8, .. lights, .. "spot\0"u8],
+            XAssetType.LightDef, [.. light, .. ImageRoot(0x8B, 0x01AAAB, 1, 1, 128)], 4096);
+        byte[] zone = [.. pair[..75], .. pair[67..75], .. pair[75..], .. world, .. "map\0"u8, .. new byte[40]];
+        BinaryPrimitives.WriteInt32BigEndian(zone, zone.Length - 0x24);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(0x2C), 3);
+        BinaryPrimitives.WriteInt32BigEndian(zone.AsSpan(75), (int)XAssetType.GfxMap);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var parsed = Assert.IsType<CommonWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        var def = Assert.IsType<LightDefinition>(walk.AssetList.Assets[1].XAssetPtr!.Result);
+        Assert.Equal(1, parsed.InUse);
+        Assert.Equal(68, parsed.Lights[1].RecordOffset - parsed.Lights[0].RecordOffset);
+        Assert.True(parsed.Lights[0].CanUseShadowMap);
+        Assert.Equal(300, parsed.Lights[0].Radius);
+        Assert.Equal(0.5f, parsed.Lights[0].ExpandedCosine);
+        Assert.Equal(match, parsed.Lights[1].InferredDefinitionName);
+        Assert.Equal(match ? "spot" : null, parsed.Lights[1].DefinitionName);
+        Assert.Equal(parsed.Lights[1].DefinitionName, def.InferredName);
+        Assert.Null(def.NamePtr.Result);
+        Assert.Equal(definition + shift, def.NamePtr.Raw);
+        Assert.Equal(0x62, def.Preview.SamplerState);
+        Assert.Equal(1, def.Preview.LightmapLookupStart);
+        Assert.True(def.Preview.AttenuationImage!.HasPixels);
+    }
+
+    [Theory]
+    [InlineData(8, 4, 1)]
+    [InlineData(7, 4, 0)]
+    [InlineData(8, 3, 0)]
+    public void GlassPreviewRequiresMatchingPolygonAndArea(int area, byte corners, int expected)
+    {
+        var root = new byte[0x74];
+        BinaryPrimitives.WriteInt32BigEndian(root, 0x40000101);
+        root[15] = root[19] = root[27] = 1;
+        root[43] = root[51] = 4;
+        root.AsSpan(0x34, 0x34).Fill(255);
+        var piece = new byte[52];
+        BinaryPrimitives.WriteSingleBigEndian(piece.AsSpan(12), 1);
+        BinaryPrimitives.WriteSingleBigEndian(piece.AsSpan(16), 10);
+        BinaryPrimitives.WriteSingleBigEndian(piece.AsSpan(28), 1.5f);
+        BinaryPrimitives.WriteSingleBigEndian(piece.AsSpan(44), area);
+        piece[49] = corners;
+        short[] coords = [-32, -32, -32, 32, 32, 32, 32, -32];
+        var geometry = new byte[16];
+        for (int i = 0; i < coords.Length; i++)
+            BinaryPrimitives.WriteInt16BigEndian(geometry.AsSpan(2 * i), coords[i]);
+        var draw = new byte[0x288];
+        BinaryPrimitives.WriteInt32BigEndian(draw, 0x40000101);
+        draw[0x7B] = draw[0x9B] = 3;
+        draw.AsSpan(0x7C, 4).Fill(255);
+        draw.AsSpan(0x9C, 4).Fill(255);
+        var zone = PairZone(XAssetType.FxMap, [.. root, .. new byte[46], .. piece, .. geometry],
+            XAssetType.GfxMap, [.. draw, .. new byte[54]], 4096);
+        var walk = new Iw4ZoneReader(zone).Read();
+        Assert.True(walk.ReachedPayloadEnd, walk.Error);
+        var fx = Assert.IsType<FxWorld>(walk.AssetList.Assets[0].XAssetPtr!.Result);
+        Assert.Equal(expected, fx.Pieces.Length);
+        var scene = new Iw4WorldGeometry(Assert.IsType<GfxWorld>(walk.AssetList.Assets[1].XAssetPtr!.Result).Header);
+        var mesh = scene.ReadMesh(zone, models: new Dictionary<int, Iw4ModelGeometry>(), completeScene: true);
+        Assert.Equal(expected, mesh.GlassPanes);
+        Assert.Equal(6 * expected, mesh.Indices.Length);
+        Assert.Equal(mesh.Positions.Length, mesh.TextureCoordinates.Length);
+        if (expected == 1)
+        {
+            Assert.Equal(new System.Numerics.Vector3(9, -1, 0), mesh.Positions[3]);
+            Assert.True(Assert.Single(mesh.ColorRanges).GlassPane);
+        }
+    }
+
     [Fact]
     public void GlassAllocationsDoNotConsumeFileBytes()
     {

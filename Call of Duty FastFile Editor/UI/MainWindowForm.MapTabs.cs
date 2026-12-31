@@ -47,7 +47,10 @@ public partial class MainWindowForm
     // A common world can be opened without selecting or decoding its graphics world.
     private Form CreatePrimaryLightViewer(WaWAssetRange asset)
     {
-        var lights = new WaWLightOverlay(CurrentLights(asset), LightDefinitions(_processResult?.WaWAssetRanges ?? []));
+        var definitions = _processResult?.Iw4Previews.ContainsKey(asset.PoolOffset) == true
+            ? LightDefinitions(_processResult.Iw4Previews.Values)
+            : LightDefinitions(_processResult?.WaWAssetRanges ?? []);
+        var lights = new WaWLightOverlay(CurrentLights(asset), definitions);
         var dialog = new Form
         {
             Text = $"Primary lights – {asset.Name}", StartPosition = FormStartPosition.CenterParent,
@@ -67,7 +70,7 @@ public partial class MainWindowForm
         {
             var light = lights[i];
             list.Items.Add(new ListViewItem([light.Index.ToString(), WaWLightOverlay.TypeName(light.Type),
-                light.DefinitionName ?? (light.DefinitionNamePointer == 0 ? "—" : $"Unresolved (0x{light.DefinitionNamePointer:X8})"),
+                WaWLightOverlay.DefinitionLabel(light),
                 light.HasPosition ? light.Radius.ToString("G") : "—", $"0x{light.RecordOffset:X}"]));
         }
         list.SelectedIndexChanged += (_, _) =>
@@ -232,7 +235,8 @@ public partial class MainWindowForm
                     if (scene != null) return;
                     int source = Array.FindIndex(sources.Value, s => s.Data.DataStartOffset == paired?.EntityTextOffset);
                     scene = new Iw4WorldViewer(iw4World, zone.Data, _processResult!.Iw4Models, paired,
-                        source >= 0 ? sources.Value[source].Data.Entities : []) { Dock = DockStyle.Fill };
+                        source >= 0 ? sources.Value[source].Data.Entities : [],
+                        LightDefinitions(_processResult.Iw4Previews.Values)) { Dock = DockStyle.Fill };
                     if (source >= 0) scene.EntityActivated += entity => SelectMapEntity(source, entity);
                     _renderedMapPage.Controls.Add(scene);
                     ThemeManager.ApplyTheme(scene);

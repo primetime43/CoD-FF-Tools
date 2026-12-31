@@ -28,6 +28,7 @@ public readonly record struct WaWPrimaryLight(int Index, byte Type, Vector3 Colo
     internal static float Single(ReadOnlySpan<byte> bytes, bool pc) => BitConverter.UInt32BitsToSingle(Word(bytes, pc));
 
     public int RecordOffset { get; init; } = -1;
+    public bool InferredDefinitionName { get; init; }
     public bool CanUseShadowMap { get; init; }
     public byte Exponent { get; init; }
     public sbyte Priority { get; init; }

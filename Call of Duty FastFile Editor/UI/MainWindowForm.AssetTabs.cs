@@ -418,6 +418,7 @@ public partial class MainWindowForm
             "col_map_mp" when _processResult?.Iw4Collisions.Count > 0 => ["Triangles", "Vertices", "Brushes", "Static models"],
             "gfx_map" => ["Surfaces", "Vertices", "Props", "Lightmaps", "Probes"],
             "game_map_mp" or "game_map_sp" => ["Path nodes", "Active links", "Removed links"],
+            "com_map" when _processResult?.Iw4Previews.Count > 0 => ["Active lights", "Light slots"],
             "com_map" => ["Active lights", "Light slots", "Water cells", "Burnable cells"],
             _ => []
         };
@@ -472,6 +473,7 @@ public partial class MainWindowForm
                         graph.Nodes.Sum(node => (long)node.Links.Count(link => link.IsRemoved))],
                     { CommonWorld: { } common } => [asset.PrimaryLights?.Count(l => l.Type != 0) ?? 0,
                         common.LightCount, common.WaterCount, common.BurnableCount],
+                    { PrimaryLights: { } lights } => [lights.Count(l => l.Type != 0), lights.Count],
                     _ when source.Tag is FastFileLib.Iw4.CollisionMap collision =>
                         [collision.TriangleCount, collision.VertexCount, collision.BrushCount, collision.StaticModelCount],
                     _ when source.Tag is FastFileLib.Iw4.Iw4WorldGeometry map =>
@@ -480,7 +482,8 @@ public partial class MainWindowForm
                 };
                 for (int i = 0; i < worldColumns.Length; i++)
                     item.SubItems.Add(i < counts.Length ? counts[i].ToString("N0") : "—");
-                if (counts.Length > 0 && mainTabControl.TabPages.Contains(_mapEditorPage))
+                if (counts.Length > 0 && !(type == "com_map" && _processResult?.Iw4Previews.Count > 0) &&
+                    mainTabControl.TabPages.Contains(_mapEditorPage))
                     item.ToolTipText += "\nDouble-click or press Enter to open the matching map in Map Editor.";
             }
             if (type == "lightdef")

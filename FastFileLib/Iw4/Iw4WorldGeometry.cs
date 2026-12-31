@@ -9,7 +9,9 @@ public sealed class Iw4WorldGeometry
     private readonly record struct Batch(int Base, int First, int Count, int Index, int Triangles, string Material,
         bool Sky, uint LayerOffset, byte LightmapIndex, byte Probe, Iw4SurfaceMaterial? Color, bool Caster);
     private readonly record struct Prop(int? Model, Matrix4x4? Transform, bool Inferred, byte Probe, bool Caster = false, bool Refined = false);
+    public IReadOnlyList<WorldGlassPane> Glass { get; }
     public WaWPrimaryLight? Sun { get; }
+    public IReadOnlyList<WaWPrimaryLight> Lights { get; }
     public IReadOnlyList<WorldCell> Cells { get; }
     public IReadOnlyList<WorldBspNode> Bsp { get; }
     public IReadOnlyList<WorldPlane> Planes { get; }
@@ -56,6 +58,8 @@ public sealed class Iw4WorldGeometry
             ? world.ProbeImages.Select((p, i) => new WaWReflectionProbe(world.ProbeOrigins[i], (uint)p.Raw,
                 p.Result?.Preview is { IsCubemap: true } cube ? cube : null)).ToArray()
             : [];
+        Glass = ReadGlass(world.GlassWorld);
+        Lights = world.Lights;
         Cells = world.Cells;
         Bsp = world.Bsp;
         Planes = world.Planes;
@@ -98,6 +102,24 @@ public sealed class Iw4WorldGeometry
                 Transform = pair.p.Collider?.Transform,
                 Inferred = _props[pair.index].Inferred || pair.p.Model.Kind == PointerKind.Inline
             }).ToArray();
+    }
+
+    private static WorldGlassPane[] ReadGlass(FxWorld? fx)
+    {
+        if (fx == null || fx.Pieces.Length == 0) return [];
+        var materials = new Iw4SurfaceMaterial?[fx.Definitions.Length];
+        var panes = new List<WorldGlassPane>();
+        foreach (var piece in fx.Pieces)
+        {
+            var def = fx.Definitions[piece.Definition];
+            if (!float.IsFinite(def.TextureAxes.LengthSquared())) continue;
+            var source = fx.Definitions[def.InferredSource ?? piece.Definition];
+            if (source.Material.Result is { } material)
+                materials[piece.Definition] ??= Iw4SurfaceMaterial.FromMaterial(def.Material.Raw, material);
+            panes.Add(new(piece, def.TextureAxes, def.HalfThickness, materials[piece.Definition],
+                def.InferredSource.HasValue));
+        }
+        return panes.ToArray();
     }
 
     public Iw4WorldMesh ReadMesh(ReadOnlySpan<byte> zone, string? material = null,
@@ -280,6 +302,30 @@ public sealed class Iw4WorldGeometry
                 if (prop.Inferred || mesh.InferredSurfaces > 0) inferred++;
             }
         }
+        int panes = 0;
+        // The FX Map stores initial glass separately. It has no world material/probe assignment.
+        if (completeScene && material == null && probe < 0)
+        {
+            foreach (var pane in Glass)
+            {
+                if (positions.Count > MapPropLod.MaxVertices - 4 || indices.Count > MapPropLod.MaxIndices - 6)
+                    throw new InvalidDataException("Too many glass pieces for this preview.");
+                int first = positions.Count;
+                var piece = pane.Piece;
+                var axes = pane.TextureAxes;
+                foreach (var point in piece.Outline)
+                {
+                    positions.Add(piece.Origin + Vector3.Transform(new Vector3(point, 0), piece.Rotation));
+                    propUv.Add(piece.TextureOrigin + new Vector2(axes.X * point.X + axes.Y * point.Y,
+                        axes.Z * point.X + axes.W * point.Y));
+                }
+                colors.Add(new(indices.Count / 3, 2, pane.Material, pane.InferredMaterial)
+                    { Probe = -1, GlassPane = true });
+                indices.AddRange([first, first + 1, first + 2, first, first + 2, first + 3]);
+                if (litProps > 0) { lighting.Add(0); lighting.Add(0); }
+                panes++;
+            }
+        }
         if (propUv.Count > 0)
         {
             int first = uv.Length;
@@ -288,7 +334,7 @@ public sealed class Iw4WorldGeometry
         }
         return new(positions.ToArray(), indices.ToArray(), surfaces, drawn, inferred)
         {
-            DynamicProps = dynamicDrawn, RefinedTransforms = refined, MissingModels = missingModels,
+            GlassPanes = panes, DynamicProps = dynamicDrawn, RefinedTransforms = refined, MissingModels = missingModels,
             MissingGeometry = missingGeometry, InvalidTransforms = invalidTransforms, Overlays = overlays.ToArray(),
             FirstPropTriangle = firstPropTriangle,
             GridLitProps = litProps,
@@ -323,6 +369,9 @@ public sealed class Iw4WorldGeometry
     }
 }
 
+public sealed record WorldGlassPane(GlassPiece Piece, Vector4 TextureAxes, float HalfThickness,
+    Iw4SurfaceMaterial? Material, bool InferredMaterial);
+
 public sealed record Iw4WorldOverlay(Vector2[] Coordinates, byte[] Alpha);
 
 public readonly record struct Iw4WorldLayerRange(int FirstTriangle, int TriangleCount, int LightmapIndex);
@@ -330,6 +379,7 @@ public readonly record struct Iw4WorldLayerRange(int FirstTriangle, int Triangle
 public sealed record Iw4WorldMesh(Vector3[] Positions, int[] Indices, int Surfaces, int Props, int InferredProps)
 {
     public Iw4WorldOverlay[] Overlays { get; init; } = [];
+    public int GlassPanes { get; init; }
     public int MissingModels { get; init; }
     public int MissingGeometry { get; init; }
     public int InvalidTransforms { get; init; }

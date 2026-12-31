@@ -36,12 +36,17 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 bodyOffsets.Add(range.StartOffset);
                 bodyOffsets.Add(range.EndOffset);
                 // Shared read-only viewer data. Never insert IW4 ranges into the WaW save catalog.
-                if (body is FastFileLib.Iw4.SoundList or FastFileLib.Iw4.LoadedAudio or FastFileLib.Iw4.XAnimParts)
+                if (body is FastFileLib.Iw4.SoundList or FastFileLib.Iw4.LoadedAudio or FastFileLib.Iw4.XAnimParts
+                    or FastFileLib.Iw4.CommonWorld or FastFileLib.Iw4.LightDefinition)
                 {
                     result.Iw4Previews.Add(asset.PoolOffset, new WaWAssetRange(asset.PoolOffset, range.TypeId,
                         range.StartOffset, range.EndOffset)
                     {
-                        Name = body.GetDisplayName ?? range.Name,
+                        Name = body.GetDisplayName ?? (body as FastFileLib.Iw4.LightDefinition)?.InferredName ?? range.Name,
+                        UnresolvedNamePointer = body is FastFileLib.Iw4.LightDefinition { InferredName: not null } light
+                            ? (uint)light.NamePtr.Raw : null,
+                        PrimaryLights = (body as FastFileLib.Iw4.CommonWorld)?.Lights,
+                        LightDefinition = (body as FastFileLib.Iw4.LightDefinition)?.Preview,
                         Animation = (body as FastFileLib.Iw4.XAnimParts)?.Preview(walk.AssetList.ScriptStrings),
                         Sound = (body as FastFileLib.Iw4.SoundList)?.Aliases,
                         LoadedSound = (body as FastFileLib.Iw4.LoadedAudio)?.Sound

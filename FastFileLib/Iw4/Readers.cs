@@ -179,12 +179,6 @@ internal static class StringTableReader
     }
 }
 
-internal sealed class CommonWorld(string? name, WaWPrimaryLight[] lights) : BaseAsset(XAssetType.ComMap)
-{
-    public override string? GetDisplayName => name;
-    public WaWPrimaryLight[] Lights { get; } = lights;
-}
-
 internal sealed class NamedAsset(XAssetType type, string? name) : BaseAsset(type)
 {
     public override string? GetDisplayName => name;
@@ -281,10 +275,12 @@ internal static class XAssetReaderRegistry
     {
         int start = context.Position;
         var name = context.ReadPointer<string>();
-        ImageReader.ReadImagePointer(ref context);
-        context.Skip(8);
+        var image = ImageReader.ReadImagePointer(ref context);
+        byte sampler = context.ReadByte();
+        context.Skip(3);
+        int lookup = context.ReadInt32();
         GenericReader.ResolveStringPointerNow(ref context, name);
-        return new NamedAsset(XAssetType.LightDef, name.Result) { Offset = start };
+        return new LightDefinition(name, image, sampler, lookup) { Offset = start };
     }
 
     // IW4x describes a single XString. Require a local name until PS3 examples are available.
@@ -301,7 +297,7 @@ internal static class XAssetReaderRegistry
     {
         int start = context.Position;
         var name = context.ReadPointer<string>();
-        context.Skip(4);
+        int inUse = context.ReadInt32();
         int count = context.ReadInt32();
         if (count < 0 || context.ReadInt32() != (count == 0 ? 0 : -1))
             throw new InvalidDataException($"Invalid ComWorld primary lights at 0x{start:X}.");
@@ -316,9 +312,15 @@ internal static class XAssetReaderRegistry
             entries[i] = new(i, row[0], WaWGraphicsWorld.ReadVector(row[4..]), WaWGraphicsWorld.ReadVector(row[16..]),
                 WaWGraphicsWorld.ReadVector(row[28..]), BinaryPrimitives.ReadSingleBigEndian(row[40..]),
                 BinaryPrimitives.ReadSingleBigEndian(row[44..]), BinaryPrimitives.ReadSingleBigEndian(row[48..]),
-                pointer, pointer == uint.MaxValue ? context.ReadCString() : null);
+                pointer, pointer == uint.MaxValue ? context.ReadCString() : null)
+            {
+                RecordOffset = lights + i * 68, CanUseShadowMap = row[1] != 0, Exponent = row[2],
+                ExpandedCosine = BinaryPrimitives.ReadSingleBigEndian(row[52..]),
+                RotationLimit = BinaryPrimitives.ReadSingleBigEndian(row[56..]),
+                TranslationLimit = BinaryPrimitives.ReadSingleBigEndian(row[60..])
+            };
         }
-        return new CommonWorld(name.Result, entries) { Offset = start };
+        return new CommonWorld(name, inUse, entries) { Offset = start };
     }
 
     public static bool TryGetReader(XAssetType type, out XAssetReader reader)

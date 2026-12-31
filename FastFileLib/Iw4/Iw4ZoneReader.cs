@@ -61,11 +61,17 @@ public sealed class Iw4ZoneReader
         {
             CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
             var assets = assetList.Assets.Select(a => a.XAssetPtr?.Result).ToArray();
+            if (assets.OfType<FxWorld>().ToArray() is [var fx] && assets.OfType<GfxWorld>().ToArray() is [var map] &&
+                fx.NamePtr.Kind == PointerKind.Offset && fx.NamePtr.Raw == map.Header.Name.Raw)
+                map.Header.GlassWorld = fx;
             if (assets.OfType<CommonWorld>().ToArray() is [var common] &&
                 assets.OfType<GfxWorld>().ToArray() is [var graphics] &&
                 common.Lights.Length == graphics.Header.PrimaryLightCount && common.GetDisplayName is { Length: > 0 } name &&
                 (name == graphics.Header.Name.Result || Path.GetFileNameWithoutExtension(name) == graphics.Header.BaseName.Result))
+            {
+                common.MatchDefinitions(graphics.Header, assets.OfType<LightDefinition>(), _streamBlocks.LargeSize);
                 graphics.Header.Lights = common.Lights;
+            }
         }
         _streamBlocks.FinishPhysical(complete);
         Iw4ImagePreview.Populate(_streamBlocks, _position);

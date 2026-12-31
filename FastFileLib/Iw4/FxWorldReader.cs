@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 
 namespace FastFileLib.Iw4;
 
@@ -7,6 +8,7 @@ public sealed class FxWorld : BaseAsset
     public FxWorld() : base(XAssetType.FxMap) { }
     public required ZonePointer<string> NamePtr { get; init; }
     public required GlassDefinition[] Definitions { get; init; }
+    public GlassPiece[] Pieces { get; init; } = [];
     public int PieceCount { get; init; }
     public int PieceOffset { get; init; }
     public int GeometryCount { get; init; }
@@ -15,7 +17,15 @@ public sealed class FxWorld : BaseAsset
 }
 
 public sealed record GlassDefinition(ZonePointer<PhysPreset> Preset,
-    ZonePointer<Material> Material, ZonePointer<Material> ShatteredMaterial);
+    ZonePointer<Material> Material, ZonePointer<Material> ShatteredMaterial)
+{
+    public float HalfThickness { get; init; }
+    public Vector4 TextureAxes { get; init; }
+    public int? InferredSource { get; internal set; }
+}
+
+public sealed record GlassPiece(int Index, int Offset, int Definition, Vector3 Origin, Quaternion Rotation,
+    float Radius, float TwiceArea, Vector2 TextureOrigin, Vector2[] Outline);
 
 internal static class FxWorldReader
 {
@@ -40,10 +50,29 @@ internal static class FxWorldReader
         var definitions = new GlassDefinition[defs];
         for (int i = 0; i < defs; i++)
         {
+            int row = c.Position;
             c.Skip(24);
             definitions[i] = new(c.ReadPointer<PhysPreset>(PhysicsReader.ReadPreset),
-                MaterialReader.ReadMaterialPointer(ref c), MaterialReader.ReadMaterialPointer(ref c));
+                MaterialReader.ReadMaterialPointer(ref c), MaterialReader.ReadMaterialPointer(ref c))
+            {
+                HalfThickness = Float(c.Span, row),
+                TextureAxes = new(Float(c.Span, row + 4), Float(c.Span, row + 8),
+                    Float(c.Span, row + 12), Float(c.Span, row + 16))
+            };
             c.Skip(8);
+        }
+        // A single earlier inline triplet and three consecutive LARGE addresses are
+        // required for a shared definition. Keep this inference separate from pointer results.
+        if (defs > 1 && definitions[0] is { Preset.Raw: -1, Material.Raw: -1, ShatteredMaterial.Raw: -1 })
+        {
+            var source = definitions[1].Preset;
+            if (source.Kind == PointerKind.Offset && source.StreamBlockIndex == (int)ZoneStreamBlock.Large &&
+                source.Offset % 4 == 0 && c.Blocks is { } blocks &&
+                blocks.Allocations.PoolBlockOffset is int pool && source.Offset - 24L >= pool + blocks.Allocations.PoolBytes &&
+                source.Offset - 24L + 44L * defs <= blocks.LargeSize &&
+                definitions.Skip(1).All(d => d.Preset.Raw == source.Raw && d.Material.Raw == source.Raw + 4 &&
+                    d.ShatteredMaterial.Raw == source.Raw + 8))
+                foreach (var definition in definitions.Skip(1)) definition.InferredSource = 0;
         }
         // All definition roots precede their inline dependencies. Runtime glass
         // allocations at +0x38 through +0x58 do not consume serialized bytes.
@@ -61,9 +90,54 @@ internal static class FxWorldReader
         {
             Offset = start, NamePtr = name, Definitions = definitions,
             PieceCount = pieces, PieceOffset = pieceOffset,
+            Pieces = ReadPieces(c.Span, pieceOffset, pieces, geometryOffset, geometry),
             GeometryCount = geometry, GeometryOffset = geometryOffset
         };
     }
 
+    private static GlassPiece[] ReadPieces(ReadOnlySpan<byte> zone, int start, int count, int geometry, int entries)
+    {
+        // Only the intact, four-corner layout has been verified. Other layouts still
+        // consume their declared spans and cannot shift subsequent asset boundaries.
+        if (count == 0 || entries != 4L * count || count > MapPropLod.MaxVertices / 4) return [];
+        for (int i = 0; i < count; i++)
+            if (zone[start + 52 * i + 49] != 4 || BinaryPrimitives.ReadUInt16BigEndian(zone[(start + 52 * i + 50)..]) != 0)
+                return [];
+        var pieces = new List<GlassPiece>();
+        for (int i = 0; i < count; i++)
+        {
+            int offset = start + 52 * i;
+            var row = zone[offset..];
+            var rotation = new Quaternion(WaWGraphicsWorld.ReadVector(row), Float(row, 12));
+            var origin = WaWGraphicsWorld.ReadVector(row[16..]);
+            float radius = Float(row, 28), area = Float(row, 44);
+            var uv = new Vector2(Float(row, 32), Float(row, 36));
+            if (!(rotation.LengthSquared() is > 0.99f and < 1.01f) || !float.IsFinite(origin.LengthSquared()) ||
+                !float.IsFinite(uv.LengthSquared()) || !(radius > 0 && area > 0) || !float.IsFinite(radius + area)) continue;
+            var points = new Vector2[4];
+            for (int j = 0; j < 4; j++)
+            {
+                var point = zone[(geometry + i * 16 + j * 4)..];
+                points[j] = new(BinaryPrimitives.ReadInt16BigEndian(point) / 32f,
+                    BinaryPrimitives.ReadInt16BigEndian(point[2..]) / 32f);
+            }
+            float sum = 0;
+            bool convex = true;
+            for (int j = 0; j < 4; j++)
+            {
+                var a = points[j];
+                var b = points[(j + 1) % 4];
+                var d = points[(j + 2) % 4];
+                sum += a.X * b.Y - a.Y * b.X;
+                if (a.LengthSquared() > radius * radius + 0.01f ||
+                    (b.X - a.X) * (d.Y - b.Y) >= (b.Y - a.Y) * (d.X - b.X)) convex = false;
+            }
+            if (convex && MathF.Abs(sum + area) <= 0.01f)
+                pieces.Add(new(i, offset, row[48], origin, Quaternion.Normalize(rotation), radius, area, uv, points));
+        }
+        return pieces.ToArray();
+    }
+
+    private static float Float(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadSingleBigEndian(data[offset..]);
     private static int Word(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadInt32BigEndian(data[offset..]);
 }

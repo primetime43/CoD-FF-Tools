@@ -20,13 +20,45 @@ internal sealed class WaWLightOverlay
     public WaWPrimaryLight this[int index] => _lights[index];
     public void Update(int index, WaWPrimaryLight light) => _lights[index] = light;
 
+    public (ToolStripComboBox Picker, TextBox Details) CreateControls(Font font)
+    {
+        var lightPicker = new ToolStripComboBox
+        {
+            AccessibleName = "Primary light",
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            AutoSize = false,
+            Width = 190,
+            DropDownWidth = 230,
+            Available = false
+        };
+        lightPicker.Items.Add("Select a light");
+        for (int i = 0; i < Count; i++)
+            lightPicker.Items.Add(Label(i));
+        lightPicker.SelectedIndex = 0;
+        var lightDetails = new TextBox
+        {
+            AccessibleName = "Primary light details",
+            Dock = DockStyle.Bottom,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Height = 6 * font.Height + 4,
+            Visible = false
+        };
+        return (lightPicker, lightDetails);
+    }
+
     public string Label(int index)
     {
         var light = _lights[index];
         return light.DefinitionName is { Length: > 0 } name
-            ? $"{light.Index} · {name}"
+            ? $"{light.Index} · {name}" + (light.InferredDefinitionName ? " (inferred)" : "")
             : $"{light.Index} · {TypeName(light.Type)}";
     }
+
+    public static string DefinitionLabel(WaWPrimaryLight light) => light.InferredDefinitionName
+        ? $"{light.DefinitionName} (inferred from 0x{light.DefinitionNamePointer:X8})"
+        : light.DefinitionName ?? (light.DefinitionNamePointer == 0 ? "—" : $"Unresolved (0x{light.DefinitionNamePointer:X8})");
 
     public string Details
     {
@@ -35,8 +67,7 @@ internal sealed class WaWLightOverlay
             if (SelectedIndex is not int index)
                 return "";
             var light = _lights[index];
-            string name = light.DefinitionName ?? (light.DefinitionNamePointer == 0
-                ? "—" : $"Unresolved (0x{light.DefinitionNamePointer:X8})");
+            string name = DefinitionLabel(light);
             var lines = new List<string> { $"Light {light.Index}    {TypeName(light.Type)}    ·    Definition {name}" };
             if (light.HasPosition)
                 lines.Add(FormattableString.Invariant($"Position {FormatVector(light.Origin)}    Range {light.Radius:G6} units"));
@@ -48,7 +79,7 @@ internal sealed class WaWLightOverlay
                 string image = definition.AttenuationName ?? (definition.AttenuationPointer == 0
                     ? "—" : $"Unresolved (0x{definition.AttenuationPointer:X8})");
                 if (image.StartsWith(','))
-                    image = image[1..] + " (reference)";
+                    image = image[1..] + " (external reference)";
                 lines.Add($"Attenuation {image}    ·    Sampler 0x{definition.SamplerState:X2}    ·    Lightmap lookup start {definition.LightmapLookupStart}");
             }
             return string.Join(Environment.NewLine, lines);

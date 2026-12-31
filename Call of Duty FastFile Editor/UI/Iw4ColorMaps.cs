@@ -220,18 +220,21 @@ internal sealed class Iw4ColorMaps(byte[] zone)
         var blended = new List<int>();
         byte[] opacity = [];
         var overlays = mesh.Overlays.Select(o => new PreviewOverlay(o.Coordinates, o.Alpha, [])).ToArray();
-        var cache = new Dictionary<(Iw4SurfaceMaterial Material, int Probe), WaWMapDetail>();
+        var cache = new Dictionary<(Iw4SurfaceMaterial Material, int Probe, bool Pane), WaWMapDetail>();
         foreach (var range in mesh.ColorRanges)
         {
             if (shadows && range.CastsShadow) Array.Fill(casters, true, range.FirstTriangle, range.TriangleCount);
-            if (!surfaceDetail || range.Material?.GetPreviewMaterial() is not { } material) continue;
-            if (!cache.TryGetValue((material, range.Probe), out var detail))
+            if (!surfaceDetail && !range.GlassPane) continue;
+            var material = range.Material?.GetPreviewMaterial();
+            if (material == null && !range.GlassPane) continue;
+            material ??= new(0, null, null, null, null);
+            if (!cache.TryGetValue((material, range.Probe, range.GlassPane), out var detail))
             {
                 string technique = material.Technique ?? "";
                 string name = material.Name ?? "";
                 bool cutout = technique.Contains("_t0c0", StringComparison.Ordinal);
                 bool translucent = technique.Contains("_b0c0", StringComparison.Ordinal);
-                bool glass = translucent && name.Contains("glass", StringComparison.OrdinalIgnoreCase);
+                bool glass = range.GlassPane || translucent && name.Contains("glass", StringComparison.OrdinalIgnoreCase);
                 bool water = translucent && (name.Contains("/water_", StringComparison.OrdinalIgnoreCase) ||
                     name.Contains("_river_water", StringComparison.OrdinalIgnoreCase));
                 var specular = Resolve(material.Specular);
@@ -248,7 +251,7 @@ internal sealed class Iw4ColorMaps(byte[] zone)
                 {
                     Glass = glass, ReflectiveWater = water, NormalPixels = normal, SpecularPixels = specular
                 };
-                cache.Add((material, range.Probe), detail);
+                cache.Add((material, range.Probe, range.GlassPane), detail);
             }
             Array.Fill(details, detail, range.FirstTriangle, range.TriangleCount);
             if (detail.Glass || detail.ReflectiveWater)

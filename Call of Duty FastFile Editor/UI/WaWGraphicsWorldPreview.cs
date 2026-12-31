@@ -142,29 +142,7 @@ internal sealed class WaWGraphicsWorldPreview : UserControl
         var lights = new WaWLightOverlay(primaryLights, lightDefinitions);
         _showLights.Available = lights.Count > 0;
         var editLightButton = new ToolStripButton("Edit light…") { Available = false };
-        var lightPicker = new ToolStripComboBox
-        {
-            AccessibleName = "Primary light",
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            AutoSize = false,
-            Width = 190,
-            DropDownWidth = 230,
-            Available = false
-        };
-        lightPicker.Items.Add("Select a light");
-        for (int i = 0; i < lights.Count; i++)
-            lightPicker.Items.Add(lights.Label(i));
-        lightPicker.SelectedIndex = 0;
-        var lightDetails = new TextBox
-        {
-            AccessibleName = "Primary light details",
-            Dock = DockStyle.Bottom,
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Height = 6 * Font.Height + 4,
-            Visible = false
-        };
+        var (lightPicker, lightDetails) = lights.CreateControls(Font);
         host.Controls.Add(lightDetails);
         _entityClass.Items.Add("All entities");
         foreach (string name in _entities.Where(entity => entity.TryGetOrigin(out _)).Select(entity => entity.ClassName)
