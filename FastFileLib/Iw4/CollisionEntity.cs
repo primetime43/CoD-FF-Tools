@@ -39,6 +39,7 @@ public readonly record struct CollisionInstance(int Offset, int ModelPointer, Ve
 public sealed record CollisionEntity(int Offset, int Group, int Type, Quaternion Rotation, Vector3 Origin,
     int ModelPointer, int? ModelOffset, int Health, int Contents)
 {
+    internal ZonePointer<XModel>? ModelLink { get; init; }
     public int? InferredModelOffset { get; internal set; }
     public Matrix4x4? Transform => float.IsFinite(Origin.LengthSquared()) &&
         MathF.Abs(Rotation.LengthSquared() - 1) < 0.01f
@@ -49,6 +50,9 @@ public sealed record CollisionEntity(int Offset, int Group, int Type, Quaternion
     {
         var bodies = list.Assets.Select(a => a.XAssetPtr?.Result).ToArray();
         var maps = bodies.OfType<CollisionMap>().ToArray();
+        foreach (var collision in maps)
+            collision.DynamicEntities = collision.DynamicEntities.Select(row =>
+                row.ModelLink?.Result is { } model ? row with { ModelOffset = model.Offset } : row).ToArray();
         var worlds = bodies.OfType<GfxWorld>().ToArray();
         if (maps.Length != 1 || worlds.Length != 1) return;
         var map = maps[0];
@@ -68,7 +72,7 @@ public sealed record CollisionEntity(int Offset, int Group, int Type, Quaternion
                 entity.InferredModelOffset = model.Offset;
         }
         // Two serialized groups need independent allocation origins.
-        if (map.DynamicEntities.All(e => e.Group == 0))
+        if (map.DynamicEntities.All(e => e.Group == 0) && map.DynamicEntities.Any(e => e.ModelOffset == null))
             MatchArray(map.DynamicEntities, end, capacity);
     }
 
@@ -133,6 +137,7 @@ public sealed record CollisionEntity(int Offset, int Group, int Type, Quaternion
         }
         if (match is not int origin) return;
         foreach (var target in targets)
-            rows[target.Index].InferredModelOffset = rows[(target.Pointer.Offset - origin - field) / stride].ModelOffset;
+            if (rows[target.Index].ModelOffset == null)
+                rows[target.Index].InferredModelOffset = rows[(target.Pointer.Offset - origin - field) / stride].ModelOffset;
     }
 }

@@ -3,11 +3,70 @@ using System.Buffers.Binary;
 namespace FastFileLib.Iw4;
 
 /// <summary>
-/// Read-only inference for PS3 XSurface buffers. LARGE addresses increase in allocation order.
-/// Other allocations between buffers can increase the distance, never decrease it.
+/// Resolve shared PS3 XSurface buffers by replay. When replay is incomplete,
+/// allocation order supplies a separate, read-only preview fallback.
 /// </summary>
 internal static class LargeSurfaceBuffers
 {
+    // Store only the typed streams encountered by the loader. Apply links
+    // after the enclosing interval has passed its file and block end checks.
+    internal sealed class Replay
+    {
+        private readonly Dictionary<(long Address, Shape Layout), int> _providers = [];
+        private readonly List<(XSurface Surface, StreamKind Kind, long Address, Shape Layout, int File)> _rows = [];
+
+        public long Positions(byte[] zone, XSurface surface, long block) =>
+            Record(zone, surface, block, StreamKind.Position, 24, surface.VertexOffset);
+
+        public long Attributes(byte[] zone, XSurface surface, long block) =>
+            Record(zone, surface, block, StreamKind.Attributes, 36, surface.AttributeOffset);
+
+        public long Indices(byte[] zone, XSurface surface, long block) =>
+            Record(zone, surface, block, StreamKind.Indices, 8, surface.IndexOffset);
+
+        private long Record(byte[] zone, XSurface surface, long block, StreamKind kind, int field, int file)
+        {
+            var layout = kind == StreamKind.Indices
+                ? new Shape(kind, surface.TriangleCount, surface.VertexCount)
+                : new Shape(kind, surface.VertexCount);
+            if (layout.Bytes == 0) return block;
+            if (file >= 0)
+            {
+                block = (block + 15) & ~15L;
+                _rows.Add((surface, kind, block, layout, file));
+                return block + layout.Bytes;
+            }
+            var pointer = new Pointer(BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(surface.Offset + field)));
+            if (pointer.StreamBlockIndex == (int)ZoneStreamBlock.Large)
+                _rows.Add((surface, kind, pointer.Offset, layout, -1));
+            return block;
+        }
+
+        public void Commit(Iw4Allocations stats)
+        {
+            foreach (var (surface, kind, address, layout, file) in _rows)
+            {
+                if (file >= 0)
+                {
+                    _providers.Add((address, layout), file);
+                    continue;
+                }
+                if (!_providers.TryGetValue((address, layout), out int offset)) continue;
+                switch (kind)
+                {
+                    case StreamKind.Position: surface.SharedVertexOffset = offset; break;
+                    case StreamKind.Attributes: surface.SharedAttributeOffset = offset; break;
+                    case StreamKind.Indices: surface.SharedIndexOffset = offset; break;
+                }
+                stats.ResolvedLargeBuffers++;
+                stats.ResolvedLargeDirect++;
+            }
+            _rows.Clear();
+        }
+
+        public void BeginInterval() => _rows.Clear();
+    }
+
     private enum Pass { Geometry, Materials, Images }
     private enum StreamKind { Position, Attributes, Indices, LodCell, MaterialCell, ImageCell, WorldTable }
 
@@ -36,6 +95,7 @@ internal static class LargeSurfaceBuffers
 
     internal static void Infer(byte[] zone, ZoneReadStreamBlocks blocks, IReadOnlyList<string?> strings)
     {
+        if (blocks.Allocations.ReplayedLargeBytes != null) return;
         if (blocks.Materials.Any(m => m.TextureTable?.Result?.Any(t =>
             t.Semantic != MaterialTextureSemantic.TS_WATER_MAP && t.Info?.Image is { Kind: PointerKind.Offset, Result: null }) == true))
         {

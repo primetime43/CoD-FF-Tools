@@ -116,12 +116,9 @@ public static class WaWTechSetReader
                 WaWVertexDeclaration? layout = null;
                 if (declaration == Inline)
                 {
-                    if (cursor > zone.Length - declarationSize || zone[cursor] > 16)
-                        return false;
-                    var routes = new WaWVertexRoute[zone[cursor]];
-                    for (int i = 0; i < routes.Length; i++)
-                        routes[i] = new(zone[cursor + 2 + 2 * i], zone[cursor + 3 + 2 * i]);
-                    layout = new(cursor, zone[cursor + 1] != 0, Array.AsReadOnly(routes));
+                    if (cursor > zone.Length - declarationSize) return false;
+                    layout = WaWVertexDeclaration.Decode(cursor, zone.Slice(cursor, declarationSize));
+                    if (layout == null) return false;
                     shared.Declarations[WaWModelReadContext.Block4Pointer(Align4(blockCursor))] = layout;
                     cursor += declarationSize;
                     streams?.DefineData(Align4(blockCursor), "vertex declaration", declarationSize);

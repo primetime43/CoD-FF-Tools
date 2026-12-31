@@ -81,6 +81,7 @@ public sealed class FxElemDef
     public FxFloatRange[] AngularVelocity { get; set; } = new FxFloatRange[3];
     public FxFloatRange? InitialRotation, Gravity, ReflectionFactor;
     public FxElemAtlas? Atlas;
+    internal int VisualField;
     public byte ElemType, VisualCount, VelIntervalCount, VisStateIntervalCount;
     public ZonePointer<FxElemVelStateSample[]>? VelSamples { get; set; }
     public ZonePointer<FxElemVisStateSample[]>? VisSamples { get; set; }
@@ -181,6 +182,7 @@ internal static class FxReader
         elem.VisStateIntervalCount = context.ReadByte();
         elem.VelSamples = context.ReadPointer<FxElemVelStateSample[]>();
         elem.VisSamples = context.ReadPointer<FxElemVisStateSample[]>();
+        elem.VisualField = context.Position;
         elem.Visuals = context.ReadPointer<FxElemVisual[]>();
         elem.CollBounds = ReadBounds(ref context);
         elem.EffectOnImpact = context.ReadPointer<FxEffectDefRef>();
@@ -219,7 +221,7 @@ internal static class FxReader
         // A single visual occupies the union itself. Decals always point to material pairs.
         if (elem.VisualCount == 1 && elem.ElemType != 0xB)
         {
-            elem.Visuals!.SetResult([ReadFxElemVisual(ref context, elem.ElemType, elem.Visuals.Raw)]);
+            elem.Visuals!.SetResult([ReadFxElemVisual(ref context, elem.ElemType, elem.Visuals.Raw, elem.VisualField)]);
             return;
         }
         if (elem.Visuals!.Kind != PointerKind.Inline) { elem.Visuals.SetResult(default); return; }
@@ -240,18 +242,21 @@ internal static class FxReader
                     return visuals;
                 }
                 for (var i = 0; i < visuals.Length; i++)
-                    visuals[i] = ReadFxElemVisual(ref v, elem.ElemType, v.ReadInt32());
+                    visuals[i] = ReadFxElemVisual(ref v, elem.ElemType, v.ReadInt32(), v.Position - 4);
                 return visuals;
             })));
     }
 
-    private static FxElemVisual ReadFxElemVisual(ref ZoneReadContext context, byte elemType, int raw)
+    private static FxElemVisual ReadFxElemVisual(ref ZoneReadContext context, byte elemType, int raw, int field)
     {
         var visual = new FxElemVisual();
         switch (elemType)
         {
             case 0x7:
                 visual.Model = new(raw);
+                context.Blocks?.Allocations.BindAlias(visual.Model);
+                context.Blocks?.LargeWalk?.Track(field, visual.Model, "Effect model");
+                context.Blocks?.LargeWalk?.Alias(field, visual.Model);
                 context.ResolveInlinePointer(visual.Model, (ref ZoneReadContext c, ZonePointer<XModel> p) =>
                     p.SetResult(XModelReader.Read(ref c)));
                 break;
@@ -262,14 +267,19 @@ internal static class FxReader
                 break;
             case 0xA:
                 visual.SoundName = new(raw);
+                context.Blocks?.LargeWalk?.Direct(field, visual.SoundName);
                 context.ResolveInlinePointer(visual.SoundName, GenericReader.ReadStringPointerValue);
                 break;
             case 0xC:
                 visual.EffectDef = new() { Name = new(raw), Handle = new(raw) };
+                context.Blocks?.LargeWalk?.Direct(field, visual.EffectDef.Name);
                 context.ResolveInlinePointer(visual.EffectDef.Name, GenericReader.ReadStringPointerValue);
                 break;
             default:
                 visual.Material = new(raw);
+                context.Blocks?.Allocations.BindAlias(visual.Material);
+                context.Blocks?.LargeWalk?.Track(field, visual.Material, "Effect material");
+                context.Blocks?.LargeWalk?.Alias(field, visual.Material);
                 context.ResolveInlinePointer(visual.Material, (ref ZoneReadContext c, ZonePointer<Material> p) =>
                     p.SetResult(MaterialReader.Read(ref c)));
                 break;

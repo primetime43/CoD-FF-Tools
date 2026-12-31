@@ -64,20 +64,10 @@ public sealed class Iw4ZoneReader
                 replay.Finish(assetList, _buffer, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations);
             if (_streamBlocks.Allocations.ReplayedLargeBytes == null && _streamBlocks.Allocations.LargePrefixEnd == null)
                 LargeAllocationWalk.ResolveLeadingTables(assetList, _buffer, _streamBlocks.LargeSize, _streamBlocks.Allocations);
-            if (_streamBlocks.LargeWalk is { } links)
-            {
-                links.ResolveWorldPrefix(assetList, _buffer, _streamBlocks.LargeSize, _streamBlocks.Allocations);
-                SoundAllocations.Resolve(assetList, _buffer, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations, links);
-                links.ResolveTableSuffix(assetList, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations);
-            }
-            CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
+            _streamBlocks.LargeWalk?.ResolveWorldPrefix(assetList, _buffer, _streamBlocks.LargeSize, _streamBlocks.Allocations);
             var assets = assetList.Assets.Select(a => a.XAssetPtr?.Result).ToArray();
             var lists = assets.OfType<MenuList>().ToArray();
-            if (_streamBlocks.Allocations.ReplayedLargeBytes == null)
-            {
-                MenufileReader.MatchHudLists(lists, _streamBlocks.LargeSize);
-                MenuPreviewReferences.Match(lists, _streamBlocks.LargeSize);
-            }
+
             if (assets.OfType<FxWorld>().ToArray() is [var fx] && assets.OfType<GfxWorld>().ToArray() is [var map] &&
                 fx.NamePtr.Kind == PointerKind.Offset && fx.NamePtr.Raw == map.Header.Name.Raw)
                 map.Header.GlassWorld = fx;
@@ -90,9 +80,20 @@ public sealed class Iw4ZoneReader
                     _streamBlocks.Allocations, _streamBlocks.LargeWalk);
                 graphics.Header.Lights = common.Lights;
             }
+            if (_streamBlocks.LargeWalk is { } regions)
+            {
+                SoundAllocations.Resolve(assetList, _buffer, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations, regions);
+                regions.ResolveTableSuffix(assetList, _position, _streamBlocks.LargeSize, _streamBlocks.Allocations);
+            }
+            CollisionEntity.MatchWorld(assetList, _streamBlocks.LargeSize);
+            if (_streamBlocks.Allocations.ReplayedLargeBytes == null)
+            {
+                MenufileReader.MatchHudLists(lists, _streamBlocks.LargeSize);
+                MenuPreviewReferences.Match(lists, _streamBlocks.LargeSize);
+            }
         }
-        _streamBlocks.LargeWalk?.RecordMissingFields(assetList, _position);
         _streamBlocks.FinishPhysical(complete);
+        _streamBlocks.LargeWalk?.RecordMissingFields(assetList, _position);
         Iw4ImagePreview.Populate(_streamBlocks, _position);
         _streamBlocks.Models.AddRange(_streamBlocks.ModelDefinitions.Select(m => Iw4ModelGeometry.FromModel(m, assetList.ScriptStrings)));
         if (complete && _streamBlocks.Allocations.PhysicalBytes == header.BlockSize[(int)ZoneStreamBlock.Physical])

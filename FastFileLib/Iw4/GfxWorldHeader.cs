@@ -44,6 +44,10 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     public int IndexOffset { get; private set; } = -1;
     public int LayerBytes { get; init; }
     public int ModelCount { get; init; }
+    public ZonePointer<GfxImage>[] AdditionalLightmapImages { get; private set; } = [];
+    public ZonePointer<GfxImage>? OutdoorImage { get; private set; }
+    public ZonePointer<Material>[] SunMaterials { get; private set; } = [];
+    public int[] MaterialMemoryWords { get; private set; } = [];
     public int MaterialCount { get; init; }
     public int PrimaryLightCount { get; init; }
     public int StaticModelCount { get; init; }
@@ -101,7 +105,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x38, PlaneCount))
         {
             int start = c.Position;
-            c.Skip(checked(PlaneCount * 20));
+            c.SkipLarge(checked(PlaneCount * 20));
             Planes = new WorldPlane[PlaneCount];
             for (int i = 0; i < PlaneCount; i++)
             {
@@ -117,7 +121,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (!Inline(root, 0x44, CellCount) || !Inline(root, 0x48, CellCount) || !Inline(root, 0x4C, CellCount))
             throw new InvalidDataException($"Unsupported GfxWorld cell tables at 0x{c.Position:X}.");
         int counts = c.Position;
-        c.Skip(checked(CellCount * 8));
+        c.SkipLarge(checked(CellCount * 8));
         var trees = new WorldTreeNode[CellCount][];
         Cells = new WorldCell[CellCount];
         for (int i = 0; i < CellCount; i++)
@@ -125,7 +129,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
             int nodes = Count(c.Span, counts + i * 4);
             if (!Inline(c.Span, counts + (CellCount + i) * 4, nodes)) continue;
             int tree = c.Position;
-            c.Skip(checked(nodes * 40));
+            c.SkipLarge(checked(nodes * 40), 16);
             trees[i] = new WorldTreeNode[nodes];
             for (int j = 0; j < nodes; j++)
             {
@@ -140,7 +144,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         }
 
         int cells = c.Position;
-        c.Skip(checked(CellCount * 40));
+        c.SkipLarge(checked(CellCount * 40), 16);
         for (int i = 0; i < CellCount; i++)
         {
             int cell = cells + i * 40;
@@ -149,7 +153,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
             if (Inline(c.Span, cell + 28, portals))
             {
                 int start = c.Position;
-                c.Skip(checked(portals * 60));
+                c.SkipLarge(checked(portals * 60));
                 links = new WorldPortal[portals];
                 for (int j = 0; j < portals; j++)
                 {
@@ -159,7 +163,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
                     if (Inline(c.Span, portal + 28, vertices))
                     {
                         int first = c.Position;
-                        c.Skip(vertices * 12);
+                        c.SkipLarge(vertices * 12);
                         polygon = new Vector3[vertices];
                         for (int v = 0; v < vertices; v++)
                             polygon[v] = WaWGraphicsWorld.ReadVector(c.Span[(first + 12 * v)..]);
@@ -169,6 +173,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
             }
             int probes = c.Span[cell + 32];
             byte[] slots = Inline(c.Span, cell + 36, probes) ? c.ReadBytes(probes) : [];
+            c.Blocks?.LargeWalk?.ArrayBytes(c.Position - slots.Length, slots.Length, 1);
             for (int j = 0; j < slots.Length; j++)
                 if (slots[j] >= ReflectionProbeCount)
                     throw new InvalidDataException($"Invalid reflection probe index at 0x{c.Position - probes + j:X}.");
@@ -185,15 +190,14 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x58, ReflectionProbeCount))
         {
             int start = c.Position;
-            c.Skip(checked(ReflectionProbeCount * 12));
+            c.SkipLarge(checked(ReflectionProbeCount * 12));
             ProbeOrigins = new Vector3[ReflectionProbeCount];
             for (int i = 0; i < ProbeOrigins.Length; i++)
                 ProbeOrigins[i] = WaWGraphicsWorld.ReadVector(c.Span[(start + 12 * i)..]);
         }
         if (Inline(root, 0x64, LightmapCount))
             LightmapImages = ReadImages(ref c, checked(LightmapCount * 2));
-        ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x70..])));
-        ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x74..])));
+        AdditionalLightmapImages = [QueueImage(ref c, root, 0x70), QueueImage(ref c, root, 0x74)];
         c.ResolveQueued();
         parent.Position = c.Position;
     }
@@ -203,17 +207,18 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x7C, VertexCount))
         {
             VertexOffset = c.Position;
-            c.Skip(checked(VertexCount * 16));
+            c.SkipLarge(checked(VertexCount * 16), 16);
         }
         if (Inline(root, 0x8C, LayerBytes))
         {
             LayerOffset = c.Position;
             c.SkipPhysical(LayerBytes, 128);
+            c.Blocks?.LargeWalk?.ArrayBytes(LayerOffset, LayerBytes, 0);
         }
         if (Inline(root, 0x9C, IndexCount))
         {
             IndexOffset = c.Position;
-            c.Skip(checked(IndexCount * 2));
+            c.SkipLarge(checked(IndexCount * 2), 2);
         }
     }
 
@@ -226,14 +231,14 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (last < first) throw new InvalidDataException("Inverted light grid bounds.");
         int rows = last - first + 1;
         int rowOffset = BinaryPrimitives.ReadInt32BigEndian(root[0xC0..]) is -1 or -2 ? c.Position : -1;
-        if (rowOffset >= 0) c.Skip(rows * 2);
+        if (rowOffset >= 0) c.SkipLarge(rows * 2, 2);
         int bytes = Count(root, 0xC4), entries = Count(root, 0xCC), colors = Count(root, 0xD4);
         int runOffset = Inline(root, 0xC8, bytes) ? c.Position : -1;
-        if (runOffset >= 0) c.Skip(bytes);
+        if (runOffset >= 0) c.SkipLarge(bytes, 1);
         int entryOffset = Inline(root, 0xD0, entries) ? c.Position : -1;
-        if (entryOffset >= 0) c.Skip(checked(entries * 4));
+        if (entryOffset >= 0) c.SkipLarge(checked(entries * 4));
         int colorOffset = Inline(root, 0xD8, colors) ? c.Position : -1;
-        if (colorOffset >= 0) c.Skip(checked(colors * 168));
+        if (colorOffset >= 0) c.SkipLarge(checked(colors * 168));
         int column = BinaryPrimitives.ReadInt32BigEndian(root[0xBC..]);
         if (rowOffset >= 0 && runOffset >= 0 && entryOffset >= 0 && colorOffset >= 0 &&
             axis <= 1 && column == 1 - axis)
@@ -242,7 +247,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0xE0, ModelCount))
         {
             int models = c.Position;
-            c.Skip(checked(ModelCount * 56));
+            c.SkipLarge(checked(ModelCount * 56));
             if (BinaryPrimitives.ReadUInt16BigEndian(c.Span[(models + 52)..]) != SurfaceCount)
                 throw new InvalidDataException($"Invalid world brush model at 0x{models:X}.");
         }
@@ -256,24 +261,37 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
             if (MaterialCount > (c.Span.Length - c.Position) / 8)
                 throw new InvalidDataException("Truncated GfxWorld material table.");
             MaterialOffset = c.Position;
+            c.Blocks?.LargeWalk?.ArrayBytes(MaterialOffset, MaterialCount * 8);
             Materials = new ZonePointer<Material>[MaterialCount];
+            MaterialMemoryWords = new int[MaterialCount];
             for (int i = 0; i < MaterialCount; i++)
             {
                 Materials[i] = MaterialReader.ReadMaterialPointer(ref c);
-                c.Skip(4);
+                MaterialMemoryWords[i] = c.ReadInt32();
             }
         }
-        foreach (int field in new[] { 0x10C, 0x110 })
-            QueueMaterial(ref c, root[field..]);
-        ImageReader.ResolveImagePointer(ref c, new(BinaryPrimitives.ReadInt32BigEndian(root[0x1A8..])));
+        SunMaterials = [QueueMaterial(ref c, root[0x10C..], Offset + 0x10C),
+            QueueMaterial(ref c, root[0x110..], Offset + 0x110)];
+        OutdoorImage = QueueImage(ref c, root, 0x1A8);
         c.ResolveQueued();
         parent.Position = c.Position;
     }
 
-    private static ZonePointer<Material> QueueMaterial(ref ZoneReadContext c, ReadOnlySpan<byte> field)
+    private ZonePointer<GfxImage> QueueImage(ref ZoneReadContext c, ReadOnlySpan<byte> root, int field)
+    {
+        var image = new ZonePointer<GfxImage>(BinaryPrimitives.ReadInt32BigEndian(root[field..]));
+        c.Blocks?.LargeWalk?.Track(Offset + field, image, "World image");
+        c.Blocks?.LargeWalk?.Alias(Offset + field, image);
+        ImageReader.ResolveImagePointer(ref c, image);
+        return image;
+    }
+
+    private static ZonePointer<Material> QueueMaterial(ref ZoneReadContext c, ReadOnlySpan<byte> field, int offset)
     {
         var material = new ZonePointer<Material>(BinaryPrimitives.ReadInt32BigEndian(field));
         c.Blocks?.Allocations.BindAlias(material);
+        c.Blocks?.LargeWalk?.Track(offset, material, "World material");
+        c.Blocks?.LargeWalk?.Alias(offset, material);
         c.ResolveInlinePointer(material, (ref ZoneReadContext pc, ZonePointer<Material> p) => p.SetResult(MaterialReader.Read(ref pc)));
         return material;
     }
@@ -310,7 +328,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
     private static ushort[] ReadIndices(ref ZoneReadContext c, int count)
     {
         int start = c.Position;
-        c.Skip(checked(count * 2));
+        c.SkipLarge(checked(count * 2), 2);
         var values = new ushort[count];
         for (int i = 0; i < count; i++)
             values[i] = BinaryPrimitives.ReadUInt16BigEndian(c.Span[(start + 2 * i)..]);
@@ -322,7 +340,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x1CC, PrimaryLightCount))
         {
             int shadows = c.Position;
-            c.Skip(checked(PrimaryLightCount * 12));
+            c.SkipLarge(checked(PrimaryLightCount * 12));
             Shadows = new WorldShadow[PrimaryLightCount];
             for (int i = 0; i < PrimaryLightCount; i++)
             {
@@ -336,19 +354,19 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x1D0, PrimaryLightCount))
         {
             int regions = c.Position;
-            c.Skip(checked(PrimaryLightCount * 8));
+            c.SkipLarge(checked(PrimaryLightCount * 8));
             for (int i = 0; i < PrimaryLightCount; i++)
             {
                 int region = regions + i * 8;
                 int count = Count(c.Span, region);
                 if (!Inline(c.Span, region + 4, count)) continue;
                 int hulls = c.Position;
-                c.Skip(checked(count * 80));
+                c.SkipLarge(checked(count * 80));
                 for (int j = 0; j < count; j++)
                 {
                     int field = hulls + j * 80 + 72;
                     int axes = Count(c.Span, field);
-                    if (Inline(c.Span, field + 4, axes)) c.Skip(checked(axes * 20));
+                    if (Inline(c.Span, field + 4, axes)) c.SkipLarge(checked(axes * 20));
                 }
             }
         }
@@ -359,7 +377,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x21C, SurfaceCount))
         {
             int start = c.Position;
-            c.Skip(checked(SurfaceCount * 2));
+            c.SkipLarge(checked(SurfaceCount * 2), 2);
             SurfaceOrder = new ushort[SurfaceCount];
             for (int i = 0; i < SurfaceCount; i++)
             {
@@ -373,12 +391,12 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (Inline(root, 0x220, StaticModelCount))
         {
             instances = c.Position;
-            c.Skip(checked(StaticModelCount * 36));
+            c.SkipLarge(checked(StaticModelCount * 36));
         }
         if (Inline(root, 0x224, SurfaceCount))
         {
             SurfaceOffset = c.Position;
-            c.Skip(checked(SurfaceCount * 28));
+            c.SkipLarge(checked(SurfaceCount * 28));
             Surfaces = new WorldSurface[SurfaceCount];
             var children = c.ChildContext();
             for (int i = 0; i < SurfaceCount; i++)
@@ -389,7 +407,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
                 int baseVertex = Count(surface, 4), firstVertex = Count(surface, 8), firstIndex = Count(surface, 16);
                 if ((long)baseVertex + firstVertex > VertexCount - vertices || firstIndex > IndexCount - triangles * 3)
                     throw new InvalidDataException($"Invalid GfxWorld surface {i} at 0x{SurfaceOffset + i * 28:X}.");
-                Surfaces[i] = new(firstVertex, vertices, firstIndex, triangles, QueueMaterial(ref children, surface[20..]))
+                Surfaces[i] = new(firstVertex, vertices, firstIndex, triangles, QueueMaterial(ref children, surface[20..], SurfaceOffset + i * 28 + 20))
                 {
                     BaseVertex = baseVertex,
                     LayerOffset = BinaryPrimitives.ReadUInt32BigEndian(surface),
@@ -402,17 +420,20 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         }
         if (SurfaceCount > 0 && SurfaceOffset < 0)
             throw new InvalidDataException("Unsupported shared GfxWorld surfaces.");
-        if (Inline(root, 0x228, SurfaceCount)) c.Skip(checked(SurfaceCount * 32));
+        if (Inline(root, 0x228, SurfaceCount)) c.SkipLarge(checked(SurfaceCount * 32));
         if (Inline(root, 0x22C, StaticModelCount))
         {
             StaticModelOffset = c.Position;
-            c.Skip(checked(StaticModelCount * 44));
+            c.SkipLarge(checked(StaticModelCount * 44));
             Placements = new WorldPlacement[StaticModelCount];
             for (int i = 0; i < StaticModelCount; i++)
             {
                 var row = c.Span.Slice(StaticModelOffset + i * 44, 44);
                 var model = new ZonePointer<XModel>(BinaryPrimitives.ReadInt32BigEndian(row[28..]));
                 c.Blocks?.Allocations.BindAlias(model);
+                c.Blocks?.LargeWalk?.Track(StaticModelOffset + i * 44 + 28, model, "Static model");
+                c.Blocks?.LargeWalk?.Alias(StaticModelOffset + i * 44 + 28, model);
+                if (model.Kind == PointerKind.Offset) c.Blocks?.LargeWalk?.RecordUse(model, c.Position);
                 c.ResolveInlinePointerNow(model, (ref ZoneReadContext pc, ZonePointer<XModel> p) =>
                     p.SetResult(XModelReader.Read(ref pc)));
                 var origin = WaWGraphicsWorld.ReadVector(row);
@@ -453,6 +474,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (count > (c.Span.Length - c.Position) / 4)
             throw new InvalidDataException("Truncated GfxWorld image table.");
         var images = new ZonePointer<GfxImage>[count];
+        c.Blocks?.LargeWalk?.ArrayBytes(c.Position, count * 4);
         for (int i = 0; i < count; i++) images[i] = ImageReader.ReadImagePointer(ref c);
         c.ResolveQueued();
         return images;
@@ -472,7 +494,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
         if (pointer != (count == 0 ? 0 : -1))
             throw new InvalidDataException($"Unsupported GfxWorld sky table at 0x{c.Position:X}.");
         int start = c.Position;
-        c.Skip(checked(count * 16));
+        c.SkipLarge(checked(count * 16));
         var skies = new WorldSky[count];
         for (int i = 0; i < count; i++)
         {
@@ -482,6 +504,7 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
                 n > (c.Span.Length - c.Position) / 4)
                 throw new InvalidDataException($"Invalid GfxWorld sky surfaces at 0x{c.Position:X}.");
             var indices = new int[n];
+            c.Blocks?.LargeWalk?.ArrayBytes(c.Position, n * 4);
             for (int j = 0; j < n; j++)
             {
                 indices[j] = c.ReadInt32();
@@ -489,6 +512,8 @@ public sealed record GfxWorldHeader(int Offset, ZonePointer<string> Name, ZonePo
                     throw new InvalidDataException($"Invalid sky surface index at 0x{c.Position - 4:X}.");
             }
             var image = new ZonePointer<GfxImage>(BinaryPrimitives.ReadInt32BigEndian(sky[8..]));
+            c.Blocks?.LargeWalk?.Track(start + 16 * i + 8, image, "Sky image");
+            c.Blocks?.LargeWalk?.Alias(start + 16 * i + 8, image);
             ImageReader.ResolveImagePointer(ref c, image);
             c.ResolveQueued();
             skies[i] = new(indices, image, sky[12]);

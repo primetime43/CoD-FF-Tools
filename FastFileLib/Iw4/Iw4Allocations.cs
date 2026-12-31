@@ -10,6 +10,7 @@ public sealed class Iw4Allocations
     public int InferredImageLinks { get; internal set; }
     public int InferredMaterialHandles { get; internal set; }
     public int InferredLodGroups { get; internal set; }
+    public int ResolvedLargeBuffers { get; internal set; }
     public int InferredLargeBuffers { get; internal set; }
     public int SharedAttributeCount { get; internal set; }
     public int ResolvedAttributes { get; internal set; }

@@ -32,7 +32,7 @@ internal static partial class CollisionMapReader
         if (pointer is not (-1 or -2))
             throw new InvalidDataException($"Unsupported GameWorld glass pointer at 0x{start:X}.");
         int data = c.Position;
-        c.Skip(128);
+        c.SkipLarge(128);
         var root = c.Span.Slice(data, 128);
         int count = Word(root, 4), groups = Word(root, 12);
         // Boneyard has an inline marker for an empty name array.
@@ -41,13 +41,14 @@ internal static partial class CollisionMapReader
             count + (long)groups > (c.Span.Length - c.Position) / 12)
             throw new InvalidDataException($"Unsupported glass data at 0x{data:X}.");
         var pieces = new GlassPieceState[count];
+        c.Blocks?.LargeWalk?.ArrayBytes(c.Position, count * 12);
         for (int i = 0; i < pieces.Length; i++)
         {
             pieces[i] = new(c.ReadUInt16(), c.ReadUInt16(), c.ReadInt32(), c.ReadByte(), c.ReadByte(), c.ReadByte());
             c.Skip(1);
         }
         int rows = c.Position;
-        c.Skip(groups * 12);
+        c.SkipLarge(groups * 12);
         var names = new GlassGroup[groups];
         for (int i = 0; i < groups; i++)
         {
@@ -58,6 +59,7 @@ internal static partial class CollisionMapReader
             if (Word(row, 8) != (length == 0 ? 0 : -1) || length > (c.Span.Length - c.Position) / 2)
                 throw new InvalidDataException($"Invalid glass index array in group {i}.");
             var indices = new ushort[length];
+            c.Blocks?.LargeWalk?.ArrayBytes(c.Position, length * 2, 2);
             for (int j = 0; j < length; j++)
                 if ((indices[j] = c.ReadUInt16()) >= count)
                     throw new InvalidDataException($"Invalid glass piece in group {i}.");

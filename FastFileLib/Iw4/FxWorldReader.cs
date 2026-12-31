@@ -68,6 +68,7 @@ internal static class FxWorldReader
             throw new InvalidDataException($"Invalid FxWorld glass counts or pointers at 0x{start:X}.");
 
         var definitions = new GlassDefinition[defs];
+        c.Blocks?.LargeWalk?.ArrayBytes(c.Position, defs * 44);
         for (int i = 0; i < defs; i++)
         {
             int row = c.Position;
@@ -97,14 +98,14 @@ internal static class FxWorldReader
         // All definition roots precede their inline dependencies. Runtime glass
         // allocations at +0x38 through +0x58 do not consume serialized bytes.
         c.ResolveQueued();
-        c.Skip(checked(pieces * 2));
+        c.SkipLarge(checked(pieces * 2), 2);
         int pieceOffset = c.Position;
-        c.Skip(checked(pieces * 52));
+        c.SkipLarge(checked(pieces * 52));
         for (int i = 0; i < pieces; i++)
             if (c.Span[pieceOffset + i * 52 + 48] >= defs)
                 throw new InvalidDataException($"Unknown glass definition on piece {i} at 0x{pieceOffset + i * 52:X}.");
         int geometryOffset = c.Position;
-        c.Skip(checked(geometry * 4));
+        c.SkipLarge(checked(geometry * 4));
         parent.Position = c.Position;
         return new FxWorld
         {

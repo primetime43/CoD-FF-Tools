@@ -8,7 +8,7 @@ internal static class XSurfaceReader
 
     // Replay only the inline LARGE streams already consumed by ReadSurface.
     // The caller must independently verify the end against a stored address.
-    internal static long LargeEnd(byte[] zone, XSurface[] surfaces, long block)
+    internal static long LargeEnd(byte[] zone, XSurface[] surfaces, long block, LargeSurfaceBuffers.Replay streams)
     {
         block += SurfaceSize * (long)surfaces.Length;
         foreach (var surface in surfaces)
@@ -18,10 +18,8 @@ internal static class XSurfaceReader
                 block = ((block + 1) & ~1L) + 2L * (skin.One + 3 * skin.Two + 5 * skin.Three + 7 * skin.Four);
             bool rigid = zone[surface.Offset + 1] == 0;
             bool physical = rigid && zone[surface.Offset + 2] == 0x10;
-            if (!physical && surface.VertexOffset >= 0)
-                block = ((block + 15) & ~15L) + 16L * surface.VertexCount;
-            if (!rigid && surface.AttributeOffset >= 0)
-                block = ((block + 15) & ~15L) + 16L * surface.VertexCount;
+            if (!physical) block = streams.Positions(zone, surface, block);
+            if (!rigid) block = streams.Attributes(zone, surface, block);
             if (surface.RigidLists.Length > 0)
             {
                 block = ((block + 3) & ~3L) + 12L * surface.RigidLists.Length;
@@ -32,8 +30,7 @@ internal static class XSurfaceReader
                         block = ((block + 15) & ~15L) + 16L * tree.Nodes.Length + 2L * tree.FirstTriangles.Length;
                     }
             }
-            if (!physical && surface.IndexOffset >= 0)
-                block = ((block + 15) & ~15L) + 6L * surface.TriangleCount;
+            if (!physical) block = streams.Indices(zone, surface, block);
         }
         return block;
     }
@@ -137,7 +134,25 @@ internal static class XSurfaceReader
             TriangleCount = (ushort)triangles, VertexOffset = vertexOffset, AttributeOffset = attributes, IndexOffset = indices, EndOffset = c.Position };
         if (root[1] == 0 && vertices > 0)
             c.Blocks?.RecordAttributes(surface, physical, new Pointer(I32(root, 36)));
+        if (c.Blocks?.LargeWalk is { } walk)
+        {
+            if (vertexOffset < 0 && vertices != 0) walk.Track(offset + 24, new StreamReference(I32(root, 24), surface, 24), "Surface positions");
+            if (attributes < 0 && vertices != 0) walk.Track(offset + 36, new StreamReference(I32(root, 36), surface, 36), "Surface attributes");
+            if (indices < 0 && triangles != 0) walk.Track(offset + 8, new StreamReference(I32(root, 8), surface, 8), "Surface indices");
+        }
         return surface;
+    }
+
+    // Preview inference never satisfies a serialized stream reference.
+    private sealed class StreamReference(int raw, XSurface surface, int fieldOffset) : Pointer(raw)
+    {
+        internal override bool HasTarget => fieldOffset switch
+        {
+            24 => surface.SharedVertexOffset >= 0,
+            36 => surface.SharedAttributeOffset >= 0,
+            8 => surface.SharedIndexOffset >= 0,
+            _ => false
+        };
     }
 
     private static SurfaceTree ReadTree(ref ZoneReadContext c)

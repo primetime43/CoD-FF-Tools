@@ -38,16 +38,19 @@ public sealed class XSurface
     public ushort VertexCount, TriangleCount;
     // Buffer offsets are -1 when no inline buffer was consumed.
     public int Offset, VertexOffset, AttributeOffset, IndexOffset, EndOffset;
+    public int SharedVertexOffset { get; internal set; } = -1;
+    public int SharedIndexOffset { get; internal set; } = -1;
     public int SharedAttributeOffset { get; internal set; } = -1;
     public int AttributeDataOffset => AttributeOffset >= 0 ? AttributeOffset : SharedAttributeOffset;
     // These candidates are for inspection only. Keep the serialized offsets intact.
     public int InferredVertexOffset { get; internal set; } = -1;
     public int InferredAttributeOffset { get; internal set; } = -1;
     public int InferredIndexOffset { get; internal set; } = -1;
-    public int PreviewVertexOffset => VertexOffset >= 0 ? VertexOffset : InferredVertexOffset;
-    public int PreviewIndexOffset => IndexOffset >= 0 ? IndexOffset : InferredIndexOffset;
+    public int PreviewVertexOffset => VertexOffset >= 0 ? VertexOffset : SharedVertexOffset >= 0 ? SharedVertexOffset : InferredVertexOffset;
+    public int PreviewIndexOffset => IndexOffset >= 0 ? IndexOffset : SharedIndexOffset >= 0 ? SharedIndexOffset : InferredIndexOffset;
     public bool HasGeometry => VertexCount > 0 && TriangleCount > 0 && PreviewVertexOffset >= 0 && PreviewIndexOffset >= 0;
-    public bool UsesInferredGeometry => HasGeometry && (VertexOffset < 0 || IndexOffset < 0);
+    public bool UsesInferredGeometry => HasGeometry &&
+        (VertexOffset < 0 && SharedVertexOffset < 0 || IndexOffset < 0 && SharedIndexOffset < 0);
 }
 public sealed class XModelCollTri { public Vec4 Plane, SVec, TVec; }
 
@@ -248,6 +251,7 @@ internal static class XModelReader
             SurfIndex = context.ReadUInt16(),
             ModelSurfs = context.ReadAssetAlias<XModelSurfs>(),
         };
+        context.Blocks?.LargeWalk?.LodGroup(lodInfo.ModelSurfs, lodInfo.NumSurfs);
         for (var i = 0; i < lodInfo.PartBits.Length; i++)
             lodInfo.PartBits[i] = context.ReadInt32();
         lodInfo.Surfs = context.ReadPointer<XSurface[]>();

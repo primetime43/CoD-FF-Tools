@@ -165,13 +165,15 @@ internal static partial class CollisionMapReader
         {
             int offset = materialStart + i * 12;
             int pointer = Word(c.Span, offset);
-            string label = pointer is -1 or -2 ? c.ReadCString() : $"Unresolved 0x{pointer:X8}";
+            var text = new ZonePointer<string>(pointer);
+            GenericReader.ResolveStringPointerNow(ref c, text);
+            string label = text.Result ?? $"Unresolved 0x{pointer:X8}";
             map.Materials[i] = new(label, (uint)Word(c.Span, offset + 4), (uint)Word(c.Span, offset + 8), offset);
         }
         int sides = ReadArray(ref c, root, 0x20, 8);
         int sideStart = c.Position - sides * 8;
         for (int i = 0; i < sides; i++)
-            if (Word(c.Span, sideStart + i * 8) is -1 or -2) c.Skip(20);
+            if (Word(c.Span, sideStart + i * 8) is -1 or -2) c.SkipLarge(20);
         ReadArray(ref c, root, 0x28, 1); // brush edges
         ReadArray(ref c, root, 0x30, 8); // BSP nodes
         ReadArray(ref c, root, 0x38, 40); // leaves
@@ -184,7 +186,7 @@ internal static partial class CollisionMapReader
         {
             int node = nodeStart + i * 20;
             int count = BinaryPrimitives.ReadInt16BigEndian(c.Span[(node + 2)..]);
-            if (count > 0 && Word(c.Span, node + 8) is -1 or -2) c.Skip(count * 2);
+            if (count > 0 && Word(c.Span, node + 8) is -1 or -2) c.SkipLarge(count * 2, 2);
         }
         ReadArray(ref c, root, 0x50, 4);
         map.VertexOffset = Word(root, 0x5C) is -1 or -2 ? c.Position : -1;
@@ -195,7 +197,7 @@ internal static partial class CollisionMapReader
         for (int i = indexStart; i < c.Position; i += 2)
             if (U16(c.Span, i) >= map.VertexCount)
                 throw new InvalidDataException($"Invalid collision vertex at 0x{i:X}.");
-        if (Word(root, 0x68) is -1 or -2) c.Skip(checked((map.TriangleCount * 3 + 31) / 32 * 4));
+        if (Word(root, 0x68) is -1 or -2) c.SkipLarge(checked((map.TriangleCount * 3 + 31) / 32 * 4));
         ReadArray(ref c, root, 0x6C, 28); // borders
         map.PartitionOffset = c.Position;
         map.PartitionCount = ReadArray(ref c, root, 0x74, 12);
@@ -207,15 +209,21 @@ internal static partial class CollisionMapReader
             if (Word(root, field) != (map.BrushCount == 0 ? 0 : -1))
                 throw new InvalidDataException($"Invalid collision brush array at 0x{start + field:X}.");
         }
-        c.Skip(map.BrushCount * 36);
+        c.SkipLarge(map.BrushCount * 36, 128);
         map.BoundsOffset = c.Position;
-        c.Skip(map.BrushCount * (24 + 4)); // bounds and contents
+        c.SkipLarge(map.BrushCount * (24 + 4), 128); // bounds and contents
         int staticNodes = U16(root, 0xA0);
         int nodePointer = Word(root, 0xA4);
         if (nodePointer < -2 || (nodePointer == 0) != (staticNodes == 0))
             throw new InvalidDataException($"Invalid static collision nodes at 0x{start + 0xA4:X}.");
-        if (nodePointer is -1 or -2) c.Skip(staticNodes * 28);
-        if (Word(root, 0x9C) is -1 or -2) map.Entities = ReadMapEntities(ref c);
+        if (nodePointer is -1 or -2) c.SkipLarge(staticNodes * 28);
+        if (Word(root, 0x9C) is -1 or -2)
+        {
+            var entities = new ZonePointer<MapEntities>(Word(root, 0x9C));
+            c.ResolveInlinePointerNow(entities, (ref ZoneReadContext pc, ZonePointer<MapEntities> p) =>
+                p.SetResult(ReadMapEntities(ref pc)));
+            map.Entities = entities.Result;
+        }
         var dynamicEntities = new List<CollisionEntity>();
         for (int i = 0; i < 2; i++)
         {
@@ -223,19 +231,22 @@ internal static partial class CollisionMapReader
             if (Word(root, 0xAC + i * 4) != (count == 0 ? 0 : -1))
                 throw new InvalidDataException("Invalid dynamic entity array.");
             int entities = c.Position;
-            c.Skip(count * 92);
+            c.SkipLarge(count * 92);
             for (int j = 0; j < count; j++)
             {
                 int entity = entities + j * 92;
                 var row = c.Span.Slice(entity, 92);
                 var model = new ZonePointer<XModel>(Word(row, 32));
                 c.Blocks?.Allocations.BindAlias(model);
+                c.Blocks?.LargeWalk?.Track(entity + 32, model, "Dynamic model");
+                c.Blocks?.LargeWalk?.Alias(entity + 32, model);
+                if (model.Kind == PointerKind.Offset) c.Blocks?.LargeWalk?.RecordUse(model, c.Position);
                 c.ResolveInlinePointerNow(model, (ref ZoneReadContext pc, ZonePointer<XModel> p) =>
                     p.SetResult(XModelReader.Read(ref pc)));
                 var rotation = new Quaternion(WaWGraphicsWorld.ReadVector(row[4..]),
                     BinaryPrimitives.ReadSingleBigEndian(row[16..]));
                 dynamicEntities.Add(new(entity, i, Word(row, 0), rotation, WaWGraphicsWorld.ReadVector(row[20..]),
-                    model.Raw, model.Result?.Offset, Word(row, 48), Word(row, 88)));
+                    model.Raw, model.Result?.Offset, Word(row, 48), Word(row, 88)) { ModelLink = model });
                 if (Word(c.Span, entity + 40) is -1 or -2 || Word(c.Span, entity + 44) is -1 or -2)
                     throw new InvalidDataException($"Unsupported dynamic entity children at 0x{entity:X}.");
             }
@@ -266,7 +277,8 @@ internal static partial class CollisionMapReader
             { Offset = start, EntityTextOffset = c.Position };
         if (Word(root, 4) != -1 || length < 1)
             throw new InvalidDataException($"Invalid MapEnts at 0x{start:X}.");
-        c.Skip(length);
+        if (addon) c.Skip(length);
+        else c.SkipLarge(length, 1);
         if (c.Span[c.Position - 1] != 0)
             throw new InvalidDataException($"Unterminated entity text at 0x{map.EntityTextOffset:X}.");
         map.EntityTextLength = length - 1;
@@ -304,13 +316,15 @@ internal static partial class CollisionMapReader
         int stages = root[40];
         if (Word(root, 36) != (stages == 0 ? 0 : -1))
             throw new InvalidDataException($"Invalid MapEnts stages at 0x{start:X}.");
-        c.Skip(stages * 20);
+        c.SkipLarge(stages * 20);
         var records = new MapStage[stages];
         for (int i = 0; i < stages; i++, offset += 20)
         {
             var row = c.Span[offset..];
             int pointer = Word(row, 0);
-            records[i] = new(pointer is -1 or -2 ? c.ReadCString() : null, pointer,
+            var stageName = new ZonePointer<string>(pointer);
+            GenericReader.ResolveStringPointerNow(ref c, stageName);
+            records[i] = new(stageName.Result, pointer,
                 WaWGraphicsWorld.ReadVector(row[4..]), U16(row, 16), row[18]);
         }
         map.Stages = records;
@@ -324,7 +338,8 @@ internal static partial class CollisionMapReader
         if (count < 0 || ptr < -2 || (count == 0) != (ptr == 0))
             throw new InvalidDataException($"Invalid collision array at +0x{offset:X}.");
         if (ptr is not (-1 or -2)) return 0;
-        c.Skip(checked(count * stride));
+        if (root.Length == 36) c.Skip(checked(count * stride)); // AddonMapEnts is replayed as a single span.
+        else c.SkipLarge(checked(count * stride), stride switch { 1 => 1, 2 or 6 => 2, _ => 4 });
         return count;
     }
 

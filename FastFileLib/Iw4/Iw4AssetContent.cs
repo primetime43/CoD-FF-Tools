@@ -8,6 +8,12 @@ internal static class Iw4AssetContent
         MenuList list => walk.Allocations.ReplayedLargeBytes != null && list.IsComplete,
         MenuDef menu => walk.Allocations.ReplayedLargeBytes != null && menu.IsComplete,
         WeaponVariantDef weapon => walk.Allocations.ReplayedLargeBytes != null && weapon.IsComplete,
+        MaterialTechniqueSet set => walk.Allocations.ReplayedLargeBytes != null &&
+            !string.IsNullOrWhiteSpace(set.Name) && !set.Name.StartsWith(',') &&
+            set.Techniques.Length == MaterialTechniqueSet.MaxTechniques && set.Techniques.Any(p => p.Result != null) &&
+            set.Techniques.All(p => p.Raw == 0 || p.Result is { PassCount: > 0 } technique &&
+                !string.IsNullOrWhiteSpace(technique.Name) && technique.PassCount == technique.Passes.Length &&
+                technique.Passes.All(CompletePass)),
         SoundList sound => sound.IsComplete,
         StringTable table => table.IsComplete,
         StructuredDataDefSet definitions => definitions.IsComplete,
@@ -26,6 +32,19 @@ internal static class Iw4AssetContent
         _ => false
     };
 
+    private static bool CompletePass(MaterialPass pass) =>
+        pass.VertexDecl?.Result is { Layout.Routes.Count: > 0 } declaration && declaration.Raw[1] <= 1 &&
+        pass.VertexShader?.Result is { ProgramDataSize: > 0 } vertex &&
+        !string.IsNullOrWhiteSpace(vertex.Name) && !vertex.Name.StartsWith(',') &&
+        vertex.ProgramData?.Result?.Length == vertex.ProgramDataSize &&
+        pass.PixelShader?.Result is { ProgramDataSize: > 0 } pixel &&
+        !string.IsNullOrWhiteSpace(pixel.Name) && !pixel.Name.StartsWith(',') &&
+        pixel.ProgramData?.Result?.Length == pixel.ProgramDataSize &&
+        (pass.Args is { Raw: 0 } ? pass.ArgCount == 0 :
+            pass.Args?.Result is { } args && args.Length == pass.ArgCount &&
+            args.All(arg => arg.Decoded.Stage != null && ((ushort)arg.Type is not (1 or 7) ||
+                arg.LiteralConst?.Result is { Length: 4 } values && values.All(float.IsFinite))));
+
     private static bool Linked<T>(ZonePointer<T>? link) where T : BaseAsset =>
         link is { Raw: 0 } || !string.IsNullOrEmpty(link?.Result?.GetDisplayName);
 
@@ -37,6 +56,7 @@ internal static class Iw4AssetContent
             return $"{slot.MissingFields.Count:N0} unresolved · {first.Target} at 0x{first.Offset:X}";
         if (full) return value switch
         {
+            MaterialTechniqueSet => "Technique passes, vertex routes and shader records decoded",
             SoundList => "Sound metadata decoded",
             StringTable => "String table decoded",
             StructuredDataDefSet => "Schema decoded",

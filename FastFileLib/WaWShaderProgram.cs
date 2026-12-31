@@ -24,7 +24,17 @@ public readonly record struct WaWVertexRoute(byte Source, byte Destination)
     };
 }
 
-public sealed record WaWVertexDeclaration(int FileOffset, bool HasOptionalSource, IReadOnlyList<WaWVertexRoute> Routes);
+public sealed record WaWVertexDeclaration(int FileOffset, bool HasOptionalSource, IReadOnlyList<WaWVertexRoute> Routes)
+{
+    internal static WaWVertexDeclaration? Decode(int offset, ReadOnlySpan<byte> row)
+    {
+        if (row.Length < 2 || row[0] > (row.Length - 2) / 2) return null;
+        var routes = new WaWVertexRoute[row[0]];
+        for (int i = 0; i < routes.Length; i++)
+            routes[i] = new(row[2 + 2 * i], row[3 + 2 * i]);
+        return new(offset, row[1] != 0, Array.AsReadOnly(routes));
+    }
+}
 
 internal sealed class WaWPassData
 {

@@ -50,6 +50,10 @@ public enum MaterialShaderArgumentType : ushort
 
 public class MaterialShaderArgument
 {
+    public int Offset { get; init; }
+    public WaWShaderArgument Decoded => new(Offset, (ushort)Type, Dest, unchecked((uint)Raw),
+        LiteralConst is { HasSourceSpan: true } literal ? literal.SourceOffset : null,
+        LiteralConst?.Result is [var x, var y, var z, var w] ? new System.Numerics.Vector4(x, y, z, w) : null);
     public MaterialShaderArgumentType Type { get; set; }
     public ushort Dest { get; set; }
     public int Raw { get; set; }
@@ -60,6 +64,7 @@ public class MaterialVertexDeclaration
 {
     public int Offset { get; set; }
     public byte[] Raw { get; set; } = new byte[0x1C];
+    public WaWVertexDeclaration? Layout => WaWVertexDeclaration.Decode(Offset, Raw);
 }
 
 public class MaterialVertexShader : BaseAsset
@@ -169,6 +174,7 @@ internal static class TechniqueReader
     {
         var arg = new MaterialShaderArgument
         {
+            Offset = context.Position,
             Type = (MaterialShaderArgumentType)context.ReadUInt16(),
             Dest = context.ReadUInt16(),
             Raw = context.ReadInt32(),

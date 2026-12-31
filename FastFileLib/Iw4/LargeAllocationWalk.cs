@@ -6,6 +6,7 @@ namespace FastFileLib.Iw4;
 // prefix also needs agreement from every recorded shared string within it.
 internal sealed class LargeAllocationWalk
 {
+    private readonly LargeSurfaceBuffers.Replay _buffers = new();
     private readonly List<Pointer> _spans = [];
     private readonly List<(int Field, Pointer Pointer, string? Label)> _fields = [];
     public void Track(int field, Pointer pointer, string? label = null)
@@ -18,10 +19,16 @@ internal sealed class LargeAllocationWalk
         if (raw != 0 && raw < uint.MaxValue - 1) Track(field, new Pointer((int)raw), label);
     }
     private readonly List<(int Field, Pointer Pointer)> _direct = [];
+    private bool _aliasesOrdered;
     private readonly List<(int Field, Pointer Pointer)> _aliases = [];
     private readonly Dictionary<Pointer, int> _uses = [];
     private readonly Dictionary<Pointer, int> _counts = [];
     private readonly HashSet<Pointer> _sounds = [];
+
+    public void LodGroup(ZonePointer<XModelSurfs> group, int count)
+    {
+        if (group.Kind == PointerKind.Offset) _counts[group] = count;
+    }
 
     public void RecordUse(Pointer pointer, int position) => _uses.TryAdd(pointer, position);
     private readonly List<Pointer> _unsupported = [];
@@ -69,6 +76,21 @@ internal sealed class LargeAllocationWalk
         pointer.SetSourceSpan(offset, checked(stride * rows.Length));
         pointer.SetResult(rows);
         Begin(pointer);
+    }
+
+    private sealed class ArraySpan(int alignment) : Pointer(-1)
+    {
+        internal int Alignment => alignment;
+    }
+
+    // Array readers that decode directly from a slice have no resolver
+    // pointer. Their serialized span still participates in allocation order.
+    internal void ArrayBytes(int offset, int length, int alignment = 4)
+    {
+        if (length == 0) return;
+        var span = new ArraySpan(alignment);
+        span.SetSourceSpan(offset, length);
+        _spans.Add(span);
     }
 
     public void Sound(Pointer pointer) => _sounds.Add(pointer);
@@ -145,7 +167,8 @@ internal sealed class LargeAllocationWalk
                 or XAssetType.RawFile or XAssetType.XModel or XAssetType.Fx or XAssetType.XAnim or XAssetType.Weapon
                 or XAssetType.Image or XAssetType.LightDef or XAssetType.Tracer or XAssetType.PhysPreset
                 or XAssetType.ImpactFx or XAssetType.LeaderboardDef or XAssetType.StringTable
-                or XAssetType.StructuredDataDef)) return;
+                or XAssetType.StructuredDataDef or XAssetType.FxMap or XAssetType.GfxMap
+                or XAssetType.GameMapMp or XAssetType.ColMapMp)) return;
         }
         int before = stats.CheckedIntermediateBytes;
         Finish(pool, zone, fileEnd, blockEnd, stats, interval: (begin.SourceOffset, floor));
@@ -206,7 +229,7 @@ internal sealed class LargeAllocationWalk
                 ZonePointer<FxElemVelStateSample[]> or ZonePointer<FxElemVisStateSample[]> or
                 ZonePointer<FxElemVisual[]> or ZonePointer<FxEffectDefRef> or
                 ZonePointer<FxElemExtendedDef> { Result.SparkFountainDef: not null } or
-                ZonePointer<PhysGeometry[]> or ZonePointer<PhysBrush> or ZonePointer<PhysSide[]> or
+                ZonePointer<MapEntities> or ZonePointer<PhysGeometry[]> or ZonePointer<PhysBrush> or ZonePointer<PhysSide[]> or
                 ZonePointer<PhysPlane> or ZonePointer<PhysPlane[]> or ZonePointer<LeaderboardColumn[]>)))) return;
         int addonEnd = 0, textEnd = 0;
         long block = interval?.Block ?? start + stats.PoolBytes;
@@ -215,7 +238,15 @@ internal sealed class LargeAllocationWalk
         var siblings = new Dictionary<Pointer, (int First, int Limit)>();
         var cellHashes = new Dictionary<Pointer, int>();
         XAnimParts? animation = null;
+        _buffers.BeginInterval();
+        GfxWorldHeader? world = null;
         int aliasIndex = 0;
+        // Nested arrays register fields out of order. Sort once after the file walk.
+        if (!_aliasesOrdered)
+        {
+            _aliases.Sort((a, b) => a.Field.CompareTo(b.Field));
+            _aliasesOrdered = true;
+        }
         foreach (var p in _spans)
         {
             if (file == end) break;
@@ -223,6 +254,7 @@ internal sealed class LargeAllocationWalk
             if (!p.HasSourceSpan || p.SourceOffset != file || p.SourceLength > end - file) return;
             if (p is ZonePointer<FxEffectDefRef> fxName && fxName.Result?.Name is { } name &&
                 name.SourceOffset == file && name.SourceLength == p.SourceLength) continue;
+            if (p is ZonePointer<BaseAsset> { Result: GfxWorld graphics }) world = graphics.Header;
             int size = p.SourceLength;
             // Asset roots use TEMP. Child allocations resume in LARGE. The
             // external XModel and FX readers include the name in the root span.
@@ -253,7 +285,7 @@ internal sealed class LargeAllocationWalk
             }
             if (interval.HasValue && p is ZonePointer<XSurface[]> { Result: { } surfaces })
             {
-                block = XSurfaceReader.LargeEnd(zone, surfaces, (block + 3) & ~3L);
+                block = XSurfaceReader.LargeEnd(zone, surfaces, (block + 3) & ~3L, _buffers);
                 if (block > capacity) return;
                 file += size;
                 continue;
@@ -262,6 +294,12 @@ internal sealed class LargeAllocationWalk
             {
                 ZonePointer<BaseAsset> { Result: XModel } => 0x120,
                 ZonePointer<BaseAsset> { Result: FxEffectDef } => 32,
+                ZonePointer<BaseAsset> { Result: FxWorld } => 0x74,
+                ZonePointer<BaseAsset> { Result: GfxWorld } => GfxWorldHeader.RootSize,
+                ZonePointer<BaseAsset> { Result: GameWorldMp } => 8,
+                ZonePointer<BaseAsset> { Result: CollisionMap } => 0x100,
+                ZonePointer<MapEntities> => 44,
+                ArraySpan { Alignment: 0 } => size,
                 ZonePointer<BaseAsset> { Result: LightDefinition } => 16,
                 ZonePointer<BaseAsset> { Result: ImpactTable } => 8,
                 ZonePointer<BaseAsset> { Result: Leaderboard } => 24,
@@ -325,6 +363,7 @@ internal sealed class LargeAllocationWalk
                 System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(zone.AsSpan(file)) != -1)) return;
             int alignment = p switch
             {
+                ArraySpan array => array.Alignment,
                 // Both shader literals and material constant arrays contain aligned float4 data.
                 ZonePointer<float[]> when _literals.Contains(p) => 16,
                 ZonePointer<MaterialConstantDef[]> => 16,
@@ -336,6 +375,13 @@ internal sealed class LargeAllocationWalk
             };
             block = (block + alignment - 1) & -alignment;
             if (block + size > capacity) return;
+            // The material and placement tables have independent witnesses in
+            // the serialized surface/placement fields. Require agreement before
+            // publishing any bindings from this interval.
+            if (world != null && p is ArraySpan &&
+                ((file == world.MaterialOffset && world.InferredMaterialBlockOffset is int materials && block != materials) ||
+                 (file == world.StaticModelOffset && world.InferredPlacementBlockOffset is int placements && block != placements)))
+                return;
             if (size > 0)
             {
                 values.Add((int)block, p);
@@ -394,6 +440,7 @@ internal sealed class LargeAllocationWalk
             else stats.CheckedIntermediateBytes += capacity - interval.Value.Block;
         }
 
+        _buffers.Commit(stats);
         bool Earlier(Pointer source, int field) => source.SourceOffset < field ||
             siblings.TryGetValue(source, out var range) && field >= range.First && field < range.Limit;
 
@@ -404,12 +451,31 @@ internal sealed class LargeAllocationWalk
                 _literals.Contains(pointer) == _literals.Contains(source) &&
                 _sounds.Contains(pointer) == _sounds.Contains(source) && BindDirect(pointer, source, zone))
                 stats.ResolvedLargeDirect++;
+        // Brush planes may reuse the contiguous individual side planes.
+        // Require the complete ordered sequence from the same brush.
+        foreach (var entry in values.Values)
+        {
+            if (entry is not ZonePointer<PhysBrush> { Result: { Sides.Result: { } sides,
+                Planes: { StreamBlockIndex: (int)ZoneStreamBlock.Large, Result: null } planes } } ||
+                sides.Length == 0 || planes.Offset > capacity - 20L * sides.Length) continue;
+            if (!sides.Select((side, i) => side.Plane.Result != null &&
+                values.GetValueOrDefault(planes.Offset + 20 * i) == side.Plane).All(match => match)) continue;
+            planes.SetResult(sides.Select(s => s.Plane.Result!).ToArray());
+            stats.ResolvedLargeDirect++;
+        }
         foreach (var (field, pointer) in _aliases)
             if (pointer.Kind == PointerKind.Offset && cells.TryGetValue(pointer.Offset, out var source) &&
                 source.SourceOffset + source.SourceLength <= _uses.GetValueOrDefault(pointer, field) &&
                 BindAlias(pointer, source))
                 stats.ResolvedLargeAliases++;
 
+        if (world != null)
+        {
+            foreach (var surface in world.Surfaces)
+                if (surface.Material.Result != null) surface.InferredMaterialIndex = null;
+            foreach (var row in world.Placements)
+                if (row.Model.Result != null) row.InferredModelIndex = null;
+        }
     }
 
     internal void ResolveTextRange(Dictionary<int, ZonePointer<string>> starts, int origin, Iw4Allocations stats)
@@ -567,6 +633,12 @@ internal sealed class LargeAllocationWalk
                 f.Length == _counts[pointer]: return Bind(floats, source);
             case ZonePointer<ushort[]> tags when source is ZonePointer<ushort[]> { Result: { } u } &&
                 u.Length == _counts[pointer]: return Bind(tags, source);
+            case ZonePointer<MaterialTextureDef[]> texturetable when source is ZonePointer<MaterialTextureDef[]> { Result: { } texturetableData } &&
+                texturetableData.Length == _counts[pointer]: return Bind(texturetable, source);
+            case ZonePointer<MaterialConstantDef[]> constanttable when source is ZonePointer<MaterialConstantDef[]> { Result: { } constanttableData } &&
+                constanttableData.Length == _counts[pointer]: return Bind(constanttable, source);
+            case ZonePointer<GfxStateBits[]> statebittable when source is ZonePointer<GfxStateBits[]> { Result: { } statebittableData } &&
+                statebittableData.Length == _counts[pointer]: return Bind(statebittable, source);
             case ZonePointer<MaterialVertexDeclaration> decl: return Bind(decl, source);
             case ZonePointer<MaterialShaderArgument[]> args when source is ZonePointer<MaterialShaderArgument[]> { Result: { } a } &&
                 a.Length == _counts[pointer]: return Bind(args, source);
@@ -578,7 +650,7 @@ internal sealed class LargeAllocationWalk
         }
     }
 
-    private static bool BindAlias(Pointer pointer, Pointer source) => pointer switch
+    private bool BindAlias(Pointer pointer, Pointer source) => pointer switch
     {
         ZonePointer<MenuDef> menu => Bind(menu, source),
         ZonePointer<Material> material => Bind(material, source),
@@ -587,6 +659,10 @@ internal sealed class LargeAllocationWalk
         ZonePointer<MaterialVertexShader> vertex => Bind(vertex, source),
         ZonePointer<MaterialPixelShader> pixel => Bind(pixel, source),
         ZonePointer<XModel> model => Bind(model, source),
+        ZonePointer<XModelSurfs> group when source is ZonePointer<XModelSurfs> { Result: { } data } &&
+            _counts.TryGetValue(group, out int expected) &&
+            (data.Count == expected || data is { Count: 0, Surfaces.Raw: 0 } && data.Name.StartsWith(',')) =>
+            Bind(group, source),
         ZonePointer<FxEffectDef> effect => Bind(effect, source),
         ZonePointer<PhysPreset> preset => Bind(preset, source),
         ZonePointer<PhysCollmap> collmap => Bind(collmap, source),

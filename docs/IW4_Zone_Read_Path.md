@@ -168,12 +168,14 @@ The following rules are derived from the PS3 samples. Shader literal float4 arra
 
 See the [PS3 coverage audit](MW2_PS3_Asset_Coverage.md) for per-type counts, boundaries and limitations.
 
-World table links have weaker evidence. The extreme non-pool surface aliases span the first and last cells of the eight-byte material rows. Every intermediate reference must land on an inline material cell. For 44-byte placements, the second row appears to reuse the first model at +28. Require another distinct provider and check all references in that range against earlier inline rows. Keep the inferred indexes separate from pointer results. These observations are for inspection only.
+The two multiplayer maps replay through the world, glass, collision and entity sections between independently measured boundaries. The file cursor and LARGE cursor must both match. The samples require 16-byte alignment for world tree nodes and cells and 128-byte alignment for collision brushes and bounds. Each material row is eight bytes and each placement is 44 bytes with the model cell at +28. When available, the independently inferred table origins must agree with replay. Successful links supersede the preview indexes. These alignments are sample-derived.
 
-| Map | Surface materials from pool | Inferred material links | Inline models | Inferred model links | Unresolved placements |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Rust | 2,526 | 2,806 | 76 | 3,280 | 0 |
-| Boneyard | 1,995 | 3,896 | 249 | 5,253 | 5 |
+| Map | Resolved surface materials | Resolved static models | Shared LARGE buffers |
+| --- | ---: | ---: | ---: |
+| Rust | 5,332 | 3,356 | 467 |
+| Boneyard | 5,891 | 5,507 | 963 |
+
+Material texture, constant and state tables require the exact allocation start, element type and declared count. Technique slots can use earlier queued definitions in the same set. The 28-byte PS3 vertex declaration uses the shared route reader with space for 13 source/destination pairs. Code constants, material hashes, samplers and literals use the shared shader argument representation.
 
 ### PHYSICAL allocations and XModel previews
 
@@ -240,11 +242,13 @@ Offline checks yielded 1,951 inferred image uses in Boneyard and 1,081 in Rust. 
 
 ### XModel material previews
 
-The sampled attribute stream uses two big-endian half floats at +4 and +6 of each 16-byte record. All 3,397 drawable surface occurrences yielded finite coordinates, including 503 with inferred attribute or LOD providers. The UV checker is a generated test pattern. Missing or nonfinite UVs leave the geometry visible.
+The sampled attribute stream uses two big-endian half floats at +4 and +6 of each 16-byte record. In the earlier preview audit, all 3,397 drawable surface occurrences yielded finite coordinates, including 503 with inferred attribute or LOD providers. The UV checker is a generated test pattern. Missing or nonfinite UVs leave the geometry visible.
 
 For surface i, use the owning model's material handle at LOD SurfIndex + i even when another model supplies the geometry. Prefer a unique colorMap slot (name hash 0xA0AB1041). Otherwise accept a single color semantic without a numeric suffix. The preview uses the base layer only. The sample set yielded one drawable surface with a local color map (fx10). Rust and Boneyard have external textures. Unresolved material aliases stay untextured.
 
 #### Shared material handles in LARGE
+
+Complete replay uses the recorded material cells. The following spacing checks apply only to the preview fallback for incomplete replay.
 
 Surface groups, physics assets and vertex and pixel shaders can bind to an earlier pool header of the expected type. A bound surface group must match the LOD count and contributes no second allocation. For inference the LARGE lower bound includes inline skeleton data, LOD names, blend records, rigid lists, trees, collision surfaces and bone metadata. A shared array contributes no inline bytes. Word arrays round the lower bound up to four. This is a spacing constraint, not an exact allocation trace.
 
@@ -254,20 +258,22 @@ When both world table origins can be inferred, the material and image passes res
 
 The material pass uses the extra texture-table constraints when the image pass succeeds. It requires a complete walk and matching PHYSICAL size. It publishes only unique candidates with consistent array bases, preserving raw pointers and confirmed alias counts. If the geometry pass found multiple possible LOD providers, a successful material pass can select a unique provider from that same set. A failed or ambiguous chain leaves the group unresolved. This recovered one LOD for Rust's orange lightstick and three additional Boneyard LODs. The editor labels inferred materials in the surface list and shows the original pointer and candidate definition offset in the tooltip. The CLI counts slots across LODs separately from distinct material definitions.
 
-| Sample | Confirmed slots | Inferred slots | Unresolved slots |
-| --- | ---: | ---: | ---: |
-| Boneyard | 453 | 1,769 | 61 |
-| Rust | 206 | 820 | 11 |
-| Three Special Ops files | 34 | 123 | 5 |
-| code_post_gfx_mp | 1 | 0 | 0 |
+| Sample | Named material slots across LODs | Slots with a color name |
+| --- | ---: | ---: |
+| Boneyard | 2,283 / 2,283 | 2,247 |
+| Rust | 1,037 / 1,037 | 1,014 |
+| Three Special Ops files | 162 / 162 | 0 |
+| code_post_gfx_mp | 1 / 1 | 1 |
 
-Of the inferred slots, 2,495 lead to named color images. The addresses agree with the sampled layouts. The provider identities have not been verified in the running game.
+A named link can still require an external material or image.
 
 ### Shared XModel geometry in LARGE
 
 The reader uses only typed fields of supported XSurface records and XModel LODs. A position reference at +24 or skinned attribute reference at +36 needs an earlier stream with the same vertex count. An index reference at +8 also needs the same triangle count. These buffers were 16-byte aligned in the samples. For a whole LOD, the candidate must have an insert marker, a four-byte alias cell and a matching surface count.
 
-`LargeSurfaceBuffers` records a lower bound on allocation distance from known cells, surface roots and inline streams. It orders references by decoded block address, then checks possible providers in both directions. A candidate must leave enough room for intervening allocations. Multiple references to the same address must agree on the layout. Both the serialized walk and the PHYSICAL estimate must match the header before inference runs. An inconsistent chain disables inference for that zone. Ambiguous addresses stay unresolved.
+Replay stages each typed stream and publishes shared offsets only after the interval checks succeed. A packed reference requires an exact earlier address, stream type and matching dimensions. Inline and shared offsets stay separate. A named external surface group with zero local surfaces supplies no geometry.
+
+When replay is incomplete, `LargeSurfaceBuffers` records a lower bound on allocation distance from known cells, surface roots and inline streams. It orders references by decoded block address, then checks possible providers in both directions. A candidate must leave enough room for intervening allocations. Multiple references to the same address must agree on the layout. Both the serialized walk and the PHYSICAL estimate must match the header before inference runs. An inconsistent chain disables inference for that zone. Ambiguous addresses stay unresolved.
 
 This identifies a unique provider under the observed ordering and alignment assumptions. It does not reconstruct every allocation or establish a safe target for edits. Original file offsets and pointers stay intact. The CLI reports inferred buffers and groups separately. The viewer marks inferred geometry in the selectors and counts. Some vertices extend beyond the stored model bounds in both local and inferred groups, so these bounds alone cannot establish a match.
 
@@ -276,16 +282,18 @@ The XModels tab lists standalone and nested models. Each preview uses three big-
 | Input | Models with drawable geometry | Drawable surfaces across LODs |
 | --- | ---: | ---: |
 | code_post_gfx_mp | 1 / 1 | 1 / 1 |
-| mp_boneyard | 446 / 450 | 2,273 / 2,283 |
-| mp_rust | 122 / 126 | 1,027 / 1,037 |
+| mp_boneyard | 446 / 450 | 2,275 / 2,283 |
+| mp_rust | 122 / 126 | 1,029 / 1,037 |
 | so_assault_oilrig | 1 / 2 | 29 / 45 |
 | so_defense_invasion | 3 / 4 | 39 / 67 |
 | so_forest_contingency | 1 / 2 | 28 / 50 |
-| Total | 574 / 585 | 3,397 / 3,483 |
+| Total | 574 / 585 | 3,401 / 3,483 |
 
-Of these 3,397 drawable surfaces, 1,066 use inferred geometry. Counts include each use of a shared LOD. The sample walks yielded 1,431 inferred buffer references and 120 inferred LOD group references.
+Counts include repeated uses of shared LODs. The two maps together contain 2,992 distinct decoded surface records with geometry and attributes. Missing LOD bodies are excluded from the drawable count.
 
 ### PS3 graphics world preview
+
+The rendering and lighting counts below were measured before complete map replay. For the current link and buffer counts see [typed LARGE replay](#typed-large-replay). A resolved model link does not guarantee a drawable LOD.
 
 Open **Graphics World** and double-click the map, or select it and press Enter. The read-only viewer offers the world, world with props, or props alone. Selecting one material filters world surfaces. A named material can be shared by multiple surfaces. Inferred links are labeled. The default view omits the sky enclosure. Turn off **Focus props** to fit the distant scenery too. This focus uses the spread of prop origins as a camera heuristic, not game bounds.
 
@@ -431,9 +439,7 @@ All rendered pairs in these samples depend on inferred references or buffers. Th
 
 The two counts at +0xA8 and +0xAA correspond to pointers at +0xAC and +0xB0. Each group stores its 92-byte records before inline XModels. The sampled layout suggests type at +0, XYZW quaternion at +4, origin at +20, model pointer at +32, health at +48 and contents at +88. The last two interpretations are provisional. The Graphics World viewer uses the initial transforms only when a complete walk has one world and one collision map sharing a name pointer. It skips nonfinite origins and rotations outside a 0.01 tolerance on squared quaternion length.
 
-Boneyard has 273 group-zero records. Of these, 31 contain inline models and 80 reference model fields in the inferred world placement array. Another 161 aliases fit a unique LARGE array origin with a 92-byte stride and model field at +32. This inference requires at least three distinct targets and every candidate alias must point to an earlier inline model field. It is disabled for multiple groups. In a temporary copy, shifting one such alias by a byte suppressed all 161 links while preserving the independent placement links. Inferred offsets remain separate from direct offsets.
-
-The 272 drawable models contribute 16,590 low-detail triangles. One model reference remains unresolved. The viewer includes inferred mesh buffers in its inferred count, so this count can exceed the CLI model link count. Rust has no dynamic records. These previews do not simulate physics or verify runtime behavior.
+Boneyard has 273 group-zero records. Each 92-byte row has a model cell at +32. All 273 now have resolved model offsets after replay, including references to models loaded outside the dynamic array. The viewer retains the separate inference path for incomplete walks. Rust has no dynamic records. The previews do not simulate physics or verify runtime behavior.
 
 ### PS3 sound playback
 

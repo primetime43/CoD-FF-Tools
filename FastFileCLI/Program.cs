@@ -419,6 +419,8 @@ class Program
         if (r.Models.Count > 0)
         {
             var lods = r.Models.SelectMany(model => model.Lods).ToArray();
+            if (allocations.ResolvedLargeBuffers > 0)
+                Console.WriteLine($"  Shared LARGE surface buffers resolved by address and layout: {allocations.ResolvedLargeBuffers:N0}.");
             if (allocations.InferredLargeBuffers > 0 || allocations.InferredLodGroups > 0)
                 Console.WriteLine($"  Inferred LARGE buffers: {allocations.InferredLargeBuffers:N0}, LOD groups: {allocations.InferredLodGroups:N0}. Surfaces using inferred geometry: {lods.Sum(l => l.InferredSurfaces):N0}.");
             var materials = lods.SelectMany(l => l.Materials).ToArray();

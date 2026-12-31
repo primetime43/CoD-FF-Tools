@@ -239,6 +239,13 @@ internal ref struct ZoneReadContext
         finally { PopStreamBlock(); }
     }
 
+    public void SkipLarge(int length, int alignment = 4)
+    {
+        int start = Position;
+        Skip(length);
+        Blocks?.LargeWalk?.ArrayBytes(start, length, alignment);
+    }
+
     public void Skip(int length)
     {
         if (length < 0 || length > _span.Length - Position)
@@ -558,6 +565,7 @@ internal ref struct ZoneReadContext
             {
                 case PointerKind.Null:
                 case PointerKind.Offset:
+                    if (pointer.Kind == PointerKind.Offset) QueuePointerUse(pointer);
                     pointer.SetResult(default);
                     break;
                 case PointerKind.Inline:

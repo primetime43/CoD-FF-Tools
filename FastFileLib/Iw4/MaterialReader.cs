@@ -56,21 +56,25 @@ internal static class MaterialReader
                 p.SetResult(c.ReadPointerValue(p, TechsetReader.Read)));
 
         material.TextureTable = context.ReadPointer<MaterialTextureDef[]>();
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, material.TextureTable, material.TextureCount);
         context.ResolvePointerInBlock(material.TextureTable, ZoneStreamBlock.Large,
             (ref ZoneReadContext c, ZonePointer<MaterialTextureDef[]> p) =>
                 p.SetResult(ReadArray(ref c, material.TextureCount, ReadMaterialTextureDef)));
 
         material.ConstantTable = context.ReadPointer<MaterialConstantDef[]>();
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, material.ConstantTable, material.ConstantCount);
         context.ResolvePointerInBlock(material.ConstantTable, ZoneStreamBlock.Large,
             (ref ZoneReadContext c, ZonePointer<MaterialConstantDef[]> p) =>
                 p.SetResult(ReadArray(ref c, material.ConstantCount, ReadMaterialConstantDef)));
 
         material.StateBitTable = context.ReadPointer<GfxStateBits[]>();
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, material.StateBitTable, material.StateBitsCount);
         context.ResolvePointerInBlock(material.StateBitTable, ZoneStreamBlock.Large,
             (ref ZoneReadContext c, ZonePointer<GfxStateBits[]> p) =>
                 p.SetResult(ReadArray(ref c, material.StateBitsCount, ReadGfxStateBits)));
 
         material.UnknownXStringArray = context.ReadPointer<ZonePointer<string>[]>();
+        context.Blocks?.LargeWalk?.ArrayReference(context.Position - 4, material.UnknownXStringArray, material.UnknownXStringCount);
         int xStringCount = material.UnknownXStringCount;
         context.ResolvePointerInBlock(material.UnknownXStringArray, ZoneStreamBlock.Large,
             (ref ZoneReadContext c, ZonePointer<ZonePointer<string>[]> p) =>

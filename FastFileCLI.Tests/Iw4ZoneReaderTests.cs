@@ -2049,6 +2049,66 @@ public class Iw4ZoneReaderTests
     }
 
     [Fact]
+    public void Ps3ShaderFieldsUseSharedRoutesAndBigEndianRows()
+    {
+        var declaration = new MaterialVertexDeclaration { Raw = [2, 1, 0, 0, 2, 8] };
+        var layout = Assert.IsType<FastFileLib.WaWVertexDeclaration>(declaration.Layout);
+        Assert.True(layout.HasOptionalSource);
+        Assert.Equal(new FastFileLib.WaWVertexRoute(2, 8), layout.Routes[1]);
+        declaration.Raw[0] = 3;
+        Assert.Null(declaration.Layout);
+        var argument = new MaterialShaderArgument
+        {
+            Type = MaterialShaderArgumentType.MTL_ARG_CODE_PIXEL_CONST, Raw = 0x01230204
+        };
+        Assert.Equal(new FastFileLib.WaWCodeConstant(0x123, 2, 4), argument.Decoded.CodeConstant);
+        Assert.Null(argument.Decoded.MaterialHash);
+    }
+
+    [Theory]
+    [InlineData(0x4000001D, true)]
+    [InlineData(0x4000001E, false)]
+    public void TechniqueSlotReusesOnlyAnEarlierTechniqueStart(int address, bool resolved)
+    {
+        var root = new byte[156];
+        root.AsSpan(0, 4).Fill(255);
+        root.AsSpan(8, 4).Fill(255);
+        BinaryPrimitives.WriteInt32BigEndian(root.AsSpan(12), address);
+        var technique = new byte[8];
+        technique.AsSpan(0, 4).Fill(255);
+        var read = ReadPair(XAssetType.Techset, [.. root, .. "set\0"u8, .. technique, .. "lit\0"u8],
+            XAssetType.Localize, new byte[8], 40);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var slots = Assert.IsType<MaterialTechniqueSet>(read.AssetList.Assets[0].XAssetPtr!.Result).Techniques;
+        Assert.NotNull(slots[0].Result);
+        Assert.Equal(resolved, ReferenceEquals(slots[0].Result, slots[1].Result));
+    }
+
+    [Theory]
+    [InlineData(0x40000019, 1, true)]
+    [InlineData(0x40000019, 2, false)]
+    [InlineData(0x4000001A, 1, false)]
+    [InlineData(0x40000025, 1, false)]
+    public void SharedMaterialTablesRequireExactTypeAddressAndCount(int address, byte count, bool resolved)
+    {
+        var first = new byte[168];
+        first[61] = first[63] = 1;
+        first.AsSpan(152, 4).Fill(255);
+        first.AsSpan(160, 4).Fill(255);
+        var second = (byte[])first.Clone();
+        second[61] = count;
+        BinaryPrimitives.WriteInt32BigEndian(second.AsSpan(152), address);
+        BinaryPrimitives.WriteInt32BigEndian(second.AsSpan(160), 0x40000025);
+        var read = ReadPair(XAssetType.Material, [.. first, .. new byte[20]], XAssetType.Material, second, 44);
+        Assert.True(read.ReachedPayloadEnd, read.Error);
+        var materials = read.AssetList.Assets.Select(a => Assert.IsType<Material>(a.XAssetPtr!.Result)).ToArray();
+        Assert.Single(materials[0].TextureTable!.Result!);
+        Assert.Equal(resolved, ReferenceEquals(materials[0].TextureTable!.Result, materials[1].TextureTable!.Result));
+        Assert.Single(materials[0].StateBitTable!.Result!);
+        Assert.Same(materials[0].StateBitTable!.Result, materials[1].StateBitTable!.Result);
+    }
+
+    [Fact]
     public void TechSetSearchPrefersMoreDecodedSlotsAndIgnoresIncompleteFiles()
     {
         var search = new Iw4TechSetSearch(["metal"]);
