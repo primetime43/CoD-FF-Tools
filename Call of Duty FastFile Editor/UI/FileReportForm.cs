@@ -101,10 +101,10 @@ namespace Call_of_Duty_FastFile_Editor.UI
                     ffRoot.Nodes.Add(NewSectionNode("MW2 Extended Header", BuildMW2ExtendedHeaderSection(headerEnd)));
                 if (dataStart > headerEnd)
                 {
-                    string name = _fastFile.IsGhostsFile ? "Index and stream metadata" :
+                    string name = _fastFile.IsGhostsFile || _fastFile.IsMW3File ? "Index and stream metadata" :
                         chunked ? "Authentication header and first hash chunk" : "Streaming header and hash table";
                     string text = $"Stored metadata before compressed data at 0x{dataStart:X}.";
-                    if (!_fastFile.IsGhostsFile && !chunked)
+                    if (!_fastFile.IsGhostsFile && !_fastFile.IsMW3File && !chunked)
                         text += $"\r\nHash table at 0x{FastFileConstants.Xbox360SignedHashTableStart:X} – 0x{FastFileConstants.Xbox360SignedHashTableEnd - 1:X} inclusive." +
                             $"\r\nAuthentication data at 0x{FastFileConstants.Xbox360SignedHashTableEnd:X} – 0x{FastFileConstants.Xbox360SignedAuthDataEnd - 1:X} inclusive.";
                     ffRoot.Nodes.Add(NewSectionNode(name, new Section

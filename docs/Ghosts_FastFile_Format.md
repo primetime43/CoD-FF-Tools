@@ -23,8 +23,8 @@ have been tested; layout details below apply to PS3 only.
 
 Comparison column uses MW2 PC (IW4) as the reference because that's the
 closest signed-FF format with a `DB_AuthHeader` shape that's well-documented
-in this repo (see `MW2_PC_FastFile_Format.md`). MW3 (IW5) uses the same
-authed-chunks shape.
+in this repo (see `MW2_PC_FastFile_Format.md`). [MW3 PS3 patches](ZoneFileFormat.md#mw3-ps3-patch-zones)
+also use the capital S marker and raw DEFLATE blocks.
 
 | Aspect | MW2 PC (IW4) signed | **Ghosts (IW6) PS3** |
 |---|---|---|

@@ -18,8 +18,7 @@ namespace FastFileLib.GameDefinitions
         /// <summary>Ghosts FastFile version stamp (big-endian). 558 decimal.</summary>
         public const int VersionValue = 0x22E;
 
-        /// <summary>Inner-magic that anchors decompression. Capital 'S' distinguishes
-        /// Ghosts from MW3 (which uses lowercase IWffs100).</summary>
+        /// <summary>PS3 MW3 patches share this anchor. Check the outer version first.</summary>
         public const string InnerMagic = "IWffS100";
 
         /// <summary>

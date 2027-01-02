@@ -9,6 +9,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
     // not sure About this, revisit this. This is a global holder of the asset records to be accessible anywhere.
     public class AssetRecordCollection
     {
+        internal FastFileLib.Mw3Ps3RawFiles? Mw3Patch { get; set; }
+        internal string? Mw3ReadError { get; set; }
         public FastFileLib.ZoneAssetCatalog Catalog { get; set; } = FastFileLib.ZoneAssetCatalog.Empty;
         internal IReadOnlyList<FastFileLib.Iw4.Material> Iw4MenuMaterials { get; set; } = [];
         internal Dictionary<int, FastFileLib.Iw4.BaseAsset> Iw4Details { get; } = new();

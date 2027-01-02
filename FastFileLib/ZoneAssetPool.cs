@@ -89,6 +89,17 @@ public static class ZoneAssetPool
             order = AssetRecordOrder.TypeFirst;
             return Mw2Pc64ZoneLayout.TryReadPoolRecord(data, offset, out typeId);
         }
+        if (game == GameVersion.MW3)
+        {
+            typeId = 0;
+            order = AssetRecordOrder.TypeFirst;
+            if (offset < 0 || offset > data.Length - RecordSize) return false;
+            typeId = FastFileConstants.ReadUInt32(data, offset, false);
+            uint pointer = FastFileConstants.ReadUInt32(data, offset + 4, false);
+            // The two PS3 UI patches also contain stored block-4 references for type 0x19.
+            return typeId <= byte.MaxValue && (pointer == uint.MaxValue ||
+                (typeId == 0x19 && (pointer >> 28) == 4));
+        }
         if (game == GameVersion.Ghosts && GhostsZoneLayout.IsPoolEntry(data, offset))
         {
             typeId = data[offset + 7];

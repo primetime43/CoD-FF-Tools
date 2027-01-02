@@ -125,6 +125,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
 
             if (!success)
             {
+                if (ParentFastFile.IsMW3File) throw new InvalidDataException("Invalid MW3 PS3 asset table.");
                 Debug.WriteLine("Unable to read the asset pool.");
                 if (ZoneFileAssets.ZoneAssetRecords == null || ZoneFileAssets.ZoneAssetRecords.Count == 0)
                 {

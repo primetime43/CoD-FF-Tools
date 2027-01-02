@@ -8,6 +8,14 @@ A zone file is the decompressed content of a FastFile (.ff). Zone offsets below 
 
 **File → Open Zone File** and **Tools → Compress Zone to FastFile** share a game and platform picker. The editor uses the header and file length to suggest the original format. Confirm both fields before proceeding. For example, CoD4 console zones share a layout, so the picker defaults to PS3 even for some Xbox 360 files. Selecting a platform specifies how to interpret the existing bytes. It does not convert the assets. Compression writes a staged FastFile and verifies its decompressed bytes against the input zone before replacing the destination.
 
+## MW3 PS3 patch zones
+
+These observations come from BLUS30838 update 1.21. The signed `IWff0100` version 0x70 patches have a big-endian stream count at byte 25 and `IWffS100` at 37 + 20 × count. At 128 KiB past that marker, each big-endian 16-bit size precedes a raw DEFLATE block expanding to 64 KiB.
+
+The first big-endian word excludes the 40-byte header and trailing block padding. Script string and asset lists start at offsets 40 and 48. The UI patches contain type 0x19 slots with stored block-4 references. These remain pool records only. A leading compiled script (0x26) has a 24-byte header, a terminated name, compressed data and bytecode. Inline raw files (0x25) use the IW4 console 16-byte header, a terminated ASCII name and zlib data.
+
+The editor checks leading script and raw file boundaries. For mixed zones, identification after other asset types relies on name and zlib framing, inline fields, decoded lengths and matching the pool count. The Raw Files tree shows these text candidates separately. The Asset Pool only associates a name and byte range with a slot when the leading walk confirms it. Only use offline copies. Saving updates decoded lengths and zero-pads shorter compressed streams within their original slots. Recompression can exceed the slot even for a small change. Reopen the original patch to recover its exact compressed bytes. No pool changes, relocation or retail signing are supported.
+
 ## Block-Framed FastFiles
 
 This layout describes the standard unsigned CoD4 and WaW PS3 block stream. See the [PC](PC_WaW_FastFile_Format.md) and [Wii](Wii_WaW_FastFile_Format.md) notes for their single-stream containers and the [MW2 PS3 reference](MW2_PS3_FastFile_Format.md) for its extended header.

@@ -465,7 +465,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             if (!_openedFastFile.IsValid)
             {
-                MessageBox.Show("Invalid FastFile!\n\nThe FastFile you have selected is not a valid .ff file!\n\nSupported: CoD4, WaW (CoD5), MW2, Ghosts (decompress only)", "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+                MessageBox.Show("Invalid FastFile!\n\nThe FastFile you have selected is not a valid .ff file!\n\nSupported: CoD4, WaW (CoD5), MW2, MW3 (PS3), Ghosts (decompress only)", "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
                 return;
             }
 
@@ -473,6 +473,7 @@ namespace Call_of_Duty_FastFile_Editor
             string gameName = _openedFastFile.IsCod4File   ? "CoD4" :
                               _openedFastFile.IsCod5File   ? "WaW (CoD5)" :
                               _openedFastFile.IsMW2File    ? "MW2" :
+                              _openedFastFile.IsMW3File    ? "MW3" :
                               _openedFastFile.IsGhostsFile ? "Ghosts" : "Unknown";
 
             try
@@ -499,6 +500,7 @@ namespace Call_of_Duty_FastFile_Editor
             catch (Exception ex)
             {
                 HideLoading();
+                if (IsMw3Open) SaveCloseFastFileAndCleanUp();
                 MessageBox.Show($"Failed to parse zone: {ex.Message}", "Zone Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
@@ -563,7 +565,7 @@ namespace Call_of_Duty_FastFile_Editor
 
             if (!_openedFastFile.IsValid)
             {
-                MessageBox.Show("Invalid FastFile!\n\nThe FastFile you have selected is not a valid .ff file!\n\nSupported: CoD4, WaW (CoD5), MW2, Ghosts (decompress only)", "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+                MessageBox.Show("Invalid FastFile!\n\nThe FastFile you have selected is not a valid .ff file!\n\nSupported: CoD4, WaW (CoD5), MW2, MW3 (PS3), Ghosts (decompress only)", "Error", MessageBoxButtons.OK, MessageBoxIcon.Hand);
                 return;
             }
 
@@ -571,6 +573,7 @@ namespace Call_of_Duty_FastFile_Editor
             string gameName = _openedFastFile.IsCod4File   ? "CoD4" :
                               _openedFastFile.IsCod5File   ? "WaW (CoD5)" :
                               _openedFastFile.IsMW2File    ? "MW2" :
+                              _openedFastFile.IsMW3File    ? "MW3" :
                               _openedFastFile.IsGhostsFile ? "Ghosts" : "Unknown";
 
             try
@@ -615,6 +618,7 @@ namespace Call_of_Duty_FastFile_Editor
             catch (Exception ex)
             {
                 RunOnUIThread(() => HideLoading());
+                if (IsMw3Open) SaveCloseFastFileAndCleanUp();
                 MessageBox.Show($"Failed to parse zone: {ex.Message}", "Zone Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
@@ -697,10 +701,10 @@ namespace Call_of_Duty_FastFile_Editor
             _structuredDataDefs = _processResult.StructuredDataDefs;
 
             // Track unsupported assets and original counts for safe save detection
-            _hasUnsupportedAssets = _openedFastFile.IsGhostsFile || _assetCatalog.Total.Verified != zone.AssetCount ||
+            _hasUnsupportedAssets = IsMw3Open || _openedFastFile.IsGhostsFile || _assetCatalog.Total.Verified != zone.AssetCount ||
                 !ZoneFileBuilder.ContainsOnlySupportedAssets(zone, _openedFastFile);
             // Capture completeness before edits can add or remove entries.
-            _canRebuildFromDecodedAssets = !IsMw2Pc64Open && !_openedFastFile.IsGhostsFile &&
+            _canRebuildFromDecodedAssets = !UsesRawFileOnlyEdits && !_openedFastFile.IsGhostsFile &&
                 _assetCatalog.Total.Total == zone.AssetCount &&
                 _assetCatalog.Entries.All(e => e.TypeId.HasValue &&
                     (e.TypeName is not ("rawfile" or "localize") || e.Level == FastFileLib.AssetParseLevel.Full)) &&
@@ -760,7 +764,7 @@ namespace Call_of_Duty_FastFile_Editor
             PopulateAssetTabs();
             PopulateDependencyGraph();
             PopulateDiscoveries();
-            if (_openedFastFile.OpenedFastFileZone.AssetLayout.IsMw2Pc64)
+            if (_openedFastFile.OpenedFastFileZone.AssetLayout.IsMw2Pc64 || IsMw3Open && _rawFileNodes.Count == 0)
                 mainTabControl.SelectedTab = assetPoolTabPage;
             else if (mainTabControl.SelectedIndex < 0 && mainTabControl.TabCount > 0)
                 mainTabControl.SelectedIndex = 0;
@@ -776,13 +780,13 @@ namespace Call_of_Duty_FastFile_Editor
             QueueWorkspace();
 
             // Enable relevant menu items
-            rawFileToolsMenuItem.Enabled = !IsMw2Pc64Open || filesTreeView.Nodes.Count > 0;
+            rawFileToolsMenuItem.Enabled = !UsesRawFileOnlyEdits || filesTreeView.Nodes.Count > 0;
             injectFileToolStripMenuItem.Enabled = increaseRawFileSizeToolStripMenuItem.Enabled =
-                transferSpaceToolStripMenuItem.Enabled = importLocalizeFromTxtMenuItem.Enabled = !IsMw2Pc64Open;
+                transferSpaceToolStripMenuItem.Enabled = importLocalizeFromTxtMenuItem.Enabled = !UsesRawFileOnlyEdits;
             increaseFileSizeToolStripMenuItem.Enabled = deleteRawFileToolStripMenuItem.Enabled =
-                renameRawFileToolStripMenuItem.Enabled = !IsMw2Pc64Open;
+                renameRawFileToolStripMenuItem.Enabled = !UsesRawFileOnlyEdits;
             saveFastFileToolStripMenuItem.Enabled = saveFastFileAsToolStripMenuItem.Enabled =
-                !IsMw2Pc64Open || CanSaveMw2Pc64;
+                IsMw3Open ? _processResult?.Mw3Patch != null : !IsMw2Pc64Open || CanSaveMw2Pc64;
             localizeToolsMenuItem.Enabled = _localizedEntries != null && _localizedEntries.Count > 0;
             fileInfoToolStripMenuItem.Enabled = true;
             fileReportToolStripMenuItem.Enabled = true;
@@ -977,7 +981,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void filesTreeView_BeforeSelect(object sender, TreeViewCancelEventArgs e)
         {
-            if (UsesWaWPendingEdits || IsMw2Ps3Open || IsMw2Pc64Open)
+            if (UsesWaWPendingEdits || IsMw2Ps3Open || UsesRawFileOnlyEdits)
                 return;
             if (_previousSelectedNode?.Tag is RawFileNode prevNode && prevNode.HasUnsavedChanges)
             {
@@ -1069,7 +1073,8 @@ namespace Call_of_Duty_FastFile_Editor
         private bool CanSaveMw2Pc64 => IsMw2Pc64Open && _member == null &&
             (_openedFastFile.IsFromZoneFile || !_openedFastFile.IsSigned) && _assetCatalog.Total.Editable > 0;
 
-        private bool HasMw2Pc64Changes => IsMw2Pc64Open && _rawFileNodes?.Any(n => n.HasUnsavedChanges) == true;
+        private bool UsesRawFileOnlyEdits => IsMw2Pc64Open || IsMw3Open;
+        private bool HasPendingRawEdits => UsesRawFileOnlyEdits && _rawFileNodes?.Any(n => n.HasUnsavedChanges) == true;
 
         private ZoneAssetBody? EditableMw2Pc64Raw(RawFileNode? node) =>
             node is not { IsMedia: false } || !CanSaveMw2Pc64 ? null :
@@ -1127,13 +1132,13 @@ namespace Call_of_Duty_FastFile_Editor
                 selectedItemStatusLabel.Visible = selectedFileMaxSizeStatusLabel.Visible = true;
                 UIManager.UpdateRawFileSizes(selectedFileMaxSizeStatusLabel, selectedFileCurrentSizeStatusLabel,
                     raw, CanResizeWaWRawFile(raw), WaWRawAllocation(raw));
-                if (EditableMw2Pc64Raw(raw) is { } body)
+                if (IsMw3Open || EditableMw2Pc64Raw(raw) != null)
                 {
                     selectedFileMaxSizeStatusLabel.Text = raw.IsCompressed
                         ? $"Compressed: {raw.CompressedSize:N0} B" : $"Stored: {raw.MaxSize:N0} B";
                     selectedFileCurrentSizeStatusLabel.Text = $"Content: {raw.ContentByteCount:N0} B · {raw.TextEncoding.WebName}";
                     selectedFileCurrentSizeStatusLabel.ForeColor = ThemeManager.Text;
-                    selectedFileCurrentSizeStatusLabel.ToolTipText = body.CanResizeRawFile
+                    selectedFileCurrentSizeStatusLabel.ToolTipText = EditableMw2Pc64Raw(raw)?.CanResizeRawFile == true
                         ? "Storage and affected pointers are checked on save." : "The edited file must fit its existing storage.";
                 }
                 if (UsesCatalogRawSizes && UsesWaWPendingEdits)
@@ -1174,10 +1179,10 @@ namespace Call_of_Duty_FastFile_Editor
                 selectedNode.RawFileContent = textEditorControlEx1.Text;
                 if (selectedNode == _activeScript) ScriptChanged();
                 // Mark the file as having unsaved changes (dirty)
-                if (IsMw2Pc64Open)
+                if (UsesRawFileOnlyEdits)
                 {
                     selectedNode.HasUnsavedChanges = selectedNode.RawFileContent != selectedNode.TextEncoding.GetString(selectedNode.RawFileBytes);
-                    _hasUnsavedChanges = HasMw2Pc64Changes;
+                    _hasUnsavedChanges = HasPendingRawEdits;
                     QueueWorkspace();
                 }
                 else if (UsesWaWPendingEdits)
@@ -1211,6 +1216,7 @@ namespace Call_of_Duty_FastFile_Editor
                 return;
             }
 
+            if (IsMw3Open) { SaveMw3Zone(false); return; }
             if (UsesWaWPendingEdits || WaWFeatures.FixedLayout)
             {
                 TrySaveWaWEdits();
@@ -1278,6 +1284,7 @@ namespace Call_of_Duty_FastFile_Editor
         /// </summary>
         private void saveFastFileAsToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            if (IsMw3Open) { SaveMw3Zone(true); return; }
             if (_openedFastFile == null)
             {
                 MessageBox.Show("No Fast File is currently opened.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -4923,9 +4930,9 @@ namespace Call_of_Duty_FastFile_Editor
                 ResetAllViews();
                 return;
             }
-            if (IsMw2Pc64Open)
+            if (UsesRawFileOnlyEdits)
             {
-                if (HasMw2Pc64Changes)
+                if (HasPendingRawEdits)
                 {
                     var choice = MessageBox.Show(this, "Save pending raw file changes before closing?", "Unsaved Changes",
                         MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
@@ -4933,10 +4940,10 @@ namespace Call_of_Duty_FastFile_Editor
                     if (choice == DialogResult.Yes)
                     {
                         saveFastFileToolStripMenuItem_Click(this, EventArgs.Empty);
-                        if (HasMw2Pc64Changes) return;
+                        if (HasPendingRawEdits) return;
                     }
                 }
-                if (deleteZoneFile) DeleteWorkingZone(_openedFastFile);
+                if (deleteZoneFile || IsMw3Open) DeleteWorkingZone(_openedFastFile);
                 _openedFastFile = null;
                 ResetAllViews();
                 return;
@@ -6136,7 +6143,7 @@ namespace Call_of_Duty_FastFile_Editor
 
                     if (result == DialogResult.Yes)
                     {
-                        if (IsMw2Ps3Open || IsMw2Pc64Open)
+                        if (IsMw2Ps3Open || UsesRawFileOnlyEdits)
                         {
                             saveFastFileToolStripMenuItem_Click(sender, EventArgs.Empty);
                             e.Cancel = _rawFileNodes.Any(n => n.HasUnsavedChanges);
@@ -6566,7 +6573,8 @@ namespace Call_of_Duty_FastFile_Editor
             // Get file info using shared library methods
             string gameName = _openedFastFile.IsCod4File ? "CoD4" :
                               _openedFastFile.IsCod5File ? "WaW" :
-                              _openedFastFile.IsMW2File ? "MW2" : "Unknown";
+                              _openedFastFile.IsMW2File ? "MW2" :
+                              _openedFastFile.IsMW3File ? "MW3" : "Unknown";
 
             // Use FastFile's detected platform (handles PC detection via little-endian version)
             string platform = _openedFastFile.Platform;
@@ -6908,7 +6916,10 @@ namespace Call_of_Duty_FastFile_Editor
         /// <param name="zonePath">Path to the .zone file</param>
         private async Task OpenZoneFileFromPathAsync(string zonePath)
         {
-            if (_isLoading || ChooseZoneFormat(zonePath, "Open") is not { } format) return;
+            if (_isLoading) return;
+            var selection = zonePath.EndsWith(Mw3Ps3RawFiles.Extension, StringComparison.OrdinalIgnoreCase)
+                ? (Game: GameVersion.MW3, Platform: Platform.PS3) : ChooseZoneFormat(zonePath, "Open");
+            if (selection is not { } format) return;
             if (_openedFastFile != null)
             {
                 SaveCloseFastFileAndCleanUp();

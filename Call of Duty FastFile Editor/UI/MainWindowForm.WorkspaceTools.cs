@@ -132,13 +132,13 @@ public partial class MainWindowForm
         int count = staged ? state.Raw.Count + state.Sizes.Count + state.Localized.Count + state.Cells.Count + state.Menus.Count +
             state.Values.Count + state.Clips.Count + state.Entities.Count + state.DoorCosts.Count + state.Links.Count + state.Lights.Count +
             state.Removed.Count + state.Poses.Count : 0;
-        if (loaded && HasMw2Pc64Changes) count = _rawFileNodes.Count(n => n.HasUnsavedChanges);
+        if (loaded && HasPendingRawEdits) count = _rawFileNodes.Count(n => n.HasUnsavedChanges);
         if (loaded && HasIw4MapChanges)
             count = _iw4Placements.Count + _pendingClips.Count + _pendingEntityMoves.Values.Sum(e => e.Positions.Count);
         string badge = count == 0 ? "" : $"  ({count:N0})";
         _changesTool.Text = "Changes" + badge;
         _quickReview.Text = "Review changes" + badge;
-        _quickReview.Enabled = loaded && (HasIw4MapChanges || HasMw2Pc64Changes) || staged && (count > 0 || _menuPropsGrid?.IsCurrentCellDirty == true);
+        _quickReview.Enabled = loaded && (HasIw4MapChanges || HasPendingRawEdits) || staged && (count > 0 || _menuPropsGrid?.IsCurrentCellDirty == true);
         if (_validation.Visible)
         {
             _validation.Text = !loaded || _zoneHeader == null ? "Open a file to see zone header checks." :
@@ -158,7 +158,7 @@ public partial class MainWindowForm
             return;
         }
         var rows = count == 0 ? [] : PendingChanges().Select(c => (c.Type, c.Name, c.Offset)).ToArray();
-        _changeHint.Text = loaded && CanEditIw4Map ? "No staged map changes" : loaded && !staged && !IsMw2Pc64Open ? "Change review requires a supported World at War zone with verified asset ranges." : "No staged changes";
+        _changeHint.Text = loaded && CanEditIw4Map ? "No staged map changes" : loaded && !staged && !UsesRawFileOnlyEdits ? "Change review requires a supported World at War zone with verified asset ranges." : "No staged changes";
         _changeRows.Visible = rows.Length > 0;
         _changeHint.Visible = rows.Length == 0;
         if (_displayedChanges.SequenceEqual(rows)) return;

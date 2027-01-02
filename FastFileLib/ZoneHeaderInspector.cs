@@ -67,6 +67,7 @@ public static class ZoneHeaderInspector
             GameVersion.CoD4 => "Call of Duty 4",
             GameVersion.WaW => "World at War",
             GameVersion.MW2 => "Modern Warfare 2",
+            GameVersion.MW3 => "Modern Warfare 3",
             GameVersion.Ghosts => "Ghosts",
             _ => "Unknown game"
         };

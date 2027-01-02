@@ -173,7 +173,7 @@ public static class FastFileConstants
     /// </summary>
     private static bool UsesEightBlockSizeLayout(GameVersion version, bool isPC, bool isWii)
     {
-        return isWii || (version == GameVersion.MW2 && isPC);
+        return isWii || version == GameVersion.MW3 || (version == GameVersion.MW2 && isPC);
     }
 
     /// <summary>
@@ -283,6 +283,7 @@ public static class FastFileConstants
     {
         return version switch
         {
+            GameVersion.MW3 => 0x25,
             // CoD4 Wii uses Xbox 360 enum (rawfile = 0x20), not PC.
             GameVersion.CoD4 => isPC ? (byte)0x1F : (isXbox360 || isWii) ? (byte)0x20 : (byte)0x21,
             // WaW Wii uses PC enum (rawfile = 0x20).

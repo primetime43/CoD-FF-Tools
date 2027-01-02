@@ -46,6 +46,7 @@ public class FastFileInfo
     public const uint MW2_Console_Version = (uint)MW2Definition.VersionValue;
     public const uint MW2_PC_Version = (uint)MW2Definition.PCVersionValue;
     public const uint MW2_DevBuild_Version = (uint)MW2Definition.DevBuildVersionValue;
+    public const int MW3_PS3_Version = 0x70;
     public const uint Ghosts_Version = (uint)GhostsDefinition.VersionValue;
 
     /// <summary>
@@ -322,6 +323,13 @@ public class FastFileInfo
                 info.Platforms = new[] { "Xbox 360" };
                 info.HeaderSize = -1; // Variable, needs to be calculated
                 break;
+            case MW3_PS3_Version when info.Magic == SignedMagic:
+                info.GameVersion = GameVersion.MW3;
+                info.GameName = "MW3";
+                info.Studio = "Infinity Ward";
+                info.Platforms = new[] { "PS3" };
+                info.HeaderSize = 12;
+                break;
             case Ghosts_Version:
                 // Ghosts (IW6) PS3 retail. Both patch FFs (IWffS100 at file offset 0x24)
                 // and base FFs (12 KB index table before IWffS100) match here on the
@@ -418,7 +426,7 @@ public class FastFileInfo
         // mean Xbox 360 here, unlike CoD4/WaW/MW2. Verified against retail Ghosts PS3
         // patch + base FFs. (No Xbox 360 Ghosts samples tested yet; this label may
         // need refinement when one is.)
-        if (version == Ghosts_Version)
+        if (version is Ghosts_Version or MW3_PS3_Version)
             return "PS3";
 
         // Signed magic is exclusively Xbox 360 for console games (CoD4/WaW/MW2 console).

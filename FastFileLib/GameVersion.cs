@@ -9,5 +9,6 @@ public enum GameVersion
     CoD4,
     WaW,
     MW2,
-    Ghosts
+    Ghosts,
+    MW3
 }

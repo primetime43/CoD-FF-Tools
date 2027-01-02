@@ -160,7 +160,7 @@ public sealed class ZoneAssetCatalog
                 names[type] = label = TypeName(type, game, isXbox360, isPC, isWii);
             var matches = evidence[offset];
             var body = matches.FirstOrDefault();
-            bool storedPointer = label == "snddriverglobals" && game == GameVersion.MW2 &&
+            bool storedPointer = (game == GameVersion.MW3 || label == "snddriverglobals" && game == GameVersion.MW2) &&
                 FastFileConstants.ReadUInt32(zone, offset + format.PointerSize, isPC) != uint.MaxValue;
             string detail = storedPointer ? "Stored pointer (pool record only)" : "Pool record only";
             if (body != null)
@@ -325,6 +325,8 @@ public sealed class ZoneAssetCatalog
             return WaWPs3Validator.VerifyStructure(zone, out _).Catalog;
         if (game == GameVersion.WaW && xbox)
             return ReadWaWXbox360(zone, start, count, out _, collectDependencies);
+        if (game == GameVersion.MW3)
+            return Read(zone, start, count, game);
         if (game == GameVersion.Ghosts)
             return Read(zone, start, count, game, bodies: GhostsZoneLayout.ReadBodies(zone, start, count));
         if (game == GameVersion.MW2 && !xbox && !pc && !HasExtendedMw2Header(zone, start, count, xbox))
@@ -606,6 +608,7 @@ public sealed class ZoneAssetCatalog
             GameVersion.WaW => pc || wii ? typeof(CoD5AssetTypePC) : xbox ? typeof(CoD5AssetTypeXbox360) : typeof(CoD5AssetTypePS3),
             GameVersion.CoD4 => pc ? typeof(CoD4AssetTypePC) : xbox || wii ? typeof(CoD4AssetTypeXbox360) : typeof(CoD4AssetTypePS3),
             GameVersion.MW2 => pc ? typeof(MW2AssetTypePC) : xbox ? typeof(MW2AssetTypeXbox360) : typeof(MW2AssetTypePS3),
+            GameVersion.MW3 => typeof(Mw3AssetTypePS3),
             GameVersion.Ghosts => typeof(GhostsAssetTypePS3),
             _ => null
         };

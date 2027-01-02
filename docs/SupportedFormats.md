@@ -9,9 +9,16 @@
 | CoD4 | Read/write | Read/write | Read/write | Read/write |
 | World at War | Read/write | Read/write | Read/write | Read/write |
 | Modern Warfare 2 | Read/write | Read/write | Read/write | — |
+| Modern Warfare 3 | Read only (editor, 0x70 patches) | — | — | — |
 | Ghosts | Read only | — | — | — |
 
 This matrix describes implemented paths, including formats covered with synthetic tests. It does not certify every retail variant. Signed inputs may produce unsigned output or retain original metadata that no longer authenticates modified content.
+
+### MW3 PS3 raw files
+
+Open one patch through **File → Open FastFile** or drag it into the editor. Choose asset groups in the standard selection dialog. The Asset Pool lists every slot, including unknown numeric types. Select a file in the Raw Files tree. Switching files keeps pending edits. **Save** (Ctrl+S) prompts for a separate `.mw3.zone` on first save. Reopen it through **Open Zone File**. **Save As** (Ctrl+Shift+S) creates another copy. **Export Content Only** saves the selected UTF-8 text independently, even when it exceeds the compressed allocation.
+
+This offline workflow preserves the original signed FastFile. It does not produce a playable FastFile or edit compiled scripts. See [MW3 zone limits](ZoneFileFormat.md#mw3-ps3-patch-zones).
 
 ### Version IDs
 
@@ -262,7 +269,7 @@ The [Sounds tab](IW4_Zone_Read_Path.md#ps3-sound-playback) plays and exports emb
 - The Ghosts header gives the tag count at `0x28` and asset count at `0x30` as big-endian words. With zero tags, the pool starts at `0x38`. Otherwise the reader consumes the tag pointers and strings and accepts the known optional DLC word `0x00000030`. It validates all declared eight-byte pool entries at that position.
 - Two zlib-wrapped header shapes: "long" (24 bytes, 8 trailing FFs, 3 size u32s — scriptfile/MPTYPE/AITYPE) and "short" (16 bytes, 4 trailing FFs, 2 size u32s — rawfile). The first u32 after the leading FFs is always the exact zlib stream byte count.
 - **Luafile** uses a different layout: `[FF*4][size BE][unk u32][FF*4]<name>\0<Lua bytecode>`, no zlib wrapping. Bodies are IW6-customized Lua 5.1 bytecode (format byte `0x0D`, signature `\x1B LuaQ`). Original Lua source isn't in the FF; full decompilation is open work (the IW6 chunk format past the 12-byte header isn't fully reverse-engineered, and upstream tools like JariK's `CoDLuaDecompiler` are broken on retail IW6 luafiles — verified). `FastFileLib.LuaBytecodeInspector` produces an extracted-strings summary so the editor's text viewer can show menu / widget / function / identifier names — usable for spelunking but not source recovery. `FastFileLib.IW6LuaBytecodeReader` / `IW6LuaDisassembler` hold partial format work for future investigation and are not wired into the editor (operand decoding isn't trustworthy yet).
-- Auth header is the same shape as MW3's `DB_AuthHeader` but with SHA-1 hashes (20 bytes + 12 zero pad in 32-byte slots) instead of SHA-256, and uses `IWffS100` (capital S) inner magic vs MW3's lowercase `IWffs100`.
+- The inner magic `IWffS100` also appears in MW3 PS3 patches. The outer version distinguishes these games.
 - No encryption anywhere — outer is raw deflate, inner is standard zlib.
 - No save support: re-signing the `DB_AuthHeader` requires Infinity Ward's RSA-2048 private key.
 - Only PS3 verified. Xbox 360 / Wii-U / PC variants use shifted asset type IDs and aren't wired up.

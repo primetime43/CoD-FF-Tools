@@ -220,6 +220,7 @@ public partial class MainWindowForm
         "physpreset" => "Physics Presets",
         "physconstraints" => "Physics Constraints",
         "rawfile" => "Raw Files",
+        "scriptfile" => "Compiled Scripts",
         "sound" => "Sounds",
         "snddriverglobals" => "Sound Driver Globals",
         "stringtable" => "String Tables",

@@ -12,14 +12,14 @@ public partial class MainWindowForm
         var review = new ToolStripMenuItem("Review changes…") { Enabled = false };
         fileToolStripMenuItem.DropDownItems.Insert(fileToolStripMenuItem.DropDownItems.IndexOf(saveFastFileToolStripMenuItem), review);
         fileToolStripMenuItem.DropDownOpening += (_, _) =>
-            review.Enabled = mainTabControl.Visible && (HasMw2Pc64Changes || HasIw4MapChanges || UsesWaWPendingEdits && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true));
+            review.Enabled = mainTabControl.Visible && (HasPendingRawEdits || HasIw4MapChanges || UsesWaWPendingEdits && (HasPendingWaWSave || _menuPropsGrid?.IsCurrentCellDirty == true));
         review.Click += (_, _) => ReviewChanges();
         InitializeEditHistory();
     }
 
     private void ReviewChanges()
     {
-        if (!HasMw2Pc64Changes && !HasIw4MapChanges && (!UsesWaWPendingEdits || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave)) return;
+        if (!HasPendingRawEdits && !HasIw4MapChanges && (!UsesWaWPendingEdits || _menuPropsGrid?.EndEdit() == false || !HasPendingWaWSave)) return;
         try
         {
             var changes = PendingChanges().OrderBy(c => c.Type).ThenBy(c => c.Name).ThenBy(c => c.Offset).ToArray();
@@ -57,7 +57,7 @@ public partial class MainWindowForm
                     () => [new("Reserved bytes", $"{file.MaxSize:N0}", $"{size:N0}")],
                     () => _pendingWaWRawSizes.Remove(file));
         }
-        if (IsMw2Pc64Open) yield break;
+        if (UsesRawFileOnlyEdits) yield break;
         foreach (var (key, edit) in _pendingCells)
         {
             var table = _stringTables.Single(t => t.WaWPool == edit.Pool).WaWTable!;
@@ -108,7 +108,7 @@ public partial class MainWindowForm
         file.HasUnsavedChanges = text != file.TextEncoding.GetString(file.RawFileBytes);
         if (ReferenceEquals(filesTreeView.SelectedNode?.Tag, file)) ShowRawFile(file);
         ScriptSourcesChanged();
-        if (IsMw2Pc64Open) { _hasUnsavedChanges = HasMw2Pc64Changes; QueueWorkspace(); }
+        if (UsesRawFileOnlyEdits) { _hasUnsavedChanges = HasPendingRawEdits; QueueWorkspace(); }
         else UpdateWaWSaveState();
         RefreshSelectionStatus();
     }
@@ -134,10 +134,10 @@ public partial class MainWindowForm
 
         var parsed = values.Length == 0 ? null : RestoreValues(values.ToDictionary(c => c.Offset, _ => (ValueChange?)null));
         foreach (var change in changes) change.Revert();
-        if (IsMw2Pc64Open)
+        if (UsesRawFileOnlyEdits)
         {
             ShowRawFile(filesTreeView.SelectedNode?.Tag as RawFileNode);
-            _hasUnsavedChanges = HasMw2Pc64Changes;
+            _hasUnsavedChanges = HasPendingRawEdits;
             QueueWorkspace();
             return;
         }

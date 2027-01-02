@@ -35,6 +35,8 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 return (int)record.AssetType_MW2_Xbox360;
             if (fastFile.IsMW2File)
                 return (int)record.AssetType_MW2;
+            if (fastFile.IsMW3File)
+                return (int)record.AssetType_MW3;
             if (fastFile.IsGhostsFile)
                 return (int)record.AssetType_Ghosts;
             return 0;
@@ -48,6 +50,24 @@ namespace Call_of_Duty_FastFile_Editor.Services
                 return ReadWaWPs3Assets(zone.Data, records);
 
             var result = new AssetRecordCollection { UpdatedRecords = records };
+            if (file.IsMW3File)
+            {
+                try
+                {
+                    var patch = new FastFileLib.Mw3Ps3RawFiles(zone.Data);
+                    result.Mw3Patch = patch;
+                    result.Catalog = patch.Catalog;
+                    result.RawFileNodes = patch.Locations.Select(RawFileParser.ToRawFileNode).ToList();
+                }
+                catch (Exception ex) when (ex is InvalidDataException or System.Text.DecoderFallbackException)
+                {
+                    // An unsupported body does not invalidate the independently parsed asset table.
+                    result.Catalog = FastFileLib.ZoneAssetCatalog.Read(zone.Data, zone.AssetPoolStartOffset,
+                        records.Count, file.GameVersionEnum);
+                    result.Mw3ReadError = ex.Message;
+                }
+                return result;
+            }
             if (records.Count == 0 || records.Count != zone.AssetCount)
                 return result;
 

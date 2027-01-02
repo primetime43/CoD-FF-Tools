@@ -108,6 +108,8 @@ namespace Call_of_Duty_FastFile_Editor.ZoneParsers
                     else
                         record.AssetType_COD5 = (CoD5AssetTypePS3)assetTypeInt;
                 }
+                else if (game == GameVersion.MW3)
+                    record.AssetType_MW3 = (Mw3AssetTypePS3)assetTypeInt;
                 else if (_isMW2)
                 {
                     if (_isPC)

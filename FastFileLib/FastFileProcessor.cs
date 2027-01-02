@@ -10,6 +10,37 @@ public static class FastFileProcessor
 {
     private const int BlockSize = 0x10000; // 64KB blocks
 
+    internal static byte[] ReadMw3Ps3Patch(byte[] file)
+    {
+        if (file.Length < 37 || !file.AsSpan(0, 12).SequenceEqual("IWff0100\0\0\0p"u8))
+            throw new InvalidDataException("Expected a PS3 MW3 patch FastFile.");
+        int count = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(file.AsSpan(25));
+        if (count < 0 || count > (file.Length - 37) / 20)
+            throw new InvalidDataException("Invalid MW3 stream table.");
+        int auth = 37 + count * 20;
+        if (file.Length - auth < 0x20002 || !file.AsSpan(auth, 8).SequenceEqual("IWffS100"u8))
+            throw new InvalidDataException("Missing MW3 PS3 patch header.");
+
+        int pos = auth + 0x20000;
+        using var zone = new MemoryStream();
+        byte[] block = new byte[BlockSize];
+        while (pos < file.Length)
+        {
+            if (file.Length - pos < 2) throw new InvalidDataException("Truncated MW3 block size.");
+            int length = (file[pos] << 8) | file[pos + 1];
+            pos += 2;
+            if (length == 0 || length > file.Length - pos || zone.Length >= 256 * 1024 * 1024)
+                throw new InvalidDataException($"Invalid or oversized MW3 patch at offset {pos:X}.");
+            using var input = new MemoryStream(file, pos, length, false);
+            using var deflate = new DeflateStream(input, CompressionMode.Decompress);
+            deflate.ReadExactly(block);
+            if (deflate.ReadByte() != -1) throw new InvalidDataException("Oversized MW3 block.");
+            zone.Write(block);
+            pos += length;
+        }
+        return zone.ToArray();
+    }
+
     /// <summary>Offsets in the outer file. A null data offset means the wrapper is unrecognized.
     /// MW2 authenticated payloads contain interleaved metadata after the first data chunk.</summary>
     public static (int HeaderEnd, int? DataStart, bool Chunked) GetStoredLayout(
@@ -17,7 +48,7 @@ public static class FastFileProcessor
     {
         const int basic = 12;
         if (file.Length < basic) return (file.Length, null, false);
-        if (game == GameVersion.Ghosts)
+        if (game is GameVersion.Ghosts or GameVersion.MW3)
         {
             int inner = FindGhostsInnerMagic(file);
             int blocks = inner + GameDefinitions.GhostsDefinition.DeflateBlockStartOffsetFromInnerMagic;
@@ -86,6 +117,13 @@ public static class FastFileProcessor
 
         // Read header info
         var info = FastFileInfo.FromReader(br);
+        if (info.GameVersion == GameVersion.MW3)
+        {
+            br.BaseStream.Position = 0;
+            var zone = ReadMw3Ps3Patch(br.ReadBytes(checked((int)br.BaseStream.Length)));
+            bw.Write(zone);
+            return zone.Length / BlockSize;
+        }
         if (info.IsWaWXbox360SingleStream)
             return WaWConsoleZlib.Decompress(br.BaseStream, bw.BaseStream);
 
@@ -1246,6 +1284,8 @@ public static class FastFileProcessor
     /// hash table / extended header from. Pass null for fresh builds.</param>
     public static void Recompress(string zoneFilePath, string ffFilePath, GameVersion gameVersion, string platform, bool signed, string? originalFfPath = null)
     {
+        if (gameVersion == GameVersion.MW3)
+            throw new NotSupportedException("MW3 PS3 edits can only be saved to a .mw3.zone copy.");
         // PC and Wii: single zlib stream variants. Same compressor — only version
         // bytes differ (PC LE, Wii BE). MW2 PC has its own quirk layout (9-byte
         // preamble after the 12-byte header, then zlib at 0x15) and is handled by

@@ -10,13 +10,18 @@ public partial class AssetSelectionDialog : Form
     public AssetSelectionDialog(AssetRecordCollection records, FastFile fastFile)
     {
         InitializeComponent();
-        var definition = GameDefinitionFactory.GetDefinition(fastFile);
-        ConfigureLayout(fastFile, fastFile.IsCod5File ? "World at War" : definition.ShortName);
+        string game = fastFile.IsCod5File ? "World at War" : fastFile.IsMW3File ? "MW3" :
+            GameDefinitionFactory.GetDefinition(fastFile).ShortName;
+        ConfigureLayout(fastFile, game);
         if (fastFile.OpenedFastFileZone.AssetLayout.IsMw2Pc64)
             infoLabel.Text += "    ·    64-bit";
         var total = records.Catalog.Total;
-        if (total.Total > 0)
+        if (!fastFile.IsMW3File && total.Total > 0)
             infoLabel.Text += $"    ·    {total.Total:N0} pool records    ·    {total.Editable:N0} editable";
+
+        if (fastFile.IsMW3File)
+            infoLabel.Text = records.Mw3ReadError is { } error ? $"MW3 PS3 (read only)    ·    {error}" :
+                $"MW3 PS3    ·    {total.Total:N0} pool records    ·    {records.RawFileNodes.Count:N0} raw files    ·    Saves to .mw3.zone";
 
         static string Label(AssetGroupCoverage group) => group.Types.Length > 1 ? "Raw Files and Scripts" :
             group.Types[0] == "tags" ? "Script Strings" : MainWindowForm.AssetTypeFilterLabel(group.Types[0]);
@@ -25,6 +30,11 @@ public partial class AssetSelectionDialog : Form
             string editing = group.Editable == 0 ? "Read-only" :
                 group.Editable == group.Total ? $"All {group.Total:N0}" : $"{group.Editable:N0} of {group.Total:N0}";
             string parsing = ParsingStatus(group);
+            if (fastFile.IsMW3File && group.Types[0] == "rawfile" && records.RawFileNodes.Count > 0)
+            {
+                editing = "Zone copy";
+                parsing = group.Full == group.Total ? "Fully parsed" : "Text found, pool links unverified";
+            }
             var item = new ListViewItem([Label(group), group.Total.ToString("N0"), parsing, editing])
             {
                 Tag = group, ToolTipText = $"{Label(group)} · {parsing} · {editing}"

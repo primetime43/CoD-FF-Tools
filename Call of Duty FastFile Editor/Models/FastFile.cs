@@ -9,7 +9,8 @@ namespace Call_of_Duty_FastFile_Editor.Models
         CoD4,
         CoD5,
         MW2,
-        Ghosts
+        Ghosts,
+        MW3
     }
 
     public class FastFile
@@ -24,7 +25,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public bool IsFromZoneFile { get; }
 
-        public string FastFileName => Path.GetFileName(FfFilePath);
+        public string FastFileName => Path.GetFileName(IsMW3File && IsFromZoneFile ? ZoneFilePath : FfFilePath);
         public string FastFileMagic => OpenedFastFileHeader.FastFileMagic;
         public int GameVersion => OpenedFastFileHeader.GameVersion;
         public int FileLength => OpenedFastFileHeader.FileLength;
@@ -32,6 +33,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         public bool IsCod4File => OpenedFastFileHeader.IsCod4File;
         public bool IsCod5File => OpenedFastFileHeader.IsCod5File;
         public bool IsMW2File => OpenedFastFileHeader.IsMW2File;
+        public bool IsMW3File => OpenedFastFileHeader.IsMW3File;
         public bool IsGhostsFile => OpenedFastFileHeader.IsGhostsFile;
         public bool IsSigned => OpenedFastFileHeader.IsSigned;
 
@@ -41,7 +43,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// IWff0100 + LE version. PC and Wii files are detected separately by FastFileInfo, so
         /// exclude them here. Dev-build FFM (version 0xFD) is always Xbox 360 (no PC variant).
         /// </summary>
-        public bool IsXbox360 => !IsPC && !IsWii && !IsGhostsFile && (
+        public bool IsXbox360 => !IsPC && !IsWii && !IsGhostsFile && !IsMW3File && (
             OpenedFastFileHeader.IsSigned ||
             OpenedFastFileHeader.GameVersion == FastFileLib.GameDefinitions.MW2Definition.DevBuildVersionValue ||
             // Unsigned Xbox 360 (e.g. converter output, unsigned MW2 Xbox 360): the header
@@ -75,7 +77,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
         /// </summary>
         public string Platform => IsPC ? "PC"
                                 : IsWii ? "Wii"
-                                : IsGhostsFile ? "PS3"  // Ghosts is signed on PS3 retail; no Xbox 360 samples tested yet
+                                : IsGhostsFile || IsMW3File ? "PS3"  // Ghosts is signed on PS3 retail; no Xbox 360 samples tested yet
                                 : IsXbox360 ? "Xbox 360"  // signed, dev-build, or zone-peek-confirmed unsigned Xbox 360
                                 : "PS3";
 
@@ -87,6 +89,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
             IsCod4File   ? FastFileLib.GameVersion.CoD4 :
             IsCod5File   ? FastFileLib.GameVersion.WaW :
             IsMW2File    ? FastFileLib.GameVersion.MW2 :
+            IsMW3File    ? FastFileLib.GameVersion.MW3 :
             IsGhostsFile ? FastFileLib.GameVersion.Ghosts :
                            FastFileLib.GameVersion.Unknown;
 
@@ -104,10 +107,10 @@ namespace Call_of_Duty_FastFile_Editor.Models
             if (!File.Exists(filePath))
                 throw new FileNotFoundException($"FastFile not found: {filePath}", filePath);
 
-            // Defer loading .zone until after you decompress it:
-            OpenedFastFileZone = new ZoneFile(ZoneFilePath, this);
-
             OpenedFastFileHeader = new FastFileHeader(filePath);
+            if (IsMW3File)
+                ZoneFilePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + Mw3Ps3RawFiles.Extension);
+            OpenedFastFileZone = new ZoneFile(ZoneFilePath, this);
         }
 
         /// <summary>
@@ -166,6 +169,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
                 FastFileLib.GameVersion.CoD4   => GameType.CoD4,
                 FastFileLib.GameVersion.WaW    => GameType.CoD5,
                 FastFileLib.GameVersion.MW2    => GameType.MW2,
+                FastFileLib.GameVersion.MW3 => GameType.MW3,
                 FastFileLib.GameVersion.Ghosts => GameType.Ghosts,
                 _ => null
             };
@@ -210,6 +214,7 @@ namespace Call_of_Duty_FastFile_Editor.Models
             public bool IsCod4File { get; private set; }
             public bool IsCod5File { get; private set; }
             public bool IsMW2File { get; private set; }
+            public bool IsMW3File { get; private set; }
             public bool IsGhostsFile { get; private set; }
             public bool IsSigned { get; private set; }
 
@@ -271,6 +276,10 @@ namespace Call_of_Duty_FastFile_Editor.Models
                         IsMW2File = true;
                         IsValid = true;
                         break;
+                    case FastFileLib.GameVersion.MW3:
+                        IsMW3File = true;
+                        IsValid = true;
+                        break;
                     case FastFileLib.GameVersion.Ghosts:
                         // Read-only support: we can decompress to a zone, but asset-pool
                         // parsing isn't implemented for IW6 yet. The editor will surface
@@ -311,6 +320,10 @@ namespace Call_of_Duty_FastFile_Editor.Models
                     case GameType.MW2:
                         GameVersion = MW2Definition.VersionValue;
                         IsMW2File = true;
+                        break;
+                    case GameType.MW3:
+                        GameVersion = FastFileInfo.MW3_PS3_Version;
+                        IsMW3File = true;
                         break;
                     case GameType.Ghosts:
                         GameVersion = GhostsDefinition.VersionValue;
