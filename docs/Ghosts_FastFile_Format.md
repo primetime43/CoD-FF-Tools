@@ -1,30 +1,12 @@
-# Ghosts FastFile Format — Research Notes
+# Ghosts PS3 FastFile layout (IW6)
 
-Verified against PS3 retail samples: small patch FFs (`patch_mp_prisonbreak.ff`,
-`patch_homecoming.ff`, `patch_mp_dome_ns.ff`), DLC-updated zones
-(`mp_character_room_dlc_updated.ff`), UI patches (`patch_ui_mp.ff`,
-1256 pool entries), and base zones (`ghosts ps3 common.ff`, 29.8 MB).
-All Ghosts (IW6) version `0x22E`. No PC, Xbox 360, or Wii-U samples
-have been tested; layout details below apply to PS3 only.
+[Extract a zone](Ghosts_Extraction_Howto.md) · [Pool location](#xfile-header-counts) · [Asset IDs](#asset-type-ids-iw6-ps3) · [Samples](#reference-samples)
 
-**Current implementation status:**
-- ✅ Detect Ghosts via `IWff0100` outer magic + version `0x22E` + `IWffS100` inner magic
-- ✅ Decompress and inflate to zone in one pass (`FastFileProcessor.TryDecompressGhosts`)
-  - Outer raw-deflate blocks (2-byte BE srcSize + payload, 64 KB out each)
-  - Inner per-asset zlib streams expanded inline against decoded `compressedLen` from each asset header
-- The reader validates the pool at the position derived from the header and tag records. Missing counts or invalid records leave the pool unavailable.
-- The editor follows supported inline bodies in order. It can display wrapped raw files, wrapped images and Lua summaries reached by this walk. The first unknown body ends decoding. Later assets retain their pool entries.
-- ✅ Luafile bodies feed `FastFileLib.LuaBytecodeInspector`, which surfaces an extracted-strings summary in the editor's text viewer (Lua source isn't in the FF — IW6 ships compiled bytecode with custom format byte `0x0D`).
-- 🟡 Full Lua decompilation (IW6 HavokScript → readable `.lua` source) — **open**. Partial format work in `FastFileLib.IW6LuaBytecodeReader` / `IW6LuaDisassembler` is preserved but not wired to the editor; the format wrinkles past the file header aren't fully mapped (see "Lua bytecode" section below for the open work).
-- ❌ Per-asset content parsers for other types (weapon struct, image, sound, …) — not implemented; `GhostsGameDefinition.Parse*` methods all return null.
-- ❌ Recompression / re-signing — not implemented and not viable without IW's RSA-2048 private key.
+Read-only support covers PS3 version `0x22E`. The editor follows inline bodies until the first unknown layout. Later slots remain visible. Lua views show strings from compiled bytecode.
 
-## TL;DR — IW6 PS3 vs the previous IW signed-FF design
+## Container comparison
 
-Comparison column uses MW2 PC (IW4) as the reference because that's the
-closest signed-FF format with a `DB_AuthHeader` shape that's well-documented
-in this repo (see `MW2_PC_FastFile_Format.md`). [MW3 PS3 patches](ZoneFileFormat.md#mw3-ps3-patch-zones)
-also use the capital S marker and raw DEFLATE blocks.
+[MW3 PS3 patches](MW3_PS3_FastFile_Format.md) also use uppercase S and raw DEFLATE blocks. Check the outer version.
 
 | Aspect | MW2 PC (IW4) signed | **Ghosts (IW6) PS3** |
 |---|---|---|
@@ -209,9 +191,7 @@ base zones — only the count values differ.
 
 ### Asset pool
 
-Each entry is 8 bytes. Pool entries use **`[pointer placeholder][type ID]`**
-order (pointer first), matching MW2 PS3 — not the `[type][pointer]` order
-used by MW2 PC.
+Each eight-byte record stores the pointer first, followed by a big-endian type ID.
 
 ```
 PP PP PP PP  00 00 00 XX
@@ -329,21 +309,16 @@ extractor produced for each asset. After `InflateGhostsZoneAssets` runs the
 zone holds the decompressed body in place of the zlib stream, but the per-asset
 header keeps the original on-disk `compLen` / `decLen` as metadata.
 
-**"Long" shape** (8 trailing FFs — 28 bytes header + name + content):
+**Long header** (24 bytes before the name, including eight trailing FF bytes)
+
 ```
 [≥4 FF bytes][compLen u32 BE][decLen u32 BE][??? u32 BE][8 FF bytes]<name>\0
 ```
-Verified for 15 scriptfile (type `0x29`) assets in
-`ghosts_patch_common_mp.zone`. Whether other types (MPTYPE / AITYPE /
-other script-like types) also use this shape hasn't been verified — none
-of the 4 test samples contain enough non-scriptfile zlib-wrapped assets
-to confirm. The third u32 is not a size — values observed range from
-below `decLen` (e.g. 3 for a 6-byte asset) to far above (e.g. 12459 for a
-3031-byte asset). Its meaning is unconfirmed; possible interpretations
-include an engine allocation hint or asset-type-specific count, but
-neither has been tested.
 
-**"Short" shape** (4 trailing FFs — 16 bytes header + name + content):
+Observed on 15 ScriptFile records (type `0x29`) in `ghosts_patch_common_mp.zone`. The third word varies independently of decoded length. Its meaning and use by other types remain unknown.
+
+**Short header** (16 bytes before the name, including four trailing FF bytes)
+
 ```
 [≥4 FF bytes][compLen u32 BE][decLen u32 BE][4 FF bytes]<name>\0
 ```
@@ -429,69 +404,18 @@ The 12-byte Lua header is standard except for the format byte:
 Past the 12-byte header the chunk layout diverges from stock Lua 5.1 in
 ways that aren't fully reverse-engineered.
 
-**What works in the editor today**: `FastFileLib.LuaBytecodeInspector`
-reads the 12-byte header for metadata and ASCII-scans the body for every
-printable null-terminated run of length 3–256. That surfaces the useful
-signal (menu / widget / function / identifier names) without depending on
-the chunk structure — e.g. for `ui/lui/mp_menus/clandetails.lua` it
-produces ~803 extracted strings including `OnCreate`, `UpdateClanDetails`,
-`clan_details_main`, `MenuBuilder`, etc. The editor's luafile viewer uses
-this summary as its content.
+[LuaBytecodeInspector](../FastFileLib/LuaBytecodeInspector.cs) reads the 12-byte header and extracts NUL-terminated printable runs of 3–256 characters. The sample `ui/lui/mp_menus/clandetails.lua` yielded about 803 strings, including `OnCreate` and `UpdateClanDetails`.
 
-**What doesn't work yet** (status as of this writing):
-
-- `FastFileLib.IW6LuaBytecodeReader` and `IW6LuaDisassembler` exist as
-  partial format work but the operand values they produce are **not
-  trustworthy** (see those types' XML doc-comments). The editor doesn't
-  use them.
-- JariK's [CoDLuaDecompiler](https://github.com/JariKCoding/CoDLuaDecompiler)
-  lists Ghosts as supported but **crashes immediately on retail FF
-  luafiles** — its `HavokLuaFile.ReadConstants` reads `ConstantTypeCount`
-  as little-endian (default `BinaryReader.ReadInt32`), which decodes IW6's
-  big-endian count as 218 million and overruns. Verified with the 2.4.2
-  release binary against `squadprepartylobby.luac` extracted from
-  `patch_ui_mp.ff`.
-- A trial fork patching the LE → BE reads got past the file-header parse
-  but then hit further format wrinkles (the constants-pool encoding
-  doesn't walk cleanly with stock `[type byte][length BE u32][content]`
-  layout). The fork attempt is rolled back; the work to land a working
-  decompiler is days-to-weeks of careful byte-tracing against compiled
-  samples, not a quick patch.
-
-**Open work for a future decompiler**:
-
-1. Compile a known small Lua source with IW6's actual toolchain (if
-   obtainable) to get a reference bytecode whose layout can be diffed
-   field-by-field.
-2. Or compare retail luafiles whose source can be guessed from constant
-   strings (e.g. menu setup boilerplate) and bisect the format from there.
-3. Once function-header field positions and the constants-pool encoding
-   are nailed, the upstream JariK pipeline (IR / CFG / source emit)
-   becomes reachable via a fork.
+**Limits.** The experimental IW6 reader and disassembler produce unreliable operands. The editor does not use them. [CoDLuaDecompiler](https://github.com/JariKCoding/CoDLuaDecompiler) 2.4.2 read the big-endian constant type count as 218 million on `squadprepartylobby.luac` from `patch_ui_mp.ff`. Correcting byte order alone did not resolve the constants layout. Verify function headers and constant encodings against known source and bytecode pairs before attempting source recovery.
 
 ## How the editor handles Ghosts
 
-All Ghosts pool-layout, header-scan, pairing, and Lua-summary logic lives in
-`FastFileLib`. The editor classes are thin shims that adapt library DTOs to
-the editor's model types — same pattern as `RawFileScanner` ↔ `RawFileParser`.
-
-| Component | Behaviour |
+| Component | Responsibility |
 |---|---|
-| `FastFileInfo.DetectGameVersion` | Recognises version `0x22E` as Ghosts; reports platform as PS3 (signed magic with this version is not Xbox 360) |
-| `FastFile.IsXbox360` | Excludes `IsGhostsFile` — Ghosts uses signed magic on PS3 retail, so `IsSigned` doesn't imply Xbox 360 |
-| `GameDefinitionFactory.GetDefinition` | Returns `_ghostsPs3` for Ghosts; throws for other unsupported games as before |
-| `FastFileProcessor.Decompress` | Short-circuits to `TryDecompressGhosts` before the shared CoD4/WaW/MW2 dispatch |
-| `FastFileProcessor.TryDecompressGhosts` | Two passes: outer raw-deflate blocks → raw zone, then `InflateGhostsZoneAssets` expands inner zlib streams inline |
-| `FastFileProcessor.TryReadGhostsAssetHeader` | Recognises both "long" (8 trailing FFs) and "short" (4 trailing FFs) header shapes; reads `compLen` from the first u32 after the leading-FF block |
-| `FastFileLib.GhostsZoneLayout` | `LocatePool` validates the declared table. `ReadBodies` walks the inflated stream from the table end. The separate scan and positional pairing APIs are for research only. |
-| `FastFileLib.LuaBytecodeInspector` | Parses Lua 5.1 header + ASCII-scans body for null-terminated printable strings. Format-agnostic to handle IW6's custom format byte `0x0D`. |
-| `ZoneFile.Load` | For Ghosts, skips `ReadHeaderFields` / `StructureBasedZoneParser` (those depend on PS3-MW2 header offsets) and runs `GhostsZoneParser` instead |
-| `Editor: GhostsZoneParser` | Thin shim over `GhostsZoneLayout.ParsePool` — translates `GhostsPoolEntry` DTOs to `ZoneAssetRecord` and writes them onto the `ZoneFile`. |
-| `Editor: GhostsAssetWalker` | Adapts catalog ranges into raw file nodes and Lua bytecode summaries. |
-| `GhostsGameDefinition` | Maps the 54 IW6 PS3 asset type IDs to names. All `Parse*` content methods return null — content is sourced via the walker instead. |
-| `MainWindowForm.OpenFastFile` | Skips the asset-selection dialog for Ghosts (most types still have no content parsers); otherwise runs the normal flow so the asset-pool tab populates. |
-| `UIManager.UpdateLoadedFileNameStatusStrip` | Includes `IsGhostsFile` in the `gameString` branch so the status bar shows `Ghosts: <name>` for IW6 files. |
-| `ZoneHexViewForm` | Uses `GhostsGameDefinition.GetAssetTypeName` for the type column; per-asset content panels stay empty for non-wrapped/non-lua types |
+| [FastFileInfo](../FastFileLib/FastFileInfo.cs) | Detect the PS3 version despite signed magic |
+| [FastFileProcessor](../FastFileLib/FastFileProcessor.cs) | Inflate outer blocks, then expand recognized inner streams |
+| [GhostsZoneLayout](../FastFileLib/GhostsZoneLayout.cs) | Locate and validate the declared pool, then walk supported inline bodies |
+| `GhostsZoneParser` and `GhostsAssetWalker` | Populate editor records, raw file nodes and Lua summaries |
 
 ## Known unknowns
 
@@ -501,11 +425,7 @@ the editor's model types — same pattern as `RawFileScanner` ↔ `RawFileParser
 - **Trailing field between tag strings and pool.** DLC zones have 4 bytes
   between the last tag string's null and pool[0] (`00 00 00 30` in
   `mp_character_room_dlc_updated.zone`). The purpose is unconfirmed. `LocatePool` accepts this exact word.
-- **Asset pool trailing entry.** Header `assetCount` is consistently one
-  greater than the count my walker locates (1879 vs 1880 in DLC zone, 1255
-  vs 1256 in patch_ui_mp, 122 vs 122 in ghosts_patch_common_mp where they
-  match). The last "entry" doesn't have a valid type byte and reads like a
-  sentinel; impact is cosmetic.
+- **Trailing record.** An earlier walker counted 1,879/1,880 DLC records, 1,255/1,256 UI records and 122/122 common patch records. A sentinel was suspected but unconfirmed. The current reader requires every declared slot to validate.
 - **Base FF index table.** The 12 KB table between the outer header and
   `IWffS100` in base FFs has a clear repeating structure (offset pairs +
   markers) but its record format and purpose are not reverse-engineered.

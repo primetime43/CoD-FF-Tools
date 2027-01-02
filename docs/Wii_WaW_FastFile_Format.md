@@ -27,11 +27,16 @@ Each inline asset record is `[type BE][0xFFFFFFFF]`. WaW Wii uses `CoD5AssetType
 
 ## Tool Support
 
-Wii XAnims in the samples follow the big-endian 0x5C-byte console header with eleven groups at +0x12. The reader retains track offsets, root motion and event markers for playback and resolves names through the Wii script string table. See [timing edits](ZoneFileFormat.md#waw-fixed-layout-saves).
+Wii rebuilds preserve `BlockSizeTemp` and `BlockSizeVertex`. Retail `ber1.ff` round-tripped byte-for-byte. Edited raw files were tested on Wii hardware for WaW and CoD4 Reflex.
 
-The editor uses [fixed-layout saves](ZoneFileFormat.md#waw-fixed-layout-saves) for verified Wii zones. Wii TechSets use a 0xD8-byte header with technique slots starting at +8, excluding the final runtime word. Empty menu lists can have an inline pointer and zero children. The observed console animation header is 0x5C bytes. The sound driver record has a fixed 0x5C04-byte body followed by its inline name. The editor exposes these settings read-only. These observations improve range coverage in partial files such as `common.ff` and `code_post_gfx_mp.ff`. See [sample coverage](SupportedFormats.md#waw-editor-coverage-beyond-ps3).
+| Record | Observed layout |
+|---|---|
+| XAnim | Big-endian `0x5C` header, eleven groups at `+0x12`. Wii script strings supply track names. Playback retains root motion and event markers. |
+| TechSet | `0xD8` header. Slots start at `+8` and exclude the final runtime word. |
+| Menu list | An inline pointer can have zero children. |
+| Sound driver | Fixed `0x5C04` bytes followed by the inline name. Read-only. |
 
-The same-platform builder preserves the source `BlockSizeTemp` and `BlockSizeVertex` on same-platform rebuilds. Retail `ber1.ff` passed a byte-for-byte zone round-trip. Edited rawfiles have been tested in-game on Wii hardware for both WaW and CoD4 Reflex.
+See [fixed-layout saves and timing edits](ZoneFileFormat.md#waw-fixed-layout-saves) and [sample coverage](SupportedFormats.md#waw-editor-coverage-beyond-ps3).
 
 ### WaW Wii serialized assets
 
@@ -39,7 +44,7 @@ These layouts come from a structural walk of the sampled Wii files. The reader f
 
 | Asset | Observed structure |
 |---|---|
-| Weapon | 0xAE0-byte root. Known pointer fields through +0x9A8 follow the weapon child order. Flame tables at +0x99C and +0x9A0 have a 0x1DC-byte body, name, material references and four sound aliases. The additional fixed tail remains opaque. The [weapon editor](ZoneFileFormat.md#native-weapon-fields) supports 392 header fields, resolved accuracy points and 106 floats per flame table. Three flags use the first byte of a four-byte slot. [Weapon bindings](ZoneFileFormat.md#native-weapon-links) use 16-bit big-endian script IDs and four-byte sound alias slots. The viewer keeps embedded model bindings and references to known model pool slots. The allocation walk resolved 33 shared weapon names in the samples. A packed name without a verified target remains read-only and displays its address. See [packed link edits](ZoneFileFormat.md#native-weapon-links). |
+| Weapon | `0xAE0` root. Known children through `+0x9A8`. Tail opaque. Flame pointers at `+0x99C` and `+0x9A0` lead to `0x1DC` bytes, a name, material references and four sound aliases. [Editable fields](ZoneFileFormat.md#native-weapon-fields) include 392 header fields, resolved accuracy points and 106 floats per flame table. Three flags occupy the first byte of four-byte slots. |
 | Effect | 0x24-byte root. Three counts at +0x10 through +0x18 give the total number of 0x100-byte elements. Each can own sample arrays, visuals, additional effect names and a trail. Model and material visuals use Wii readers. [Local emitters and curves](ZoneFileFormat.md#waw-pc-and-wii-effects) support fixed-size edits. The audit found 10,103 emitters and 42 trails across 28 files. |
 | Impact effects | Eight-byte header and optional 16 rows of 35 effect pointers each. An inline empty name occurs in the samples. Eight tables contained 3,396 nonempty slots, all linked to known effect records. A named reference may still need a provider. |
 | Physics | 0x30-byte preset or an eight-byte constraints header followed by 16 slots of 0x98 bytes. The samples contained 46 standalone and 59 embedded presets. Of these, 85 allowed [fixed-size edits](ZoneFileFormat.md#waw-pc-and-wii-physics). The two standalone constraint tables had no active slots. Embedded tables in `ber1.ff` had eight active slots. |
@@ -47,6 +52,8 @@ These layouts come from a structural walk of the sampled Wii files. The reader f
 | Sound | 12-byte list header, 0x74-byte aliases and 20-byte sound file descriptors. Kind 2 can store a directory and filename. Kind 1 can own a 0xA8-byte sample header with name at +0, byte count at +4 and data pointer at +0xA4. Kind 3 has paths followed by an optional primed sample at +16 (data pointer and byte count). The viewer exposes verified volume, pitch and distance ranges. |
 | Pack index | 0x1C-byte header with tag 0x304B4150 at +4, count at +0x0C and a pointer to 12-byte entries at +0x18. Each entry stores a hash, offset and size. Both `sound.pak` indexes declare 13,291 entries, 2,048-byte alignment and a data start of 159,744. |
 | Lights and fonts | A 16-byte light definition can own an image at +4. A 24-byte font header can own two materials and 24-byte glyphs. |
+
+[Weapon bindings](ZoneFileFormat.md#native-weapon-links) use big-endian 16-bit script IDs and four-byte sound alias slots. The walk resolved 33 shared weapon names. Unresolved packed names remain read-only.
 
 ### Wii font materials
 
@@ -68,7 +75,15 @@ The audit decoded all 48,803 stored face and level combinations from 7,595 image
 
 ### Wii XModel geometry
 
-For [resizing](ZoneFileFormat.md#waw-fixed-layout-saves), the allocation walk treats the model header as temporary. In the sampled common and startup files, type 4 vertex data and GX command lists align to 32 bytes in block 4. The optional float positions at surface +0x48 align to 16. Type 1 attributes use four-byte alignment. These are memory boundaries inferred from packed references and final block sizes. They add no bytes to the file. A shared array must fit a previous allocation, and the draw bindings must reference recorded attribute starts. Wii map previews can still decode surfaces without a complete allocation walk.
+The model header is temporary. Packed references and final block sizes suggest the following memory alignments in sampled common and startup zones. No file bytes are skipped.
+
+| Block 4 data | Alignment |
+|---|---:|
+| Type 4 vertices and GX command lists | 32 bytes |
+| Optional float positions at surface `+0x48` | 16 bytes |
+| Type 1 attributes | 4 bytes |
+
+[Resizing](ZoneFileFormat.md#waw-fixed-layout-saves) requires shared arrays to fit earlier allocations and bindings to match recorded starts. Previews can decode some surfaces without a complete allocation walk.
 
 The 0xE4-byte model starts with the name pointer, bone, root and surface counts. Bone children precede surfaces. The surface and material pointers are at +0x20 and +0x24. Four 24-byte LOD records start at +0x28. Within each LOD, the surface count is at +4 and the first surface is at +6. Collision records use a 36-byte stride, bone information uses 40 bytes, and the optional array at +0xBC uses 24 bytes per first-LOD surface.
 
@@ -134,13 +149,19 @@ The count at +0x40 and array at +0x44 describe 36-byte groups. Each contains a s
 
 For a world draw with inline commands, the last inline attribute can supply a block 4 address through its binding at +4. When that array ends exactly at the draw record, add its byte length, the 64-byte draw header and eight bytes per binding to its unpacked address. Align to 32 and repack. A later world draw can reuse these commands when the pointer at draw +44, byte length, triangle count and both format words match. This sample-derived calculation consumes no extra file bytes.
 
-The [allocation walk](../FastFileLib/WaWNativeBlock.cs) supplies another source of verified addresses. After a complete walk, the world and XModel readers resolve shared attribute pointers at descriptor +28, including a UV array reused within one draw. The requested range must fit the previous allocation at the same stride and start on an element boundary. A shared color descriptor before position and normal moves to the third binding only when its address matches channel 11. A world draw can also reuse an earlier model's commands at the exact allocation start when the byte length, triangle count and ordered index widths agree. Each draw uses its own attributes. The decoder checks every index against that draw's array counts.
+After a complete [allocation walk](../FastFileLib/WaWNativeBlock.cs), apply three checks.
+
+1. Shared attribute pointers at descriptor +28 must start on an element boundary and fit a prior allocation of the same stride. A draw can reuse its own UV array.
+2. Move a shared color descriptor before position and normal to binding three only if its address matches channel 11.
+3. Reuse earlier model commands only at the allocation start with matching byte length, triangle count and ordered index widths. Validate every index against the current draw's attributes.
 
 Across 26 local Wii worlds the scene decoded 9,720 static surfaces with 521,303 triangles. Resolving shared arrays recovered 647 surfaces and shared command lists recovered another four. The other 46,183 surface records comprised 45,560 grouped surfaces without resolved draws, 613 local draws outside brush zero and 10 other unresolved surfaces. These counts describe the supplied zones. They do not establish whether additional files provide the missing geometry.
 
 The [navigation reader](../FastFileLib/InlineAssetReader.World.cs) decodes big-endian node and link tables, chain indices, visibility and inline trees in both game-world types. The 15 campaign and eight multiplayer maps with links had 302,291 directed links. Offline tests removed and restored selections across all 23 maps, including whole outgoing lists. The restored zones matched the originals byte for byte. The editor keeps [restore records](ZoneFileFormat.md#waw-fixed-layout-saves) in the declared visibility allocation. Retail behavior has not been tested.
 
-The common world stores big-endian [primary lights](ZoneFileFormat.md#waw-fixed-layout-saves). In the sampled Wii maps, the collision and graphics worlds share a packed block 4 address for the earlier inline common-world name. The reader requires the same aligned address and matching map name before using that address as a base. The first definition string is at `base + align4(mapNameBytesIncludingNul) + 72 * lightCount`. Further inline strings follow consecutively. Only exact recorded string starts resolve, including shared names used by later `lightdef` assets. Other addresses remain unresolved. This relationship is inferred from the samples. All 560 named lights matched definitions across 26 maps. Attenuation images may still be external.
+**Primary lights.** In 26 maps, all 560 named lights matched definitions. Attenuation pixels can still be external. The inferred string rule requires matching map names and the same aligned block 4 address for the earlier common-world name in collision and graphics worlds.
+
+The first light definition string begins at `base + align4(mapNameBytesIncludingNul) + 72 × lightCount`. Inline strings follow consecutively. Only exact recorded starts resolve, including later `lightdef` references.
 
 Static model count is at +0x288. Instances at +0x2DC have 64-byte records. The three axis vectors at +0 already include the scale at +48. Translation starts at +36 and the XModel reference is at +56. Map rendering uses complete display LODs only. Secondary position arrays remain available for individual model inspection.
 

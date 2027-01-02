@@ -77,7 +77,7 @@ The editor batches pending resizes against the same original offsets. The CLI `p
 ## What a verified save checks
 
 - **Before writing**, a structural edit requires a complete walk and a consistent allocation layout. Duplicate names, unresolved pointer targets and changes that would discard required streams can stop the rebuild. The editor checks the working zone on disk before changing the pool.
-- **During staging**, [WaWZoneSave](../FastFileLib/WaWZoneSave.cs) writes a temporary zone. For a FastFile it also compresses and reopens a temporary container. For a standalone zone it rereads the staged zone directly. Every reopened byte must match the prepared zone.
+- **During staging**, [VerifiedZoneSave](../FastFileLib/VerifiedZoneSave.cs) writes a temporary zone. For a FastFile it also compresses and reopens a temporary container. For a standalone zone it rereads the staged zone directly. Every reopened byte must match the prepared zone.
 - **Before replacement**, [WaWPs3VerifiedSave](../FastFileLib/WaWPs3VerifiedSave.cs) checks the reopened structure. For edits to existing records, the [save plan](../FastFileLib/WaWPs3SavePlan.cs) also checks the requested changes and unrelated data. Pool changes use the rebuilder's comparison because the table itself changes.
 - **After success**, the editor refreshes its views. Look up asset offsets again before the next change. If verification fails, the staged output does not replace the destination. If the working zone changed on disk, reopen it before retrying.
 

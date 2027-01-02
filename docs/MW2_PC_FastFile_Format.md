@@ -1,25 +1,13 @@
-# MW2 PC FastFile Format — Research Notes
+# MW2 PC FastFile layout
 
-Verified against 11 retail MW2 PC samples (`code_post_gfx.ff`, `common.ff`, `so_bridge.ff`,
-`code_post_gfx_mp.ff`, `common_mp.ff`, `mp_highrise.ff`, `mp_highrise_load.ff`,
-`mp_rust.ff`, `mp_rust_load.ff`, `patch.ff`, `patch_mp.ff`). Format detail confirmed by
-reading [OpenAssetTools'](https://github.com/Laupetin/OpenAssetTools) IW4 loader
+[Unsigned](#ff-compressed-layout--unsigned-mw2-pc) · [Signed](#ff-compressed-layout--signed-mw2-pc) · [Steam 64-bit](#steam-64-bit-zone-layout) · [Samples](#reference-samples)
+
+Evidence comes from 11 retail samples and the [OpenAssetTools](https://github.com/Laupetin/OpenAssetTools) IW4 loader
 (`ZoneLoaderFactoryIW4.cpp`, `ProcessorAuthedBlocks.cpp`, `ZoneConstantsIW4.h`, `IW4.h`).
 
-**Current implementation status (May 2026):**
-- ✅ Detect both unsigned (`IWffu100`) and signed (`IWff0100`) MW2 PC via LE version `0x114`
-- ✅ Decompress unsigned MW2 PC (single zlib stream at file offset `0x15`)
-- ✅ Decompress signed MW2 PC (Infinity Ward "authed chunks" — 8KB chunks in groups of 257, hash chunk skipped)
-- ✅ Parse 56-byte zone header (8 blockSize slots, LE integers)
-- ✅ Parse asset pool entries (`[type LE][ptr]` format)
-- ✅ Parse rawfile assets (16-byte LE header with optional inner zlib compression)
-- ✅ Parse localize entries
-- 🟡 weapon — pattern-matching parser produces results but field alignment may be off
-- ❌ techset / menufile / xanim / stringtable / material / image — listed in asset pool but skipped (parsers are BE-only)
-- ✅ Recompress (unsigned) — `FastFileProcessor.CompressMW2PC` writes the unsigned layout: 12-byte standard header + 9-byte preamble (preserved from the original FF when available) + single zlib stream. Signed retail inputs are saved as unsigned — re-signing the `DB_AuthHeader` requires IW's RSA-2048 private key.
-- 🔄 In-game verification pending
+## Platform differences
 
-## TL;DR — MW2 PC mashes together MW2's compressed-rawfile model and a PC-style LE zone
+The classic reader uses a 56-byte zone header. [Steam 64-bit](#steam-64-bit-zone-layout) has its own layout and edit limits. Both FF variants save as unsigned when saving is supported.
 
 | Aspect | MW2 PS3 | MW2 Xbox 360 | **MW2 PC** |
 |---|---|---|---|
@@ -263,73 +251,17 @@ The rawfile parser uses the strict `IsValidRawFileName` whitelist
 `.arena`, `.vision`). `.csv` filenames are stringtables, not rawfiles, and are
 correctly rejected.
 
-## How the editor handles MW2 PC
+## Detection and troubleshooting
 
-| Component | What it does |
+| Symptom | Check |
 |---|---|
-| `FastFileInfo.DetectGameVersion` | Tries BE; if not recognized, tries LE; if MW2 matches, sets `IsPC=true` |
-| `FastFile.IsXbox360` | **Excludes `IsPC && IsWii`** so signed MW2 PC isn't mistaken for Xbox 360 |
-| `GameDefinitionFactory.GetDefinition` | Returns `_mw2PC` when `IsMW2File && IsPC` (must come before the `IsSigned` Xbox 360 check) |
-| `FastFileProcessor.Decompress` | Dispatches to `TryDecompressMW2PC(isSigned)` for MW2+PC |
-| `FastFileProcessor.TryDecompressMW2PC` | Unsigned: feeds bytes from `0x15` to a single `ZLibStream`. Signed: walks authed chunks, skipping hash chunks, concatenating payload, then decompresses. |
-| `FastFileConstants.GetZoneHeaderSize` / `GetAssetCountOffset` / `GetScriptStringCountOffset` | Routes MW2+PC through `UsesEightBlockSizeLayout` → same offsets as Wii |
-| `StructureBasedZoneParser` | 56-byte header, LE asset entries (Format A LE path) |
-| `MW2GameDefinition.TryParseMW2Format` | Reads `compressedLen` / `len` as LE when `IsPC`; uses `IsValidRawFileName` whitelist |
-| `FastFileLib.RawFileScanner` | LE size reads when `isPC=true`; handles MW2 PC's 16-byte LE header + zlib decompression. Editor's `RawFileParser` is a shim that wraps each `RawFileLocation` as a `RawFileNode`. |
-| `FastFileProcessor.Recompress` / `CompressMW2PC` | Writes the unsigned PC layout (12-byte standard header + 9-byte preamble + single zlib at `0x15`). Signed retail input → unsigned output since IW's RSA-2048 private key isn't available. |
-| `FastFileLib.FastFileSaveService` | Routes saves of MW2 PC through `FastFileProcessor.Recompress` with `platform="PC"`. Used by the editor's `FastFileSave` shim and by `ffcli compress`. |
+| Signed PC file detected as Xbox 360 | [FastFileInfo](../FastFileLib/FastFileInfo.cs) checks little-endian version `0x114` after a big-endian miss. Select the PC enum before testing signed console variants. |
+| Invalid compression at the first stream | PC has nine preamble bytes. A 25-byte console read overshoots by 16 bytes. |
+| Signed stream fails after 2 MiB of compressed data | Each group adds another metadata chunk. Use [FastFileProcessor](../FastFileLib/FastFileProcessor.cs) for the whole stream. |
+| Implausible raw file length | Read both length fields little-endian. Use the declared asset type to distinguish string tables from raw files. |
 
-## Lessons learned along the way
+The reader skips chunk hashes without verifying them. Recompression preserves the nine-byte preamble when available and writes unsigned output. In-game loading remains unverified.
 
-1. **MW2 PC signed files use IWff0100 magic — and so does Xbox 360.** Detection
-   originally rejected MW2 PC as "invalid" because the BE-then-LE fallback in
-   `FastFileInfo.DetectGameVersion` was gated to *unsigned* magic only. Now it tries
-   LE for any unrecognized BE version regardless of signed flag.
-2. **`FastFile.IsXbox360 = IsSigned` was wrong.** Signed magic ≠ Xbox 360 since MW2
-   PC retail also uses signed magic. The check now also excludes `IsPC` and `IsWii`.
-3. **The factory missed the MW2 PC branch.** `GameDefinitionFactory.GetDefinition`
-   routed CoD4/CoD5 through `IsPC`, but for MW2 it fell through to
-   `isXbox360 ? _mw2Xbox : _mw2Ps3`. Combined with bug #2, signed MW2 PC got
-   `_mw2Xbox` and read the asset pool with the Xbox 360 enum (so `techset` showed up
-   as `sound`, etc.).
-4. **MW2 PC has a *shorter* extended header than PS3/Xbox 360 (9 bytes vs 25).**
-   The PS3 extended header parser tried to read region/entryCount/fileSizes after
-   the 9 real bytes and overshot the zlib stream by 16 bytes, then decoded random
-   bytes as block-length prefixes — producing the cryptic "unsupported compression
-   method" error.
-5. **Signed MW2 PC files >2MB compressed need ProcessorAuthedBlocks.** Naive
-   "decompress zlib from `0x4015`" works for files under one chunk-group, then
-   blows up at exactly 2MB compressed when the next group's hash chunk masquerades
-   as deflate data. OpenAssetTools' `ProcessorAuthedBlocks` was the reference for
-   the correct chunked layout.
-6. **`MW2GameDefinition` rawfile parsers were BE-only.** Both the 16-byte primary
-   format and the 12-byte fallback hardcoded `ReadInt32BE` for `compressedLen` and
-   `len`. They now branch on `IsPC`.
-7. **The MW2 pattern-matching fallback was ALSO BE-only.** When structure-based
-   parsing failed (which it always did because the editor couldn't navigate past
-   MW2 PC's techsets/menufiles), the editor's pattern-matching fallback was the
-   recovery path — and it had the same BE hardcoding. The fix was consolidating
-   into `FastFileLib.RawFileScanner` which takes an explicit `isPC` flag; the
-   editor's `RawFileParser` now delegates to it.
-8. **Lenient extension check let `.csv` (stringtables) through as rawfiles.** The
-   parsers now use `IsValidRawFileName`, which enforces the
-   `RawFileConstants.FileNamePatternStrings` whitelist — single source of truth
-   shared with the pattern matcher.
-
-## Known unknowns
-
-- **Signed re-signing** — not implemented. `FastFileProcessor.CompressMW2PC`
-  writes the **unsigned** layout; signed retail input → unsigned output. Properly
-  re-signing the `DB_AuthHeader` requires IW's RSA-2048 private key, which isn't
-  public. The unsigned output still loads in any client that accepts unsigned FFs.
-- **Non-rawfile asset parsing** — `techset`, `menufile`, `xanim`, `stringtable`,
-  `material`, `image` all use BE parsers right now; would need LE-aware variants
-  for MW2 PC. Same scope of work as PC WaW.
-- **Hash verification** — we *skip* the per-chunk SHA-256 hashes rather than
-  verify them. Good enough for reading; required for re-signing.
-- **In-game test** — no one has launched an edited+saved MW2 PC FF in the game
-  yet (and we can't save signed files anyway).
-- **CoD4 PC / Wii** — presumed similar layouts, no samples to verify.
 
 ## Reference samples
 

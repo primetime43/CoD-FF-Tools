@@ -1,26 +1,14 @@
-# Ghosts FastFile Extraction — Algorithm
+# Extract Ghosts PS3 FastFiles
 
-Format reference: [`Ghosts_FastFile_Format.md`](Ghosts_FastFile_Format.md).
+Read-only extraction uses raw DEFLATE for the container and zlib for wrapped assets. The checks below cover three patches and one base file. See the [format reference](Ghosts_FastFile_Format.md).
 
-Extracts a Call of Duty: Ghosts (IW6) PS3 retail `.ff` to a single
-fully-inflated `.zone` file in two passes. Verified against 4 retail PS3
-samples (1 base zone + 3 patches). Read-only: the pipeline does not
-rebuild or re-sign.
-
-## Prerequisites
-
-- A standard zlib / deflate library (every mainstream language's standard
-  library has one).
-- A hex editor (for spot-checking).
-- A Ghosts PS3 retail `.ff` file. Format check:
-  - bytes `0x00..0x07` = `IWff0100`
-  - bytes `0x08..0x0B` = `00 00 02 2E` (big-endian; version 558)
-  - the ASCII string `IWffS100` appears somewhere in the first 64 KB
+```powershell
+dotnet run --project FastFileCLI -- decompress patch_homecoming.ff patch_homecoming.zone
+```
 
 ## The anchor
 
-Two FF variants exist in the Ghosts family. Both share the same
-downstream layout from the `IWffS100` inner magic onwards.
+Check `IWff0100` at offset zero and big-endian version `0x22E` at `0x08`. Locate `IWffS100` in the first 64 KiB.
 
 | Variant | `IWffS100` location | Example |
 |---|---|---|
@@ -33,8 +21,6 @@ stream always starts at **A + 0x20000**. The intervening 128 KB is the
 of it is needed for decompression.
 
 ## Algorithm
-
-Two passes. Total ~30 lines of code in any language with a deflate library.
 
 ### Pass 1 — outer raw deflate
 
@@ -114,14 +100,9 @@ isn't a size).
 
 ## Verification
 
-After running both passes, open the `.zone` in a hex editor:
+Read the big-endian tag and asset counts at `0x28` and `0x30`. With zero tags the pool begins at `0x38`. Otherwise follow the [tag records](Ghosts_FastFile_Format.md#xfile-header-counts). Validate all eight-byte slots in pointer-first order. Inner inflation changes zone length, so the original size word cannot verify the final output.
 
-- `0x00..0x03` should be the zone size as a big-endian uint32, slightly
-  smaller than the `.zone` file size (the difference is padding).
-- The asset pool (8-byte `FF FF FF FF 00 00 00 XX` entries) starts at
-  `0x40` for patch zones; for base zones the XFile header runs longer and
-  the pool starts at a higher offset.
-- A text search should find recognisable strings depending on the FF:
+Spot-check recovered strings against the sample.
 
 | Zone | Sample strings to expect |
 |---|---|
@@ -138,19 +119,4 @@ After running both passes, open the `.zone` in a hex editor:
 | `ghosts_patch_common_mp.ff` (525 KB) | patch | 799,277 bytes |
 | `ghosts ps3 common.ff` (29.8 MB) | base | 47,689,203 bytes |
 
-All four produce zero residual `78 DA`-style streams after both passes —
-every inner zlib stream is fully expanded.
-
-## Caveats
-
-- Verified against 4 PS3 retail samples (3 patch + 1 base). Xbox 360,
-  Wii-U, and PC variants of Ghosts haven't been tested; they likely use
-  shifted asset type IDs and may use different inner-magic casing.
-- Read-only. Saving a modified FF would require IW's RSA-2048 private key
-  to re-sign the `DB_AuthHeader`. Not viable.
-- Asset content comes out as raw bytes. Per-asset-type internal struct
-  parsing (weapon definitions, GSC scriptfile decoding, image headers,
-  etc.) is a separate problem and isn't covered by this pipeline.
-- Same header-shape logic might apply to IW7 (Infinite Warfare) and H1
-  (MWR) — both are IW-family successors to IW6. Worth confirming the
-  inner magic is also `IWffS100` (capital S) before reusing this.
+The four samples had no residual wrapped streams identified by the scanner. This check establishes neither full asset decoding nor compatibility with other platforms.

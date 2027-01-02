@@ -1,26 +1,24 @@
-# Menu Parsing & Menus Tab
+# WaW menu parsing
 
-Notes on the editor's **Menus** tab and the WaW (CoD5) menu layout. See [block framing](ZoneFileFormat.md#block-framed-fastfiles) for WaW PS3 UI FastFiles.
+The editor reads verified menu lists on PS3, Xbox 360, PC and Wii. PS3 also supports standalone menus and verified block 4 links between lists. See [PS3 UI block framing](ZoneFileFormat.md#block-framed-fastfiles).
 
 ## Menus tab
 
-The WaW editor reads menu lists and items from verified asset ranges on PS3, Xbox 360, PC and Wii. PS3 also supports standalone menus. It resolves block 4 pointers to verified menu slots, including links between lists. Menu files expand to their window names. The item selector and the layout preview both open the selected item's read-only properties. The preview approximates screen placement from the stored rectangles and alignment fields.
+- **Find a definition.** A leading comma marks a reference. **Referenced by** names the owner. **Defined in** requires a case-insensitive name match in a same-platform provider. **Possible source** is a hint. Use **Search Folder** with `common_mp.ff` for in-game menus or `ui_mp.ff` for front-end menus.
+- **Preview.** With guides off, follow listed `open` links and return with **Back** or Esc. **Layout guides** reveals hidden items and the 640 × 480 safe area. Controller settings, volume and brightness affect the preview only. **Reset preview** restores defaults.
+- **Edit.** Double-click a local rectangle, one of six colors or the full-screen flag. Enter four space-separated numbers for a rectangle or color (channels 0–1), or 0/1 for full screen. Save applies to every slot sharing the definition. Items, scripts, counts and external definitions stay read-only.
 
-Comma-prefixed menu names are references. Select one to preview its definition from the open FastFile or a companion file for the same platform. **Referenced by** identifies the file containing the link. **Defined in** identifies the file providing the preview, with its path and zone offset below.
+### PS3 preview fields
 
-The reference stores only a menu name. **Possible source (unverified)** identifies a candidate inferred from the menu path and game mode. The editor skips files it already loaded. For multiplayer, it suggests `common_mp.ff` first for in-game script menus and `ui_mp.ff` for front-end menus. Use **Search Folder…** to check the folder containing those files. **Defined in** shows a filename only after the editor finds a definition with the same menu name, ignoring case.
+| Item offset | Use |
+|---|---|
+| `+0x50` | Player-one visibility bit `0x4`. Fallback for unsupported conditions |
+| `+0x158`, `+0x15C` | Focus handlers for variable assignments and paired show/hide commands |
+| `+0x160`, `+0x190` | Type 10 slider variable and edit field with minimum, maximum and default floats |
+| `+0x198` | Visibility literals, Boolean settings and supported comparisons |
+| `+0x1A0` | Localized text literals |
 
-PS3 previews use the game's Cross and Circle textures for localized button codes `0x01` and `0x02`. **Layout guides** restores item boxes, initially hidden items, and the 640 × 480 safe area.
-
-With guides off, click an in-game button to follow its saved `open` link when the destination is listed in the Menus tree. Use the in-game Back prompt, the toolbar's **Back** button, or **Esc** in the preview to return. Navigation is preview-only.
-
-Controller presets, Sensitivity, Look Inversion, Target Assist, and Player Name Indicator update the preview's settings. Drag the Game Volume and Brightness sliders to change their preview values. Brightness also changes the preview's texture gamma. PS3 slider items (type 10) read the variable pointer at `+0x160` and the minimum, maximum, and default floats through the edit-field pointer at `+0x190`. **Reset preview** restores the defaults. Preview settings leave game profiles and FastFile bytes untouched.
-
-Shader-backed windows multiply the decoded image by the window's stored foreground color and opacity. The PS3 `G8B8` remap (`0x01AAFE`) uses G for opacity and B for grayscale, including menu bars and highlight gradients.
-
-The PS3 preview uses player one's stored visibility bit (`0x4` at item offset `+0x50`). It reads literals, Boolean settings, and supported variable comparisons in `visibleExp` (`+0x198`), and localizes literal strings from `textExp` (`+0x1A0`). Controller diagrams start at the preset that matches the registered default. Hover previews variable assignments and paired `show` and `hide` commands from the item's focus handlers (`+0x158` and `+0x15C`). Unsupported conditions use stored visibility.
-
-Select a local definition and double-click a supported value in the property grid to edit the rectangle, six colors or full-screen flag. Enter four space-separated numbers for a rectangle or color. The color channels range from 0 to 1. Use 0 or 1 for full screen. The editor stages the changes until **Save** or **Save As**. Item fields, scripts, counts and external definitions remain read-only. Multiple slots can share one local definition. Editing it affects every slot that uses it.
+Cross and Circle use localized codes `0x01` and `0x02`. Shader windows multiply foreground color and opacity into the image. The `G8B8` remap `0x01AAFE` uses G for opacity and B for grayscale.
 
 ## WaW menu binary layout (CoD5)
 

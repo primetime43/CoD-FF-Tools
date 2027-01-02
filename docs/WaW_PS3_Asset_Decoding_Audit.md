@@ -2,7 +2,13 @@
 
 ## Current local content audit
 
-The [audit tool](../tools/WaWPs3Audit/Program.cs) checked 44 distinct PS3 FastFiles after skipping 33 duplicates. All 48,514 records had verified ranges. The [local content checks](ZoneFileFormat.md#waw-ps3-local-content-checks) classified **47,207 local definitions as Full**. No local definition remained in Fields or Range only. The catalog still counts 1,307 named references as Partial. These were 692 FX, 588 technique sets and 27 materials. The number of records with at least one supported edit was 7,663.
+The [audit](../tools/WaWPs3Audit/Program.cs) checked 44 distinct PS3 files after excluding 33 duplicates. All 48,514 ranges verified.
+
+| [Local content](ZoneFileFormat.md#waw-ps3-local-content-checks) | Records |
+|---|---:|
+| Full local definitions | 47,207 |
+| Partial named references (692 FX, 588 TechSets, 27 materials) | 1,307 |
+| At least one supported edit (overlaps coverage) | 7,663 |
 
 | Checks on the 44 files | Result |
 |---|---:|

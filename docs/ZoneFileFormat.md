@@ -1,12 +1,19 @@
-# Zone File Format Documentation
+# Zone file format
 
-This document describes the zone file format for Call of Duty FastFiles (CoD4, WaW, MW2 and MW3 PS3 patches) based on reverse engineering and testing.
+Offsets start at byte zero of the decompressed zone. Memory block cursors can advance without consuming file bytes.
+
+| Task | Reference |
+|---|---|
+| Read a zone | [Block framing](#block-framed-fastfiles) · [Headers](#zone-header-layouts) · [Asset scan](#waw-ps3-and-xbox-360-asset-scan) · [Coverage](#pool-identity-and-coverage) |
+| Locate data | [Raw files](#raw-file-entry-format) · [Localized strings](#localized-string-entry-format) · [String tables](#waw-string-tables) · [Footer](#footer-section) |
+| Edit WaW | [Native layouts](#waw-native-layouts-and-edits) · [PS3 saves](#saving-waw-ps3-edits-in-the-editor) · [Conversion](#waw-target-base-conversion) |
+| Validate WaW | [Offline checks](#offline-fastfile-validation) · [Companions](#companion-selection) · [Memory and pointers](#memory-blocks-and-pointer-checks) · [Script checks](#script-reads) |
+| Inspect WaW PS3 | [Header sizes by asset](#waw-ps3-asset-range-verification) · [Scripts and Zombies](#waw-ps3-scripts-and-zombies) · [Worlds](#waw-ps3-worlds-and-collision) · [Map editor](#waw-map-editor) · [Asset layouts](#waw-ps3-asset-layouts) |
+| Inspect MW2 | [PS3](MW2_PS3_FastFile_Format.md) · [PC](MW2_PC_FastFile_Format.md) |
 
 ## Overview
 
-A zone file is the decompressed content of a FastFile (.ff). Zone offsets below are byte offsets from the start of the decompressed zone.
-
-**File → Open Zone File** and **Tools → Compress Zone to FastFile** share a game and platform picker. The editor uses the header and file length to suggest the original format. Confirm both fields before proceeding. For example, CoD4 console zones share a layout, so the picker defaults to PS3 even for some Xbox 360 files. Selecting a platform specifies how to interpret the existing bytes. It does not convert the assets. Compression writes a staged FastFile and verifies its decompressed bytes against the input zone before replacing the destination.
+Confirm the source game and platform in **Open Zone File** or **Compress Zone to FastFile**. CoD4 console headers can look identical. The suggested PS3 selection can be wrong for Xbox 360. Choosing a platform changes interpretation only. Compression stages the output and compares its reopened bytes with the input zone.
 
 ## MW3 PS3 patch zones
 
@@ -55,15 +62,20 @@ This example uses a 52-byte header and rawfile/localize asset bodies. Retail zon
 
 ## Zone header layouts
 
-The **Zone Header** tab and `ffcli zoneheader` read the decompressed zone. Each four-byte field is little-endian on PC and big-endian on the supported consoles. The header contains an **XFile** allocation table followed by a 16-byte **XAssetList**. The number of memory blocks determines where the asset list begins.
+**Zone Header** and `ffcli zoneheader` read the decompressed zone. Fields are little-endian on PC and big-endian on consoles. The XFile allocation table precedes the XAssetList (16 bytes with 32-bit pointers, 32 bytes on Steam 64-bit).
 
 | Layout | Platforms | Memory blocks | Script string count | Asset count |
 |---|---|---|---|---|
 | 48 bytes | MW2 Xbox 360 | 0–5 | `0x20` | `0x28` |
 | 52 bytes | CoD4 and WaW on PS3, Xbox 360 and PC, plus MW2 PS3 | 0–6 | `0x24` | `0x2C` |
-| 56 bytes | CoD4 and WaW on Wii, plus MW2 PC | 0–7 | `0x28` | `0x30` |
+| 56 bytes | CoD4 and WaW Wii, classic MW2 PC, MW3 PS3 patches | 0–7 | `0x28` | `0x30` |
+| 72 bytes | [MW2 Steam 64-bit](MW2_PC_FastFile_Format.md#steam-64-bit-zone-layout) | 0–7 | `0x28` | `0x38` |
 
-For the sampled MW2 PS3 zones, the exclusive payload end is `0x24 + XFile.Size`. The 16-byte asset list is part of that size. The seven block sizes vary with content. The [block 4 pool](IW4_Zone_Read_Path.md#block-4-and-shared-assets) starts after the script table and its strings, aligned to four bytes in memory. For a complete walk, the inspector compares block 1 at +0x0C against the [PHYSICAL allocation estimate](IW4_Zone_Read_Path.md#physical-allocations-and-xmodel-previews). The [IW4 walk](IW4_Zone_Read_Path.md#mw2-ps3-coverage-and-limits) checks the payload boundary separately from zero padding and reports where an unsupported asset interrupts parsing. An unset size in a table-only buffer cannot establish a verified payload end. MW2 PS3 uses [80-byte image roots](IW4_Zone_Read_Path.md#ps3-images-and-streaming-metadata) with up to four streaming entries. A streaming byte count alone consumes no pixel data from the zone. The [shared geometry preview](IW4_Zone_Read_Path.md#shared-xmodel-geometry-in-large) uses allocation order to infer some block 4 buffers. These links are read-only. The legacy ZoneBuilder layout has separate size and raw file conventions.
+**MW2 PS3** uses an exclusive payload end of `0x24 + XFile.Size`, including the asset list. The [IW4 walk](IW4_Zone_Read_Path.md#mw2-ps3-coverage-and-limits) checks this boundary separately from padding. An unset size cannot verify it.
+
+- [Block 4](IW4_Zone_Read_Path.md#block-4-and-shared-assets) aligns the pool to four bytes in memory after script strings. A complete walk also checks the [PHYSICAL estimate](IW4_Zone_Read_Path.md#physical-allocations-and-xmodel-previews) at `+0x0C`.
+- [80-byte image roots](IW4_Zone_Read_Path.md#ps3-images-and-streaming-metadata) have up to four stream entries. External byte counts consume no zone pixels. [Inferred geometry links](IW4_Zone_Read_Path.md#shared-xmodel-geometry-in-large) stay read-only.
+
 **Show raw values** switches between readable values and the exact unsigned decimal and hexadecimal words. Hover over a cell for both representations. **Copy report** includes the offsets, values, explanations and check results. The CLI JSON keeps the historical field names as keys in `name` and provides the layout-specific `label` and formatted `value`.
 
 **Zone Header → View hex** and **View → Zone Hex View** share one read-only window for the full decompressed zone. Switch between **Structure** and **Assets** without losing your byte selection. Double-click a field on the Zone Header tab to jump straight to its four bytes. In **Structure**, select a header field or a whole section to highlight its bytes in both hex and ASCII.
@@ -202,7 +214,9 @@ The following readers advance from the current body offset using the selected ga
 | MW2 PS3 | The IW4 registry also reads addon map entities, sound lists, loaded sounds, curves and leaderboards. |
 | Ghosts PS3 | The declared pool follows the tag array, tag strings and optional known DLC word. The inflated body walk accepts supported consecutive inline wrappers and Lua files. See [Ghosts format notes](Ghosts_FastFile_Format.md). |
 
-#### WaW Xbox 360 material and TechSet references
+## WaW native layouts and edits
+
+### WaW Xbox 360 material and TechSet references
 
 The Xbox 360 patch samples store a `0x60`-byte material header or a `0xD8`-byte TechSet header followed by the name. Each header starts with an inline name pointer (`0xFFFFFFFF`). All remaining header bytes are zero. The name starts with a comma, includes at least one target byte and ends with NUL. A nonzero header payload needs a native definition reader. The zero bytes in a reference provide no shader settings.
 
@@ -216,7 +230,7 @@ A [synthetic resize test](../FastFileCLI.Tests/WaWXbox360AssetTests.cs) grew a p
 
 When converting, the type remapper updates declared pool fields. Controller resource names inside payloads are preserved. The target platform needs to supply the corresponding resources.
 
-#### WaW Xbox 360 layout observations
+### WaW Xbox 360 layout observations
 
 The following sizes are inferred from the multiplayer patch variants. The model and weapon readers share compatible child ordering with PS3. Xbox IDs are retained on each range, including references. Numeric IDs alone cannot select a PS3 layout.
 
@@ -228,7 +242,7 @@ The following sizes are inferred from the multiplayer patch variants. The model 
 | Weapon | 0x9AC-byte root followed by referenced children in field order. Preview is read-only. |
 | Loaded sound | 0xA0 bytes. Audio pointer and byte count at +4 and +8. Seek count and pointer at +0x98 and +0x9C. |
 
-#### WaW fixed-layout saves
+### WaW fixed-layout saves
 
 [Menu edits](../FastFileLib/WaWFixedMenuEdit.cs) require a verified native allocation walk on Xbox 360, PC and Wii. The writer matches the local definition by header offset and resolved name within an editable list. It derives the field offset, width and byte order from the [platform layout](Menu_Parsing.md#waw-menu-binary-layout-cod5). It rejects duplicate fields and out-of-range values. It checks the encoded values on a fresh walk after a fixed-size edit. For a combined resize it checks the fields before relocation, then runs the normal resize and staged reopen checks. Shared menu slots continue to refer to the original definition.
 
@@ -263,7 +277,7 @@ The following sizes are inferred from the multiplayer patch variants. The model 
 - The block 4 allocation for this suffix is the sum of serialized lengths minus 12 bytes per temporary header. This is inferred from local raw-only samples. The reader requires room for the suffix and asset table, and exact equality when they are the entire block with zero script strings. For mixed files this is a lower bound. The preceding allocations are not simulated. Both the payload and block 4 lengths change by the byte delta, using little-endian fields on PC and big-endian fields on Wii. The staged copy must retain all asset identities and predicted boundaries and contain every requested byte.
 - A standalone 52-byte little-endian zone can have zero script strings and a null script table pointer. The WaW PC header fallback accepts this when the inline asset table has a positive count that fits the declared payload. The FastFile header is still preferred when available.
 - On Xbox 360 the writer verifies fixed edits at their original offsets first. [WaWRawFileResize](../FastFileLib/WaWRawFileResize.cs) splices the selected raw payloads in file order, including any size changes before other asset types. The payload size changes by the file byte delta. The block 4 size follows the Xbox loader walk with downstream alignment replayed. Only recorded pointer fields are relocated. A fresh walk checks identities, boundaries, resized bytes, strings and table values. Variable-length table edits then use stable pool slots. The staged save checks the bytes and asset walk again on reopen.
-- [WaWZoneSave](../FastFileLib/WaWZoneSave.cs) stages the output, reopens it and compares every prepared byte before replacing files. The fixed-layout verifier also compares asset identities, offsets and coverage. A failed container replacement restores the previous working zone. PS3 uses its own validation and relocation rules with the same staging helper.
+- [VerifiedZoneSave](../FastFileLib/VerifiedZoneSave.cs) stages the output, reopens it and compares every prepared byte before replacing files. The fixed-layout verifier also compares asset identities, offsets and coverage. A failed container replacement restores the previous working zone. PS3 uses its own validation and relocation rules with the same staging helper.
 
 Sound offsets are relative to the alias row. PC uses little-endian floats and Xbox 360 uses big-endian floats. Wii stores volume and pitch as unsigned big-endian fixed-point values and distances as big-endian floats.
 
@@ -276,7 +290,7 @@ Sound offsets are relative to the alias row. PC uses little-endian floats and Xb
 
 Ranges must be finite, nonnegative and ordered. Pitch must be positive and representable. Volume, probability and reverb send cannot exceed one. Wii rounds down to whole stored units. See the [Wii sound notes](Wii_WaW_FastFile_Format.md#embedded-wii-audio) for the evidence and limits.
 
-#### Changing the WaW Xbox 360, PC and Wii asset pool
+### Changing the WaW Xbox 360, PC and Wii asset pool
 
 Use **Asset Pool → Edit assets** in a standalone document with a verified native layout. Save pending edits first. The editor requests confirmation before immediately writing a structural change. Use **Save As** first to keep the original. A normal raw file resize or localized text edit still stays pending.
 
@@ -286,13 +300,15 @@ Use **Asset Pool → Edit assets** in a standalone document with a verified nati
 
 [`WaWZoneRebuilder`](../FastFileLib/WaWZoneRebuilder.cs) takes one edit against current offsets. It inserts the record and body before the footer, otherwise at the end. It preserves the script slots and uses the native type IDs, pool order, header size and byte order. The file table follows the script strings immediately. The table in block 4 starts on a four-byte boundary. A temporary RawFile header takes 12 bytes and a Localize header takes eight. A StringTable header and cell array each align to four bytes in block 4. The writer measures the inserted body at its destination, replays later alignments, translates known packed pointers and checks the resulting asset walk and untouched bytes. [`WaWFixedLayoutSave`](../FastFileLib/WaWFixedLayoutSave.cs) then stages and reopens the rebuilt zone or FastFile. The editor refreshes its offsets after each successful write.
 
-#### Localized text relocation
+### Localized text relocation
 
 On Xbox 360, PC and Wii, an editable `localize` record has two inline markers in an eight-byte temporary header, followed by a NUL-terminated value and key. The two strings occupy consecutive bytes in block 4. Changing the value moves its key. A reference to that key moves with it. A reference to the value itself prevents the edit.
 
 `WaWFixedLayoutSave.Save` accepts original zone header offsets in `textByHeader`. It checks the catalog before mapping the edits to stable pool slots. On verified native layouts, longer text grows automatically. The editor sets `shrinkLocalizedText` to save shorter and empty values at their exact lengths. The library default retains space padding for shorter values. Without verified allocations the writer rejects growth and keeps the original length. Values must fit Latin-1 and cannot contain NUL. The Xbox 360 reader accepts at most 16,383 bytes before the terminator.
 
 Raw file resizes run first. [WaWStringTableEditor](../FastFileLib/WaWStringTableEditor.cs) then combines localization and table changes in loader order. The writer tracks file size and block 4 size independently, replays later alignments and translates recorded packed references. A fresh walk checks asset identities, table contents, requested localized values and unaffected strings. The staged FastFile must decompress to the prepared bytes before the original can be replaced.
+
+### Weapon definitions and children
 
 #### Native weapon fields
 
@@ -365,7 +381,14 @@ WaW common worlds have a 0x40-byte header. Count and pointer pairs at +0x08, +0x
 
 ### WaW PC and Wii materials and images
 
-[InlineAssetReader](../FastFileLib/InlineAssetReader.cs) reads the material name, technique set, texture table and inline image children before constants and render states. A 16-byte binding contains the name hash at +0, sampler at +6, semantic at +7 and resource pointer at +12. The preview uses the color map hash `0xA0AB1041` where a surface has decoded UVs. The constant count and pointer are at +0x5C and +0x68 on PC, +0x4C and +0x58 on Wii. Each 32-byte constant has a hash at +0, a 12-byte name at +4 and four floats at +0x10. Only those final 16 bytes are editable. The floats use little-endian order on PC and big-endian order on Wii. Each inline state is a pair of native-endian 32-bit words. The inspector and material manifest preserve these words and interpret them with the [T4 state masks](../FastFileLib/WaWRenderState.cs). The masks are inferred from shared T4 definitions and consistent sample values. The state words themselves remain read-only.
+[InlineAssetReader](../FastFileLib/InlineAssetReader.cs) reads the name, technique set, texture table and inline images before constants and states.
+
+| Record | Native layout |
+|---|---|
+| Texture binding, 16 bytes | Name hash +0, sampler +6, semantic +7, resource pointer +12. Color map hash `0xA0AB1041` requires decoded UVs for preview. |
+| Constant count / pointer | PC `+0x5C / +0x68`, Wii `+0x4C / +0x58` |
+| Constant, 32 bytes | Hash +0, 12-byte name +4, four editable floats +0x10. Little-endian on PC, big-endian on Wii. |
+| State | Two read-only 32-bit words. The inspector and manifest retain raw values. [T4 masks](../FastFileLib/WaWRenderState.cs) are inferred from shared definitions and samples. |
 
 The material header stores a sort key at +5 and atlas rows and columns at +6 and +7. Editing requires a complete inline state table. The editor accepts sort keys 0–63 as a conservative limit. Observed keys reached 48 on PC and 59 on Wii. Set both atlas dimensions to zero or both to positive byte values. State indices start at +0x20 and span 59 slots on PC. On Wii they start at +0x18 and span 51 slots. A value of 0xFF marks an unused slot. Exclude empty reference headers when interpreting these indices.
 
@@ -547,10 +570,12 @@ The asset stream in each retail sample ends with that empty shared-name record. 
 ```
 
 ### MW2 PS3 / Xbox 360 — first file (20-byte header)
-Same as the 16-byte form but with an extra leading `0xFF 0xFF 0xFF 0xFF` marker.
+
+The [legacy MW2 builder](MW2_PS3_FastFile_Format.md#legacy-first-raw-file-header-20-bytes) adds one leading `0xFFFFFFFF` marker. Retail PS3 uses the 16-byte root even for the first file.
 
 ### MW2 PC — 16-byte header, little-endian size fields
-Same shape as the MW2 console 16-byte form, but `compressedLen` and `uncompressedLen` are stored little-endian. Reading them as BE produces nonsense (e.g. `0x18000000` for a 24-byte payload).
+
+Classic PC uses the 16-byte root with little-endian lengths. See [Steam 64-bit](MW2_PC_FastFile_Format.md#steam-64-bit-zone-layout) for wider pointers.
 
 ## Localized String Entry Format
 
@@ -672,9 +697,16 @@ On all four WaW platforms with verified allocation tracking, [WaWStringTableEdit
 
 The Xbox 360 reader checks packed cells against strings already loaded in block 4. It tracks strings used by other asset types separately so the editor can flag their owners as read-only. The writer replays block alignment and translates pointers at recorded fields only. It rejects incomplete walks, unresolved or forward string references, allocation failures and unexpected changes to asset identities or other cell values. In the four available Xbox 360 patch variants, the 128-byte aligned loaded audio payloads account for the declared 0x53000 bytes in block 5. This block assignment is inferred from those files.
 
-Offline checks changed private values in all three tables per Xbox 360 patch, reopened the FastFiles and reversed the edits to recover identical decompressed zones. Separate edits detached shared cells in the leaderboard and map tables. PC and Wii checks changed and reversed 6,559 private cells across 75 tables and 11,642 independent localized values. The eight zones matched their original bytes. Separate localization checks also restored all 898 editable strings in PC `credits.ff` and 1,829 in Wii `common_mp.ff`. The reverse operation looked up each localized entry by pool index after table growth moved the later headers. Separate edits detached 29,293 shared cells. Restoring a value after saving a detached cell does not recreate the packed reference. WinForms checks covered pending edits, revert, save and reopen on PC `mp/playerstatstable.csv`, `maps/collectiblestable.csv`, `mp/zombiemode.csv` and Wii `mp/statstable.csv`, `mp/leaderboardlookup.csv` and `mp/didyouknow.csv`. The last table is followed by materials with shared names. These tests do not establish retail game compatibility.
+**Offline reversal checks**
+
+- Xbox 360 restored private values in three tables per patch. Separate tests detached leaderboard and map cells.
+- PC and Wii restored 6,559 private cells in 75 tables and 11,642 localized values across eight zones. After table growth, locate shifted headers by pool index. Further tests restored 898 strings in PC `credits.ff` and 1,829 in Wii `common_mp.ff`.
+- Separate edits detached 29,293 shared cells. **Restoring text after save does not recreate a packed reference.**
+- WinForms edit, revert, save and reopen checks covered PC `mp/playerstatstable.csv`, `maps/collectiblestable.csv`, `mp/zombiemode.csv` and Wii `mp/statstable.csv`, `mp/leaderboardlookup.csv`, `mp/didyouknow.csv`. The last precedes materials with shared names.
 
 The writer preserves dimensions, distinguishes null pointers from empty inline strings and checks every cell after reading the result back. The reader limits apply to edits too. Each cell allows up to 16,383 Latin-1 characters without embedded NUL. Inline text including terminators must fit within 8 MiB per table.
+
+## WaW PS3 reader coverage
 
 ### WaW PS3 asset range verification
 
@@ -771,7 +803,9 @@ The reader reaches the declared block 4 size for the retail PS3 multiplayer patc
 
 The [shared-name rawfile samples](#waw-ps3-rawfile-with-a-shared-name) also verify through the final record and match the declared block 4 size. After a rawfile resize, the tool recalculates the block 4 size, including downstream alignment.
 
-#### WaW PS3 rawfile-only block 4 repair
+## WaW PS3 editing and validation
+
+### WaW PS3 rawfile-only block 4 repair
 
 Some custom builds store the entire unpadded zone length in the block 4 word at `0x18`. In a zone containing only inline rawfiles, with no script strings, block 4 holds the pool, names and payloads including their terminators. The 52-byte zone header and the 12-byte temporary header of each rawfile are outside that allocation. Count the final empty rawfile when calculating the excess.
 
@@ -779,43 +813,38 @@ The reader reports `block4-whole-zone` only after all records have been read, wi
 
 **File → Save As** corrects this layout without requiring a payload edit. The editor checks the original bytes, writes the measured allocation as a big-endian word and verifies the reopened copy. Rawfile edits also recalculate the allocation. The verified save rejects output that still contains the whole-zone size.
 
-#### Saving WaW PS3 edits in the editor
+### Saving WaW PS3 edits in the editor
 
 See the [operation and save timing table](WaW_PS3_Editing.md#choose-the-operation) for immediate commands such as injection, space transfer and asset pool changes.
 
-The editor keeps changes in memory until **Save** or **Save As**. This includes raw file text and allocation changes, supported weapon and menu edits, localization edits that fit their original allocation, and map entity, light and navigation edits. Material settings, shader literals, effect emitters, physics settings, sound mixes and animation timing use the same workflow.
+Text, allocation, map and supported field changes stay pending across raw file selections. **Save As** makes the new copy active. Closing a modified document prompts to save or discard. Failed saves preserve pending edits.
 
-**Save As** writes a separate FastFile and makes it the active document. Switching raw files keeps pending edits. Closing or opening another document prompts to save or discard them.
+| Action | Behavior |
+|---|---|
+| **File → Review changes** | Filter by name, type or zone offset. Raw and menu text use side-by-side diffs. Previous/Next wraps. Padding is counted separately. |
+| **Revert selected lines** | Ctrl/Shift selects multiple raw text changes. Restores lines in memory and unchecks the file. Increase or revert its allocation first if the original no longer fits. |
+| **Revert checked** | Includes checked rows hidden by filters. Closing cancels unapplied checks but keeps line reverts. |
+| **Undo / Redo** | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z. A new edit clears redo. Save, rebuild, reload and close reset history. |
 
-Open **File → Review changes** or click **Review changes** in the status bar. Filter by name, type or zone offset and select a row to compare the loaded and pending values.
+Timing pairs, emitter settings and linked placement transforms revert together. Weapon fields, links, text and allocations revert separately. Pending removal hides a placement but keeps its pose edit until save or revert.
 
-Raw files and menu text open side by side with the full original and pending text. Each side has its own line numbers. Red minus signs mark removals and green plus signs mark additions. A replacement counts once on each side. **Previous change** and **Next change** jump between groups of consecutive edits and wrap at the ends. Scroll to see unchanged lines. The summary reports changes in trailing zero padding separately from script lines.
-
-For raw files, select a changed row in the comparison and choose **Revert selected lines**. Use Ctrl or Shift to select several rows. This immediately restores deleted lines, removes added lines and replaces edited lines with their originals in memory. Unchanged rows in the selection are ignored. The file is unchecked so a subsequent whole-file revert cannot accidentally discard the remaining edits. If the restored text would exceed a pending explicit allocation, increase or revert that allocation first.
-
-To discard entire edits, check their rows in the upper list and choose **Revert checked**. An explicit allocation change has its own row. Checked rows stay checked when filtered out. Closing the inspector cancels unapplied checkboxes. Any line reverts already applied stay in memory.
-
-Use **Edit → Undo** (Ctrl+Z) or **Redo** (Ctrl+Y or Ctrl+Shift+Z) in the main editor. History covers pending WaW PS3 edits including map changes and inspector reverts. Consecutive typing in one document groups until a 750 ms pause. A new edit after undo clears redo. History keeps up to 100 steps, trimming older steps when retained text and byte patches exceed 64 MiB while keeping at least the most recent step. Successful saves, structural rebuilds and reloading or closing the file reset history. A failed save leaves edits available.
-
-The inspector groups values that must be restored together, such as an animation's frame rate and frequency, a single emitter's settings or one placement's transform and associated collision. Weapon fields, navigation links, raw text and explicit allocations can be reverted independently. When restoring a longer script, also revert its allocation if the original text no longer fits. A placement hidden by a pending removal keeps its pose edit until reverted or saved. Operations that immediately rebuild the zone already require pending changes to be saved first.
+Typing groups until a 750 ms pause. History retains up to 100 steps within 64 MiB, always keeping the latest step.
 
 **Save** preserves a raw file's existing allocation when the edited text fits. Larger text requests a verified resize automatically. Use **Resize Raw File** to set a specific allocation or reclaim trailing padding. The CLI's `patch` command resizes to the supplied length by default. Use `--keep-allocation` to pad a shorter replacement.
 
-WaW PS3 reads inline raw file bodies in asset table order. Appending a payload at the end would put the next read at the wrong position. The editor and CLI keep every record in place in the table and resize the payload where the loader expects it. They apply all pending size changes in one pass over the source bytes.
+Resize payloads in place in loader order. File offsets change by cumulative byte deltas. Block 4 also realigns each subsequent allocation. A one-byte increase can consume padding without moving the next address. Only recorded pointer fields can change, including collision brush references, path tree branches and portal targets. Reject incomplete walks and pointers into resized payloads.
 
-File offsets move by the cumulative change in payload lengths. Block 4 addresses also account for alignment at each subsequent allocation. A one-byte increase can consume one byte of alignment padding and leave the next address unchanged. The loader records packed pointer fields as it reads each structure. Only these fields are eligible for updates. This includes nested collision brush references, game world path tree branches and graphics world portal targets. The editor checks the resized layout and compares the strings at their predicted addresses. It refuses incomplete walks and pointers into resized payloads.
-
-The shared save service stages FastFiles alongside their destination and reopens them before replacement. It compares the complete decompressed stream to the supplied zone. For tools starting with a rebuilt zone, this check begins after asset selection and cannot find omissions from the rebuild.
+The [shared save service](../FastFileLib/FastFileSaveService.cs) compares reopened bytes with the prepared zone. It cannot detect assets lost during an earlier rebuild.
 
 WaW PS3 editor saves additionally use the strict frame reader and check the asset ranges and block allocations. The editor starts with the original working zone, records expected fixed edits and checks each reopened raw file replacement against its requested allocation and content. It pairs records by pool offset and type and computes the expected pointer updates again from the source. All remaining asset bytes, the table and trailing data must stay intact. The status bar reports the verified range count and the changes saved. A validation failure keeps the pending edits available for retry.
 
-#### Portable localized strings and string tables
+### Portable localized strings and string tables
 
 On WaW PS3, Xbox 360, PC and Wii, **Asset Pool → Edit assets → Export portable asset** writes resolved text to `.waw.json`. The same actions accept MW2 PS3 `.mw2.json` files with the [shared JSON format](MW2_PS3_FastFile_Format.md#restructuring-localized-strings-and-string-tables). **Import new localized string or table** adds a distinct name. **Replace from portable asset** requires the same name and type and can change a table's dimensions. **Edit and resize localized string** changes an editable value directly. Structural changes require a clean standalone document and confirmation to save immediately.
 
 The destination writer builds its own pointers, table layout and byte order. WaW preserves null cells separately from empty strings and accepts Latin-1 cell text. MW2 requires non-null ASCII cells for hashing. A WaW table name must end in `.csv`. Unresolved references cannot be exported as portable text. Existing serialized body actions remain available.
 
-#### Changing the WaW PS3 asset pool
+### Changing the WaW PS3 asset pool
 
 The [injection walkthrough](WaW_PS3_Editing.md#where-the-bytes-move) diagrams the table and body insertion points. The [worked example](WaW_PS3_Editing.md#worked-example) accounts for each byte of a new GSC and distinguishes file growth from block 4 allocation.
 
@@ -829,17 +858,15 @@ The new XFile size includes the asset list and delayed image data and excludes t
 
 **Export asset body** writes the exact range from the body start up to its exclusive end. Keep the `name.type.asset` suffix for import. Import and replacement accept a single self-contained PS3 body, including its stored name. A body that depends on another pool slot, shared string or separate stream can be exported for inspection but cannot be imported independently. Script string IDs must already match the destination table. Named links in scripts and other assets are left unchanged, so check those references after a rename or removal. Structural verification cannot establish in-game behavior.
 
-#### Offline FastFile validation
+### Offline FastFile validation
 
-Open **FastFileValidatorGUI.exe**, choose **Tools → Validate FastFile…** in the editor, or use the standalone `ffvalidate` CLI. All three use `FastFileLib.WaWBootDiagnostics` with the shared console reader. The `WaWPs3Validator.Validate` entry point retains its PS3 behavior. Choose one saved World at War PS3 or Xbox 360 FastFile or zone and select **Validate**, or run `ffvalidate patch_mp.ff`. This checks the file structure, asset ranges, seven memory blocks, known packed pointers and script sources.
+Run `ffvalidate patch_mp.ff`, drop one saved file onto **FastFileValidatorGUI.exe**, or choose **Tools → Validate FastFile**. All three use `WaWBootDiagnostics` for WaW PS3 and Xbox 360 FastFiles or zones. `WaWPs3Validator.Validate` remains PS3-specific.
 
-**Game folder…** selects a directory to search recursively on each validation. You can also drop the folder into the window. Both Windows interfaces remember the folder in `%LOCALAPPDATA%\CoD-FF-Tools\validator-game-folder.txt`. **Clear folder** forgets it. The CLI only searches a folder supplied with `--game-folder`.
+- **Game folder** searches recursively. Windows remembers it in `%LOCALAPPDATA%\CoD-FF-Tools\validator-game-folder.txt` until **Clear folder**. The CLI requires `--game-folder` each run.
+- **Boot diagnostics** separates failures, likely causes, log clues and unverified references. A partial load set cannot prove an asset missing. **Script checks** lists repeated diagnostics and ignores trailing NUL padding while flagging embedded NULs.
+- **Validation** reports on the saved version. Save As compares with the prior file when available. An in-place save may compare with an older `.ff.bak`. The converter uses the target base when available. Diagnostics do not roll back saves or confirm startup.
 
-**Boot diagnostics** groups findings by evidence. Errors identify failed checks. A likely cause links a missing script to its removal from the original. Runtime clues match filenames in a supplied log. Unverified references need more information. A partial load set alone cannot establish a missing dependency. Repeated unverified script issues are abbreviated in the initial view. Search by code or use **Script checks** for every occurrence. Static GSC/CSC parsing ignores trailing NUL padding in fixed-size allocations and still diagnoses a NUL followed by more source bytes.
-
-After a supported WaW console save the editor checks the saved file in the background. **Validation** shows a summary for that saved version. Save As uses the prior file for comparison when available. An in-place FastFile save can use the existing `.ff.bak`, which might predate several edits. The Windows converter checks successful console output against the target base when one was used. These checks neither undo a completed save nor prove a successful launch.
-
-**Show optional checks** includes these independent inputs.
+**Show optional checks** accepts independent inputs.
 
 | Option | How to use it |
 | --- | --- |
@@ -861,6 +888,8 @@ ffvalidate patch_mp.ff --target xbox360 --original clean/patch_mp.ff --log xenia
 dotnet run --project FastFileValidator -- "patch_mp.ff" --expect-zone "patch_mp.zone" --provider "common_mp.ff" --json
 ```
 
+### Companion selection
+
 **Automatic selection.** The validator uses two BLUS30192 startup request tables documented in WaW Online Research. See `ghidra/reports/mp/map-asset-override-boundary.md` at `0x008627C4` and `ghidra/reports/sp/bone-resource-loading-lifecycle-20261028.md` at `0x008A3D3C`.
 
 | Input | Candidate FastFiles, excluding the input |
@@ -876,6 +905,8 @@ Only `.ff` candidates under the selected folder are considered automatically. Ma
 Repeat `--provider` for each base or patch file loaded alongside the input. With a partial set, references without a matching provider are **unverified**. Set `--complete-load-set` only when the supplied files cover the intended load set. References still absent from the verified provider definitions are then **missing**. A provider must pass the same structure and known packed pointer checks as the input to supply definitions. If a provider fails these checks or the input asset walk stops early, unresolved references remain **unverified**.
 
 The JSON output is versioned under `schemaVersion` and includes `report.status`, `report.platform` and `report.boot` with findings and optional comparison details. Exit codes are `0` for passed checks, `1` for failures, `2` for command usage errors, and `3` for incomplete checks. A passing result covers only the checks listed in the report.
+
+### Memory blocks and pointer checks
 
 **Zone reads.** The shared asset reader walks the table in order. A failed bounded read reports the record, type, cursor and requested size where available. An unrecognized layout stops the walk with incomplete coverage. **All results** and the CLI show the required and declared bytes for each block. In JSON, `report.structure.blocks` marks a partial calculation with `complete: false`. A complete calculation can still report a size error.
 
@@ -907,7 +938,9 @@ An `asset-alias` error identifies the referring record, expected type, pointer a
 
 **Research references.** In WaW Online Research, see `ghidra/reports/sp/high-confidence-asset-and-animation-identities.md` for `DB_InsertPointer` (SP `0x001D8350`), `DB_ConvertOffsetToAlias` (`0x001D8428`), `DB_ConvertOffsetToPointer` (`0x001D8470`), `DB_PushStreamPos`, `DB_PopStreamPos`, `DB_AllocStreamPos` and `DB_IncStreamPos`, and `clipmap-model-and-fastfile-helpers.md` for `DB_AllocZoneMemoryBlocks`. BLUS30192 SP loader addresses include `0x1A15DC` for XAssetList, `0x1A4F80` for image routing, `0x1A4E7C` for vertex data and `0x1A5414` and `0x1B83C8` for sound buffers.
 
-#### Zombies gameplay script edits
+## WaW PS3 scripts and Zombies
+
+### Zombies gameplay script edits
 
 `WaWZombieGameplay.Inspect` requests argument spans for parsed `set_zombie_var` calls in GSC and CSC scripts. It accepts custom paths and function names. Each active occurrence has its own position and ordinal. Literal keys link to direct `level.zombie_vars["key"]` reads, writes and compound updates across the loaded scripts. The editor skips scripts with parser diagnostics and duplicate paths. Comments, developer blocks, function handles and function definitions are excluded. Computed arguments without a safe edit target remain visible. Text offsets refer to decoded script characters.
 
@@ -923,7 +956,7 @@ The editor also enables `WaWZombieGameplay.Inspect` with `includeAssignments: tr
 
 The reader accepts literal integers, decimals, booleans and plain strings. Paths can include nested fields and fixed integer or string keys. Computed values, variable indices, compound updates and loop headers are excluded from editing. The reference list follows direct paths across loaded scripts of the same kind (GSC or CSC) and scopes local arrays to their file and function. Dynamic indices, aliases and execution order remain unresolved.
 
-#### Zombies weapons, box draws and power-ups
+### Zombies weapons, box draws and power-ups
 
 The gameplay category list comes from parsed calls, function bodies and map entities in the opened WaW PS3 file. A base map and its patch can contain different versions of the same script. Review the version the game will load. This editor does not combine their contents.
 
@@ -933,7 +966,7 @@ The gameplay category list comes from parsed calls, function bodies and map enti
 - Power-up toggles guard individual inclusion calls. The editor rejects a pool with no regular drop because Carpenter can be rerolled. The random percentage describes the roll that bypasses the score requirement. The score increment, its growth and the round cap are separate. The stock comparison against 2 on a 0–99 roll permits 3 outcomes. A percentage edit uses a greater-than-or-equal comparison so 0 and 100 are both representable. On the sampled scripts, duration edits update the initial timer, actual effect wait and both HUD resets together.
 - Wall buys are use triggers named `weapon_upgrade` with a weapon key. Within one verified entity list, the editor follows unique target links to model and brush entities. A missing, shared, cyclic or unsupported link blocks the group move. It validates the combined origin patch before staging any member. The group keeps its offsets and orientation. The operation does not rebuild walls, collision geometry or lighting. Use Changes to review each origin before saving.
 
-#### Zombie spawn overlay
+### Zombie spawn overlay
 
 In the WaW PS3 Map Editor, **Scene → Zombie spawns** reads the current map's verified entity list. Orange points represent tagged zombie actors, purple points represent riser locations and blue points represent dog actors or spawn locations. The counts describe authored markers. They do not predict simultaneous enemies.
 
@@ -943,7 +976,7 @@ Activation conditions come from parsed map scripts and entity links. A selected 
 
 **Move** enables the existing entity origin drag for a selected point. Changes use the normal pending origin, review and verified save workflow. Moving an origin leaves zone links, activation scripts, path nodes and volume shapes unchanged.
 
-#### Zombies doors and barriers
+### Zombies doors and barriers
 
 In **Map Editor → Scene → Doors and barriers**, select a square or click a visible inline door surface. Blue squares mark doors, orange squares mark debris, and purple squares mark repair goals. The default filter shows doors and debris. Choose **Rebuildable barriers** to inspect windows. Turquoise dots and lines identify parts linked to the selection. Double-click a row to center the view on its origin. Markers remain available for scripted models and surfaces without a unique brush association.
 
@@ -953,7 +986,7 @@ The WaW PS3 reader groups `trigger_use` entities named `zombie_door`, `zombie_do
 
 The editor saves only existing `zombie_cost` fields and combines them with pending origin edits against the original entity offsets. It preserves the text allocation and trailing NUL. Projects store the entity text offset, target and amount and resolve the group again when opened. These edits leave collision, target links, activation flags and scripts unchanged.
 
-#### Dvar references and edits
+### Dvar references and edits
 
 `WaWDvars` indexes named operations in GSC, CSC and CFG text from verified raw files. The script reader captures argument spans only when requested. A script fallback is the first direct `setDvar` after an `if (getDvar("name") == "")` guard for the same name. Disabled blocks retain their source positions and are excluded from the file default summary. The CFG reader separates commands outside quoted strings and comments. Menu references use the decoded item fields, actions and visibility comparisons. Names built at runtime and calls through wrappers can be absent.
 
@@ -961,7 +994,7 @@ Raw-file positions are character offsets in the current text. Menu offsets refer
 
 An edit checks the original occurrence against the current text, replaces one literal and reads it back before review. Numeric CFG declarations use their own bounds. An external catalog does not constrain writes. The ordinary pending raw-file save path handles allocation changes, relocation and verification. The game may override or reject an assignment.
 
-#### Script discovery and restoration
+### Script discovery and restoration
 
 The editor records character spans of closed `/# … #/` sections while parsing the decoded script. Developer function discovery parses the interior of the Zombies developer section separately. These declarations stay out of normal symbol resolution. CFG bindings are read as lines from named text assets. No discovery step executes script code.
 
@@ -975,7 +1008,7 @@ The controller checks co-op or player count, split screen, online and system lin
 
 The WaW Online Research reports under `ghidra/reports/sp/` document input methods in `script-method-player-controls.md`, mode selection in `ui-frame-mode-dispatch.md` and the limits of the native developer UI evidence in `retained-devgui-path.md`. The controller and input timing are editor choices. Offline structure and syntax checks cannot establish in-game behavior.
 
-#### Script reads
+### Script reads
 
 The validator checks every named GSC and CSC rawfile in the input, including scripts that a particular map or game mode may never request. It reads the source at the verified RawFile buffer, checks termination, parses declarations and statements, and reports the first syntax error per script. It follows includes, file-qualified calls and function handles through the supplied definitions, visiting only referenced provider scripts. Names are matched case-insensitively with normalized path separators. Developer sections are skipped after checking delimiters, nesting and forbidden `#using_animtree` directives. Some valid language constructs outside the supported grammar may produce diagnostics.
 
@@ -993,6 +1026,10 @@ Script issues include `sourceFile`, `scriptName`, one-based `line` and `column`,
 
 The loader references in WaW Online Research are `ghidra/reports/sp/image-asset-layout.md` (PS3 payload helper at `0x001A4F80`), `ghidra/reports/sp/high-confidence-asset-and-animation-identities.md` (packed offsets and aliases), and `ghidra/reports/shared/sp-loading-animation-references.md` (PS3 script loader at `0x00504748`, source buffer at `0x005089A8`, compiler at `0x005031F8`). These describe the reverse-engineered routines and their evidence limits.
 
+## WaW PS3 worlds and collision
+
+### Common world and primary lights
+
 In `com_map`, count/pointer pairs at `+0x08/+0x0C`, `+0x20/+0x24`, and `+0x38/+0x3C` describe four-byte-aligned arrays with strides `0x48`, `0x08`, and `0x0C`. Inline light definition names follow the light array in record order, using the pointer at light offset `+0x44`. Entries in the last array with a nonzero pointer at `+0x08` each load an aligned 32-byte payload.
 
 A primary light stores its type byte at `+0x00` (0 unused, 1 directional, 2 spot, 3 point), linear RGB at `+0x08`, direction at `+0x14`, origin at `+0x20`, and radius at `+0x2C`. Spotlight outer and inner half-angle cosines are at `+0x30` and `+0x34`. The beam extends opposite the stored direction. The light name resolves to a `lightdef`. Its `0x10`-byte header stores the name pointer at `+0x00`, attenuation image pointer at `+0x04`, sampler byte at `+0x08`, and lightmap lookup start at `+0x0C`.
@@ -1000,6 +1037,8 @@ A primary light stores its type byte at `+0x00` (0 unused, 1 directional, 2 spot
 **Map Editor → Scene → Lights** shows local light positions and draws the selected light's cone or radius. The inspector shows attenuation image names, including reference-only images such as Der Riese's `falloff_linear`. Directional lights are available in the light list. The overlay leaves the baked preview lighting in place.
 
 **Edit light** stages fixed-size `com_map` edits. Directional lights support RGB and direction, point lights support RGB, position and range, and spotlights also support direction and cone half-angles. The gizmo updates immediately. **File → Save** writes the primary-light record. Baked lightmaps and the prop light grid require a lighting rebuild.
+
+### Graphics world and navigation
 
 In `gfx_map`, the world header loads in block 0. Names, cells, light-grid data, and most draw arrays use block 4. The primary vertex array aligns to 16 bytes in block 4. Its secondary buffer consumes the byte count at `+0x4C` from the file in block 6. Runtime visibility arrays in block 1 reserve memory without consuming file bytes.
 
@@ -1017,6 +1056,8 @@ Select an outgoing link and use **Remove link** or **Restore link**, then **File
 | `mp_kneedeep.ff` | `0xA53D37` | `0x271FE8E` | `0x27676B8` | `0x188CF1E` | `col_map_mp` |
 | `nazi_zombie_factory.ff` | `0x3927C16` | `0x53AEF18` | `0x54145D7` | `0x22DCA98` | `col_map_sp` |
 
+### Collision geometry
+
 Both collision-map types share the PS3 loader. The fixed header is in block 0. Positions (`+0x58` count and `+0x5C` pointer) are three big-endian floats per vertex. Triangle indices (`+0x70` count and `+0x74` pointer) are three big-endian 16-bit indices per triangle. The brush array at `+0xA0` aligns to 16 bytes in block 4 and uses `0x50`-byte records. Dynamic-entity runtime arrays consume no file bytes. The editor shows the verified mesh and brush bounds in **Collision Map → Geometry**. The **Entities** and **Materials** tabs contain their respective search and export tools.
 
 | Retail PS3 zone | Collision-map end (exclusive) | Block 4 after collision map |
@@ -1027,7 +1068,7 @@ Both collision-map types share the PS3 loader. The fixed header is in block 0. P
 
 The PS3 **Materials** tab lists the collision map’s `0x48`-byte material records. The geometry filter and color view follow each collision tree leaf’s material index and partition reference. The preview uses diagnostic colors for those assignments. In the preview, left-drag pans, right-drag orbits, the wheel zooms, and the arrow keys move along the map’s X/Y axes.
 
-#### PS3 player collision brushes
+### PS3 player collision brushes
 
 In **Map Editor → Scene**, choose a **Collision mesh** opacity to blend material-colored collision triangles over the textured map. Choose **Collision mesh off** to hide just the triangles. **Brush bounds** draws boxes around the brushes in the overview. Clip outlines remain visible through walls, so orbit the view to check depth before editing.
 
@@ -1053,7 +1094,7 @@ In either view, select a **Resizable boxes** entry and drag a face handle. Red, 
 
 **Resizable boxes** lists player-only brushes with no extra planes and eight distinct, unshared corners matching the bounds. **Apply bounds** updates both the bounds and the ordered corners. The new box must fit inside the loaded box so existing spatial partitions still cover it. Saving makes those smaller bounds the new limit. Keep the original FastFile to recover a larger box. The editor leaves leaf membership, adjacency data, material definitions and all array sizes intact.
 
-#### PS3 map entities (`map_ents`, `0x12`)
+### PS3 map entities (`map_ents`, `0x12`)
 
 The collision map’s pointer at `+0xB4` selects the `map_ents` body. `0xFFFFFFFF` loads a body inline. `0xFFFFFFFE` also reserves a four-byte-aligned alias slot in block 4. A packed pointer can reuse a body through a known slot. A null pointer has no entity body. A standalone `map_ents` asset uses the same body layout.
 
@@ -1075,6 +1116,10 @@ Use **Top (XY)** to preserve height or **Front (XZ)** and **Side (YZ)** to adjus
 | `mp_kneedeep.ff` | `0x2D2A823` | `0x2D2A82F` | 245,202 | 2,345 |
 | `nazi_zombie_factory.ff` | `0x5986C5A` | `0x5986C66` | 281,187 | 2,398 |
 
+## WaW map editor
+
+### Brush models and entity transforms
+
 **Map Editor** appears after **Raw Files** when a selected PS3, PC or Wii WaW `gfx_map` has render geometry. **Scene** combines the rendered world, collision, entities, lights and navigation in one viewport. **Edit props** and **Player clips** take turns using the side panel. The collision mesh can stay on with either tool. Entity markers, lights, navigation and brush bounds are available in the overview.
 
 **Entity browser** lists searchable entity properties. **Collision data** keeps the standalone geometry filters, materials and summary. Each section loads on first use. Available tools depend on the matching assets. Without a renderable graphics world, **Collision Map** and **Entities** remain separate tabs when their data is present.
@@ -1092,6 +1137,8 @@ Choose **Shaded** or **Wireframe** from the display dropdown. In **Shaded**, **T
 **Layers → Props** shows placed XModels. The viewer chooses model detail automatically. Enable **High detail** to prefer the first complete LOD, as in MW2. When no complete LOD exists, the PS3 reader can display the available surfaces of the first drawable LOD. PC and Wii inline models require a complete display LOD. The explicit detail override limits expanded props to four million vertices and four million triangles. Changing detail rebuilds prop geometry, material ranges and lighting for the selected LOD. It preserves the camera and pending placements. The GLB export uses the selected geometry. Collision and zone bytes are unchanged.
 
 The viewer and library calls without an explicit detail choice start at the first LOD and step down across the scene until expanded props fit within 300,000 triangles and 450,000 vertices or all models reach their last level.
+
+### Static props and collision
 
 In **Map Editor → Scene**, enable **Edit props** and click a prop to highlight that instance. The panel identifies the XModel by name, original zero-based model index and draw record offset. In **Move**, drag the model itself to slide it over visible surfaces, including other props. The preview excludes the moving instance from picking and uses its rotated, scaled mesh to place it against the hit triangle's plane. Orientation stays fixed. This single contact does not check for overlap with nearby geometry. Moving off the map keeps the last valid position.
 
@@ -1111,6 +1158,8 @@ Each `0x50`-byte static collider starts with a sector link and padding, then the
 
 World brushes, player clips, scripted entities, baked lighting, reflection probes, cell membership and visibility trees stay unchanged. An independent brush can still block the old location. Moving across cells may cause the object to disappear from some viewpoints. Test a separate saved copy in the game.
 
+### Removing PS3 placements
+
 **Removing a static placement on WaW PS3.** In **Map Editor → Scene → Edit props**, select a prop and choose **Remove placement and collision**. The preview hides the prop immediately. Under **Pending removals**, select an instance and choose **Restore placement and collision** to undo before saving. Restoring also brings back any staged pose. **Save As** writes a separate copy. The collision data and exports reflect the removal after saving and reloading.
 
 [WaWPropRemoval](../FastFileLib/WaWPropRemoval.cs) requires one graphics world and one matching collision map. Removal uses the same pairing rules as transforms. Each collision axis transformed by the packed draw basis must be within 0.003 of its unit axis. Missing or ambiguous pairs, inline models, linked sectors, emptying either array and crossing a 128-instance visibility allocation boundary block the operation.
@@ -1122,6 +1171,8 @@ Each `0x3C`-byte draw record has an origin at `+0x04`, three packed direction ve
 The PS3 draw data at graphics world `+0x26C` holds the instance count at `+0x00`. Its `+0x54` draw array and optional `+0x48` bounds array use the same index. A bounds record has stride `0x1C` with two big-endian float vectors at `+0x00` and `+0x0C`. The writer preserves the final four bytes. Moving or scaling retains the original extents relative to the pivot, adjusted by the scale ratio. Rotation repacks the three signed 11/11/10 directions and derives conservative bounds from all eight local XModel box corners using the stored axes.
 
 [WaWPropPlacementEdit](../FastFileLib/WaWPropPlacementEdit.cs) changes only the 28 transform bytes and, when present, the 24 bounds bytes. [WaWPs3SavePlan](../FastFileLib/WaWPs3SavePlan.cs) applies these edits before raw file relocation. Verification reparses the staged output, finds the graphics world by pool offset and the placement by draw index, and checks the model name, position, scale, packed directions and bounds. Rotated axes must match the intended orientation within packing precision. The normal whole-zone checks still apply before either destination is replaced.
+
+### Rendering and material layers
 
 Shaded maps, collision geometry, XModels and XAnim meshes use Direct3D 11 when the Windows graphics driver supports feature level 11.0. The **Map Editor → Scene** status bar shows **GPU · Direct3D 11** or **CPU · Software**. Hover over the software label for the reason. The editor automatically falls back to software on initialization or rendering errors. Wireframes and editor overlays still use WinForms drawing. XAnim bone transforms and skinning run on the CPU and update the GPU position buffer.
 
@@ -1144,6 +1195,8 @@ The reflection probe index is a byte at `+0x1D` in a `0x38` world surface and at
 In first person, **Animate water** scrolls normal map layers using `waterScroll0`, `waterScroll1` and `waterScroll2` when **Water** and **Surface detail** are enabled. Dynamic water uses the semantic 2 foam texture when available. Animation starts off and pauses while the tab is hidden. This approximates moving ripples on fixed geometry. Reflections use stored images.
 
 In first person with **Textures** enabled, the editor draws the graphics world's sky cube behind the camera-centered sky XModel. It looks up the model by the stored skybox name and uses its first LOD, UVs, material textures and cloud layers in surface order. Either source can be absent. The overview omits the sky background. Sky and surface detail appear in GPU PNG captures and are excluded from software rendering and GLB export.
+
+### First-person controls
 
 **First person** in **Map Editor → Scene** requires **Shaded** mode and Direct3D 11. Pick an entity in the overview to start near it, or enter directly to use a player spawn. The camera uses the spawn's yaw when available. It starts 60 map units above the nearest world surface within 96 units below the origin, or 60 units above the origin when no nearby floor is found. Maps without a usable spawn open above the edge of the map facing the center.
 
@@ -1174,6 +1227,8 @@ Walk approximates a standing player with a 30 × 30 unit footprint, height 70 an
 
 The editor tests collision triangles with assigned materials, static world brushes and matched static XModel collision surfaces with solid or player clip contents (`0x00010001` mask). Packed brush side and plane pointers resolve relative to the block 4 addresses of the side and plane arrays. Walk uses the current player clip state regardless of display filters. Applying a placement change, removing a placement or restoring one invalidates the walking collision index.
 
+### External textures and exports
+
 In **Map Editor → Scene → Edit props**, select a placed XModel and enable **Show collision** to see its collision wireframe through the rendered surfaces. Cyan surfaces block the walking camera. Violet surfaces have other contents. The wireframe follows pending transforms. It uses the static collision record's inverse basis and the XModel's collision LOD, pairing each LOD surface with the corresponding collision surface's contents. If the match is ambiguous, the LOD or mesh is missing, or the counts disagree, the preview omits that placement's collision. Separate world brushes can still block passage.
 
 **Load textures** appears when a color map has a named external image reference and usable UVs. Hover to see the names. Choose one or more WaW PS3 FastFiles or zones. The preview resolves the names against decoded image definitions in those files. Loaded textures apply to this preview and its exports. They leave the source zone unchanged.
@@ -1186,6 +1241,8 @@ Lit materials use `KHR_materials_unlit` and linear `COLOR_0` samples from the wo
 
 The shaded preview lowers its resolution during camera movement and redraws at full resolution when the camera stops.
 
+### PS3 draw surfaces and light grid
+
 The `0x38`-byte draw surfaces use the layer byte offset at `+0x00`, position batch base at `+0x04`, first vertex and vertex count at `+0x08` and `+0x0C`, and triangle count and first index at `+0x0E` and `+0x10`. The 16-bit indices are relative to the position batch. The material pointer is at `+0x18`. The lightmap index byte is at `+0x1C`, with `0x1F` indicating no lightmap. Adjacent batches give the layer stride. Material UVs start at layer record `+0x04` and lightmap UVs at `+0x0C`. Both are big-endian float pairs.
 
 The world stores the lightmap count at `+0x130` and the pointer to 8-byte primary/secondary image pairs at `+0x134`. Makin Day, Knee Deep, and Der Riese use B8 primary images and A8R8G8B8 secondary images of half the primary's width. The secondary image stacks two RGB planes vertically. The editor combines those planes for a static lighting preview. The game's full lighting equation, including how it uses the primary image and alpha channels, remains unverified.
@@ -1196,7 +1253,9 @@ The light grid starts at world `+0x138`. Its axes are at grid `+0x14/+0x18`. The
 
 Grid samples are spaced 32 units along X/Y and 64 along Z. The preview interpolates available samples around the prop origin, then uses six face averages from the stored 56 RGB directions to shade its triangles. This approximates the game's directional sampling and visibility checks.
 
-#### PS3 XModel
+## WaW PS3 asset layouts
+
+### PS3 XModel
 
 In **XModels → Preview**, choose a level of detail and either **All surfaces** or one surface, then select **Export GLB**. Each file contains one selection in model space, converted to meters with Y up. The viewer's camera, wireframe, texture visibility and bone overlays have no effect on the export.
 

@@ -1,26 +1,8 @@
-# MW2 PS3 FastFile & Zone Format Documentation
+# MW2 PS3 FastFile and zone layout
 
-This document details the MW2 PS3 FastFile (.ff) and Zone file formats discovered during the development of CoD-FF-Tools. This information was gathered through reverse engineering and binary analysis of working MW2 PS3 mod files.
-
----
-
-## Table of Contents
-
-1. [Overview](#overview)
-2. [Two-Level Compression](#two-level-compression)
-3. [FastFile Header Structure](#fastfile-header-structure)
-4. [Zone File Structure](#zone-file-structure)
-5. [Asset Table Format](#asset-table-format)
-6. [Raw File Format](#raw-file-format)
-7. [Footer Format](#footer-format)
-8. [Key Differences from CoD4/WaW](#key-differences-from-cod4waw)
-9. [Common Pitfalls](#common-pitfalls)
-
----
+[Header](#fastfile-header-structure) · [Asset table](#asset-table-format) · [Raw files](#raw-file-format) · [Editing](#editing-raw-files) · [Footer](#footer-format) · [Loader evidence](MW2_PS3_EBOOT_Zone_Load_Model.md)
 
 ## Overview
-
-MW2 PS3 FastFiles use a more complex format compared to CoD4 and WaW. The key characteristics are:
 
 - **Platform**: PlayStation 3 (Big-Endian byte order)
 - **Magic**: `IWffu100` (unsigned format)
@@ -307,23 +289,13 @@ Locate the footer through the asset walk. The XFile size includes it in the samp
 
 ## Common Pitfalls
 
-These are bugs that were discovered during development that caused game crashes:
+| Check | Rule |
+|---|---|
+| Raw file boundaries | Pack bodies without extra NUL separators. |
+| PS3 header | The asset pointer is at `0x30`. With no script strings the table starts at `0x34`. Xbox 360 uses a 48-byte header. |
+| FF compression | Use raw DEFLATE for compressed blocks. Keep the zlib wrapper on compressed raw file payloads. |
+| Legacy mods | Preserve the source table order. Only the legacy builder adds a marker before the first raw file. |
 
-### 1. Adding Null Separators Between Raw Files
-**Wrong**: Adding `0x00` after each raw file's data
-**Correct**: Raw files are packed tightly with no separators
-
-### 2. Using Wrong Zone Header Size
-**Wrong**: Treating MW2 PS3 as a 48-byte header (pool starting at `0x30`)
-**Correct**: 52-byte header — `assetsPtr` placeholder at `0x30`, asset pool at `0x34` (48 bytes is the MW2 Xbox 360 variant)
-
-### 3. Including Zlib Header in FF Blocks
-**Wrong**: Keeping `0x78 0x9C` in FF-level compressed blocks
-**Correct**: Strip the 2-byte zlib header for raw deflate
-
-### 4. Mixing legacy mod and retail layouts
-
-Keep the source table order and first raw file layout. The legacy mod builder uses an additional marker at the first raw file. Applying that rule to the standard IW4 reader would displace every subsequent body.
 ## References
 
 - CoD Research Wiki: https://codresearch.dev/
@@ -333,4 +305,3 @@ Keep the source table order and first raw file layout. The legacy mod builder us
 ---
 
 *Document created during CoD-FF-Tools development for GitHub Issue #54*
-*Last updated: January 2025*

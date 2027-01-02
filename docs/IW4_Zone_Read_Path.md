@@ -1,34 +1,33 @@
-# IW4 (MW2) Zone Read Path & Pointer Model
+# MW2 PS3 zone reader (IW4)
 
-Detailed notes on the IW4 pointer-following zone reader (`FastFileLib/Iw4/*`), the `ZonePointer`/`ZoneBlockLayout`/`ZonePointerResolution` model, and how they are wired into the editor for MW2 PS3. See also `docs/MW2_PS3_EBOOT_Zone_Load_Model.md` (authoritative EBOOT trace) and `docs/MW2_PS3_Pointer_Fixup_Comparison.md`.
+[Asset coverage](MW2_PS3_Asset_Coverage.md) · [Loader trace](MW2_PS3_EBOOT_Zone_Load_Model.md) · [Gameplay fields](#ps3-gameplay-fields) · [Shared assets](#block-4-and-shared-assets) · [Images](#ps3-images-and-streaming-metadata) · [Map tools](#mw2-ps3-map-editor-tools) · [Inferred layouts](#inferred-ps3-layouts)
 
-## `ZonePointer` / `ZoneBlockLayout` / `ZonePointerResolution`
+## Pointer resolution
 
-**IW4 (IW-lineage) zone-serialized pointer model**, ported from Jacob Schroeder's FastFile (https://github.com/jacob-schroeder/FastFile) and his PS3 `EBOOT.ELF` trace (`docs/MW2_PS3_EBOOT_Zone_Load_Model.md`), verified against the official `patch_mp_case_1`/`patch_mp_case_2` zones.
+The [IW4 reader](../FastFileLib/Iw4/) follows Jacob Schroeder's [FastFile](https://github.com/jacob-schroeder/FastFile) implementation and PS3 loader trace. Check the [historical comparison](MW2_PS3_Pointer_Fixup_Comparison.md) for rejected assumptions.
 
-`ZonePointer` decodes a stored 32-bit field to `Null` (0) / `Inline` (`-1`, data follows in stream) / `Insert` (`-2`, inline data **plus** a reserved 4-byte alias cell in block 4) / `Offset`. **The encoding carries a `+1` null-avoidance bias** the loader strips first: `raw = stored − 1`, then block index = top nibble (`>>28`), byte offset = low 28 bits (`& 0x0FFFFFFF`); encode is `((block<<28)|offset)+1`. (This corrects the earlier "no `+1` bias" / "`<<29`" guesses.)
+| Stored word | Read action |
+|---|---|
+| 0 | Null |
+| −1 | Read inline data |
+| −2 | Read inline data and reserve a four-byte alias cell in LARGE |
+| Other | Subtract one. The high four bits select the block and the low 28 give the offset. |
 
-`ZoneBlockLayout` lays the XFILE stream blocks out (LARGE is index 4 and placed **last**, so `base[LARGE] = XFile.Size − blockSize[LARGE]`) and `TryResolve`s an Offset pointer to a physical zone position; `FromZoneHeader(...)` builds it from zone bytes.
+[Resolution depends on the loader field](../FastFileLib/ZonePointerResolution.cs). A direct offset targets data, such as an XString or raw file buffer. An alias targets a four-byte pointer cell, as for a root asset header. Never relocate an unknown path. Block addresses require replay before they can identify bytes in an interleaved zone.
 
-`ZonePointerResolution` is the EBOOT-proofed **Direct vs Alias** per-field-path table: an Offset pointer resolves via `OffsetDirect` (offset → data) or `OffsetAlias` (offset → a 4-byte cell holding the data pointer) depending on the field's loader path, **not** its C# type — root asset header pointers are Alias, XStrings/rawfile buffers are Direct. It's **proof-gated**: any field path without traced EBOOT evidence stays `Unknown` and must not be relocated by a writer (encoding an Alias field as Direct, or moving an Unknown field, is the suspected PS3 black-screen cause). This is the **correct** IW4 fixup — distinct from `Cod5MenuDeserializer.IsValidZonePointer`'s loose `& 0x7FFFFFFF` WaW *validation* heuristic (which is not a real dereference and may use a different T5 encoding).
+## Read order
 
-The IW4 **reader** (`Iw4/Pointer.cs`) never dereferences Offset pointers (real data is read by following inline `-1`/`-2` markers), so the `+1` correction doesn't change the 431/431 read; the Direct/Alias table is for the not-yet-built writer/validator.
+1. [Iw4ZoneReader](../FastFileLib/Iw4/Iw4ZoneReader.cs) reads the XFile header, script strings and pool before dispatching bodies through `XAssetReaderRegistry`.
+2. [ZoneReadContext](../FastFileLib/Iw4/ZoneReadContext.cs) queues inline children breadth-first. Each deferred read restores its block and alignment.
+3. Return partial coverage at the first unsupported type or child. A root header alone cannot establish the next body boundary.
 
-## `Iw4/*` — Real IW4 (MW2 PS3) zone read path
+### Fonts
 
-Ported from Jacob Schroeder's FastFile (https://github.com/jacob-schroeder/FastFile): `Pointer`/`ZonePointer<T>`/`PointerKind` (`Pointer.cs`), big-endian span reads (`BinarySpanExtensions.cs`), `Memory`, the **`ZoneReadContext` deferred-resolution engine** (`ResolveQueued` — walks asset bodies in the engine's breadth-first inline-pointer order, so nested types read correctly), the asset/zone models (`Models.cs`: `XAssetType`/`XFile`/`XAssetList`/`XAsset`/`BaseAsset`/per-asset), the body readers + registry (`Readers.cs`), and the top-level `Iw4ZoneReader` (`ParseHeader`/`ParseXAssetList`/`ReadAsset`).
-
-Walks an inflated zone the engine's way — following the IW pointer conventions, **not** pattern-scanning. The XFile header, script strings, and asset-pool type list are **always complete**; asset **body** reading is registry-dispatched (`XAssetReaderRegistry` in `Readers.cs`).
-
-Ported body readers (per file under `Iw4/`): `rawfile`/`localize`/`techset`/`stringtable` (`Readers.cs`), `menufile` (full `MenuReader` — windows/items/statements/event-handlers, `MenuReader.cs`+`MenuModels.cs`), `material`+`image` (`MaterialReader.cs`+`MaterialModels.cs`), `font` (`Font.cs`, registered top-level), `structureddatadef` (`StructuredData.cs`), `weapon` (`Weapon.cs`), `xmodel` (`XModel.cs`), `fx` (`Fx.cs`), `tracer` (`Tracer.cs`).
-
-### Font reader (`Font.cs`) — registered so localize zones walk
-
-`FontReader` is a faithful port of the reference `FontReader.cs` + `FontAsset.cs`. `Font_s` is a 24-byte root (`RootSize = 0x18`: name + pixelHeight + glyphCount + material + glowMaterial + glyphs pointers); the name, glyph table (`FontGlyph` = `0x18` bytes each), and materials are all in other (LARGE/shared) blocks, i.e. Offset pointers the local inline engine resolves to `default`. So a font's inline footprint is just the 24-byte root, which is exactly enough to **advance the walk past the fonts**. This matters because in the language zone `code_post_gfx_mp.ff` the pool order is `… Techset → Font×10 → Localize×6354 → Sound …` — the 10 fonts are the *only* thing between the walk and the 6359 localize entries. The current walk also passes Sound and reaches the declared end.
+[FontReader](../FastFileLib/Iw4/Font.cs) reads a 24-byte root with name, pixel height, glyph count, two materials and a glyph pointer. Glyphs use 24 bytes each in LARGE. Materials may be inline, inserted or shared. In `code_post_gfx_mp.ff`, ten fonts precede the localized strings. The reader continues through Sound to the declared end.
 
 ### Material reader (`MaterialReader.cs` / `MaterialModels.cs`)
 
-Faithful port of the reference `MaterialReader.cs` + `Material.cs` **PS3 branch** (`#if PS3`), now **block-aware** (TechniqueSet / `GfxStateBits.LoadBits` / texture image → TEMP, tables → LARGE) and registered as a top-level reader — standalone materials read correctly via the multi-block engine. Key PS3 layout facts (all verified against the reference, kept identical to it):
+Standalone PS3 materials use the following layout.
 
 - `Material.TECHNIQUE_COUNT = 37` (reference: `#elif XBOX` 33, `#else` 48). `StateBitsEntry` and `Ushorts` are both `[37]`.
 - The material **root after `MaterialInfo` is 144 bytes**: `StateBitsEntry[37]` + 6 count bytes (`TextureCount`/`ConstantCount`/`StateBitsCount`/`StateFlags`/`CameraRegion`/`UnknownXStringCount`) + `MaterialPadding[1]` + `Ushorts[37]` (74) + `UshortPadding[2]` + `UshortArray` ptr (4) + `TechniqueSet`/`TextureTable`/`ConstantTable`/`StateBitTable` ptrs (16) + `UnknownXStringArray` ptr (4).
@@ -38,18 +37,22 @@ Faithful port of the reference `MaterialReader.cs` + `Material.cs` **PS3 branch*
 - `GfxStateBits` (PS3) is a `LoadBits` pointer (`int[2]`) + an `Unknown i32`.
 - The reader consumes inline children in loader order. Selected asset aliases can reuse earlier pool entries without consuming bytes. Direct shared arrays still require independent block mappings.
 
-The walk **stops cleanly at the first asset type without a ported reader** (an adaptation via `Iw4UnsupportedTypeException` — an unread body would otherwise leave the stream position wrong) and returns partial results. On a real `patch_mp.ff` (a fat patch zone that bundles weapon sub-assets — xmodel/fx/tracer/material — **inline**) this reads the **entire zone: 431/431 bodies** with correct names (weapons `model1887_mp`, menus `ui_mp/main.menu`, localize `PATCH_CRASH`, etc.); per-type `EnsureFixedSize` checks (WeaponDef 0x684, FxElemDef 0xFC, …) validate the layout. Some nested pointer readers still reject unsupported inline variants. Add a reader to `XAssetReaderRegistry` to walk further. CLI: `ffcli assets <file>`.
+In `patch_mp.ff`, all 431 bodies parsed, including weapon children (XModel, FX, tracer and material). Fixed-size checks include `WeaponDef` at `0x684` bytes and `FxElemDef` at `0xFC`. Inspect a sample with `ffcli assets file.ff`.
 
 ## Editor wiring (MW2 PS3)
 
-`AssetRecordProcessor.ProcessAssetRecords` walks the MW2 PS3 pool once and passes the result to `ZoneAssetCatalog.FromTable` and `Iw4AssetBridge.Populate`. The bridge matches both the pool offset and the body start. Raw files come from `RawFileScanner.ReadVerified`. Localized text, string tables, weapons, techniques, materials, menus and structured data are available up to the first unsupported body. A root alone does not establish the end of a body.
-**The multi-block stream engine — built and complete (Phases 1–4).** `ZoneReadContext` carries `ZoneReadStreamBlocks` (port of `XFileReadStreamBlocks`): a sequential read cursor (`Position`) **plus a position per `ZoneStreamBlock`**, both advanced on every read. Two alignment modes: `AlignStreamAndPosition` aligns the active block's cursor and bumps `Position` by the same padding (on-disk-padded data, e.g. shader bytecode = 4-byte); `AlignStreamOnly` aligns the block cursor only, leaving `Position` (image pixel data = 128-byte block alignment with no on-disk padding). `PushStreamBlock`/`PopStreamBlock` switch the active block (TEMP is scratch — restored on pop; LARGE is the asset-body block). Deferred resolvers capture their `(block, alignment)` and re-establish it on execution via `ResolvePointerInBlock` / `ResolvePointerAlignedInBlock`. The top-level reader pushes LARGE for the asset bodies (`Iw4ZoneReader.ParseXAssetList`). Transparent to single-block assets (patch_mp still 431/431); only block-targeted data reads differently.
+The editor parses once. `ZoneAssetCatalog.FromTable` and `Iw4AssetBridge.Populate` share the walk. The bridge matches pool offset and body start. `RawFileScanner.ReadVerified` supplies raw files. Asset selection filters views after parsing.
 
-Ported with it: `Techset.cs` (techniques → passes → vertex decl / vertex+pixel shaders incl. bytecode / shader args), the block-aware `MaterialReader` (TechniqueSet / `GfxStateBits.LoadBits` / texture image → TEMP; tables → LARGE) and `ImageReader` (the 0x50 EBOOT `GfxImage` root + pixel payload from PHYSICAL/RUNTIME, 128-aligned block-only). **Result: standalone materials/techsets/shaders read end-to-end** — `mp_favela_load.ff` and `mp_estate_load.ff` now walk **5/5** with correct names (`2d`, `$victorybackdrop`/`$defeatbackdrop`/`$levelbriefing`, `mp_favela_load`), vs the old `255/255/255` garbage. `material` is registered top-level again and `Iw4AssetBridge` maps it to the Materials tab (counts/techset/texture+constant detail) when the walk reads it fully.
+| Cursor operation | Effect |
+|---|---|
+| Read | Advance the file position and active memory block |
+| `AlignStreamAndPosition` | Advance both for stored padding, such as four-byte shader alignment |
+| `AlignStreamOnly` | Align only the block, such as 128-byte image placement |
+| Push / pop | Switch blocks. TEMP restores its previous position on pop. Asset bodies start in LARGE. |
 
-`MW2GameDefinition.IsMaterialType` (id `0x05` on all platforms) is overridden so the Asset Pool labels materials as a known view-only type rather than "Not parsed (unsupported type)", and the scanner (`MaterialParser`) recovers their names. `MW2GameDefinition.IsTechSetType` is overridden (techset id PS3 `0x08`/Xbox360 `0x07`/PC `0x09`) so the pool view recognises techset records.
+Material tables use LARGE. Technique sets, state load bits and image roots use TEMP. The `0x50`-byte image root routes pixel data to PHYSICAL or RUNTIME. Both `mp_favela_load.ff` and `mp_estate_load.ff` reached 5/5 records.
 
-The **asset selector** (`AssetSelectionDialog`) exposes per-type load toggles — `rawfile`/`localize`/`menufile`/`stringtable`/`weapon`/`image`/`techset`/`tags` — each threaded through `LoadAssetRecordsData`'s `load*` params and honored when assigning the typed lists.
+Material ID is `0x05`. TechSet IDs are `0x08` on PS3, `0x07` on Xbox 360 and `0x09` on PC.
 
 ## Structure-based UI surfaces
 
@@ -57,10 +60,16 @@ The **asset selector** (`AssetSelectionDialog`) exposes per-type load toggles �
 
 **Weapons** opens the PS3 IW4 editor from either edit command. The reader validates a 0x74-byte variant and, when present inline, a 0x684-byte definition. The WaW editor uses a different layout. See [PS3 gameplay fields](#ps3-gameplay-fields) for editing and verification.
 
-The grid's **Type/Class/Fire Type/Penetrate/Impact/Inventory** columns are decoded from the WeaponDef enum cluster — the reader stores it as the 8-int `PlayerAnimTypeThroughStance` block whose OpenAssetTools IW4 order is `[0]`=playerAnimType, `[1]`=weapType, `[2]`=weapClass, `[3]`=penetrateType, `[4]`=inventoryType, `[5]`=fireType, `[6]`=offhandClass, `[7]`=stance (there is **no** impactType in the block — Impact uses the per-variant `impactType`), mapped through the **authoritative IW4 enum value lists** (per OAT — note IW4's values differ from WaW's, e.g. `WEAPCLASS_SPREAD=4`).
+The eight `PlayerAnimTypeThroughStance` words follow OpenAssetTools IW4 order. Read player animation, weapon type, class, penetration, inventory, fire type, offhand class and stance. Impact belongs to the variant. IW4 uses `WEAPCLASS_SPREAD = 4`.
 
-**Damage + Max Ammo** (and shotCount/startAmmo/playerDamage/meleeDamage in the detail view) are read big-endian straight from the zone at fixed `WeaponDef` byte offsets (`damage`=+0x230, `iMaxAmmo`=+0x21C, `iStartAmmo`=+0x208, `shotCount`=+0x220, `iMeleeDamage`=+0x238 — from the OAT IW4 `WeaponDef`; PC/PS3 share this layout, the size delta is the bool-flag tail). The detail view also shows the **damage falloff** (`minDamage`=+0x598, `minPlayerDamage`=+0x59C, `fMaxDamageRange`=+0x5A0, `fMinDamageRange`=+0x5A4 — these later offsets require *typed* struct sizing, since shorts/bools shift the region; computed offsets validate as model1887 minDamage 20, maxDamageRange 200, minDamageRange 600).
+| Big-endian WeaponDef fields | Offsets in order |
+|---|---|
+| Start ammo, reserve, shot count | `+0x208`, `+0x21C`, `+0x220` |
+| Damage, melee damage | `+0x230`, `+0x238` |
+| Minimum damage, minimum player damage | `+0x598`, `+0x59C` |
+| Maximum and minimum damage ranges | `+0x5A0`, `+0x5A4` |
 
+Account for short and Boolean fields before the falloff region. In `patch_mp.ff`, model1887 fires eight pellets, falls from 35 to 20 damage over ranges 200 to 600, has 135 melee damage and carries 56 reserve rounds (112 akimbo). The airdrop marker carries one. Accuracy graphs and unused turret fields can leave valid zero scalars.
 Note many WeaponDef scalars the reader exposes (accuracy/aiSpread/playerSpread/maxRange/turret arcs/turn-speeds) are **genuinely 0** for most player weapons — MW2 drives accuracy via the accuracy-graph and arcs are turret-only — so a 0 there is correct, not a misread (confirmed: the byte-faithful reader and direct typed offsets agree). All validated against `patch_mp.ff`: model1887 → bullet / spread-shotgun, 8-pellet shotCount, damage 35→20/pellet falloff, melee 135, reserve 56 (akimbo doubles to 112); airdrop_marker → grenade / grenade / item, 1 ammo.
 
 **Menus** list each parsed item (type/text/dvar) as collapsed child nodes under each menu in the tree (from `MenuDef.Items`).
@@ -135,9 +144,13 @@ Use `ffcli assets mp_rust.zone --mw2-ps3` or `ffcli zoneheader mp_rust.zone --mw
 
 ### PS3 color map previews
 
-XModels and Graphics World share a preview resolver. Try embedded pixels first. The viewer checks the FastFile directory and descendants of its images and textures folders. **Texture folder…** replaces this search with the selected directory and its descendants. Reparse points are skipped. Duplicate PNG basenames or duplicate logical archive names are left unresolved. Match the image name without a leading comma to a unique PNG basename, ignoring case. For example, Rust can use me_metal_rusty02_col.png. Missing or ambiguous matches leave the surface untextured. The shared cache allows 32 megapixels of base levels with a maximum PNG side of 8192. The preview divides that budget among candidate base images on the first textured mesh and can retain smaller mip levels to cover more surfaces. No pixels are imported into the zone.
+XModels and Graphics World try embedded pixels, expanded streams and then named PNGs. No pixels are imported.
 
-When the original FF table matches the complete zone walk, the folder may also contain expanded logical archives named imagefile1.raw through imagefile4.raw. These filenames are a tool convention. Each file starts at logical byte zero for its archive ID. The viewer tries embedded data, expanded blocks and then named PNGs. The stream preview assumes each resolution contribution begins with its largest mip. It decodes a 2D BC1, BC2 or BC3 mip up to 512 pixels per side, using the PS3 remap and regenerating smaller preview mips. Wrong archive content of sufficient size cannot be detected from the table. No corresponding retail archive was available to verify packing or compression. Generated expanded bytes exercised the logical offsets in both map previews.
+1. Search beside the FF and recursively under `images` and `textures`. **Texture folder** replaces this search. Skip reparse points and ambiguous matches.
+2. Expanded archives require a complete walk matching the original FF table. Name them `imagefile1.raw` through `imagefile4.raw`, starting at logical byte zero. Generated data tested offsets in both maps. Retail packing remains unverified. A length check cannot detect incorrect content.
+3. For PNGs, strip the leading comma and match a unique basename case-insensitively. Rust can use `me_metal_rusty02_col.png`. Maximum side is 8,192 pixels. The cache distributes 32 megapixels among base images and can retain smaller mips.
+
+Stream previews assume the largest mip comes first in each resolution. They decode 2D BC1, BC2 or BC3 up to 512 pixels per side, apply PS3 remapping and regenerate smaller mips.
 
 Boneyard supplied color names for 3,559 world surfaces and Rust for 1,364. Both maps require external pixels. With two generated PNGs named for common world and prop images per map, the preview mapped 875 ranges in Boneyard and 1,027 in Rust. This checks the lookup and drawing path without validating original retail textures or shader blending.
 
@@ -361,7 +374,16 @@ In both maps the inferred address of the first inline definition string equals t
 
 **Shadows** uses the type-1 sun from a single matching Common World with the same primary light count. Its 68-byte records have color at +4 and direction at +16. The 12-byte shadow records at world +0x1CC contain counts and lists of surface and static placement indices. Both sampled sun lists contain only models, with 3,968 entries in Boneyard and 570 in Rust. The shared depth pass supplements baked lighting.
 
-**Complete map** also draws intact glass when a unique FX Map and Graphics World share the same name pointer and the selection has no material or probe filter. On Boneyard, 576 pieces each have a 52-byte state and four geometry entries. The inferred fields are quaternion at +0, position at +16, bounding radius at +28, texture origin at +32, twice the area at +44, definition at +48 and corner count at +49. Each geometry entry contains two big-endian signed shorts in units of 1/32. The preview checks clockwise convexity, area, radius and pose before placing the pane. Unsupported geometry layouts retain their original byte ranges. Four definitions reference a matching triplet of preset and material slots in the first definition. The reader verifies these links if the aligned end of the Common World data puts the triplet at offsets +24, +28 and +32 of the first glass definition. Otherwise they remain inferred. The UV axes at definition +4 and the half-thickness at +0 are inferred. **Scene details → Glass** lists the panes. The viewer does not simulate breakage.
+**Scene details → Glass** lists intact panes. Complete map requires a unique FX Map and Graphics World sharing the same name pointer and no material or probe filter. Boneyard had 576 pieces with 52-byte states and four geometry entries each.
+
+| Inferred state field | Decimal offset |
+|---|---:|
+| Quaternion / position | 0 / 16 |
+| Radius / texture origin | 28 / 32 |
+| Twice the area | 44 |
+| Definition / corner count | 48 / 49 |
+
+Geometry uses pairs of big-endian signed shorts in 1/32 units. Validate clockwise convexity, area, radius and pose. Preserve unsupported ranges. Four definitions share a preset and material triplet. Verify only when the aligned Common World end places the triplet at +24, +28 and +32 of the first definition. Half-thickness (+0) and UV axes (+4) remain inferred. Breakage is not simulated.
 
 **Scene details** shows selected material channels and placement coverage alongside map-wide visibility data. The reader keeps 20-byte planes, 40-byte tree records with model lists, 40-byte cells, probe indices and 60-byte portals with vertex polygons. Boneyard has four cells and 26 directed portals. Rust has one cell and no portals. The inferred BSP layout uses a 16-bit plane selector followed by a relative back-child word offset. Zero and one-based cell IDs terminate branches. A complete traversal covers 5,116 words on Boneyard and 1,978 on Rust. Inconsistent trees retain raw words. This inspection does not enable runtime visibility culling.
 

@@ -2,6 +2,8 @@
 
 ## FastFile containers
 
+[WaW editor coverage](#waw-editor-coverage-beyond-ps3) · [Patch conversion](#waw-patch-conversion) · [MW2 PS3](#mw2-ps3-notes) · [MW2 PC](#mw2-pc-notes) · [Compression](#platform-compression-formats) · [Asset IDs](#selected-asset-type-ids) · [Save limits](#save-verification-and-rebuild-limits)
+
 **Read/write** means the tools can unpack the container and recompress a supplied zone. **Read only** means extraction is available. A dash means there is no supported path listed. Asset decoding, editing and in-game compatibility are separate questions.
 
 | Game | PS3 | Xbox 360 | PC | Wii |
@@ -35,7 +37,7 @@ Compiled scripts are read-only. Signed FF output is unsupported. See [MW3 PS3 la
 - PS3 and Xbox 360 use the [WaW asset scan](ZoneFileFormat.md#waw-ps3-and-xbox-360-asset-scan) for inline script-string lists. The Tags view preserves indexes, and `ffcli report` shows platform-specific asset names. The unsigned console converter validates the asset table before remapping IDs.
 - The editor uses [platform capabilities](../Call%20of%20Duty%20FastFile%20Editor/Models/WaWEditorCapabilities.cs) and per-record coverage. Hiding an asset type leaves the structural walk intact. Script navigation and gameplay tools use verified raw files. External script and model providers must match the open platform.
 
-#### WaW editor coverage beyond PS3
+### WaW editor coverage beyond PS3
 
 The local sample audit counted files whose reader reached every pool slot. Each complete file also passed a staged, unchanged FastFile round-trip with identical decompressed bytes. Multiple Xbox samples are variants of the same patch. These counts measure this collection only.
 
@@ -47,61 +49,61 @@ The local sample audit counted files whose reader reached every pool slot. Each 
 | [PC](PC_WaW_FastFile_Format.md) | 17 / 17 | Includes `patch.ff` (214), `nazi_zombie_factory_patch.ff` (60) and `ui.ff` (2,402). | World samples limited to `credits.ff`, `intro_pac.ff` and `outro.ff` |
 | [Wii](Wii_WaW_FastFile_Format.md) | 74 / 74 | Includes `common.ff` (6,028), `common_mp.ff` (6,263), `code_post_gfx.ff` (3,529) and `code_post_gfx_mp.ff` (3,822). | 26 maps with some missing draw data |
 
-**[Graph](ZoneFileFormat.md#waw-dependency-graph)** supports WaW PS3, Xbox 360, PC and Wii. It lists named external references from supported fields and checks same-platform providers. The editor and provider reads agreed on source slots, offsets and links in all 95 samples. Checking each platform's files against one another matched 165 of 419 PC links and 2,626 of 5,088 Wii links. The four Xbox 360 patch variants each had 2,617 links and supplied no definitions for one another's missing assets. A synthetic Xbox 360 pair verified successful resolution and rejection of a mismatched block size. These counts describe the available samples and include repeated targets from different source records.
+#### References, menus and playback
 
-**[Menus](Menu_Parsing.md)** opens local definitions and searches same-platform companion files for referenced menus, localized strings, materials and fonts when available. Select a local menu to edit its rectangle, full-screen flag or colors. A saved change affects all slots sharing that definition. Item properties and scripts are read-only.
+Counts include repeated assets. Reversal means the original decompressed bytes were restored. Offline checks establish storage behavior only.
 
-The offline test changed eight fields on each of 899 local menu definitions across 23 FastFiles. It covered 264 definitions in five PC files, 603 in fourteen Wii files and 32 across four Xbox 360 patch variants. Reopening matched the expected zone bytes, and reversing the edits restored each original zone exactly. Counts include repeated assets across files and exclude 58 shared slots and 73 named references. This checks serialization. Runtime menu behavior and rendering fidelity remain unverified.
+| View | Supported operations | Sample evidence |
+|---|---|---|
+| [Graph](ZoneFileFormat.md#waw-dependency-graph) | Match named links against same-platform providers. | Editor and provider reads agreed across 95 files. PC resolved 165/419 links and Wii 2,626/5,088. Each Xbox patch had 2,617 links but no missing definitions supplied by the others. Synthetic tests cover a match and a block-size mismatch. |
+| [Menus](Menu_Parsing.md) | Edit local rectangles, full-screen flags and colors. Shared slots change together. Items and scripts stay read-only. | Eight fields reversed on 899 definitions across 23 files (264 PC, 603 Wii, 32 Xbox). Excludes 58 shared slots and 73 references. |
+| [Physics](ZoneFileFormat.md#waw-pc-and-wii-physics) | Edit named PC/Wii presets and active Wii constraint slots. | 90 presets and eight constraints reversed across 27 files. |
+| Wii destructibles | Edit piece health and positive stage thresholds. Revert related thresholds together to preserve order. | 51 definitions in 14 files. All 266 nonempty primary stage links resolved. Reversed 126 health values and 127 thresholds. |
 
-**Sounds** shows how many variants contain audio in the open zone. Double-click a list to inspect paths, offsets and available clips. PC and Wii can play or export supported embedded sounds as WAV. A filename ending in `-preview.wav` contains only the part stored in the FastFile. Xbox 360 exports XMA1 for an external player. Only PS3 searches MP3 sound packs. On a verified local list, select **Edit variant** to change volume, pitch and distance ranges. PS3, Xbox 360 and PC also expose probability and reverb send. The preview and exported clip use the original audio. Mix settings affect game playback. Changes support undo, redo, review and individual revert before saving.
+**Sounds** edits volume, pitch and distance on verified local variants. PS3, Xbox 360 and PC also expose probability and reverb send. Mix edits leave preview and export audio unchanged. Only PS3 searches MP3 packs.
 
-An offline check edited and reversed 92 Xbox 360, 3,769 PC and 102,269 Wii variants across 40 FastFiles. The check compared all decompressed bytes after writing each set of changes and after restoring the originals. Another 2,037 Wii lists used shared names and stayed read-only.
+| Platform | Variants reversed across 40 files | Audio exports |
+|---|---:|---|
+| Xbox 360 | 92 | 92 XMA1 variants, 17 distinct buffers per patch. Use an external player. |
+| PC | 3,769 | Six WAV previews. No complete embedded clips found. |
+| Wii | 102,269 | 4,602 WAV clips and 103 previews. Both `code_post_gfx` files contained driver tables. |
 
-The audit exported 92 Xbox variants (17 individual buffers per patch), six PC previews, 4,602 Wii clips and 103 Wii previews. Counts include repeated assets. The supplied PC FastFiles contained no full embedded sounds. Wii sound driver tables were available in both `code_post_gfx` files.
+A `-preview.wav` contains only the embedded portion. The 2,037 Wii lists with shared names stayed read-only. Wii pack indexes expose hashes, offsets and sizes without verifying external archives.
 
-**XAnims** shows the animation tracks and event markers on Xbox 360, PC and Wii. Double-click a clip to preview it. For a **Reference**, the viewer searches same-platform FastFiles for a local animation definition and shows the provider path. **Events only** opens a playable marker timeline. Add a same-platform FastFile if the model is missing. A compatible skeleton can play without a mesh. Root motion can be inspected independently. **Edit frame rate** changes playback speed while keeping each event on its original frame.
+**XAnims** searches same-platform providers. A compatible skeleton works without a mesh. **Events only** plays markers and **Edit frame rate** preserves event frames. The [pose decoder](../FastFileLib/WaWXAnimDecoder.cs) returned poses for 12/12 Xbox, 38/38 PC and 7,630/7,644 Wii clips. On Wii, 12 references in `pel1.ff` and `pel1a.ff` resolved to six definitions in `common.ff`. The five-frame `o_spiderhole_idle_lid` in `oki2.ff` and `oki3.ff` had only an end marker. Timing edits changed two words and reversed across 26 files (12 Xbox, 37 PC, 7,196 Wii).
 
-The offline [pose decoder](../FastFileLib/WaWXAnimDecoder.cs) returned poses for all 12 Xbox 360 and 38 PC clips and 7,630 of 7,644 Wii records. On Wii, the viewer resolved all 12 references in `pel1.ff` and `pel1a.ff` to six definitions in `common.ff`. The two remaining records, `o_spiderhole_idle_lid` in `oki2.ff` and `oki3.ff`, have five frames, an `end` marker and no movement samples. Both timelines played to the endpoint in the editor. An edit, reopen and reversal check covered all 7,245 eligible timings in 26 FastFiles (12 Xbox 360, 37 PC and 7,196 Wii timings). Only the two timing words changed and all reversed zones matched byte for byte. These checks do not establish a model match or correct in-game motion for every clip.
+#### Effects, images and materials
 
-**Physics Presets** shows standalone and embedded settings on PC and Wii. Edit a named local preset or select an active slot in **Physics Constraints** on Wii. The inspector keeps inactive slots and unresolved references read-only. In 27 sample files, edits to 90 presets and eight active constraints survived save and reopen. Reversing those edits restored the original zone bytes. See [physics fields and limits](ZoneFileFormat.md#waw-pc-and-wii-physics).
+**Effects** edits local emitters and curves. For comma-prefixed references use **Find definition** or **Load materials** with same-platform files. Unknown pointers remain unresolved. Wii **Impact Effects** opens known surface and flesh slots.
 
-**Fonts** on Wii shows glyph metrics and normal and glow atlases. For a named external material, choose **Load atlas…** and select a Wii FastFile that defines it. For example, the developer font in `common_mp.ff` uses both layers from `code_post_gfx.ff`. Across 18 fonts, all normal atlases and 17 glow atlases resolved with that companion. The glow layer for `fonts/smallDevFont` in `code_post_gfx_mp.ff` has no confirmed binding. The read-only pack index viewer lists hashes, offsets and sizes from both Wii sound indexes. It does not verify the external archives.
+- [Xbox 360](ZoneFileFormat.md#waw-xbox-360-effects) had one local effect per patch, `misc/fx_flare_sky_white_10sec_mp`, plus 67 references. Lifetime and color edits reversed on all six emitters in four variants.
+- [PC and Wii](ZoneFileFormat.md#waw-pc-and-wii-effects) reversed timing and wind on 10,131 emitters and color edits on 9,919 curves across PC `credits.ff` and 28 Wii files.
 
-**Destructibles** on Wii shows the pristine model, each piece and its five stage slots. Double-click a definition, choose a piece and use **Apply health** or **Edit threshold…**. The thresholds are fractions of remaining health. A zero or negative threshold stays locked. If reverting one threshold would change the stage order, revert the related thresholds together. In 14 Wii files the editor read 51 definitions with 126 pieces. All 266 nonempty primary stage model links resolved to models with surfaces. Offline checks changed all 126 base health values and 127 eligible thresholds, reopened each saved copy and restored the original zone bytes.
+**Images → Replace from PNG** requires a complete walk, local pixels and mip-0 dimensions. Select a cube face when applicable. Review the encoded preview. Saving regenerates that face's mips within its allocation and affects every use. Export individual faces or mips as PNG.
 
-**Effects** on Xbox 360, PC and Wii shows emitter timing, motion, sample curves, trails and visual links. Double-click a local effect and use **Edit emitter** or **Edit curves**. Review pending edits before saving. A comma-prefixed name points to another definition. **Find definition** and **Load materials** accept same-platform FastFiles. Unknown packed addresses stay unresolved. **Impact Effects** on Wii shows surface and flesh slots and opens the referenced effect when its slot is known.
+| Image checks | [PC](PC_WaW_FastFile_Format.md#pc-materials-and-images) | [Wii](Wii_WaW_FastFile_Format.md#wii-materials-and-images) |
+|---|---:|---:|
+| Images replaced / files | 20 / 7 | 7,595 / 55 |
+| Named references | 61 | 191 |
 
-Each Xbox 360 patch variant contained one local effect, `misc/fx_flare_sky_white_10sec_mp`, and 67 named FX references. Across all four variants, [Xbox 360 checks](ZoneFileFormat.md#waw-xbox-360-effects) changed lifetime and one color sample on each of the six emitters, checked every decompressed byte after saving and reversed the changes. These samples cover a single effect definition.
+All 49,028 levels decoded. Reopened faces matched their previews and unrelated bytes stayed unchanged. PC had 520 definitions without pixels. **Images → Load PC textures** supplies [external IWI pixels](PC_WaW_FastFile_Format.md#external-pc-textures) for previews and exports only.
 
-The [effect checks](ZoneFileFormat.md#waw-pc-and-wii-effects) changed timing and wind on all 10,131 local emitters and one color sample on each of 9,919 appearance curves across PC `credits.ff` and 28 Wii FastFiles. Recompression and reopening preserved every unrelated byte. Reversing the edits restored all 29 original zones. The preview approximates playback. In-game rendering remains unverified.
+**Wii fonts** use **Load atlas** for external materials. With `code_post_gfx.ff`, 18 normal and 17 glow atlases resolved. The glow binding for `fonts/smallDevFont` in `code_post_gfx_mp.ff` remains unknown.
 
-**Images** on PC and Wii lists embedded images as well as standalone records. Double-click to inspect and export a specific mip or cube face as PNG. A reference needs another definition. A header-only row has no usable pixels in this file. The sample audit decoded 20 PC images and 7,595 Wii images across all stored levels and faces. It also found 520 PC definitions without pixels, 61 PC references and 191 Wii references.
+**Materials** exports a ZIP with packed records, assignments in `materials.json` and available 2D base textures. Search by owner, name or offset. **Assignments** requires a compatible earlier target. Storage compatibility does not guarantee a visual match.
 
-**Replace from PNG…** is available for local PC and Wii textures in fully walked zones. Open **Images** or a texture binding under **Materials**, select a cube face if applicable and choose a PNG with the dimensions of mip 0. Check the encoded preview before applying. A shared texture changes everywhere it is used. The editor regenerates the stored mip levels for that face and keeps the dimensions, format and allocation. Use **Review changes** to revert an edit or **Save As** to write a verified copy. Header-only images, external IWI sources and unresolved references remain read-only.
+- [Xbox 360](ZoneFileFormat.md#waw-xbox-360-material-and-techset-references) has references only in these samples. Each patch had 16 TechSets and 41 materials with 286 uses (81 menu, 5 effect, 22 model, 178 weapon). Reversed 94 weapon icon and 72 menu background assignments per patch. Icons keep ratios. Backgrounds require the same item type.
+- [PC and Wii](ZoneFileFormat.md#waw-pc-and-wii-materials-and-images) support packed assignments, shader constants, filter and clamp settings, sort key and atlas dimensions. Edits to a definition affect all uses. Inline assignments, shared slots and font atlases stay read-only. The preview does not execute game shaders.
 
-Offline replacement checks used 20 images in seven PC files and 7,595 images in 55 Wii files. Every reopened face matched its encoded base preview. All 49,028 levels decoded, and bytes outside the selected face allocations stayed unchanged. The checks did not run the game. The [PC](PC_WaW_FastFile_Format.md#pc-materials-and-images) and [Wii](Wii_WaW_FastFile_Format.md#wii-materials-and-images) notes distinguish the formats in those files from synthetic tests.
+| PC and Wii checks | PC | Wii |
+|---|---:|---:|
+| Read-only TechSets / inline passes | 431 / 3,380 | 1,233 / 1,846 |
+| Samplers / headers reversed | 1,550 / 407 in 15 files | 19,423 / 12,237 in 55 files |
+| Vectors tested / materials | 1,218 / 242 in 8 files | 16,571 / 10,879 in 30 files |
 
-**PC texture sources** can supply pixels for rows marked **Needs IWI**. Choose **Images → Load PC textures** and select the archives or loose images together. After a match, the source appears in the image list and the texture becomes available to material, effect, XModel and map previews and exports. This leaves the zone unchanged. The [PC texture notes](PC_WaW_FastFile_Format.md#external-pc-textures) describe the format checks and the synthetic archive test.
+**Open TechSet** shows technique slots, passes and state indices. All 8,332 local links matched populated slots for nonempty states. Another 4,651 linked to named references. One unnamed Wii vector stayed read-only. Reversing 109 assignments across 9 PC and 30 Wii files restored the original bytes (31 XModels, 25 worlds, 24 effects, 18 weapons, 11 menus).
 
-**Materials** on Xbox 360 lists named references. Search by material, owner or offset. Double-click a reference to see the assets that use it, the slot, the pointer field's zone offset and its storage. **Export selected** and **Export shown** write a ZIP with the original records and their assignments in `materials.json`. **TechSets** shows the target names and stored ranges. The four patches contain no local shader or texture definitions for these references. Shader and texture settings stay read-only.
-
-**Materials → Assignments** on Xbox 360 lets you replace an independent weapon icon or menu item background with an earlier reference used for the same purpose. The list limits backgrounds to the same menu item type. The editor preserves icon ratios. Each of the four patches had 94 eligible weapon fields and 72 eligible menu fields. Offline checks changed all 166, saved and reopened each FastFile, then restored the original zone bytes. The editor also passed undo, redo, individual revert and Save As checks for both roles.
-
-Each patch contained 16 TechSet references and 41 material references with 286 uses across 81 menu fields, 5 effect fields, 22 model fields and 178 weapon fields. The [Xbox 360 reference checks](ZoneFileFormat.md#waw-xbox-360-material-and-techset-references) verified the export bytes and the graph's source records. The **Uses** count and owner search also cover PC and Wii assignments in complete catalogs.
-
-**TechSets** on PC and Wii lists definitions and named references. Double-click a row for technique slots, flags and passes. Use **Open TechSet** from a material to see the corresponding state indices. PC shows shader names or pointers and argument counts. Wii shows the pass resource name or pointer. Shared techniques without a resolved body remain marked as unresolved. Native passes are read-only.
-
-The 17 PC and 74 Wii files contained 431 PC TechSets with 3,380 inline passes and 1,233 Wii TechSets with 1,846 inline passes. Every nonempty material state on 8,332 links to local definitions matched a populated technique slot. Another 4,651 links pointed to named TechSet references. A reference alone cannot supply the passes.
-
-**Materials** on PC and Wii shows texture bindings, shader constants, technique slots, decoded render settings and the original state words. Export selected or filtered materials as a ZIP with a JSON manifest, packed records and available 2D base textures. Unavailable bindings remain listed. Double-click a local material and select **Shader constants** to edit X, Y, Z and W. **Apply values** stages the change for every use of that material. Review changes, undo or revert before saving. Use **Textures → Apply sampling** to change texture and mip filters or clamp axes. Under **Render states**, choose **Edit sort key and atlas** to adjust the draw order key and atlas dimensions. These controls apply to eligible local definitions.
-
-**Materials → Assignments** lists the fields that use the selected material in a fully verified PC or Wii zone. Select a packed field, choose a compatible earlier definition and click **Replace assignment**. The inspector closes and the editor reloads previews with the pending change. **Review changes** shows both names and native pointer values. Undo, redo, revert and Save As use the regular change history. Inline definitions, shared pointer slots and font atlases are read-only. The exported `materials.json` includes the verified assignments.
-
-Offline checks replaced and reversed 109 links across 9 PC and 30 Wii FastFiles. The selected fields belonged to 31 XModels, 25 graphics worlds, 24 effects, 18 weapons and 11 menu files. Reopened zones matched the expected pointer changes byte for byte and reversal restored the originals. The checks establish storage compatibility. A matching TechSet and texture layout still allow visually different materials.
-
-Offline [rendering checks](ZoneFileFormat.md#waw-pc-and-wii-materials-and-images) changed 1,550 samplers and 407 material headers in 15 PC files, plus 19,423 samplers and 12,237 headers in 55 Wii files. After recompression and reopening, only the intended fields differed. Reversing them restored all 70 zones byte for byte. These checks establish file integrity. In-game appearance remains unverified.
-
-Offline checks changed one component of every eligible vector, saved and reopened each copy, then reversed the edits. All 38 restored zones matched the original bytes. The PC set included 1,218 vectors in 242 materials across eight files. Wii had 16,571 editable vectors in 10,879 materials across 30 files. One Wii vector belonged to an unnamed material and stayed read-only. These checks cover stored values. The preview does not execute the game's shaders.
+#### Models and maps
 
 **XModels** on PC and Wii preview geometry from verified records. After a complete allocation walk, the viewer can also use earlier vertex, index, bone and skin arrays at verified packed addresses. The viewer and GLB exporter use available color maps on surfaces with decoded UVs. An export needs a complete surface or level of detail. Skinning also requires a complete bind pose and usable weights across the selection. Other exports stay static. Animation playback omits surfaces with unresolved weights.
 
@@ -114,37 +116,32 @@ Counts include repeated records across files. The GLB check used the first compl
 
 Set `WAW_PC_SAMPLES` to the directory containing the PC FastFiles to run the optional PC round-trip tests. Set `WAW_WII_SAMPLES` to a folder containing `ber1.ff` and `mp_makin.ff` to test destructible, navigation and light edits on temporary Wii copies. Use `ffcli report sample.ff --asset-ranges` for a specific file. A verified range establishes the serialized boundary. Many such records still need field decoding, preview support or an editor. [Boot diagnostics](ZoneFileFormat.md#offline-fastfile-validation) support PS3 and Xbox 360. Signed Xbox 360 containers get partial checks after decompression. PC and Wii use their existing structural readers.
 
-**Map Editor → Scene** automatically chooses model detail on WaW and MW2 based on the number of prop triangles and vertices. Enable **High detail** to prefer the first complete LOD. Clear it to restore automatic selection. WaW scene exports use the selected geometry. **Surface detail** independently controls material effects.
+**Map Editor → Scene** automatically selects geometry on WaW and MW2. **High detail** prefers the first complete LOD. **Surface detail** controls material effects. WaW GLB exports use the selected geometry and include hidden props.
 
-**Map Editor** on PC and Wii previews and exports decoded world surfaces and static props. The status line counts each against the full table. **Layers → Props** controls visibility. GLB includes decoded props even when hidden. Wii **Surface groups** shows how many static surfaces rendered, how many local draws need transforms and how many surfaces lack resolved draw data. The table lists group names, declared bytes and surface indices. World surfaces remain read-only. The preview includes available color textures and omits baked lighting and local brush models. The Wii `mp_makin.ff` GLB used 100 textures on 250,292 of 260,539 triangles after resolving shared arrays and embedded material pointers.
+| [PC and Wii map tools](ZoneFileFormat.md#waw-pc-and-wii-map-records) | Action and limit |
+|---|---|
+| Navigation | Remove or restore one outgoing link. The reverse direction is independent. Unverified graphs stay read-only. |
+| Lights | Select a marker or list entry. Directional lights have no marker. Edits do not rebake lighting. Also available on PS3. |
+| Edit props | Move, rotate or uniformly scale. **Linked** moves a matching Wii collider. **Visual only** leaves collision unchanged. Ambiguous matches block editing. Removal requires PS3. World brushes and visibility cells stay fixed. |
+| Player clips | Toggle player collision without changing other flags. **All player clips** includes mixed-use brushes. Resizable boxes can shrink. |
+| First person | Fly above open ground, then choose **Walk**. Press **I** to inspect an obstruction. Pending clips count. Moving objects and scripts are excluded. |
+| Move entity | Drag a marker or enter coordinates that fit the existing text. Only the stored origin changes. |
 
-Across 29 graphics worlds, all 85,108 placement records resolved to XModel slots and yielded transforms. The preview drew 84,986 placements. The remaining 122 Wii placements referenced models with no inline display lists. Some Wii meshes extend outside their stored bounds, especially ships in `credits.ff`. These are geometry previews and do not establish exact in-game appearance.
+**Map evidence** covers three PC and 26 Wii maps. World meshes are read-only. Previews omit baked lighting and local brush models. Some Wii meshes exceed stored bounds, especially ships in `credits.ff`.
 
-**Navigation** in **Map Editor → Scene** displays the matching single-player or multiplayer path graph. Click a node, choose an outgoing link and use **Remove link** or **Restore link**. The return direction is independent. **Review changes** lets you revert one direction before saving. **Game World** shows node, active link and removed link counts. Double-click the row to open the overlay or the standalone path list when there is no scene. Empty graphs and graphs without verified link storage are read-only.
+| Check | Result |
+|---|---|
+| Geometry | 85,108 transforms resolved, 84,986 drawn. The remaining 122 Wii placements lacked inline display lists. |
+| Wii `mp_makin.ff` | 506/1,847 world surfaces (20,568 triangles), 1,735 props (239,971 triangles). 1,328 grouped surfaces lacked draws and 13 needed transforms. GLB used 100 textures on 250,292 triangles. Collision had 42,230 triangles and 5,443 brushes. |
+| PC `credits.ff` | Eight surfaces (124 triangles), 33 props (191,970 triangles), 34 brushes and 28 entities. |
+| Navigation | 23 Wii maps, 34,112 nodes, 302,291 directed links, 8,792 reversed. PC `credits.ff` had 26 nodes without links. PC edits have synthetic coverage only. |
+| Lights | Color edits reversed on 589 lights (29 directional, 520 spot, 40 point). PC had directional lights only. Wii attenuation references need external pixels. |
+| Placements | Tested translation then combined transforms on 85,074 placements in 25 maps, including 39,842 linked Wii colliders. Excluded 34 conflicting scales. |
+| Walk | Movement checked on 29 maps. Toggling 121 clips changed standing positions on 25 maps. PC covered brushes only. Wii decoded 39,444/39,876 static colliders, including all 1,320 on Makin. Missing draws (356), inconsistent counts (42) and transform mismatches (34) can leave passable props. |
+| Clips | 44,817 brushes reversed on 25 maps. Wii reopened 1,726 smaller boxes. PC `credits.ff` had three mixed-use brushes. PC resizing has synthetic coverage only. |
+| Origins | Reversed 27 moves on PC `credits.ff` and one each on `intro_pac.ff` and `outro.ff`. Longer coordinates tested on the first two. No Wii sample had inline entity text. Wii edits have synthetic coverage only. |
 
-On Wii, 23 maps with paths contained 34,112 nodes and 302,291 directed links. Offline tests removed and restored 8,792 of those links and recovered the original decompressed bytes in every map. PC `credits.ff` has 26 nodes without links. The two other supplied PC maps have no nodes. PC link changes have synthetic coverage only. In-game behavior remains unverified.
-
-**Primary lights** are available in **Map Editor → Scene → Lights** on eligible PS3, PC and Wii maps. Pick a light in the list or click a marker, then choose **Edit light**. Directional lights have no marker. Double-click a **Common World** row to open the overlay or a separate light list when the scene is unavailable. Changes update the overlay and can be reviewed, undone or reverted before saving. The editor does not rebake the scene.
-
-Offline checks covered all 589 active lights in three PC and 26 Wii maps. There were 29 directional lights, 520 spotlights and 40 point lights. Color changes survived recompression and reopening, and reversing them restored the original zone bytes. The PC samples contained directional lights only. Wii **Light Definitions** shows the linked attenuation image, sampler and lightmap lookup. An image marked as a reference needs an external definition for its pixels.
-
-**Edit props** in **Map Editor → Scene** moves, rotates and uniformly scales individual placements in verified PC and Wii maps. Drag the model or use the handles and numeric fields. **Linked** moves a matched Wii collider with the prop. **Visual only** leaves collision alone. **Edit blocked** means the editor cannot establish a safe match. Use **Review changes** to compare or revert pending edits and **Save As** to test a copy. Removal remains PS3-only. World brushes, lighting and visibility cells stay fixed, so large moves may cause visibility or collision issues in game.
-
-Offline batch saves translated 85,074 placements in the 25 maps with props. A second pass changed position, rotation and scale together. Each pass verified the reopened records, including 39,842 linked Wii colliders, and compared all bytes outside the edited fields. The remaining 34 placements had conflicting scales. These counts cover the underlying records, including some without drawable meshes. Editor checks used PC `credits.ff` and Wii `mp_makin.ff`. Retail behavior remains untested.
-
-**Collision Data** shows the separate collision mesh, materials and brush bounds. On Wii `mp_makin.ff` the scene decoded 506 of 1,847 world surfaces (20,568 triangles) and all 1,735 props (239,971 triangles). Of the remaining surfaces, 1,328 belong to named groups without draw data and 13 need local transforms. Collision contained 42,230 triangles and 5,443 brushes. PC `credits.ff` decoded all 8 surfaces (124 triangles), 33 props (191,970 triangles) and 34 collision brushes. **Entity browser** lists 28 records on that PC map.
-
-**Player clips** is available in **Map Editor → Scene** and **Collision Data → Geometry** for verified PC and Wii maps with eligible barriers. Choose **All player clips** to include mixed-use brushes. Select a brush and use **Let players pass** or **Restore player collision**. Other flags and visible models stay unchanged. **Resizable boxes** lets you drag a face inward or enter smaller bounds. Use **Review changes** to inspect or revert edits before saving.
-
-**First person** on PC and Wii starts in **Fly**. In **Map Editor → Scene**, fly just above open ground and choose **Walk** to test collision, including pending player clip changes. Press **I** after hitting an obstacle to inspect it. Wii also shows the number of decoded prop colliders in the status bar. The XModels viewer has a read-only **Collision** tab for models with decoded collision surfaces.
-
-Offline checks landed and moved the camera on all 29 sample maps. Disabling and restoring 121 clips changed and restored standing positions on 25 maps. Wii matched and decoded 39,444 of 39,876 static model colliders, including all 1,320 in `mp_makin.ff`. Of the remaining 432 colliders, 356 lacked a resolved draw list, 42 had inconsistent surface counts and 34 failed transform matching. These placements can be passable. The three PC maps had no static model collision records or terrain triangles, so PC checks cover brushes only. Moving objects and scripts are outside this preview. These checks do not establish in-game movement behavior.
-
-Offline tests toggled and restored 44,817 brushes across 25 maps. Each restored zone matched its original bytes. Wii tests also shrank and reopened 1,726 boxes. The only PC sample with eligible barriers was `credits.ff`, with three mixed-use brushes. PC box resizing has synthetic coverage only. WinForms checks used PC `credits.ff` and Wii `mp_makin.ff` for selection, undo, redo, revert, Save As and reopen.
-
-**Entity positions** can be edited in a verified inline entity list on PC and Wii. Choose **Move entity** to enter X, Y and Z or drag a selected marker in the scene or collision view. **Review changes** compares the original and pending positions. Moves must fit the existing text allocation. If a drag needs too much space, enter shorter coordinates. This changes the entity origin only. It leaves static props, collision brushes and script-defined positions alone.
-
-Offline checks moved 27 origins in PC `credits.ff` and one each in `intro_pac.ff` and `outro.ff`. The same-length changes were reversed and restored all three original zones byte-for-byte. Longer coordinates were checked with Save As on the first two maps. The 26 sampled Wii maps had no inline entity string, so they have no editable markers. Wii inline editing has synthetic test coverage only. See [native world layouts](ZoneFileFormat.md#waw-pc-and-wii-map-records).
+#### Weapons and saves
 
 **Weapons** supports up to 389 fixed fields on Xbox 360 and 392 on PC and Wii. These include ammo, damage, timing, fire mode, recoil, spread, hit multipliers and surface bounce. Unknown values stay locked. Changing a weapon type does not supply any extra assets it may need. Open a weapon, change a value, choose **Apply changes**, then use **Review changes** to compare or revert individual fields before saving. **Preview & links** can display embedded models and models from the same platform. Missing names and unresolved providers can limit previews. Animation links use the same XAnim player.
 
@@ -156,7 +153,9 @@ Offline checks moved 27 origins in PC `credits.ff` and one each in `intro_pac.ff
 
 Offline checks changed and reversed 281,972 header values on 721 named weapon records across 31 FastFiles and 7,098 distinct accuracy and flame values in 22 of those files. Every reversed zone matched the original bytes. A separate check saved and reopened 103 [weapon link changes](ZoneFileFormat.md#native-weapon-links) across 30 files. The Xbox 360 total includes four variants of the same patch. All 500 Wii weapons resolved, including 33 that reused an earlier name. PC coverage comes from the single `syrette` definition in `patch.ff`. See [fixed-layout saves](ZoneFileFormat.md#waw-fixed-layout-saves) for scope and limits.
 
-**Save and Save As** stage [fixed-layout changes](ZoneFileFormat.md#waw-fixed-layout-saves) for Xbox 360, PC and Wii. These include eligible PC and Wii physics presets, active Wii constraints, Wii destructible health and thresholds, Xbox 360, PC and Wii effect emitters and curves, texture replacements, placements, primary lights, navigation links, player clips, entity positions, shader constants, samplers, sort keys and atlas dimensions, animation timing, local sound mixes, selected weapon fields, raw files within their allocation, eligible inline localized text and table cells. Xbox 360, PC and Wii support [variable-length string table edits](ZoneFileFormat.md#waw-string-tables) and raw file resizing when the loader allocations and packed references are verified. Other PC and Wii files may allow same-length inline cells and resizing a final run of inline raw files. Check **Resizable** or **Fixed size** beside the selected file’s allocation. Unsupported structures stay read-only. Script edits were checked through Save As on copies of Xbox 360 `patch_mp.ff`, Wii `common_level_temp.ff`, `common_mp.ff` and `mp_makin.ff`, and both PC patches named above. The checks covered reload and unrelated bytes. Retail game execution remains unverified for this save path.
+**Save** and **Save As** verify [fixed-layout changes](ZoneFileFormat.md#waw-fixed-layout-saves). Check **Resizable** or **Fixed size** before editing. Variable-length [table cells](ZoneFileFormat.md#waw-string-tables) and raw files require verified allocations and references. Some PC and Wii files allow only same-length cells or resizing a final inline raw file run.
+
+Script Save As checks covered Xbox 360 `patch_mp.ff`, Wii `common_level_temp.ff`, `common_mp.ff`, `mp_makin.ff` and the PC patches. Checks covered reload and unrelated bytes.
 
 **Asset Pool → Edit assets** offers [portable JSON transfer](ZoneFileFormat.md#portable-localized-strings-and-string-tables) and localized string resizing on WaW PS3, Xbox 360, PC and Wii. Compatible localized strings and tables can also transfer to and from MW2 PS3.
 
@@ -227,60 +226,46 @@ Output is unsigned. The converter checks the rebuilt [zone structure](ZoneFileFo
 
 ### MW2 PS3 Notes
 
-**Menus** uses the shared 16:9 preview and searches nearby MW2 PS3 FastFiles for material textures and localized labels. Keep `code_post_gfx_mp.ff` beside `patch_mp.ff` to load the selection bar and gradients. **Search Folder…** also accepts named PNGs such as `mw2_main_background.png` and `mw2_main_mp_image.png`. Turn on **Layout guides** to inspect conditional layers and bounds.
+The [IW4 reader](IW4_Zone_Read_Path.md#mw2-ps3-coverage-and-limits) reached payload end on [12 samples](MW2_PS3_Asset_Coverage.md), including Rust and Boneyard. The registry covers 37 of 42 IDs. Ten readers have synthetic coverage only.
 
-The multiplayer main menu uses a static multiplayer state. An **Estimated backdrop** notice means the original base material is unavailable. The preview then shades the background and uses popup fog when available. Missing localization can appear as a readable key. These preview choices do not modify the zone.
+| View | Operations and limits |
+|---|---|
+| [Raw Files](MW2_PS3_FastFile_Format.md#editing-raw-files) | Text edits stay pending. Injection saves immediately. Saving requires a complete walk. Resize only a trailing inline raw run. Add paths only in raw-only zones with a verified footer. |
+| [Asset Pool](MW2_PS3_FastFile_Format.md#restructuring-localized-strings-and-string-tables) | Export localized strings and string tables as JSON. Self-contained pools allow structural edits. Mixed zones allow limited trailing replacements. |
+| [Weapons](IW4_Zone_Read_Path.md#ps3-gameplay-fields) | Review **Changed fields**, apply and save. Shared definitions, stored links and unknown bytes stay locked. |
+| [Menus](IW4_Zone_Read_Path.md#ps3-menu-backgrounds) | Keep `code_post_gfx_mp.ff` beside `patch_mp.ff`. **Search Folder** accepts named PNGs. Multiplayer state is static. Estimated backgrounds and untranslated keys affect previews only. |
+| [Map Editor](IW4_Zone_Read_Path.md#mw2-ps3-map-editor-tools) | Paired multiplayer maps with complete LARGE replay support entity moves, player clip toggles, box shrinking and static prop transforms. **Entity browser → Show on map** sets the starting point. |
+| [Scene](IW4_Zone_Read_Path.md#complete-scene) | Direct3D 11 supports Fly and approximate Walk. **High detail** controls geometry. **Surface detail** controls materials. Lights are read-only. Boneyard glass appears under **Scene details**. |
+| [Textures](IW4_Zone_Read_Path.md#ps3-color-map-previews) | Search beside the FF or in `images` and `textures`. **Texture folder** searches recursively for named PNGs or expanded streams. Disable **Preview colors** to hide estimates. Retail archive compression remains unverified. |
+| [Sounds](IW4_Zone_Read_Path.md#ps3-sound-playback) and [XAnims](IW4_Zone_Read_Path.md#ps3-animation-playback) | Play or export embedded MP3s. External ranges need a matching archive. Animation uses a matching local skeleton or shows track values. Both views are read-only. |
+| [Entities](IW4_Zone_Read_Path.md#ps3-map-entities-and-triggers) and [collision](IW4_Zone_Read_Path.md#ps3-collision-preview) | Inspect trigger bounds, brush materials, [static collision LOD](IW4_Zone_Read_Path.md#ps3-static-collision-lod) and [initial dynamic placements](IW4_Zone_Read_Path.md#ps3-dynamic-entities). |
+| [Graphics World](IW4_Zone_Read_Path.md#ps3-graphics-world-preview) | Inspect baked lighting, UVs and [reflection probes](IW4_Zone_Read_Path.md#reflection-probes-and-static-prop-lighting). Prop lighting is approximate. |
+| [Images](IW4_Zone_Read_Path.md#ps3-images-and-streaming-metadata) | Export inline faces and mips as PNG. Search roles, material links and stream entries. [Shared image hints](IW4_Zone_Read_Path.md#shared-image-references) remain distinct from verified links. |
+| [XModels](IW4_Zone_Read_Path.md#physical-allocations-and-xmodel-previews) | 570/585 sampled models had drawable surfaces. Inspect LODs, UVs and [material handles](IW4_Zone_Read_Path.md#shared-material-handles-in-large). The viewer labels [inferred geometry](IW4_Zone_Read_Path.md#shared-xmodel-geometry-in-large) and skips ambiguous buffers. |
 
-**Asset Pool → Edit assets** exports decoded localized strings and string tables as portable JSON. Import, resize and remove them in self-contained data pools. Mixed retail zones support [limited trailing replacements](MW2_PS3_FastFile_Format.md#restructuring-localized-strings-and-string-tables).
+The CLI separates typed aliases from inferred links. External image ranges require a matching original FF table. The PHYSICAL estimate does not establish the other block sizes.
 
-**Raw Files** supports pending text edits and immediate binary or text injection. A complete walk is required for saving. Mixed zones retain fixed stored sizes before other asset types. The editor can resize an inline raw file when all following records are also inline raw files. **Inject File** can add a new path in a raw-only zone with a verified footer. See [raw file editing](MW2_PS3_FastFile_Format.md#editing-raw-files).
-
-**Map Editor → Scene** opens the [complete MW2 map](IW4_Zone_Read_Path.md#complete-scene) with static props, initial dynamic models and baked lighting. **High detail** selects more detailed geometry. **First person** uses Direct3D 11 for Fly and approximate Walk with terrain, resolved brush planes and matched static prop collision. Use **Entity browser → Show on map** to choose a starting point. On paired multiplayer maps with complete LARGE replay, [Map Editor tools](IW4_Zone_Read_Path.md#mw2-ps3-map-editor-tools) support origin changes, player clip toggles, shrinking eligible boxes and static prop transforms. Review staged map changes before Save or Save As. **Missing external textures** lists the missing color images referenced in separate archives. When the scene also has missing images with unconfirmed storage, **Missing textures** lists those separately. Map and model previews automatically check beside the FastFile and under its images and textures folders. Use **Texture folder…** to search a different folder recursively for named PNGs or expanded image streams. **Preview colors** estimates missing material colors and sky. Disable it to see only the available lighting and texture data.
-
-**Lights** displays the read-only primary light overlay. Select a marker or use the picker to inspect its position, cone and attenuation. **Common World** and **Light Definitions** use the shared light viewers. The complete Boneyard scene includes intact FX Map glass. Inspect individual panes in **Scene details → Glass**.
-
-**Surface detail** previews layered terrain, foliage cutouts, glass and water. Direct3D 11 adds normal and specular maps, probe reflections and optional **Shadows** from the map sun. **Scene details** shows material channels, missing placements, visibility cells, portals, trees, inferred BSP branches and planes when available. Texture blending and transparency are approximate. Missing external pixels still require matching texture sources.
-
-**Weapons** opens a [searchable PS3 weapon editor](IW4_Zone_Read_Path.md#ps3-gameplay-fields) for variant settings, inline definitions, flags and inline tables. Review **Changed fields**, then **Apply changes** and use **File → Save**. Shared definitions, stored links and unknown bytes remain read-only. **XModels** and **Graphics World** accept [expanded stream data and named PNGs](IW4_Zone_Read_Path.md#ps3-color-map-previews) for preview. Use **Lit color maps** for textured geometry with lighting. The registry covers 37 of 42 IDs. Ten readers, including SP collision, SP game world, vehicles and sound globals, have synthetic coverage only. Retail texture archive compression remains unverified.
-
-The [IW4 reader](IW4_Zone_Read_Path.md#mw2-ps3-coverage-and-limits) reads variable-length console headers, script slots and asset bodies in pool order. It handles PS3 models, surfaces, effects, images, animation track ranges, lights and glass in the tested layouts. All 12 PS3 samples reached their declared payload ends, including Rust and Boneyard.
-
-The [Sounds tab](IW4_Zone_Read_Path.md#ps3-sound-playback) plays and exports embedded MP3s. External stream ranges need a user-selected matching archive and remain unverified. The [XAnims tab](IW4_Zone_Read_Path.md#ps3-animation-playback) plays decoded clips on bone-matched models from the same zone, with local track values when a skeleton is unavailable. Both previews are read-only.
-
- The map readers follow graphics worlds, collision geometry, entity text and multiplayer glass data. Search and export [Entities](IW4_Zone_Read_Path.md#ps3-map-entities-and-triggers) or use **Show on map** to inspect origins and trigger bounds in the read-only collision viewer. Double-click a [Collision Maps (MP)](IW4_Zone_Read_Path.md#ps3-collision-preview) row to filter collision triangles by material and toggle brush or static model bounds. In Graphics World, select [Static collision LOD](IW4_Zone_Read_Path.md#ps3-static-collision-lod) to inspect paired static model meshes. The viewer can also display [dynamic models](IW4_Zone_Read_Path.md#ps3-dynamic-entities) at their initial placements. Double-click a [Graphics World](IW4_Zone_Read_Path.md#ps3-graphics-world-preview) row to inspect geometry, baked lighting, material UVs and static props with approximate light-grid shading. Filter by [reflection probe](IW4_Zone_Read_Path.md#reflection-probes-and-static-prop-lighting) to inspect its cubemap and assigned geometry. Materials can display shared technique-set names. The assets command reports typed pool aliases separately from inferred world links. The [Images tab](IW4_Zone_Read_Path.md#ps3-images-and-streaming-metadata) previews inline PS3 textures, supports PNG export by face and mip, and shows searchable image roles, material links and streamed resolution entries. The editor labels [inferred shared images](IW4_Zone_Read_Path.md#shared-image-references) separately from confirmed links. External pixels are unavailable in the sampled zones. The [XModels tab](IW4_Zone_Read_Path.md#physical-allocations-and-xmodel-previews) previews standalone and embedded PS3 models in shaded or wireframe mode, with LOD and surface selection, local color maps and a UV checker. The editor and CLI show inferred external image ranges when the original FF table agrees with the zone. Across the samples, 570 of 585 models have at least one drawable surface. The preview labels [inferred shared geometry](IW4_Zone_Read_Path.md#shared-xmodel-geometry-in-large) and skips ambiguous buffers. The surface list marks [inferred material handles](IW4_Zone_Read_Path.md#shared-material-handles-in-large) separately. The zone inspector checks the estimated PHYSICAL size. Other block allocations and structural editing remain unverified.
 ### MW2 PC Notes
-- **Distinct from CoD4/WaW PC.** MW2 PC has:
-  - A 9-byte preamble (`allowOnlineUpdate` + `fileCreationTime`) between the standard header and the zlib stream — *shorter* than the 25-byte MW2 PS3/Xbox 360 extended header.
-  - Eight block sizes in both PC layouts. Classic zones use a 56-byte header. The 64-bit Steam sample uses a 72-byte header and 16-byte asset records. The editor and CLI support read-only inspection of the header, script strings, pool and [supported 64-bit body ranges](MW2_PC_FastFile_Format.md#steam-64-bit-zone-layout). The editor can [edit and save verified inline text raw files](MW2_PC_FastFile_Format.md#editing-steam-64-bit-raw-files) in unsigned 64-bit PC files. Other assets remain read-only. The shared viewers support sound aliases and embedded PCM playback/export, model and world geometry, materials, primary lights, navigation and map entities for the supported layouts. Shared pointers may remain unresolved.
-  - Little-endian rawfile size fields (`compressedLen`, `len`).
-  - Its own asset type enum (`MW2AssetTypePC`) — shifted +1 from PS3 for IDs ≥ `0x09` because PC has both `vertexshader` (`0x07`) AND `vertexdecl` (`0x08`).
-- **Two FF variants**:
-  - **Unsigned** (`IWffu100`): single zlib stream at file offset `0x15`. SP/campaign files.
-  - **Signed** (`IWff0100`): "authed chunks" format using `IWffs100` at offset `0x15`, then 8144-byte `DB_AuthHeader` with RSA-2048 signature and 244 SHA-256 master block hashes, then 8KB chunks in groups of 257 (1 hash chunk + 256 data chunks). Multiplayer + patch files.
-- **Recompression** (`FastFileProcessor.CompressMW2PC`) writes the unsigned layout: standard header + 9-byte preamble (preserved from the original FF when available) + single zlib stream. Signed inputs are saved as unsigned — re-signing the `DB_AuthHeader` requires Infinity Ward's RSA-2048 private key. Unsigned FFs are a valid loadable variant (used for SP/campaign files in retail).
-- See `docs/MW2_PC_FastFile_Format.md` for the full breakdown.
+
+[MW2 PC](MW2_PC_FastFile_Format.md) uses little-endian fields and a nine-byte preamble. At `0x15`, unsigned files contain zlib and signed files contain authenticated chunks. Saves produce unsigned files.
+
+| Layout | Header | Pool slot | Editing |
+|---|---:|---:|---|
+| Classic | 56 bytes | 8 bytes | Raw files and localized strings |
+| [Steam 64-bit](MW2_PC_FastFile_Format.md#steam-64-bit-zone-layout) | 72 bytes | 16 bytes | [Verified inline raw text](MW2_PC_FastFile_Format.md#editing-steam-64-bit-raw-files) in unsigned files only |
+
+The 64-bit viewer supports selected sound, geometry, material, light, navigation and entity records. Shared pointers may remain unresolved.
 
 ### Ghosts (IW6) Notes
-- **Read-only.** Ghosts PS3 FastFiles decompress to an inflated zone. The editor lists declared pool records and decodes the consecutive supported inline bodies at the beginning of the stream. Unsupported structures leave subsequent slots visible with pool information only.
-- Both FF variants share the same downstream layout from `IWffS100` onwards:
-  - **Patch FF** (e.g. `patch_common_mp.ff`): `IWffS100` immediately after the 36-byte outer header at file offset `0x24`.
-  - **Base FF** (e.g. `common.ff`): a 12 KB index table sits between the outer header and `IWffS100` (which lands at `0x3294` for the sample). The index table's record format hasn't been reverse-engineered; it isn't needed for decompression.
-- Decompression anchors on `IWffS100`: 8 KB `DB_AuthHeader` + 48 bytes padding + 112 KB "LO" metadata region + raw-deflate block stream at `IWffS100 + 0x20000`. Each block has a 2-byte BE size header and decompresses to exactly 64 KB.
-- Inner per-asset zlib streams (used by rawfile + scriptfile bodies) are expanded inline as a second pass — final `.zone` has all asset content readable directly in a hex view (0 residual `78 XX` streams across all tested samples).
-- The Ghosts header gives the tag count at `0x28` and asset count at `0x30` as big-endian words. With zero tags, the pool starts at `0x38`. Otherwise the reader consumes the tag pointers and strings and accepts the known optional DLC word `0x00000030`. It validates all declared eight-byte pool entries at that position.
-- Two zlib-wrapped header shapes: "long" (24 bytes, 8 trailing FFs, 3 size u32s — scriptfile/MPTYPE/AITYPE) and "short" (16 bytes, 4 trailing FFs, 2 size u32s — rawfile). The first u32 after the leading FFs is always the exact zlib stream byte count.
-- **Luafile** uses a different layout: `[FF*4][size BE][unk u32][FF*4]<name>\0<Lua bytecode>`, no zlib wrapping. Bodies are IW6-customized Lua 5.1 bytecode (format byte `0x0D`, signature `\x1B LuaQ`). Original Lua source isn't in the FF; full decompilation is open work (the IW6 chunk format past the 12-byte header isn't fully reverse-engineered, and upstream tools like JariK's `CoDLuaDecompiler` are broken on retail IW6 luafiles — verified). `FastFileLib.LuaBytecodeInspector` produces an extracted-strings summary so the editor's text viewer can show menu / widget / function / identifier names — usable for spelunking but not source recovery. `FastFileLib.IW6LuaBytecodeReader` / `IW6LuaDisassembler` hold partial format work for future investigation and are not wired into the editor (operand decoding isn't trustworthy yet).
-- The inner magic `IWffS100` also appears in MW3 PS3 patches. The outer version distinguishes these games.
-- No encryption anywhere — outer is raw deflate, inner is standard zlib.
-- No save support: re-signing the `DB_AuthHeader` requires Infinity Ward's RSA-2048 private key.
-- Only PS3 verified. Xbox 360 / Wii-U / PC variants use shifted asset type IDs and aren't wired up.
-- See `docs/Ghosts_FastFile_Format.md` for the format reference and `docs/Ghosts_Extraction_Howto.md` for the extraction algorithm.
+
+[PS3 extraction](Ghosts_Extraction_Howto.md) supports patch and base FFs. The editor lists pool records and recovered raw, compiled script and Lua files. [Ghosts layouts](Ghosts_FastFile_Format.md) differ from MW3 despite the shared `IWffS100` marker. No save support or other platforms verified.
 
 ### Xbox 360 Notes
 
 CoD4 and WaW can preserve original streaming metadata on the signed save path. Recompression does not produce a new signature. Standard unsigned saves use blocks, while a WaW single-stream update retains its framing when the original file is supplied.
 
 ### MW2 Xbox 360 Notes
+
 - Shares the same `MW2GameDefinition` as MW2 PS3 — rawfile / localize / weapon / partial menu support all wired up.
 - **Decompress**: handles both formats — unsigned (single zlib stream after 25-byte `DB_Header`) and signed (IW4 authed-chunks at `0x25`, same format as MW2 PC signed but with the full 25-byte `DB_Header` instead of the 9-byte PC preamble).
 - **Save**: writes the unsigned single-zlib variant. Signed input → unsigned output (no IW RSA-2048 private key).
@@ -295,22 +280,26 @@ CoD4 and WaW can preserve original streaming metadata on the signed save path. R
 |------|-----|----------|-----|-----|
 | CoD4 | Block (raw deflate) | Block (raw deflate) | Single stream (zlib) ¹ | Single stream (zlib) ¹ |
 | WaW | Block (raw deflate) | Block (standard unsigned output) | Single stream (zlib) | Single stream (zlib) |
-| MW2 | Block (raw deflate) | Single stream (zlib) | Single stream (unsigned) / **Authed chunks (signed)** ² | ➖ |
+| MW2 | Block (raw deflate) | Unsigned zlib / signed chunks | Single stream (unsigned) / **Authed chunks (signed)** ² | ➖ |
+| MW3 patches / Ghosts | Raw DEFLATE blocks, read only | — | — | — |
 
 ¹ Verified directly for WaW PC, WaW Wii, and CoD4 Wii (Reflex Edition) against retail samples and in-game loads. CoD4 PC presumed same shape but no samples available to confirm.
 
 ² MW2 PC ships in two flavors: unsigned SP files use a plain single zlib stream at file offset `0x15`; signed multiplayer/patch files use Infinity Ward's "authed chunks" format with 8KB chunks in groups of 257 (1 hash chunk skipped + 256 data chunks fed to one zlib stream).
 
 ### Block vs Single Stream vs Authed Chunks
+
 - **Block compression**: Data split into 64KB chunks, each compressed separately with 2-byte length prefix.
 - **Single stream**: Entire zone compressed as one continuous zlib stream.
-- **Authed chunks** (signed MW2 PC only): Same logical zlib stream as "single stream", but split into 8KB chunks for incremental SHA-256 authentication. Every 257th chunk holds the hash table for the next 256 data chunks.
+- **Authed chunks** (signed MW2 PC and Xbox 360): Same logical zlib stream as "single stream", but split into 8KB chunks for incremental SHA-256 authentication. Every 257th chunk holds the hash table for the next 256 data chunks.
 
 ### Header Formats
+
 | Format | Magic | Description |
 |--------|-------|-------------|
 | Unsigned | `IWffu100` | Standard format for PS3, CoD4/WaW PC, unsigned Xbox 360, MW2 PC SP files |
-| Signed | `IWff0100` | Xbox 360 signed format (RSA signature) **and** MW2 PC retail (LE version `0x114`) |
+| Signed | `IWff0100` | Xbox 360, MW2 PC, MW3 PS3 and Ghosts PS3. Check version and byte order. |
+| PS3 inner marker | `IWffS100` | MW3 patches and Ghosts. Uppercase S. |
 | Streaming | `IWffs100` | Inner magic for signed-streaming layouts. At offset `0x0C` for Xbox 360 CoD4/WaW. At offset `0x15` for MW2 PC (after the 9-byte preamble). |
 
 ---
@@ -329,7 +318,8 @@ Check **Asset Pool → Coverage** or `ffcli report file.ff` for the open file. *
 | WaW Xbox 360 | The console reader follows supported string-bearing assets. |
 | MW2 PS3 | The IW4 pointer reader follows inline bodies and children up to a known boundary. |
 | CoD4 PS3 | Inline raw files, localized strings and read-only CSV string tables. The editor and CLI can resize raw files in [verified inline patches](ZoneFileFormat.md#cod4-ps3-inline-patches). Retail mixed zones remain unverified. |
-| Other CoD4, WaW and MW2 layouts | The catalog follows consecutive supported inline raw files and localized strings until a boundary is unknown. |
+| Other layouts | Check the [reader table](ZoneFileFormat.md#pool-identity-and-coverage) for platform-specific coverage. An unsupported body stops the sequential walk. |
+| MW3 PS3 | [Leading raw and compiled scripts](MW3_PS3_FastFile_Format.md). Additional raw text candidates have unverified pool links. |
 | Ghosts PS3 | Pool entries and separately recovered files are available. The catalog does not infer body ownership from their order. |
 
 A dedicated tab may show recovered content even if its pool entry is unsupported. Hiding a tab does not remove its pool records. External references can require another FastFile for previews.
@@ -408,6 +398,7 @@ The PS3 reader exposes selected weapon fields and supported menu values. PC has 
 ## Feature Capabilities
 
 ### RawFile Operations
+
 | Feature | Status | Description |
 |---------|--------|-------------|
 | View | ✅ | Display raw file content in text editor |
@@ -416,13 +407,16 @@ The PS3 reader exposes selected weapon fields and supported menu values. PC has 
 | Inject | ✅ | Update an existing path from an external file. WaW also supports adding a new path in zones eligible for pool changes. |
 | Resize | 🟡 | WaW PS3 verifies new allocations and can transfer trailing padding. Other editor paths may rebuild the zone. |
 
-For WaW PS3 and Xbox 360, the Raw Files tab and CLI use verified rawfile records, including extensionless entries and empty payloads. Normal editor saves pad shorter content and automatically resize longer content. **Resize Raw File** sets an explicit allocation. **Transfer Space Between Files** moves trailing zero padding between verified rawfiles. Size changes preserve asset order and update known block 4 pointers, including references inside map structures. Resizes require a complete structural read. Xbox 360 also requires verified block allocations and references. On four local Xbox 360 multiplayer patches, expanding all 48 raw files per patch and reversing the operation restored each original zone byte for byte. This test covered both padding and payload replacements. Xbox 360 map files and in-game loading remain untested.
+**WaW PS3 and Xbox 360** support verified extensionless and empty raw files. Save pads shorter text and resizes larger edits. **Resize Raw File** sets an explicit allocation. **Transfer Space Between Files** moves trailing zero padding. Resizing preserves record order and updates known block 4 pointers. Require a complete walk and, on Xbox 360, verified allocations and references. Xbox map files remain untested.
 
-**Asset Pool → Edit assets** supports adding raw files and localized strings, renaming independent inline names, removing unreferenced records and importing self-contained serialized bodies. Structural changes prompt for an immediate save and reload. See [Changing the WaW PS3 asset pool](ZoneFileFormat.md#changing-the-waw-ps3-asset-pool) for pointer, stream and script limitations.
+**Save As first.** [PS3 injection](WaW_PS3_Editing.md) saves an existing path immediately. [Asset Pool changes](ZoneFileFormat.md#changing-the-waw-ps3-asset-pool) prompt before saving and reloading.
 
-On WaW PS3, **Tools → Raw Files → Inject/Update File…** saves an existing path immediately. Use **Save As** first to keep the original. The [editing walkthrough](WaW_PS3_Editing.md) explains how to add a custom GSC, how the pool and payloads shift, and which edits stay pending.
+**WaW PC and Wii** support resizing across the pool with a verified [block 4 layout](ZoneFileFormat.md#waw-fixed-layout-saves). Wii maps also require matching collision allocations. Otherwise only a verified final run of inline raw files can resize. Check **Resizable** or **Fixed size** and the block checks in **Zone Header**.
 
-For WaW PC and Wii, the same controls work across the asset list when the [block 4 layout](ZoneFileFormat.md#waw-fixed-layout-saves) is verified. This includes all 50 raw files in the PC Factory patch, 19 in the Asylum patch and 23 in `patch.ff`. PC `credits.ff` supports 13, and `intro_pac.ff` and `outro.ff` each support one. Wii `code_post_gfx.ff` supports 144, `code_post_gfx_mp.ff` supports 120, `common.ff` supports 59 and `common_mp.ff` supports 160. Wii maps also support growth before world data, including 55 files in `ber1.ff` and 32 in `mp_makin.ff`. **Zone Header** and `ffcli zoneheader` identify the blocks checked for each file. The Wii map walk requires both the asset and collision allocations to match. Without a complete allocation walk only a verified final run of inline raw files can grow or shrink. The editor labels each file **Resizable** or **Fixed size**. The transfer dialog lists only eligible files.
+| Samples | Resizable raw files |
+|---|---|
+| PC | Factory 50, Asylum 19, `patch.ff` 23, `credits.ff` 13, `intro_pac.ff` and `outro.ff` one each |
+| Wii | `code_post_gfx.ff` 144, `code_post_gfx_mp.ff` 120, `common.ff` 59, `common_mp.ff` 160, `ber1.ff` 55, `mp_makin.ff` 32 |
 
 When a raw file shares its name with another record, the editor can change the payload after verifying the name pointer. **Export (With Header)** embeds a copy of the name so the record can be injected independently. For PC `ui.ff` use **Tools → Raw Files → Inject/Update File…** to replace an existing `.bik` with a Bink file of the same byte length. The editor checks the signature and internal length. It does not decode video frames.
 
@@ -526,10 +520,10 @@ Inline text can be edited where the reader knows its allocation. WaW PS3 require
 Verification requires temporary disk space. It does not compile scripts, supply missing dependencies, renew signatures or guarantee an in-game load. Use the [offline validator](ZoneFileFormat.md#offline-fastfile-validation) for additional WaW PS3 and Xbox 360 checks.
 
 ### Known Limitations
+
 - Model, texture and sound previews do not provide general asset replacement.
-- CoD4 PC: rawfile and localize editing supported
-- **MW2 PC**: rawfile and localize editing supported. Saves always produce the unsigned variant — signed retail files (multiplayer, patch) round-trip to unsigned outputs since RSA re-signing requires Infinity Ward's private key. See `docs/MW2_PC_FastFile_Format.md`.
-- Some edge cases in localize parsing for unusual character encodings
+- Classic PC editing differs from [Steam 64-bit](#mw2-pc-notes). Verify the layout before saving.
+- Unusual localized string encodings may parse incorrectly.
 
 ---
 

@@ -1,6 +1,13 @@
 # MW2 PS3 asset coverage
 
-All 12 sampled files reached the declared payload end. Of 13,415 pool records, 11,597 were fully decoded, 1,817 were partial and one had no serialized body. The latter is a stored sound-driver globals pointer in `code_post_gfx_mp.ff`. The pool record remains visible and the reader does not assign it a byte range.
+All 12 samples reached the declared payload end.
+
+| Coverage | Pool records |
+|---|---:|
+| Full | 11,597 |
+| Partial | 1,817 |
+| Stored sound-driver globals pointer in `code_post_gfx_mp.ff` (no body) | 1 |
+| **Total** | **13,415** |
 
 ## Reading the results
 

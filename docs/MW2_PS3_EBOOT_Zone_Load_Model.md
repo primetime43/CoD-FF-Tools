@@ -1,21 +1,8 @@
 # MW2 PS3 (IW4) EBOOT Zone Load Model
 
-Authoritative model of how the **PS3 IW4 EBOOT.ELF** loads a decompressed fastfile zone:
-pointer encoding, the direct-vs-alias offset distinction, insert pointers, stream blocks, and
-the per-field resolution rules.
+Jacob Schroeder's [PS3 loader trace](https://github.com/jacob-schroeder/FastFile) was checked against `patch_mp_case_1` and `patch_mp_case_2`. See the [corrections](MW2_PS3_Pointer_Fixup_Comparison.md) and [current reader](IW4_Zone_Read_Path.md).
 
-**Source of truth:** Jacob Schroeder's PS3 `EBOOT.ELF` trace —
-<https://github.com/jacob-schroeder/FastFile> (`EBOOT_ZONE_LOAD_MODEL.md` + the
-"EBOOT.ELF Fastfile / XFile Loader Summary"). Verified against the official
-`patch_mp_case_1` / `patch_mp_case_2` zones. This **supersedes** the earlier guesses recorded in
-`docs/MW2_PS3_Pointer_Fixup_Comparison.md` (the "no +1 bias" and "`<< 29` / 29-bit offset" notes).
-
-**Implemented (this repo):** `FastFileLib/ZonePointer.cs`, `FastFileLib/ZoneBlockLayout.cs`,
-`FastFileLib/ZonePointerResolution.cs`; reader path in `FastFileLib/Iw4/Pointer.cs`.
-
----
-
-## 1. Pointer encoding — there IS a `+1` bias
+## 1. Pointer encoding
 
 A 32-bit pointer field stores its encoded value **plus one**:
 
@@ -156,8 +143,7 @@ Do not consider a writer PS3-ready for arbitrary edits until both official patch
 - **Alias** offsets landing on valid 4-byte alias cells,
 - **Insert** pointers creating and patching their block-4 alias cells exactly as the EBOOT does.
 
-This repo currently ships the **read** path (the proofed table + corrected decode); the
-direct/alias-aware **writer** is the remaining work.
+See [supported raw file edits](MW2_PS3_FastFile_Format.md#editing-raw-files) for the narrower operations currently verified.
 
 ---
 
