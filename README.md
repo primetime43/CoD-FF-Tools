@@ -4,7 +4,9 @@ Tools for extracting, editing, and building Call of Duty FastFile (.ff) archives
 
 ## Supported Games
 
-The tools cover CoD4, WaW, MW2 and read-only Ghosts PS3 extraction. Editing support varies by game, platform and asset type. See [Supported Formats](docs/SupportedFormats.md) for the current matrix and the [WaW zone map](docs/ZoneFileFormat.md#waw-ps3-and-xbox-360-asset-scan) for console asset scanning and script-string indexes.
+The tools cover CoD4, WaW, MW2, MW3 PS3 patches and read-only Ghosts PS3 extraction. Editing support varies by game, platform and asset type. See [Supported Formats](docs/SupportedFormats.md) for the current matrix and the [WaW zone map](docs/ZoneFileFormat.md#waw-ps3-and-xbox-360-asset-scan) for console asset scanning and script-string indexes.
+
+[MW3 PS3 layout and extraction](docs/MW3_PS3_FastFile_Format.md) covers patch offsets, raw files and compiled scripts.
 
 ## Mod projects for World at War PS3
 

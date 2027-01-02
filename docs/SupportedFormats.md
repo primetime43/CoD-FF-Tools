@@ -16,9 +16,9 @@ This matrix describes implemented paths, including formats covered with syntheti
 
 ### MW3 PS3 raw files
 
-Open one patch through **File → Open FastFile** or drag it into the editor. Choose asset groups in the standard selection dialog. The Asset Pool lists every slot, including unknown numeric types. Select a file in the Raw Files tree. Switching files keeps pending edits. **Save** (Ctrl+S) prompts for a separate `.mw3.zone` on first save. Reopen it through **Open Zone File**. **Save As** (Ctrl+Shift+S) creates another copy. **Export Content Only** saves the selected UTF-8 text independently, even when it exceeds the compressed allocation.
+Open one patch and select **Raw Files**. **Save** writes an offline `.mw3.zone` copy. Reopen it with **Open Zone File**. Edits must fit the original compressed allocation. **Export Content Only** works even when an edit exceeds it.
 
-This offline workflow preserves the original signed FastFile. It does not produce a playable FastFile or edit compiled scripts. See [MW3 zone limits](ZoneFileFormat.md#mw3-ps3-patch-zones).
+Compiled scripts are read-only. Signed FF output is unsupported. See [MW3 PS3 layout and extraction](MW3_PS3_FastFile_Format.md).
 
 ### Version IDs
 
@@ -27,6 +27,7 @@ This offline workflow preserves the original signed FastFile. It does not produc
 | CoD4 | `0x00000001` | `0x00000005` | `0x000001A2` |
 | WaW | `0x00000183` | `0x00000183` | `0x0000019B` |
 | MW2 | `0x0000010D` | `0x00000114` | ➖ |
+| MW3 | `0x00000070` (PS3 patches) | — | — |
 | Ghosts | `0x0000022E` | — | ➖ |
 
 ### WaW Notes

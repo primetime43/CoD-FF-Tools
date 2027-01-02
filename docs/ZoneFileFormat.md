@@ -1,6 +1,6 @@
 # Zone File Format Documentation
 
-This document describes the zone file format for Call of Duty FastFiles (CoD4, WaW, MW2) based on reverse engineering and testing.
+This document describes the zone file format for Call of Duty FastFiles (CoD4, WaW, MW2 and MW3 PS3 patches) based on reverse engineering and testing.
 
 ## Overview
 
@@ -10,11 +10,7 @@ A zone file is the decompressed content of a FastFile (.ff). Zone offsets below 
 
 ## MW3 PS3 patch zones
 
-These observations come from BLUS30838 update 1.21. The signed `IWff0100` version 0x70 patches have a big-endian stream count at byte 25 and `IWffS100` at 37 + 20 × count. At 128 KiB past that marker, each big-endian 16-bit size precedes a raw DEFLATE block expanding to 64 KiB.
-
-The first big-endian word excludes the 40-byte header and trailing block padding. Script string and asset lists start at offsets 40 and 48. The UI patches contain type 0x19 slots with stored block-4 references. These remain pool records only. A leading compiled script (0x26) has a 24-byte header, a terminated name, compressed data and bytecode. Inline raw files (0x25) use the IW4 console 16-byte header, a terminated ASCII name and zlib data.
-
-The editor checks leading script and raw file boundaries. For mixed zones, identification after other asset types relies on name and zlib framing, inline fields, decoded lengths and matching the pool count. The Raw Files tree shows these text candidates separately. The Asset Pool only associates a name and byte range with a slot when the leading walk confirms it. Only use offline copies. Saving updates decoded lengths and zero-pads shorter compressed streams within their original slots. Recompression can exceed the slot even for a small change. Reopen the original patch to recover its exact compressed bytes. No pool changes, relocation or retail signing are supported.
+The editor opens `.mw3.zone` directly. See [MW3 PS3 layout and extraction](MW3_PS3_FastFile_Format.md) for offsets, a worked example and save limits.
 
 ## Block-Framed FastFiles
 
